@@ -10,7 +10,7 @@
 
 AIdea 正从多模型对话客户端升级为开源、归你所有的个人 AI Agent。V3 已在 `main` 分支进入开发阶段，尚未正式发布。日常使用或自托管部署请使用 V2（`v2.x`）。
 
-[官方网站与 V2.0 下载](https://ai.aicode.cc) · [Web 在线体验（V2.0）](https://app.aicode.cc)
+[官方网站与 V2.0 下载](https://aidea.gulu.ai) · [Web 在线体验（V2.0）](https://app.aicode.cc)
 
 ## 版本说明
 

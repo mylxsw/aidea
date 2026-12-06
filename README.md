@@ -10,7 +10,7 @@ English | [简体中文](./README.zh-CN.md)
 
 AIdea is evolving from a multi-model chat client into an open-source Personal AI Agent that you own. V3 is in development on `main` and has not been released. For daily use or self-hosting, use V2 (`v2.x`).
 
-[Official Website & V2.0 Downloads](https://ai.aicode.cc) · [Web App (V2.0)](https://app.aicode.cc)
+[Official Website & V2.0 Downloads](https://aidea.gulu.ai) · [Web App (V2.0)](https://app.aicode.cc)
 
 ## Versions
 
