@@ -56,6 +56,50 @@ void main() {
     });
   }
 
+  for (final handle in [false, true]) {
+    testWidgets(
+      'PointerCancel after an accepted sheet ${handle ? 'handle' : 'title'} drag restores position',
+      (tester) async {
+        await tester.binding.setSurfaceSize(const Size(820, 860));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+        await tester.pumpWidget(
+          host(
+            AideaTheme(
+              data: const AideaThemeData(density: AideaDensity.touch),
+              child: Builder(
+                builder: (context) => AideaButton(
+                  '打开',
+                  onPressed: () =>
+                      showAideaSheet<void>(context, title: '详情', builder: (_) => const Text('内容')),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.text('打开'));
+        await tester.pumpAndSettle();
+        final surface = find.byType(AideaGlassSurface);
+        final original = tester.getRect(surface);
+        final origin = handle ? original.topCenter + const Offset(0, 10) : tester.getCenter(find.text('详情'));
+        final gesture = await tester.startGesture(origin);
+        // Cross the drag slop first, then move past the dismissal threshold.
+        await gesture.moveBy(const Offset(0, 25));
+        await gesture.moveBy(const Offset(0, 80));
+        await tester.pump();
+        expect(tester.getRect(surface).top - original.top, greaterThan(60));
+
+        await gesture.cancel();
+        await tester.pumpAndSettle();
+        expect(find.byType(AideaSheet), findsOneWidget);
+        expect(tester.getRect(surface), original);
+
+        await tester.timedDragFrom(origin, const Offset(0, 105), const Duration(milliseconds: 500));
+        await tester.pumpAndSettle();
+        expect(find.byType(AideaSheet), findsNothing);
+      },
+    );
+  }
+
   testWidgets('narrow pointer sheet does not treat title motion as touch dismissal', (tester) async {
     await tester.binding.setSurfaceSize(const Size(390, 800));
     addTearDown(() => tester.binding.setSurfaceSize(null));

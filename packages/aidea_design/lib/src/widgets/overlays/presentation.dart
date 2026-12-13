@@ -95,18 +95,32 @@ class AideaSheet extends StatefulWidget {
 
 class _SheetState extends State<AideaSheet> {
   double drag = 0;
+  bool _dragCancelled = false;
   void close() => widget.onClose != null ? widget.onClose!() : Navigator.of(context).pop();
 
-  Widget _dragArea(Widget child) => GestureDetector(
-    behavior: HitTestBehavior.opaque,
-    onVerticalDragUpdate: (e) => setState(() => drag = math.max(0, drag + e.delta.dy)),
-    onVerticalDragEnd: (e) {
-      final dismiss = drag >= 60 || (e.primaryVelocity ?? 0) > 650;
-      setState(() => drag = 0);
-      if (dismiss) close();
-    },
-    onVerticalDragCancel: () => setState(() => drag = 0),
-    child: child,
+  void _cancelDrag() {
+    _dragCancelled = true;
+    if (drag != 0) setState(() => drag = 0);
+  }
+
+  Widget _dragArea(Widget child) => Listener(
+    // An accepted drag can report onVerticalDragEnd even on pointer cancellation.
+    onPointerCancel: (_) => _cancelDrag(),
+    child: GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onVerticalDragStart: (_) => _dragCancelled = false,
+      onVerticalDragUpdate: (e) {
+        if (!_dragCancelled) setState(() => drag = math.max(0, drag + e.delta.dy));
+      },
+      onVerticalDragEnd: (e) {
+        if (_dragCancelled) return;
+        final dismiss = drag >= 60 || (e.primaryVelocity ?? 0) > 650;
+        setState(() => drag = 0);
+        if (dismiss) close();
+      },
+      onVerticalDragCancel: _cancelDrag,
+      child: child,
+    ),
   );
 
   @override
