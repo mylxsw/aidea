@@ -143,8 +143,15 @@ class _FieldState extends State<AideaTextField> {
                           style: style,
                           enabled: widget.enabled,
                           obscureText: widget.obscureText && !revealed,
-                          decoration: InputDecoration.collapsed(
+                          decoration: InputDecoration(
+                            // The row already sets the density. Desktop compact density
+                            // would shift the centered hint, input and caret down together.
+                            visualDensity: VisualDensity.standard,
+                            isDense: true,
+                            border: InputBorder.none,
+                            contentPadding: const EdgeInsets.symmetric(vertical: 4),
                             hintText: widget.placeholder,
+                            hintMaxLines: 1,
                             hintStyle: style.copyWith(color: c.labelTertiary),
                           ),
                         ),

@@ -154,6 +154,10 @@ class _ComposerState extends State<AideaComposer> {
   @override
   Widget build(BuildContext context) {
     final t = context.aidea, c = t.colors, r = BorderRadius.circular(t.radii.composer);
+    final minInputHeight = t.touch ? 46.0 : 42.0;
+    final inputStyle = t.typography.body.copyWith(fontSize: t.touch ? 16 : 14, height: 1.5);
+    // Keep the full first line tappable and let larger text grow the field.
+    final verticalPadding = (minInputHeight - inputStyle.fontSize! * inputStyle.height!) / 2;
     return DragTarget<String>(
       onWillAcceptWithDetails: (_) => widget.onDrop != null,
       onAcceptWithDetails: (d) => widget.onDrop?.call(d.data),
@@ -241,18 +245,20 @@ class _ComposerState extends State<AideaComposer> {
                 canRequestFocus: false,
                 onKeyEvent: _onKey,
                 child: ConstrainedBox(
-                  constraints: BoxConstraints(minHeight: t.touch ? 46 : 42, maxHeight: 168),
+                  constraints: BoxConstraints(minHeight: minInputHeight, maxHeight: 168),
                   child: TextField(
                     controller: controller,
                     minLines: 1,
                     maxLines: 6,
-                    style: t.typography.body.copyWith(fontSize: t.touch ? 16 : 14, height: 1.5),
+                    style: inputStyle,
                     decoration: InputDecoration(
+                      visualDensity: VisualDensity.standard,
                       isDense: true,
                       border: InputBorder.none,
-                      contentPadding: const EdgeInsets.fromLTRB(4, 10, 4, 6),
+                      contentPadding: EdgeInsets.symmetric(horizontal: 4, vertical: verticalPadding),
                       hintText: widget.placeholder,
-                      hintStyle: TextStyle(color: c.labelTertiary),
+                      hintMaxLines: 1,
+                      hintStyle: inputStyle.copyWith(color: c.labelTertiary),
                     ),
                   ),
                 ),
