@@ -1,0 +1,134 @@
+import 'package:flutter/material.dart';
+
+import '../../theme/aidea_theme.dart';
+import '../../tokens/metrics.dart';
+
+class AideaBadge extends StatelessWidget {
+  const AideaBadge(this.label, {super.key});
+  final String label;
+  @override
+  Widget build(BuildContext context) => Container(
+    constraints: const BoxConstraints(minHeight: 18, minWidth: 18),
+    padding: const EdgeInsets.symmetric(horizontal: 6),
+    decoration: BoxDecoration(color: context.colors.accentFill, borderRadius: context.aidea.radii.pill),
+    child: Text(
+      label,
+      textAlign: TextAlign.center,
+      style: context.type.control.copyWith(
+        fontSize: 11,
+        height: 1.62,
+        color: context.colors.onAccent,
+        fontFeatures: AideaTypography.tabularFigures,
+      ),
+    ),
+  );
+}
+
+enum AideaStatus { ok, bad, mid, idle }
+
+class AideaStatusBadge extends StatelessWidget {
+  const AideaStatusBadge(this.label, {super.key, required this.status});
+  final AideaStatus status;
+  final String label;
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors,
+        color = switch (status) {
+          AideaStatus.ok => c.positive,
+          AideaStatus.bad => c.critical,
+          AideaStatus.mid => c.caution,
+          AideaStatus.idle => c.labelTertiary,
+        };
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      spacing: 5,
+      children: [
+        DecoratedBox(
+          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+          child: const SizedBox.square(dimension: 7),
+        ),
+        Flexible(
+          child: Text(
+            label,
+            style: context.type.caption.copyWith(color: color, fontWeight: FontWeight.w600),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class AideaCountPill extends StatelessWidget {
+  const AideaCountPill(this.count, {super.key});
+  final int count;
+  @override
+  Widget build(BuildContext context) => Text(
+    '$count',
+    style: context.type.caption.copyWith(
+      color: context.colors.labelTertiary,
+      fontFeatures: AideaTypography.tabularFigures,
+      fontSize: context.aidea.touch ? 14 : 12,
+    ),
+  );
+}
+
+class AideaKeycap extends StatelessWidget {
+  const AideaKeycap(this.keys, {super.key});
+  final String keys;
+  @override
+  Widget build(BuildContext context) => Text(
+    keys,
+    style: context.type.caption.copyWith(
+      fontSize: 11,
+      letterSpacing: .22,
+      color: context.colors.labelTertiary,
+    ),
+  );
+}
+
+class AideaProgressBar extends StatelessWidget {
+  const AideaProgressBar({super.key, required this.value});
+  final double value;
+  @override
+  Widget build(BuildContext context) => Semantics(
+    value: '${(value.clamp(0, 1) * 100).round()}%',
+    child: ClipRRect(
+      borderRadius: context.aidea.radii.pill,
+      child: ColoredBox(
+        color: context.colors.fill,
+        child: Align(
+          alignment: Alignment.centerLeft,
+          heightFactor: 1,
+          child: TweenAnimationBuilder<double>(
+            tween: Tween(end: value.clamp(0, 1).toDouble()),
+            duration: context.aidea.motion.ms(300),
+            builder: (context, v, _) => FractionallySizedBox(
+              widthFactor: v,
+              child: Container(height: 2, color: context.colors.accent),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+class AideaProgressRing extends StatelessWidget {
+  const AideaProgressRing({super.key, this.value, this.size = 18, this.color});
+  final double? value;
+  final double size;
+  final Color? color;
+  @override
+  Widget build(BuildContext context) => SizedBox.square(
+    dimension: size,
+    child: CircularProgressIndicator(
+      value: value?.clamp(0, 1) ?? (context.aidea.reducedMotion ? 0.72 : null),
+      color: color ?? context.colors.accent,
+      backgroundColor: context.colors.fill,
+      strokeCap: StrokeCap.round,
+      strokeWidth: 2,
+      strokeAlign: -1,
+      padding: EdgeInsets.zero,
+    ),
+  );
+}
