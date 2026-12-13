@@ -27,6 +27,30 @@ Future<void> _gallery(WidgetTester tester, String page, double width) async {
   await tester.pumpAndSettle();
 }
 
+Future<void> _sendWithKeyboard(WidgetTester tester) async {
+  final composer = find.byType(AideaComposer);
+  final field = find.descendant(of: composer, matching: find.byType(TextField));
+  final send = find.descendant(of: composer, matching: find.byIcon(Icons.arrow_upward_rounded));
+  final initial = tester.getRect(composer);
+  await tester.tap(field);
+  await tester.pumpAndSettle();
+  expect(tester.testTextInput.isVisible, isTrue);
+  addTearDown(tester.view.resetViewInsets);
+  tester.view.viewInsets = FakeViewPadding(bottom: 300 * tester.view.devicePixelRatio);
+  await tester.pumpAndSettle();
+  expect(tester.getRect(composer).bottom, closeTo(initial.bottom - 300, .01));
+  expect(tester.getRect(composer).bottom, lessThanOrEqualTo(552));
+  expect(MediaQuery.viewInsetsOf(tester.element(field)).bottom, 0);
+  tester.testTextInput.enterText('Kyoto');
+  await tester.pumpAndSettle();
+  expect(tester.widget<TextField>(field).controller!.text, 'Kyoto');
+  expect(tester.getRect(send).bottom, lessThan(552));
+  expect(send.hitTestable(), findsOneWidget);
+  await tester.tap(send);
+  await tester.pumpAndSettle();
+  expect(tester.widget<TextField>(field).controller!.text, isEmpty);
+}
+
 void main() {
   for (final density in [AideaDensity.pointer, AideaDensity.touch]) {
     testWidgets('all button roles share a height and a single toolbar filter in $density', (tester) async {
@@ -219,6 +243,82 @@ void main() {
     expect(viewport.bottom, greaterThan(dock.bottom));
   });
 
+  for (final (host, resize) in [('Material', null), ('resizing Scaffold', true), ('fixed Scaffold', false)]) {
+    testWidgets('keyboard lifts the list and composer once with $host', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(393, 852));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final scroll = ScrollController();
+      addTearDown(scroll.dispose);
+      final sent = <String>[];
+      final shell = AideaAppShell(
+        dock: AideaComposer(onSend: sent.add),
+        child: ListView(
+          controller: scroll,
+          itemExtent: 48,
+          children: [for (var i = 0; i < 25; i++) Text('row $i')],
+        ),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: const AideaThemeData(density: AideaDensity.touch).toMaterialTheme(),
+          home: resize == null
+              ? Material(child: shell)
+              : Scaffold(resizeToAvoidBottomInset: resize, body: shell),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final bottom = tester.getBottomLeft(find.byType(AideaComposer)).dy;
+      final originalExtent = scroll.position.maxScrollExtent;
+      await _sendWithKeyboard(tester);
+      expect(sent, ['Kyoto']);
+      expect(tester.getRect(find.byType(ListView)).bottom, 552);
+      expect(scroll.position.maxScrollExtent, closeTo(originalExtent + 300, .01));
+      await tester.drag(find.byType(ListView), const Offset(0, -1100));
+      await tester.pumpAndSettle();
+      expect(scroll.position.extentAfter, closeTo(0, .01));
+      final gap =
+          tester.getTopLeft(find.byType(AideaComposer)).dy - tester.getBottomLeft(find.text('row 24')).dy;
+      expect(gap, inInclusiveRange(0, 20));
+      tester.view.resetViewInsets();
+      await tester.pumpAndSettle();
+      expect(tester.getBottomLeft(find.byType(AideaComposer)).dy, bottom);
+      expect(scroll.position.maxScrollExtent, originalExtent);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('full-screen sandbox sends and reveals a message above the keyboard', (tester) async {
+    await _gallery(tester, 'AideaAppShell', 393);
+    await tester.tap(find.byTooltip('全屏预览'));
+    await tester.pumpAndSettle();
+    expect(Scaffold.of(tester.element(find.byType(AideaComposer))).widget.resizeToAvoidBottomInset, isTrue);
+    await _sendWithKeyboard(tester);
+    final sent = find.byWidgetPredicate((w) => w is AideaMessageBubble && w.user && w.text == 'Kyoto');
+    expect(sent, findsOneWidget);
+    expect(tester.getRect(sent).top, greaterThan(0));
+    expect(tester.getRect(sent).bottom, lessThanOrEqualTo(tester.getRect(find.byType(AideaComposer)).top));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('weekly artifact tracks the compact inspector overlay', (tester) async {
+    await _gallery(tester, 'AideaAppShell', 393);
+    await tester.tap(find.byTooltip('全屏预览'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('打开侧栏'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('本周工作周报'));
+    await tester.pumpAndSettle();
+    final card = find.byType(AideaArtifactCard);
+    expect(tester.widget<AideaArtifactCard>(card).selected, isFalse);
+    await tester.tap(card);
+    await tester.pumpAndSettle();
+    expect(find.text('本周结果'), findsOneWidget);
+    expect(tester.widget<AideaArtifactCard>(card).selected, isTrue);
+    await tester.tap(find.byTooltip('关闭').hitTestable().first);
+    await tester.pumpAndSettle();
+    expect(tester.widget<AideaArtifactCard>(card).selected, isFalse);
+  });
+
   testWidgets('touch sandbox opens a searchable model sheet and applies the selection', (tester) async {
     await _gallery(tester, 'AideaAppShell', 320);
     await tester.tap(find.byTooltip('全屏预览'));
@@ -278,6 +378,16 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('本周结果'), findsOneWidget);
     expect(find.byType(AideaConfirmCard), findsNothing);
+    final weekly = find.byType(AideaArtifactCard);
+    expect(tester.widget<AideaArtifactCard>(weekly).selected, isTrue);
+    await tester.tap(weekly);
+    await tester.pumpAndSettle();
+    expect(find.text('本周结果'), findsNothing);
+    expect(tester.widget<AideaArtifactCard>(weekly).selected, isFalse);
+    await tester.tap(find.byTooltip('检视面板'));
+    await tester.pumpAndSettle();
+    expect(find.text('本周结果'), findsOneWidget);
+    expect(tester.widget<AideaArtifactCard>(weekly).selected, isTrue);
     await tester.tap(find.text('京都五日行程'));
     await tester.pumpAndSettle();
     expect(find.byType(AideaConfirmCard), findsOneWidget);

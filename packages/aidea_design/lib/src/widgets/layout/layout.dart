@@ -249,10 +249,24 @@ class AideaAppShell extends StatefulWidget {
   final bool extendBody;
   final double initialSidebarWidth;
   final bool sidebarVisible, inspectorVisible;
+
   static AideaAppShellState of(BuildContext context) =>
       context.findAncestorStateOfType<AideaAppShellState>()!;
+
+  /// Tracks both split panes and overlays, even if the content width stays the same.
+  static bool inspectorOpenOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_InspectorVisibility>()!.open;
+
   @override
   AideaAppShellState createState() => AideaAppShellState();
+}
+
+class _InspectorVisibility extends InheritedWidget {
+  const _InspectorVisibility({required this.open, required super.child});
+  final bool open;
+
+  @override
+  bool updateShouldNotify(_InspectorVisibility oldWidget) => open != oldWidget.open;
 }
 
 class AideaAppShellState extends State<AideaAppShell> {
@@ -296,7 +310,7 @@ class AideaAppShellState extends State<AideaAppShell> {
     child: SizeChangedLayoutNotifier(key: key, child: child),
   );
   bool get sidebarOpen => _desktop ? _pinned : _drawer;
-  bool get inspectorOpen => _canSplit ? _split : _inspecting;
+  bool get inspectorOpen => widget.inspector != null && (_canSplit ? _split : _inspecting);
   void toggleSidebar() => showSidebar(!sidebarOpen);
   void showSidebar(bool open) => setState(() {
     if (_desktop) {
@@ -370,7 +384,16 @@ class AideaAppShellState extends State<AideaAppShell> {
   @override
   Widget build(BuildContext context) => ColoredBox(
     color: context.colors.bg,
-    child: SafeArea(child: LayoutBuilder(builder: _layout)),
+    // A resizing Scaffold already removes this inset from its body. Otherwise
+    // shrink the entire viewport once, keeping the scrolling area and dock in sync.
+    child: Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: MediaQuery.removeViewInsets(
+        context: context,
+        removeBottom: true,
+        child: SafeArea(child: LayoutBuilder(builder: _layout)),
+      ),
+    ),
   );
   Widget _layout(BuildContext context, BoxConstraints box) {
     final w = box.maxWidth;
@@ -453,7 +476,7 @@ class AideaAppShellState extends State<AideaAppShell> {
         child: content,
       );
     }
-    return ClipRect(
+    final frame = ClipRect(
       child: Stack(
         children: [
           Positioned.fill(
@@ -600,5 +623,6 @@ class AideaAppShellState extends State<AideaAppShell> {
         ],
       ),
     );
+    return _InspectorVisibility(open: inspectorOpen, child: frame);
   }
 }

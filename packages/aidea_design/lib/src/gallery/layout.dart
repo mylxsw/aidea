@@ -185,6 +185,22 @@ class _SandboxState extends State<_Sandbox> {
     super.dispose();
   }
 
+  Widget _artifact({
+    required String title,
+    required String subtitle,
+    required Widget preview,
+    bool updated = false,
+  }) => Builder(
+    builder: (context) => AideaArtifactCard(
+      title: title,
+      subtitle: subtitle,
+      preview: preview,
+      updated: updated,
+      selected: AideaAppShell.inspectorOpenOf(context),
+      onPressed: AideaAppShell.of(context).toggleInspector,
+    ),
+  );
+
   static const titles = ['京都五日行程', '本周工作周报', '整理发票', '调整京都行程', '新对话'];
   @override
   Widget build(BuildContext context) {
@@ -423,15 +439,11 @@ class _SandboxState extends State<_Sandbox> {
                 initiallyExpanded: false,
               ),
               if (widget.fullscreen && widget.panel && !t.touch)
-                LayoutBuilder(
-                  builder: (context, _) => AideaArtifactCard(
-                    title: '京都 5 日 · 带爸妈看红叶',
-                    subtitle: '5 天 · 平均 4,320 步 · 预算 ¥18,120',
-                    updated: true,
-                    selected: AideaAppShell.of(context).inspectorOpen,
-                    preview: _art,
-                    onPressed: () => shell.currentState!.toggleInspector(),
-                  ),
+                _artifact(
+                  title: '京都 5 日 · 带爸妈看红叶',
+                  subtitle: '5 天 · 平均 4,320 步 · 预算 ¥18,120',
+                  updated: true,
+                  preview: _art,
                 ),
               AideaConfirmCard(
                 title: !widget.fullscreen
@@ -457,11 +469,10 @@ class _SandboxState extends State<_Sandbox> {
                 ],
               ),
               if (widget.panel)
-                AideaArtifactCard(
+                _artifact(
                   title: '第 46 周工作周报',
                   subtitle: '11/09 – 11/13 · 4 部分 · 1 张图表',
                   preview: const _Trend(),
-                  onPressed: () => shell.currentState!.toggleInspector(),
                 ),
               Wrap(
                 spacing: 8,

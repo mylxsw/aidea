@@ -116,8 +116,10 @@ class _Workbench extends StatelessWidget {
                                 onPressed: () {
                                   Navigator.of(context).push(
                                     MaterialPageRoute<void>(
-                                      builder: (_) => Material(
-                                        child: _Sandbox(
+                                      builder: (context) => Scaffold(
+                                        backgroundColor: context.colors.bg,
+                                        resizeToAvoidBottomInset: true,
+                                        body: _Sandbox(
                                           side: args.get(_side),
                                           panel: args.get(_panel),
                                           dock: args.get(_dock),
