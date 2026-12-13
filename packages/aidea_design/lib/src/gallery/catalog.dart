@@ -101,6 +101,8 @@ const _trailing = _Param('trailing', '后置图标', [false, true]);
 const _secret = _Param('obscureText', '密码', [false, true]);
 
 String _name(Object value) => switch (value) {
+  AideaSendMode.enter => 'Enter',
+  AideaSendMode.modifierEnter => '⌘/Ctrl+Enter',
   AideaTaskStatus s => s.label,
   AideaProvider p => p.label,
   Enum e => e.name,

@@ -13,13 +13,14 @@ class AideaAction extends StatefulWidget {
     this.selected,
     this.label,
     this.disabled = false,
+    this.busy = false,
     this.scale = true,
   });
   final VoidCallback? onPressed;
   final BorderRadius? radius;
   final String? label;
   final bool? selected;
-  final bool disabled, scale;
+  final bool disabled, busy, scale;
   final Widget child;
   @override
   State<AideaAction> createState() => _ActionState();
@@ -30,16 +31,24 @@ class _ActionState extends State<AideaAction> {
   @override
   Widget build(BuildContext context) {
     final t = context.aidea, c = t.colors;
-    final enabled = !widget.disabled && widget.onPressed != null;
+    // A passive row leaves its children's actions available. Explicitly
+    // unavailable actions block the entire subtree, including keyboard focus.
+    final unavailable = widget.disabled || widget.busy;
+    final enabled = !unavailable && widget.onPressed != null;
     final action = enabled ? widget.onPressed : null;
     final radius = widget.radius ?? t.radii.pill;
     return Semantics(
-      button: widget.onPressed != null || widget.disabled ? true : null,
-      enabled: widget.disabled ? false : null,
+      container: unavailable,
+      excludeSemantics: unavailable && widget.label != null,
+      button: widget.onPressed != null || unavailable ? true : null,
+      enabled: unavailable ? false : null,
+      value: widget.busy ? '加载中' : null,
       selected: widget.selected,
       label: widget.label,
       child: FocusableActionDetector(
         enabled: enabled,
+        descendantsAreFocusable: !unavailable,
+        descendantsAreTraversable: !unavailable,
         mouseCursor: enabled ? SystemMouseCursors.click : MouseCursor.defer,
         onShowHoverHighlight: (v) => setState(() => hover = v),
         onShowFocusHighlight: (v) => setState(() => focused = v),
@@ -71,9 +80,10 @@ class _ActionState extends State<AideaAction> {
                     ? c.hover
                     : Colors.transparent,
               ),
-              child: widget.disabled
-                  ? Opacity(opacity: .38, child: IgnorePointer(child: widget.child))
-                  : widget.child,
+              child: IgnorePointer(
+                ignoring: unavailable,
+                child: Opacity(opacity: widget.disabled ? .38 : 1, child: widget.child),
+              ),
             ),
           ),
         ),

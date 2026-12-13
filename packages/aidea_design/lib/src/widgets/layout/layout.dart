@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../theme/aidea_theme.dart';
 import '../../tokens/metrics.dart';
@@ -115,6 +116,7 @@ class _DrawerScope extends InheritedWidget {
 
 class _Handle extends StatelessWidget {
   const _Handle(this.onDelta, {this.divider = true});
+  static const width = 10.0;
   final ValueChanged<double> onDelta;
   final bool divider;
   @override
@@ -124,7 +126,7 @@ class _Handle extends StatelessWidget {
       behavior: HitTestBehavior.opaque,
       onHorizontalDragUpdate: (d) => onDelta(d.delta.dx),
       child: SizedBox(
-        width: 10,
+        width: width,
         child: divider
             ? Center(child: VerticalDivider(width: .5, thickness: .5, color: context.colors.separator))
             : null,
@@ -153,19 +155,19 @@ class _SplitPaneState extends State<AideaSplitPane> {
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, box) {
-      final max = math.max(0.0, box.maxWidth - widget.minContentWidth - 10);
-      final min = math.min(max, widget.minWidth);
-      final actual = width.clamp(min, max);
-      if (max == 0) return widget.child;
+      final max = box.maxWidth - widget.minContentWidth - _Handle.width;
+      final actual = max >= widget.minWidth ? width.clamp(widget.minWidth, max) : null;
       return Row(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Expanded(child: widget.child),
-          _Handle((delta) => setState(() => width = (actual - delta).clamp(min, max))),
-          SizedBox(
-            width: actual,
-            child: ColoredBox(color: context.colors.bgSecondary, child: widget.panel),
-          ),
+          if (actual != null) ...[
+            _Handle((delta) => setState(() => width = (actual - delta).clamp(widget.minWidth, max))),
+            SizedBox(
+              width: actual,
+              child: ColoredBox(color: context.colors.bgSecondary, child: widget.panel),
+            ),
+          ],
         ],
       );
     },
@@ -198,6 +200,10 @@ class AideaAppShell extends StatefulWidget {
 }
 
 class AideaAppShellState extends State<AideaAppShell> {
+  final _drawerScope = FocusScopeNode(debugLabel: 'AIdea drawer');
+  final _inspectorScope = FocusScopeNode(debugLabel: 'AIdea inspector');
+  FocusScopeNode? _activePanel;
+  FocusNode? _previousFocus;
   late double _width = widget.initialSidebarWidth;
   late bool _pinned = widget.sidebarVisible, _split = widget.inspectorVisible;
   bool _drawer = false, _inspecting = false;
@@ -230,6 +236,41 @@ class AideaAppShellState extends State<AideaAppShell> {
     }
   }
 
+  // Resolve transitions here as a resize or slot removal can also dismiss
+  // the panel. Wait for the new scope and background focus policy to attach.
+  void _syncPanelFocus(FocusScopeNode? next) {
+    if (next == _activePanel) return;
+    if (_activePanel == null) _previousFocus = FocusManager.instance.primaryFocus;
+    _activePanel = next;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _activePanel != next) return;
+      if (next != null) {
+        next.requestFocus();
+      } else {
+        final previous = _previousFocus;
+        _previousFocus = null;
+        if (previous != null && previous.parent != null && previous.canRequestFocus) {
+          previous.requestFocus();
+        }
+      }
+    });
+  }
+
+  KeyEventResult _panelKey(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent || event.logicalKey != LogicalKeyboardKey.escape) {
+      return KeyEventResult.ignored;
+    }
+    closeDrawer();
+    return KeyEventResult.handled;
+  }
+
+  @override
+  void dispose() {
+    _drawerScope.dispose();
+    _inspectorScope.dispose();
+    super.dispose();
+  }
+
   @override
   void didUpdateWidget(AideaAppShell oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -258,7 +299,16 @@ class AideaAppShellState extends State<AideaAppShell> {
     if (_canSplit != split) _inspecting = false;
     _canSplit = split;
     final inspect = widget.inspector != null;
-    final modal = _drawer || _inspecting;
+    final drawer = _drawer && widget.sidebar != null && !wide;
+    final inspecting = _inspecting && inspect && !split;
+    final modal = drawer || inspecting;
+    _syncPanelFocus(
+      drawer
+          ? _drawerScope
+          : inspecting
+          ? _inspectorScope
+          : null,
+    );
     final inset = compact ? 10.0 : 16.0;
     Widget content = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -286,46 +336,63 @@ class AideaAppShellState extends State<AideaAppShell> {
         children: [
           Positioned.fill(
             left: left,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (tools)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
-                    child: Row(
-                      spacing: 8,
-                      children: [
-                        if (widget.sidebar != null)
-                          AideaFloatingToolbar(
-                            child: AideaIconButton(
-                              Icons.view_sidebar_outlined,
-                              tooltip: sidebarOpen ? '收起侧栏' : '打开侧栏',
-                              onPressed: toggleSidebar,
+            child: ExcludeFocus(
+              excluding: modal,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (tools)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
+                      child: Row(
+                        spacing: 8,
+                        children: [
+                          // A mouse down outside the editor normally clears focus
+                          // before the button's tap can remember it for dismissal.
+                          if (widget.sidebar != null)
+                            TextFieldTapRegion(
+                              enabled: !wide,
+                              child: AideaFloatingToolbar(
+                                child: AideaIconButton(
+                                  Icons.view_sidebar_outlined,
+                                  tooltip: sidebarOpen ? '收起侧栏' : '打开侧栏',
+                                  onPressed: toggleSidebar,
+                                ),
+                              ),
                             ),
+                          Expanded(
+                            child: widget.toolbar == null
+                                ? const SizedBox.shrink()
+                                : AideaFloatingToolbar(child: widget.toolbar!),
                           ),
-                        Expanded(
-                          child: widget.toolbar == null
-                              ? const SizedBox.shrink()
-                              : AideaFloatingToolbar(child: widget.toolbar!),
-                        ),
-                        if (inspect)
-                          AideaFloatingToolbar(
-                            child: AideaIconButton(
-                              Icons.vertical_split_outlined,
-                              tooltip: '检视面板',
-                              active: inspectorOpen,
-                              onPressed: toggleInspector,
+                          if (inspect)
+                            TextFieldTapRegion(
+                              enabled: !split,
+                              child: AideaFloatingToolbar(
+                                child: AideaIconButton(
+                                  Icons.vertical_split_outlined,
+                                  tooltip: '检视面板',
+                                  active: inspectorOpen,
+                                  onPressed: toggleInspector,
+                                ),
+                              ),
                             ),
-                          ),
-                      ],
+                        ],
+                      ),
                     ),
-                  ),
-                Expanded(child: content),
-              ],
+                  Expanded(child: content),
+                ],
+              ),
             ),
           ),
           if (side) ...[
-            Positioned(left: 8, top: 8, bottom: 8, width: width, child: widget.sidebar!),
+            Positioned(
+              left: 8,
+              top: 8,
+              bottom: 8,
+              width: width,
+              child: ExcludeFocus(excluding: modal, child: widget.sidebar!),
+            ),
             Positioned(
               left: width + 8,
               top: 8,
@@ -347,18 +414,22 @@ class AideaAppShellState extends State<AideaAppShell> {
             ),
           if (!wide && widget.sidebar != null)
             Positioned(
+              key: const ValueKey('drawer'),
               left: 8,
               top: 8,
               bottom: 8,
               width: math.min(326, w * .84),
-              child: ExcludeFocus(
-                excluding: !_drawer,
+              child: FocusScope(
+                node: _drawerScope,
+                canRequestFocus: drawer,
+                descendantsAreFocusable: drawer,
+                onKeyEvent: _panelKey,
                 child: ExcludeSemantics(
-                  excluding: !_drawer,
+                  excluding: !drawer,
                   child: IgnorePointer(
-                    ignoring: !_drawer,
+                    ignoring: !drawer,
                     child: AnimatedSlide(
-                      offset: _drawer ? Offset.zero : const Offset(-1.2, 0),
+                      offset: drawer ? Offset.zero : const Offset(-1.2, 0),
                       curve: AideaMotion.drawerCurve,
                       duration: t.motion.drawer,
                       child: GestureDetector(
@@ -372,21 +443,25 @@ class AideaAppShellState extends State<AideaAppShell> {
                 ),
               ),
             ),
-          if (_inspecting && inspect && !split)
+          if (inspecting)
             Positioned(
               top: 8,
               bottom: 8,
               right: 8,
               width: math.min(480, w - 16),
-              child: AideaCard(
-                child: Column(
-                  children: [
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: AideaIconButton.close(onPressed: closeDrawer),
-                    ),
-                    Expanded(child: widget.inspector!),
-                  ],
+              child: FocusScope(
+                node: _inspectorScope,
+                onKeyEvent: _panelKey,
+                child: AideaCard(
+                  child: Column(
+                    children: [
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: AideaIconButton.close(onPressed: closeDrawer),
+                      ),
+                      Expanded(child: widget.inspector!),
+                    ],
+                  ),
                 ),
               ),
             ),

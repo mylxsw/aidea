@@ -1,6 +1,7 @@
 part of 'gallery.dart';
 
 const _thinking = _Param('thinking', '思考', [true, false]);
+const _sendMode = _Param('sendMode', '发送快捷键', AideaSendMode.values);
 const _busy = _Param('busy', '生成中', [false, true]);
 const _tools = _Param('tools', '工具', [true, false]);
 const _drag = _Param('dragging', '拖拽高亮', [false, true]);
@@ -61,9 +62,10 @@ final _agent = [
     '输入栏',
     'AideaComposer',
     Icons.edit_note_rounded,
-    [_attachment, _quote, _tools, _thinking, _busy, _drag],
+    [_sendMode, _attachment, _quote, _tools, _thinking, _busy, _drag],
     (context, a) {
-      final busy = a.get(_busy),
+      final sendMode = a.get(_sendMode),
+          busy = a.get(_busy),
           tools = a.get(_tools),
           think = a.get(_thinking),
           files = a.get(_attachment),
@@ -71,6 +73,7 @@ final _agent = [
           drag = a.get(_drag);
       return (
         view: AideaComposer(
+          sendMode: sendMode,
           busy: busy,
           tools: tools,
           thinking: think,
@@ -87,6 +90,7 @@ final _agent = [
         ),
         code:
             """AideaComposer(
+  sendMode: AideaSendMode.${sendMode.name},
   attachments: ${files ? "const ['京都行程.pdf']" : "const []"},
   quote: ${quote ? "'第三天去岚山'" : "null"},
   tools: $tools, thinking: $think, busy: $busy, dragging: $drag,

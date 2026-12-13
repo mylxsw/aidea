@@ -169,7 +169,11 @@ class _SandboxState extends State<_Sandbox> {
   @override
   Widget build(BuildContext context) {
     final t = context.aidea;
-    final done = decision != AideaDecision.pending;
+    final calendar = switch (decision) {
+      AideaDecision.pending => _steps.last,
+      AideaDecision.approved => const AideaTaskStep('写入日历', AideaTaskStatus.done),
+      AideaDecision.rejected => const AideaTaskStep('未写入日历', AideaTaskStatus.paused, detail: '已拒绝授权'),
+    };
     return AideaAppShell(
       key: shell,
       initialSidebarWidth: 200,
@@ -255,12 +259,9 @@ class _SandboxState extends State<_Sandbox> {
               const AideaMessageBubble('行程已经整理好，现有日程没有冲突。'),
               AideaTaskCard(
                 title: '同步京都行程',
-                status: done ? AideaTaskStatus.done : AideaTaskStatus.waitingConfirm,
-                progress: done ? 1 : .67,
-                steps: [
-                  ..._steps.take(2),
-                  if (done) const AideaTaskStep('确认结果', AideaTaskStatus.done) else _steps.last,
-                ],
+                status: calendar.status,
+                progress: decision == AideaDecision.approved ? 1 : .67,
+                steps: [..._steps.take(2), calendar],
                 initiallyExpanded: false,
               ),
               AideaConfirmCard(

@@ -94,7 +94,6 @@ class _GalleryState extends State<AideaDesignGallery> {
         bindings: {
           const SingleActivator(LogicalKeyboardKey.keyK, meta: true): _find,
           const SingleActivator(LogicalKeyboardKey.keyK, control: true): _find,
-          const SingleActivator(LogicalKeyboardKey.escape): () => _shell.currentState?.closeDrawer(),
         },
         child: Focus(
           autofocus: true,

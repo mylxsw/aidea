@@ -41,8 +41,10 @@ class AideaButton extends StatelessWidget {
     final r = joined ? BorderRadius.zero : t.radii.pill;
     final icon = t.metrics.smallIcon;
     Widget result = AideaAction(
-      onPressed: loading ? null : onPressed,
-      disabled: disabled || onPressed == null,
+      onPressed: onPressed,
+      busy: loading,
+      label: loading ? label : null,
+      disabled: disabled || (!loading && onPressed == null),
       radius: r,
       child: Container(
         width: expanded ? double.infinity : null,

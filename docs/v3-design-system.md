@@ -35,6 +35,9 @@
 - `medium` 为 640 至 1023 pt。导航按需滑出。主区可用宽度达到 720 pt 时允许分栏，否则检视面板浮出。
 - `expanded` 从 1024 pt 开始。左侧栏默认 236 pt，可收起或拖动。右栏可拖动，主区不足时保留检视按钮切换浮层。
 - 宽度看父组件的可用空间。窄桌面窗口依然可用指针尺寸。用 `AideaPageContainer` 限制正文宽度和滚动范围。传入 AppShell 的工具栏内容无需再包玻璃。
+- 单独使用 `AideaSplitPane` 时，宽度不足 `minContentWidth + 10 + minWidth` 就折叠右栏。默认边界为 610 pt，空间恢复后沿用用户上次拖动的宽度。
+- 侧栏抽屉和浮出检视面板打开时，Tab 在当前面板内循环。按 Escape 或点击遮罩关闭后，焦点回到先前仍可用的控件。固定侧栏和分栏不限制焦点。
+- Sheet 在窄屏贴底，其余宽度居中。Touch 密度下可从抓手或标题下拉关闭，两侧按钮和正文滚动区独立响应。
 
 ## 材质与可访问性
 
@@ -53,6 +56,7 @@
 ## 组装规则
 
 - 一个业务视图最多一个 primary。次要操作用 secondary，浮动操作用 glass，轻操作用 text，破坏性操作用 danger。关闭按钮放左上角，使用 `AideaIconButton.close`。
+- 按钮 `loading` 期间保留按钮名称和加载中提示，禁止重复触发。列表行省略 `onPressed` 时仍可操作行内开关，指定 `disabled: true` 则同时禁用整行和子控件。Touch 下复选框与单选框图形为 18 pt，点击区和焦点框为 44 pt。
 - 强调色为亮色 `#D4572C`、暗色 `#F0703F`。主要按钮底色统一为 `#B8461F`。暖橙用于主要操作、选中、进行中和待确认。
 - 工具栏用 glassToolbar，同组相邻动作用 joined，独立动作用 spaced。横向等宽组需要父级提供有限宽度。
 - 设置项按语义用 `AideaSection` 和 `AideaButtonList` 分组。组内 0.5 pt 分割线从左侧缩进 14 pt。标题、副标题各一行。值、开关、勾选、徽章和导航箭头按用途选择。侧栏和菜单用平铺模式。危险操作单独成组。
@@ -80,6 +84,17 @@ Widget buildChat({
 
 在点击目标上用 `Builder` 获取局部 context 传给 `showAideaMenu` 或 `showAideaPopover`。Sheet 和 Dialog 返回 Future，外部关闭可能返回 null。宿主如需 HUD，在页面上方包 `AideaHudOverlay`，持有并释放 `AideaHudController`。输入控制器、网络请求和持久化也由业务层管理。
 
+### 输入栏快捷键
+
+将用户偏好传给 `AideaComposer(sendMode: AideaSendMode.modifierEnter, onSend: send)`。快捷键仅在输入框获得焦点时生效。
+
+| `sendMode` | 发送 | 换行 |
+| --- | --- | --- |
+| `AideaSendMode.enter`（默认） | Enter | Shift+Enter |
+| `AideaSendMode.modifierEnter` | ⌘+Enter 或 Ctrl+Enter | Enter 或 Shift+Enter |
+
+输入法选词期间，回车由输入法处理，组件保留草稿。快捷键和发送按钮共用同一判断，生成中或没有正文和附件时不会发送。仅有附件时允许发送，软件键盘保留多行编辑行为。
+
 ## Gallery 与验证
 
 在 MaterialApp 内挂载 `const AideaDesignGallery()`，或用 `initialComponent: 'AideaAppShell'` 直达布局沙盒。可用名称由 `AideaDesignGallery.components` 提供。⌘K / Ctrl+K 打开搜索。Full 跟随宿主，Desktop、Tablet、Mobile 分别模拟 1400×900、820×1100、393×852 逻辑尺寸，空间不足时等比缩小。
@@ -91,7 +106,7 @@ cd packages/aidea_design
 flutter pub get
 dart format --output=none --set-exit-if-changed lib test
 flutter analyze
-flutter test test/design_test.dart test/interaction_test.dart test/gallery_test.dart test/gallery_matrix_test.dart
+flutter test test/design_test.dart test/focus_and_layout_test.dart test/interaction_test.dart test/gallery_test.dart test/gallery_matrix_test.dart
 cd example
 flutter pub get
 dart format --output=none --set-exit-if-changed lib test

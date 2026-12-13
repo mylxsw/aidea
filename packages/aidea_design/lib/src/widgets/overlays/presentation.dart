@@ -96,11 +96,28 @@ class AideaSheet extends StatefulWidget {
 class _SheetState extends State<AideaSheet> {
   double drag = 0;
   void close() => widget.onClose != null ? widget.onClose!() : Navigator.of(context).pop();
+
+  Widget _dragArea(Widget child) => GestureDetector(
+    behavior: HitTestBehavior.opaque,
+    onVerticalDragUpdate: (e) => setState(() => drag = math.max(0, drag + e.delta.dy)),
+    onVerticalDragEnd: (e) {
+      final dismiss = drag >= 60 || (e.primaryVelocity ?? 0) > 650;
+      setState(() => drag = 0);
+      if (dismiss) close();
+    },
+    onVerticalDragCancel: () => setState(() => drag = 0),
+    child: child,
+  );
+
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, box) {
       final t = context.aidea, compact = box.maxWidth < 640;
       final radius = BorderRadius.circular(t.radii.sheet);
+      final title = Center(
+        heightFactor: 1,
+        child: Text(widget.title, style: t.typography.heading, maxLines: 1, overflow: TextOverflow.ellipsis),
+      );
       return Align(
         alignment: compact ? Alignment.bottomCenter : Alignment.center,
         child: Padding(
@@ -115,19 +132,9 @@ class _SheetState extends State<AideaSheet> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    if (compact)
-                      GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onVerticalDragUpdate: (e) => setState(() => drag = math.max(0, drag + e.delta.dy)),
-                        onVerticalDragEnd: (e) {
-                          if (drag >= 60 || (e.primaryVelocity ?? 0) > 650) {
-                            close();
-                          } else {
-                            setState(() => drag = 0);
-                          }
-                        },
-                        onVerticalDragCancel: () => setState(() => drag = 0),
-                        child: SizedBox(
+                    if (t.touch)
+                      _dragArea(
+                        SizedBox(
                           height: 22,
                           width: double.infinity,
                           child: Center(
@@ -143,18 +150,20 @@ class _SheetState extends State<AideaSheet> {
                         ),
                       ),
                     Padding(
-                      padding: EdgeInsets.fromLTRB(12, compact ? 4 : 12, 12, 8),
+                      padding: EdgeInsets.fromLTRB(12, t.touch ? 4 : 12, 12, 8),
                       child: Row(
                         spacing: 8,
                         children: [
                           AideaIconButton.close(onPressed: close),
                           Expanded(
-                            child: Text(
-                              widget.title,
-                              style: t.typography.heading,
-                              textAlign: TextAlign.center,
-                              overflow: TextOverflow.ellipsis,
-                            ),
+                            child: t.touch
+                                ? _dragArea(
+                                    ConstrainedBox(
+                                      constraints: BoxConstraints(minHeight: t.metrics.control),
+                                      child: title,
+                                    ),
+                                  )
+                                : title,
                           ),
                           widget.trailing ?? SizedBox(width: t.metrics.control),
                         ],

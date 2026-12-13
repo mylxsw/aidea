@@ -210,18 +210,23 @@ class _Check extends StatelessWidget {
         label: label,
         onPressed: action,
         disabled: action == null,
-        child: AnimatedContainer(
-          duration: t.motion.feedback,
-          width: 18,
-          height: 18,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: value && !radio ? c.accentFill : null,
-            border: value && !radio
-                ? null
-                : Border.all(color: value ? c.accent : c.labelTertiary, width: value ? 5.5 : 1.5),
+        child: SizedBox.square(
+          dimension: t.touch ? t.metrics.control : 18,
+          child: Center(
+            child: AnimatedContainer(
+              duration: t.motion.feedback,
+              width: 18,
+              height: 18,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: value && !radio ? c.accentFill : null,
+                border: value && !radio
+                    ? null
+                    : Border.all(color: value ? c.accent : c.labelTertiary, width: value ? 5.5 : 1.5),
+              ),
+              child: value && !radio ? Icon(Icons.check_rounded, size: 13, color: c.onAccent) : null,
+            ),
           ),
-          child: value && !radio ? Icon(Icons.check_rounded, size: 13, color: c.onAccent) : null,
         ),
       ),
     );

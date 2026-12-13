@@ -32,6 +32,8 @@ class AideaButtonListItem extends StatelessWidget {
     final color = danger ? c.critical : c.label;
     return AideaAction(
       scale: false,
+      // Announce one disabled item, without exposing actions on its trailing widgets.
+      label: disabled ? [title, ?subtitle, ?value].join('，') : null,
       radius: r,
       selected: selected,
       disabled: disabled,

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../theme/aidea_theme.dart';
 import '../../tokens/metrics.dart';
@@ -36,9 +37,19 @@ class AideaModelPickerPill extends StatelessWidget {
             children: [
               AideaProviderMark(provider),
               Flexible(
+                flex: 3,
                 child: Text(model, style: t.typography.control, maxLines: 1, overflow: TextOverflow.ellipsis),
               ),
-              if (thinking != null) Text(thinking!, style: t.typography.caption),
+              if (thinking != null)
+                Flexible(
+                  flex: 2,
+                  child: Text(
+                    thinking!,
+                    style: t.typography.caption,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
               Icon(Icons.keyboard_arrow_down_rounded, color: t.colors.labelTertiary, size: 14),
             ],
           ),
@@ -48,11 +59,15 @@ class AideaModelPickerPill extends StatelessWidget {
   }
 }
 
+/// Physical keyboard shortcut for sending. Shift+Enter always inserts a newline.
+enum AideaSendMode { enter, modifierEnter }
+
 class AideaComposer extends StatefulWidget {
   const AideaComposer({
     super.key,
     this.controller,
     required this.onSend,
+    this.sendMode = AideaSendMode.enter,
     this.onStop,
     this.busy = false,
     this.dragging = false,
@@ -70,6 +85,7 @@ class AideaComposer extends StatefulWidget {
   });
   final TextEditingController? controller;
   final ValueChanged<String> onSend;
+  final AideaSendMode sendMode;
   final ValueChanged<String>? onDrop, onRemove;
   final VoidCallback? onAttach, onStop, onClearQuote;
   final bool busy, dragging, tools, thinking;
@@ -90,11 +106,43 @@ class _ComposerState extends State<AideaComposer> {
     super.dispose();
   }
 
+  bool _composing(TextEditingValue value) => value.composing.isValid && !value.composing.isCollapsed;
+
+  bool _canSend(TextEditingValue value) =>
+      !widget.busy && !_composing(value) && (value.text.trim().isNotEmpty || widget.attachments.isNotEmpty);
+
   void _send() {
+    if (!_canSend(controller.value)) return;
     final text = controller.text.trim();
-    if (widget.busy || text.isEmpty && widget.attachments.isEmpty) return;
     controller.clear();
     widget.onSend(text);
+  }
+
+  KeyEventResult _onKey(FocusNode node, KeyEvent event) {
+    final key = event.logicalKey;
+    if (event is KeyUpEvent || (key != LogicalKeyboardKey.enter && key != LogicalKeyboardKey.numpadEnter)) {
+      return KeyEventResult.ignored;
+    }
+    final value = controller.value;
+    final keyboard = HardwareKeyboard.instance;
+    if (_composing(value) || keyboard.isAltPressed) return KeyEventResult.ignored;
+    final modified = keyboard.isMetaPressed || keyboard.isControlPressed;
+    final needsModifier = widget.sendMode == AideaSendMode.modifierEnter;
+    if (keyboard.isShiftPressed || (!modified && needsModifier)) {
+      final range = value.selection.isValid
+          ? value.selection
+          : TextSelection.collapsed(offset: value.text.length);
+      controller.value = value
+          .replaced(range, '\n')
+          .copyWith(
+            selection: TextSelection.collapsed(offset: range.start + 1),
+            composing: TextRange.empty,
+          );
+      return KeyEventResult.handled;
+    }
+    if (modified && !needsModifier) return KeyEventResult.ignored;
+    if (event is KeyDownEvent) _send();
+    return KeyEventResult.handled;
   }
 
   @override
@@ -183,17 +231,21 @@ class _ComposerState extends State<AideaComposer> {
                     ],
                   ),
                 ),
-              TextField(
-                controller: controller,
-                minLines: 1,
-                maxLines: 6,
-                style: t.typography.body.copyWith(fontSize: t.touch ? 16 : 14, height: 1.5),
-                decoration: InputDecoration(
-                  isDense: true,
-                  border: InputBorder.none,
-                  contentPadding: const EdgeInsets.fromLTRB(4, 10, 4, 6),
-                  hintText: widget.placeholder,
-                  hintStyle: TextStyle(color: c.labelTertiary),
+              Focus(
+                canRequestFocus: false,
+                onKeyEvent: _onKey,
+                child: TextField(
+                  controller: controller,
+                  minLines: 1,
+                  maxLines: 6,
+                  style: t.typography.body.copyWith(fontSize: t.touch ? 16 : 14, height: 1.5),
+                  decoration: InputDecoration(
+                    isDense: true,
+                    border: InputBorder.none,
+                    contentPadding: const EdgeInsets.fromLTRB(4, 10, 4, 6),
+                    hintText: widget.placeholder,
+                    hintStyle: TextStyle(color: c.labelTertiary),
+                  ),
                 ),
               ),
               Row(
@@ -220,9 +272,7 @@ class _ComposerState extends State<AideaComposer> {
                     valueListenable: controller,
                     builder: (context, value, _) {
                       final busy = widget.busy;
-                      final enabled = busy
-                          ? widget.onStop != null
-                          : value.text.trim().isNotEmpty || widget.attachments.isNotEmpty;
+                      final enabled = busy ? widget.onStop != null : _canSend(value);
                       return AideaAction(
                         label: busy ? '停止' : '发送',
                         onPressed: enabled ? (busy ? widget.onStop : _send) : null,
