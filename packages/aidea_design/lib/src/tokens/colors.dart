@@ -52,6 +52,11 @@ class AideaColors {
   Color get glassEdge => isDark ? const Color.fromRGBO(0, 0, 0, .55) : const Color.fromRGBO(0, 0, 0, .075);
   Color get glassLens =>
       isDark ? const Color.fromRGBO(255, 255, 255, .13) : const Color.fromRGBO(120, 120, 128, .15);
+  Color get glassSolidEdge => isDark ? const Color(0x40FFFFFF) : const Color(0x30000000);
+  Color get lensRim => Colors.white.withValues(alpha: isDark ? .16 : .58);
+  Color get sheen => Colors.white.withValues(alpha: isDark ? .045 : .13);
+  Color get accentInk => isDark ? accent : accentFill;
+  BoxShadow get focusHalo => BoxShadow(color: accentTint, spreadRadius: 3, blurRadius: 2);
   Color get glassSolid => isDark ? const Color(0xff2C2C2E) : const Color(0xffF7F6F4);
   Color get glassSolidThick => isDark ? const Color(0xff262628) : const Color(0xffFBFAF9);
   Map<String, Color> get swatches => {
@@ -106,13 +111,11 @@ class AideaColors {
     BoxShadow(
       offset: const Offset(0, 10),
       blurRadius: 30,
-
       color: isDark ? const Color.fromRGBO(0, 0, 0, .42) : const Color.fromRGBO(20, 16, 12, .10),
     ),
     BoxShadow(
       offset: const Offset(0, 1),
       blurRadius: 3,
-
       color: isDark ? const Color.fromRGBO(0, 0, 0, .30) : const Color.fromRGBO(20, 16, 12, .06),
     ),
   ];

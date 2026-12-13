@@ -16,3 +16,4 @@ flutter:
   uses-material-design: true
   assets:
     - assets/aidea.webp
+    - assets/providers/

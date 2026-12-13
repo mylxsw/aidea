@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:aidea_design/aidea_design.dart';
@@ -155,6 +157,8 @@ class _GalleryState extends State<AideaDesignGallery> {
     }..removeWhere((k, v) => v.isEmpty);
     return AideaAppShell(
       key: _shell,
+      extendBody: true,
+      wrapToolbar: false,
       sidebar: AideaSidebar(
         header: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -249,41 +253,65 @@ class _GalleryState extends State<AideaDesignGallery> {
     void appearance() =>
         setState(() => _theme = _theme.copyWith(brightness: dark ? Brightness.light : Brightness.dark));
     void transparency() => setState(() => _theme = _theme.copyWith(reducedTransparency: !reduced));
-    final controls = [
-      AideaIconButton(
-        dark ? Icons.light_mode_outlined : Icons.dark_mode_outlined,
-        tooltip: dark ? 'Light' : 'Dark',
-        onPressed: appearance,
-      ),
-      if (wide) ...[
-        Text('降低透明度', style: t.typography.caption),
-        AideaSwitch(label: '降低透明度', value: reduced, onChanged: (_) => transparency()),
-        const SizedBox(width: 4),
-      ] else
-        AideaIconButton(Icons.blur_off_rounded, tooltip: '降低透明度', active: reduced, onPressed: transparency),
-      _selector<AideaDensity>(wide, '输入密度', Icons.touch_app_outlined, density, {
-        AideaDensity.auto: 'Auto',
-        AideaDensity.pointer: 'Pointer',
-        AideaDensity.touch: 'Touch',
-      }, (v) => setState(() => _theme = _theme.copyWith(density: v))),
-      _selector<_Viewport>(wide, '视口模拟', _viewport.icon, _viewport, {
-        for (final v in _Viewport.values) v: v.label,
-      }, (v) => setState(() => _viewport = v)),
-    ];
+    Widget capsule(List<Widget> items) => AideaFloatingToolbar(
+      child: Row(mainAxisSize: MainAxisSize.min, spacing: 2, children: items),
+    );
+    final mode = AideaIconButton(
+      dark ? Icons.light_mode_outlined : Icons.dark_mode_outlined,
+      tooltip: dark ? 'Light' : 'Dark',
+      onPressed: appearance,
+    );
+    final input = _selector<AideaDensity>(wide, '输入密度', Icons.touch_app_outlined, density, {
+      AideaDensity.auto: 'Auto',
+      AideaDensity.pointer: 'Pointer',
+      AideaDensity.touch: 'Touch',
+    }, (v) => setState(() => _theme = _theme.copyWith(density: v)));
+    final viewport = _selector<_Viewport>(wide, '视口模拟', _viewport.icon, _viewport, {
+      for (final v in _Viewport.values) v: v.label,
+    }, (v) => setState(() => _viewport = v));
     return Row(
-      spacing: wide ? 8 : 0,
+      spacing: 8,
       children: [
-        if (box.maxWidth > (wide ? 400 : 4 * t.metrics.control + 100)) ...[
-          const SizedBox(width: 6),
-          Expanded(
-            child: Text('设计系统', style: t.typography.control, maxLines: 1, overflow: TextOverflow.ellipsis),
+        if (box.maxWidth > (wide ? (t.touch ? 760 : 640) : 4 * t.metrics.control + 132))
+          AideaFloatingToolbar(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: SizedBox(
+                height: t.metrics.control,
+                child: Center(child: Text('设计系统', style: t.typography.control)),
+              ),
+            ),
           ),
-        ] else
-          const Spacer(),
-        ...controls,
+        const Spacer(),
+        capsule([
+          mode,
+          if (wide) ...[
+            _toolbarDivider(context),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              child: Text('降低透明度', style: t.typography.caption),
+            ),
+            AideaSwitch(label: '降低透明度', value: reduced, onChanged: (_) => transparency()),
+            const SizedBox(width: 6),
+          ] else
+            AideaIconButton(
+              Icons.blur_off_rounded,
+              tooltip: '降低透明度',
+              active: reduced,
+              onPressed: transparency,
+            ),
+        ]),
+        capsule([input, if (wide) _toolbarDivider(context), viewport]),
       ],
     );
   }
+
+  Widget _toolbarDivider(BuildContext context) => Container(
+    width: .5,
+    height: 18,
+    margin: const EdgeInsets.symmetric(horizontal: 4),
+    color: context.colors.separator,
+  );
 
   Widget _selector<T>(
     bool wide,
@@ -306,11 +334,21 @@ class _GalleryState extends State<AideaDesignGallery> {
       }
 
       return wide
-          ? AideaButton(
-              options[value]!,
+          ? AideaAction(
               onPressed: choose,
-              leading: Icon(icon),
-              trailing: const Icon(Icons.keyboard_arrow_down_rounded),
+              child: Container(
+                height: context.aidea.metrics.control,
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  spacing: 7,
+                  children: [
+                    Icon(icon, size: context.aidea.metrics.smallIcon),
+                    Text(options[value]!, style: context.type.control),
+                    Icon(Icons.keyboard_arrow_down_rounded, size: 14, color: context.colors.labelSecondary),
+                  ],
+                ),
+              ),
             )
           : AideaIconButton(icon, tooltip: title, onPressed: choose);
     },

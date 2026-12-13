@@ -9,14 +9,14 @@ import '../controls/buttons.dart';
 import '../controls/lists.dart';
 import '../controls/indicators.dart';
 
-Future<T?> _present<T>(
-  BuildContext context,
-  WidgetBuilder builder, {
-  bool sheet = false,
-  bool anchored = false,
-}) {
+Future<T?> _present<T>(BuildContext context, WidgetBuilder builder, {bool sheet = false, Alignment? origin}) {
   final theme = context.aidea;
-  final duration = sheet ? theme.motion.sheet : theme.motion.toggle;
+  final anchored = origin != null;
+  final duration = sheet
+      ? theme.motion.sheet
+      : anchored
+      ? theme.motion.ms(220)
+      : theme.motion.toggle;
   final captured = InheritedTheme.capture(from: context, to: Navigator.of(context).context);
   return showGeneralDialog<T>(
     context: context,
@@ -40,7 +40,11 @@ Future<T?> _present<T>(
       ),
     ),
     transitionBuilder: (context, animation, _, child) {
-      final curved = animation.drive(CurveTween(curve: AideaMotion.sheetCurve));
+      final curved = animation.drive(
+        CurveTween(
+          curve: animation.status == AnimationStatus.reverse ? Curves.easeOutCubic : AideaMotion.sheetCurve,
+        ),
+      );
       if (sheet && MediaQuery.sizeOf(context).width < 640) {
         return SlideTransition(
           position: Tween(begin: const Offset(0, 1), end: Offset.zero).animate(curved),
@@ -50,7 +54,15 @@ Future<T?> _present<T>(
       return FadeTransition(
         opacity: animation,
         child: ScaleTransition(
-          scale: Tween(begin: anchored ? 0.98 : 0.96, end: 1.0).animate(curved),
+          alignment: origin ?? Alignment.center,
+          scale: Tween(
+            begin: anchored
+                ? .94
+                : sheet
+                ? .96
+                : 1.06,
+            end: 1.0,
+          ).animate(curved),
           child: child,
         ),
       );
@@ -95,12 +107,15 @@ class AideaSheet extends StatefulWidget {
 
 class _SheetState extends State<AideaSheet> {
   double drag = 0;
-  bool _dragCancelled = false;
+  bool _dragCancelled = false, _tracking = false;
   void close() => widget.onClose != null ? widget.onClose!() : Navigator.of(context).pop();
 
   void _cancelDrag() {
     _dragCancelled = true;
-    if (drag != 0) setState(() => drag = 0);
+    setState(() {
+      drag = 0;
+      _tracking = false;
+    });
   }
 
   Widget _dragArea(Widget child) => Listener(
@@ -108,14 +123,17 @@ class _SheetState extends State<AideaSheet> {
     onPointerCancel: (_) => _cancelDrag(),
     child: GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onVerticalDragStart: (_) => _dragCancelled = false,
+      onVerticalDragStart: (_) {
+        _dragCancelled = false;
+        _tracking = true;
+      },
       onVerticalDragUpdate: (e) {
         if (!_dragCancelled) setState(() => drag = math.max(0, drag + e.delta.dy));
       },
       onVerticalDragEnd: (e) {
         if (_dragCancelled) return;
         final dismiss = drag >= 60 || (e.primaryVelocity ?? 0) > 650;
-        setState(() => drag = 0);
+        if (!dismiss || widget.onClose != null) _cancelDrag();
         if (dismiss) close();
       },
       onVerticalDragCancel: _cancelDrag,
@@ -127,7 +145,9 @@ class _SheetState extends State<AideaSheet> {
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, box) {
       final t = context.aidea, compact = box.maxWidth < 640;
-      final radius = BorderRadius.circular(t.radii.sheet);
+      final radius = compact && t.touch
+          ? const BorderRadius.vertical(top: Radius.circular(38), bottom: Radius.circular(46))
+          : BorderRadius.circular(t.radii.sheet);
       final title = Center(
         heightFactor: 1,
         child: Text(widget.title, style: t.typography.heading, maxLines: 1, overflow: TextOverflow.ellipsis),
@@ -136,8 +156,10 @@ class _SheetState extends State<AideaSheet> {
         alignment: compact ? Alignment.bottomCenter : Alignment.center,
         child: Padding(
           padding: EdgeInsets.symmetric(horizontal: 8, vertical: compact ? 8 : 30),
-          child: Transform.translate(
-            offset: Offset(0, drag),
+          child: AnimatedContainer(
+            duration: _tracking ? Duration.zero : t.motion.toggle,
+            curve: Curves.easeOutCubic,
+            transform: Matrix4.translationValues(0, drag <= 60 ? drag : 60 + (drag - 60) * .58, 0),
             child: SizedBox(
               width: compact ? double.infinity : widget.width,
               child: AideaGlassSurface(
@@ -149,7 +171,7 @@ class _SheetState extends State<AideaSheet> {
                     if (t.touch)
                       _dragArea(
                         SizedBox(
-                          height: 22,
+                          height: 18,
                           width: double.infinity,
                           child: Center(
                             child: Container(
@@ -322,7 +344,13 @@ class AideaMenu<T> extends StatelessWidget {
             else if (e.value == null)
               Padding(
                 padding: const EdgeInsets.fromLTRB(10, 6, 10, 4),
-                child: Text(e.label, style: context.type.caption),
+                child: Text(
+                  e.label,
+                  style: context.type.caption.copyWith(
+                    fontWeight: FontWeight.w600,
+                    fontSize: context.aidea.touch ? 13 : 11,
+                  ),
+                ),
               )
             else
               AideaButtonListItem(
@@ -346,7 +374,10 @@ class AideaPopover extends StatelessWidget {
   @override
   Widget build(BuildContext context) => AideaGlassSurface(
     tier: AideaGlassTier.thick,
-    child: SingleChildScrollView(padding: const EdgeInsets.all(12), child: child),
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(maxHeight: 500),
+      child: SingleChildScrollView(padding: const EdgeInsets.all(12), child: child),
+    ),
   );
 }
 
@@ -373,7 +404,10 @@ Future<T?> _anchored<T>(BuildContext anchor, double width, WidgetBuilder builder
       delegate: _Placement(rect.shift(Offset(-padding.left, -padding.top)), width),
       child: Builder(builder: builder),
     ),
-    anchored: true,
+    origin: Alignment(
+      (rect.left / overlay.paintBounds.width * 2 - 1).clamp(-1.0, 1.0),
+      (rect.bottom / overlay.paintBounds.height * 2 - 1).clamp(-1.0, 1.0),
+    ),
   );
 }
 
@@ -382,9 +416,15 @@ class _Placement extends SingleChildLayoutDelegate {
   final Rect anchor;
   final double width;
   @override
-  BoxConstraints getConstraintsForChild(BoxConstraints constraints) =>
-      BoxConstraints.tightFor(width: math.min(width, math.max(0, constraints.maxWidth - 20)))
-          .copyWith(maxHeight: math.max(0, constraints.maxHeight - 20));
+  BoxConstraints getConstraintsForChild(BoxConstraints constraints) {
+    // Prefer a scrollable menu on one side of its anchor to covering the trigger.
+    final height = constraints.maxHeight;
+    final available = math.max(anchor.top, height - anchor.bottom) - 18;
+    final limit = math.max(0.0, height - 20);
+    return BoxConstraints.tightFor(width: math.min(width, math.max(0, constraints.maxWidth - 20)))
+        .copyWith(maxHeight: available < 96 ? limit : math.min(limit, available));
+  }
+
   @override
   Offset getPositionForChild(Size size, Size childSize) {
     final y = anchor.bottom + 8 + childSize.height <= size.height - 10

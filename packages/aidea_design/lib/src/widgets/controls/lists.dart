@@ -4,7 +4,7 @@ import '../../foundation/action.dart';
 import '../../theme/aidea_theme.dart';
 import '../surface/materials.dart';
 
-class AideaButtonListItem extends StatelessWidget {
+class AideaButtonListItem extends StatelessWidget implements AideaGroupedRow {
   const AideaButtonListItem(
     this.title, {
     super.key,
@@ -25,9 +25,15 @@ class AideaButtonListItem extends StatelessWidget {
   final bool selected, danger, checked, chevron, disabled;
   final VoidCallback? onPressed;
   @override
+  double dividerInset(BuildContext context) {
+    final m = context.aidea.metrics;
+    return m.listInset + (leading == null ? 0 : m.leadingSlot + m.listGap);
+  }
+
+  @override
   Widget build(BuildContext context) {
     final t = context.aidea, c = t.colors;
-    final grouped = context.dependOnInheritedWidgetOfExactType<_Grouped>() != null;
+    final grouped = context.dependOnInheritedWidgetOfExactType<AideaGroupScope>() != null;
     final r = BorderRadius.circular(grouped ? 0 : t.radii.row);
     final color = danger ? c.critical : c.label;
     return AideaAction(
@@ -42,7 +48,7 @@ class AideaButtonListItem extends StatelessWidget {
         constraints: BoxConstraints(minHeight: grouped ? (t.touch ? 52 : 44) : t.metrics.control),
         decoration: BoxDecoration(color: selected ? c.glassLens : null, borderRadius: r),
         padding: EdgeInsets.symmetric(
-          horizontal: grouped ? (t.touch ? 16 : 14) : (t.touch ? 10 : 8),
+          horizontal: grouped ? t.metrics.listInset : 10,
           vertical: grouped
               ? 10
               : subtitle == null
@@ -50,49 +56,63 @@ class AideaButtonListItem extends StatelessWidget {
               : 6,
         ),
         child: Row(
-          spacing: grouped || t.touch ? 12 : 9,
+          spacing: grouped ? t.metrics.listGap : 9,
           children: [
             if (leading != null)
               IconTheme(
                 data: IconThemeData(size: t.metrics.icon, color: danger ? c.critical : c.icon),
-                child: leading!,
+                child: grouped
+                    ? SizedBox(
+                        width: t.metrics.leadingSlot,
+                        child: Center(child: leading!),
+                      )
+                    : leading!,
               ),
             Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: t.typography.body.copyWith(
-                      fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                      color: color,
+              child: LayoutBuilder(
+                builder: (context, constraints) => Row(
+                  spacing: 8,
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            title,
+                            style: t.typography.body.copyWith(
+                              fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                              color: color,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          if (subtitle != null)
+                            Text(
+                              subtitle!,
+                              style: t.typography.caption,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                        ],
+                      ),
                     ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  if (subtitle != null)
-                    Text(
-                      subtitle!,
-                      style: t.typography.caption,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                ],
-              ),
-            ),
-            if (value != null)
-              Flexible(
-                fit: FlexFit.tight,
-                child: Align(
-                  alignment: Alignment.centerRight,
-                  child: Text(
-                    value!,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: t.typography.caption,
-                  ),
+                    if (value != null)
+                      ConstrainedBox(
+                        constraints: BoxConstraints(maxWidth: constraints.maxWidth * .42),
+                        child: Text(
+                          value!,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: t.typography.body.copyWith(
+                            color: c.labelSecondary,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ),
+                  ],
                 ),
               ),
+            ),
             ?trailing,
             if (checked) Icon(Icons.check_rounded, color: c.accent),
             if (chevron) Icon(Icons.chevron_right_rounded, size: t.metrics.smallIcon, color: c.labelTertiary),
@@ -103,19 +123,13 @@ class AideaButtonListItem extends StatelessWidget {
   }
 }
 
-class _Grouped extends InheritedWidget {
-  const _Grouped({required super.child});
-  @override
-  bool updateShouldNotify(_Grouped oldWidget) => false;
-}
-
 class AideaButtonList extends StatelessWidget {
   const AideaButtonList({super.key, required this.items, this.grouped = true});
   final List<AideaButtonListItem> items;
   final bool grouped;
   @override
   Widget build(BuildContext context) => grouped
-      ? _Grouped(child: AideaGroupedSurface(children: items))
+      ? AideaGroupedSurface(children: items)
       : Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,

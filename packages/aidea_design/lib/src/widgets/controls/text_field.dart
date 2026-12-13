@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../../theme/aidea_theme.dart';
+import '../../tokens/metrics.dart';
+import 'buttons.dart';
 
 class AideaTextField extends StatefulWidget {
   const AideaTextField({
@@ -15,6 +17,8 @@ class AideaTextField extends StatefulWidget {
     this.trailing,
     this.obscureText = false,
     this.enabled = true,
+    this.clearable = false,
+    this.revealable = false,
     this.onChanged,
     this.onSubmitted,
   });
@@ -22,14 +26,59 @@ class AideaTextField extends StatefulWidget {
   final FocusNode? focusNode;
   final String? placeholder, label, hint, error;
   final Widget? leading, trailing;
-  final bool obscureText, enabled;
+  final bool obscureText, enabled, clearable, revealable;
   final ValueChanged<String>? onChanged, onSubmitted;
   @override
   State<AideaTextField> createState() => _FieldState();
 }
 
 class _FieldState extends State<AideaTextField> {
-  bool focused = false;
+  bool focused = false, revealed = false;
+  final _internal = TextEditingController();
+  TextEditingController get controller => widget.controller ?? _internal;
+  @override
+  void didUpdateWidget(AideaTextField oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!widget.enabled ||
+        oldWidget.obscureText != widget.obscureText ||
+        !widget.revealable ||
+        oldWidget.controller != widget.controller) {
+      revealed = false;
+    }
+  }
+
+  @override
+  void dispose() {
+    _internal.dispose();
+    super.dispose();
+  }
+
+  Widget _suffix() {
+    if (widget.obscureText && widget.revealable) {
+      return AideaIconButton(
+        revealed ? Icons.visibility_off_outlined : Icons.visibility_outlined,
+        tooltip: revealed ? '隐藏密码' : '显示密码',
+        size: AideaSize.small,
+        onPressed: () => setState(() => revealed = !revealed),
+      );
+    }
+    if (!widget.clearable) return widget.trailing!;
+    return ValueListenableBuilder(
+      valueListenable: controller,
+      builder: (context, value, _) => value.text.isEmpty
+          ? widget.trailing ?? const SizedBox.shrink()
+          : AideaIconButton(
+              Icons.cancel_rounded,
+              tooltip: '清除',
+              size: AideaSize.small,
+              onPressed: () {
+                controller.clear();
+                widget.onChanged?.call('');
+              },
+            ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = context.aidea, c = t.colors, err = widget.error != null;
@@ -40,55 +89,73 @@ class _FieldState extends State<AideaTextField> {
       spacing: 6,
       children: [
         if (widget.label != null) Text(widget.label!, style: t.typography.caption),
-        Focus(
-          canRequestFocus: false,
-          onFocusChange: (v) => setState(() => focused = v),
-          child: AnimatedContainer(
-            duration: t.motion.feedback,
-            constraints: BoxConstraints(minHeight: t.metrics.control),
-            padding: EdgeInsets.symmetric(horizontal: t.touch ? 16 : 12),
-            decoration: BoxDecoration(
-              borderRadius: t.radii.pill,
-              color: Color.alphaBlend(c.fillSecondary, c.card),
-            ),
-            foregroundDecoration: BoxDecoration(
-              borderRadius: t.radii.pill,
-              border: Border.all(
-                width: err
-                    ? 1.5
-                    : focused
-                    ? 2
-                    : .5,
-                color: err
-                    ? c.critical
-                    : focused
-                    ? c.accent
-                    : c.hairline,
-              ),
-            ),
-            child: IconTheme(
-              data: IconThemeData(color: c.labelTertiary, size: t.metrics.smallIcon),
-              child: Row(
-                spacing: 8,
-                children: [
-                  ?widget.leading,
-                  Expanded(
-                    child: TextField(
-                      controller: widget.controller,
-                      focusNode: widget.focusNode,
-                      onChanged: widget.onChanged,
-                      onSubmitted: widget.onSubmitted,
-                      style: style,
-                      enabled: widget.enabled,
-                      obscureText: widget.obscureText,
-                      decoration: InputDecoration.collapsed(
-                        hintText: widget.placeholder,
-                        hintStyle: style.copyWith(color: c.labelTertiary),
-                      ),
-                    ),
+        Opacity(
+          opacity: widget.enabled ? 1 : .48,
+          child: IgnorePointer(
+            ignoring: !widget.enabled,
+            child: Focus(
+              descendantsAreFocusable: widget.enabled,
+              canRequestFocus: false,
+              onFocusChange: (v) => setState(() => focused = v),
+              child: AnimatedContainer(
+                duration: t.motion.feedback,
+                constraints: BoxConstraints(minHeight: t.metrics.control),
+                padding: EdgeInsets.symmetric(horizontal: t.touch ? 16 : 12),
+                decoration: BoxDecoration(
+                  borderRadius: t.radii.pill,
+                  color: Color.alphaBlend(c.fillSecondary, c.card),
+                  boxShadow: focused && widget.enabled
+                      ? [
+                          err
+                              ? BoxShadow(color: c.critical.withValues(alpha: .12), spreadRadius: 3)
+                              : c.focusHalo,
+                        ]
+                      : null,
+                ),
+                foregroundDecoration: BoxDecoration(
+                  borderRadius: t.radii.pill,
+                  border: Border.all(
+                    width: err
+                        ? 1.5
+                        : focused
+                        ? 2
+                        : .5,
+                    color: err
+                        ? c.critical
+                        : focused
+                        ? c.accent
+                        : c.hairline,
                   ),
-                  ?widget.trailing,
-                ],
+                ),
+                child: IconTheme(
+                  data: IconThemeData(color: c.labelTertiary, size: t.metrics.smallIcon),
+                  child: Row(
+                    spacing: 8,
+                    children: [
+                      ?widget.leading,
+                      Expanded(
+                        child: TextField(
+                          controller: controller,
+                          textAlignVertical: TextAlignVertical.center,
+                          focusNode: widget.focusNode,
+                          onChanged: widget.onChanged,
+                          onSubmitted: widget.onSubmitted,
+                          style: style,
+                          enabled: widget.enabled,
+                          obscureText: widget.obscureText && !revealed,
+                          decoration: InputDecoration.collapsed(
+                            hintText: widget.placeholder,
+                            hintStyle: style.copyWith(color: c.labelTertiary),
+                          ),
+                        ),
+                      ),
+                      if (widget.clearable ||
+                          widget.trailing != null ||
+                          widget.obscureText && widget.revealable)
+                        _suffix(),
+                    ],
+                  ),
+                ),
               ),
             ),
           ),
