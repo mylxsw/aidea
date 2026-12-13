@@ -71,45 +71,60 @@ final _foundations = [
         },
       );
       return (
-        view: Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final e in colors)
-              SizedBox(
-                width: 170,
-                child: AideaCard(
-                  elevated: false,
-                  padding: const EdgeInsets.all(8),
-                  child: Row(
-                    spacing: 8,
-                    children: [
-                      Container(
-                        width: 32,
-                        height: 32,
-                        decoration: BoxDecoration(
-                          color: e.value,
-                          borderRadius: BorderRadius.circular(9),
-                          border: Border.all(width: .5, color: context.colors.hairline),
-                        ),
-                      ),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(e.key, style: context.type.caption),
-                            Text(
-                              '#${e.value.toARGB32().toRadixString(16).padLeft(8, '0').toUpperCase()}',
-                              style: context.type.mono,
+        view: LayoutBuilder(
+          builder: (context, box) {
+            final compact = box.maxWidth < 344;
+            final columns = compact
+                ? (box.maxWidth >= 218 ? 2 : 1)
+                : ((box.maxWidth + 8) / 176).floor().clamp(1, 5);
+            return Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final e in colors)
+                  SizedBox(
+                    width: (box.maxWidth - 8 * (columns - 1)) / columns,
+                    child: AideaCard(
+                      elevated: false,
+                      padding: const EdgeInsets.all(8),
+                      child: Flex(
+                        direction: compact ? Axis.vertical : Axis.horizontal,
+                        crossAxisAlignment: compact ? CrossAxisAlignment.stretch : CrossAxisAlignment.center,
+                        mainAxisSize: MainAxisSize.min,
+                        spacing: 8,
+                        children: [
+                          Container(
+                            width: 32,
+                            height: compact ? 22 : 32,
+                            decoration: BoxDecoration(
+                              color: e.value,
+                              borderRadius: BorderRadius.circular(9),
+                              border: Border.all(width: .5, color: context.colors.hairline),
                             ),
-                          ],
-                        ),
+                          ),
+                          Flexible(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Text(e.key, style: context.type.caption),
+                                ),
+                                Text(
+                                  '#${e.value.toARGB32().toRadixString(16).padLeft(8, '0').toUpperCase()}',
+                                  style: context.type.mono,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
                       ),
-                    ],
+                    ),
                   ),
-                ),
-              ),
-          ],
+              ],
+            );
+          },
         ),
         code: 'AideaTheme.of(context).colors.${colors.first.key}',
       );
@@ -120,17 +135,25 @@ final _foundations = [
   _Demo('排版', 'AideaTypography', Icons.title_rounded, [_font], (context, a) {
     final t = context.type, v = a.get(_font);
     return (
-      view: Text(
-        'AIdea 个人智能体\n12,345.67',
-        style: [
-          t.display,
-          t.title,
-          t.heading,
-          t.body,
-          t.control,
-          t.caption,
-          t.mono,
-        ][_font.options.indexOf(v)].copyWith(fontFeatures: AideaTypography.tabularFigures),
+      view: Column(
+        mainAxisSize: MainAxisSize.min,
+        spacing: 12,
+        children: [
+          Text(v, style: t.mono.copyWith(color: context.colors.labelSecondary)),
+          Text(
+            'AIdea 个人智能体\n12,345.67',
+            textAlign: TextAlign.center,
+            style: [
+              t.display,
+              t.title,
+              t.heading,
+              t.body,
+              t.control,
+              t.caption,
+              t.mono,
+            ][_font.options.indexOf(v)].copyWith(fontFeatures: AideaTypography.tabularFigures),
+          ),
+        ],
       ),
       code:
           """Text('AIdea 个人智能体',
@@ -184,7 +207,14 @@ final _foundations = [
     return (
       view: AideaTheme(
         data: context.aidea.copyWith(reducedMotion: reduced),
-        child: AideaSegmentedControl(items: _segments, value: i, onChanged: (v) => a.set(_index, v)),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          spacing: 16,
+          children: [
+            AideaSegmentedControl(items: _segments, value: i, onChanged: (v) => a.set(_index, v)),
+            Text(reduced || context.aidea.reducedMotion ? '0 ms' : '420 ms', style: context.type.mono),
+          ],
+        ),
       ),
       code:
           '''AideaTheme(
@@ -200,7 +230,8 @@ final _foundations = [
         mainAxisSize: MainAxisSize.min,
         spacing: 12,
         children: [
-          for (final size in [20.0, 28.0, 36.0]) AideaProviderMark(provider, size: size),
+          for (final size in context.aidea.touch ? [24.0, 32.0, 36.0] : [20.0, 28.0, 36.0])
+            AideaProviderMark(provider, size: size),
           Flexible(child: Text(provider.label, style: context.type.control)),
         ],
       ),
@@ -214,7 +245,24 @@ final _foundations = [
         selected: selected,
         elevated: shadow,
         onPressed: () => a.set(_selected, !selected),
-        child: Text('京都五日行程', style: context.type.heading),
+        child: Row(
+          spacing: 12,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.calendar_today_outlined),
+            Flexible(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('京都五日行程', style: context.type.heading),
+                  Text('11 月 20 – 24 日', style: context.type.caption),
+                ],
+              ),
+            ),
+            if (selected) Icon(Icons.check_rounded, color: context.colors.accent),
+          ],
+        ),
       ),
       code:
           """AideaCard(
@@ -252,56 +300,49 @@ final _foundations = [
   }, aliases: 'AideaGroupedSurface 分割线'),
 ];
 
-/// Tap a sample to inspect that tier. Narrow widths use the current sample.
 class _GlassComparison extends StatelessWidget {
-  const _GlassComparison({required this.args, required this.fallback});
+  const _GlassComparison({required this.args});
   final _Args args;
-  final Widget fallback;
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, box) {
-      if (box.maxWidth < 490) return fallback;
       final t = context.aidea;
-      final current = args.get(_tier);
-      return Row(
+      final stack = box.maxWidth < 500;
+      final nested = args.get(_nested);
+      final width = stack ? box.maxWidth : (box.maxWidth - 24) / 3;
+      return Wrap(
         spacing: 12,
+        runSpacing: 12,
         children: [
           for (final tier in AideaGlassTier.values)
-            Expanded(
+            SizedBox(
+              width: width,
               child: AideaAction(
-                selected: tier == current,
                 radius: BorderRadius.circular(t.radii.multi),
+                selected: tier == args.get(_tier),
                 onPressed: () => args.set(_tier, tier),
                 child: AideaGlassSurface(
                   tier: tier,
-                  padding: const EdgeInsets.all(16),
+                  padding: const EdgeInsets.all(14),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
-                    spacing: 18,
+                    spacing: stack ? 10 : 20,
+                    mainAxisSize: MainAxisSize.min,
                     children: [
                       Row(
+                        spacing: 6,
                         children: [
-                          Icon(
-                            [
-                              Icons.wb_sunny_outlined,
-                              Icons.layers_outlined,
-                              Icons.view_sidebar_outlined,
-                            ][tier.index],
-                            size: 21,
-                          ),
+                          Text(['透明', '常规', '厚'][tier.index], style: t.typography.heading),
                           const Spacer(),
-                          if (tier == current) const Icon(Icons.check_circle_outline_rounded, size: 18),
+                          if (tier == args.get(_tier))
+                            const Icon(Icons.check_circle_outline_rounded, size: 16),
                         ],
                       ),
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        spacing: 4,
-                        children: [
-                          Text(['透明', '常规', '厚'][tier.index], style: t.typography.title),
-                          Text('${tier.name}  /  ${t.glass(tier).blur.round()} pt', style: t.typography.mono),
-                        ],
+                      Text(
+                        ['地图与图片上的标签', '工具栏、输入栏与提示', '侧栏、菜单与弹层'][tier.index],
+                        style: t.typography.caption.copyWith(color: t.colors.label),
                       ),
-                      if (args.get(_nested))
+                      if (nested)
                         AideaGlassSurface(
                           radius: t.radii.pill,
                           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
@@ -316,4 +357,32 @@ class _GlassComparison extends StatelessWidget {
       );
     },
   );
+}
+
+class _GlassMetrics extends StatelessWidget {
+  const _GlassMetrics(this.tier);
+  final AideaGlassTier tier;
+  @override
+  Widget build(BuildContext context) {
+    final t = context.aidea, spec = t.glass(tier);
+    return AideaGroupedSurface(
+      children: [
+        AideaButtonListItem(
+          '模糊半径',
+          leading: const Icon(Icons.blur_on),
+          value: t.reducedTransparency ? '0 pt' : '${spec.blur.round()} pt',
+        ),
+        AideaButtonListItem(
+          '饱和度',
+          leading: const Icon(Icons.tonality_outlined),
+          value: t.reducedTransparency ? '100%' : '${(AideaGlassSpec.saturation * 100).round()}%',
+        ),
+        AideaButtonListItem(
+          '表面不透明度',
+          leading: const Icon(Icons.opacity_rounded),
+          value: t.reducedTransparency ? '100%' : '${(spec.tint.a * 100).round()}%',
+        ),
+      ],
+    );
+  }
 }

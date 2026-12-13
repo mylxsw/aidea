@@ -66,18 +66,39 @@ class AideaGlassSurface extends StatelessWidget {
           : t.reducedTransparency
           ? spec.solid
           : spec.tint,
-      child: AideaGlassScope(
-        child: Padding(padding: padding, child: child),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: t.reducedTransparency
+              ? null
+              : RadialGradient(
+                  center: const Alignment(-.38, -1.1),
+                  radius: 1.35,
+                  colors: [c.sheen, c.sheen.withValues(alpha: 0)],
+                ),
+        ),
+        child: AideaGlassScope(
+          child: Padding(padding: padding, child: child),
+        ),
       ),
     );
     if (!nested && !t.reducedTransparency) {
       body = BackdropFilter(filter: _filters[tier]!, child: body);
     }
     final clip = oval ? ClipOval(child: body) : ClipRRect(borderRadius: shape, child: body);
-    if (nested) return clip;
+    final edge = nested
+        ? c.hairline
+        : t.reducedTransparency
+        ? c.glassSolidEdge
+        : c.glassEdge;
     return CustomPaint(
-      painter: _GlassShadow(oval, shape, spec),
-      foregroundPainter: _Rim(oval, shape, c.glassRim, c.glassRimSecondary, c.glassEdge),
+      painter: nested ? null : _GlassShadow(oval, shape, spec),
+      foregroundPainter: _Rim(
+        oval,
+        shape,
+        nested ? c.lensRim : c.glassRim,
+        nested ? Colors.transparent : c.glassRimSecondary,
+        edge,
+      ),
       child: clip,
     );
   }
@@ -129,15 +150,22 @@ class _Rim extends CustomPainter {
       ..strokeWidth = .5
       ..color = edge;
     canvas.drawRRect(r.inflate(.25), stroke);
-    stroke
-      ..strokeWidth = 1
-      ..shader = LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        colors: [top, top.withValues(alpha: 0), bottom.withValues(alpha: 0), bottom],
-        stops: const [0, .45, .55, 1],
-      ).createShader(rect);
-    canvas.drawRRect(r.deflate(.5), stroke);
+    // Subtract the shifted silhouette, just like two CSS inset shadows.
+    // This follows the top and bottom arcs without lighting vertical edges.
+    final silhouette = Path()..addRRect(r);
+    canvas.save();
+    canvas.clipPath(silhouette);
+    for (final (offset, color) in [(1.0, top), (-.5, bottom)]) {
+      if (color.a == 0) continue;
+      canvas.drawPath(
+        Path()
+          ..fillType = PathFillType.evenOdd
+          ..addRect(rect.inflate(2))
+          ..addRRect(r.shift(Offset(0, offset))),
+        Paint()..color = color,
+      );
+    }
+    canvas.restore();
   }
 
   @override
@@ -154,17 +182,25 @@ class AideaCard extends StatelessWidget {
     this.padding = const EdgeInsets.all(AideaSpacing.s4),
     this.elevated = true,
     this.border,
+    this.tint,
+    this.shadows,
   });
   final Widget child;
   final EdgeInsetsGeometry padding;
   final VoidCallback? onPressed;
   final bool selected, elevated;
   final Border? border;
+  final Color? tint;
+  final List<BoxShadow>? shadows;
   @override
   Widget build(BuildContext context) {
     final t = context.aidea, c = t.colors, r = BorderRadius.circular(t.radii.card);
     final card = DecoratedBox(
-      decoration: BoxDecoration(color: c.card, borderRadius: r, boxShadow: elevated ? c.cardShadow : null),
+      decoration: BoxDecoration(
+        color: tint == null ? c.card : Color.alphaBlend(tint!, c.card),
+        borderRadius: r,
+        boxShadow: elevated ? shadows ?? c.cardShadow : null,
+      ),
       child: DecoratedBox(
         position: DecorationPosition.foreground,
         decoration: BoxDecoration(
@@ -211,23 +247,41 @@ class AideaSection extends StatelessWidget {
   );
 }
 
+abstract interface class AideaGroupedRow {
+  double dividerInset(BuildContext context);
+}
+
+class AideaGroupScope extends InheritedWidget {
+  const AideaGroupScope({super.key, required super.child});
+  @override
+  bool updateShouldNotify(AideaGroupScope oldWidget) => false;
+}
+
 class AideaGroupedSurface extends StatelessWidget {
   const AideaGroupedSurface({super.key, required this.children, this.inset = 14});
   final List<Widget> children;
   final double inset;
   @override
-  Widget build(BuildContext context) => AideaCard(
-    padding: EdgeInsets.zero,
-    elevated: false,
-    child: Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        for (final (i, child) in children.indexed) ...[
-          if (i != 0) Divider(indent: inset, height: .5, thickness: .5, color: context.colors.separator),
-          child,
+  Widget build(BuildContext context) => AideaGroupScope(
+    child: AideaCard(
+      padding: EdgeInsets.zero,
+      elevated: false,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final (i, child) in children.indexed) ...[
+            if (i != 0)
+              Divider(
+                indent: child is AideaGroupedRow ? (child as AideaGroupedRow).dividerInset(context) : inset,
+                height: .5,
+                thickness: .5,
+                color: context.colors.separator,
+              ),
+            child,
+          ],
         ],
-      ],
+      ),
     ),
   );
 }

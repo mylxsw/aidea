@@ -71,20 +71,18 @@ class AideaSegmentedControl<T> extends StatelessWidget {
                   child: DecoratedBox(
                     decoration: BoxDecoration(
                       borderRadius: r,
-                      color: flat ? (c.isDark ? Colors.white.withValues(alpha: .16) : c.card) : c.glassLens,
-                      border: Border.all(
-                        color: flat ? c.hairline : const Color.fromRGBO(255, 255, 255, .4),
-                        width: .5,
-                      ),
-                      boxShadow: flat
-                          ? const [
-                              BoxShadow(
-                                offset: Offset(0, 1),
-                                blurRadius: 3,
-                                color: Color.fromRGBO(0, 0, 0, .12),
-                              ),
-                            ]
-                          : null,
+                      color: flat ? (c.isDark ? Colors.white.withValues(alpha: .16) : c.card) : null,
+                      gradient: flat
+                          ? null
+                          : LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: [Color.alphaBlend(c.sheen, c.glassLens), c.glassLens],
+                            ),
+                      border: Border.all(color: flat ? c.hairline : c.lensRim, width: .5),
+                      boxShadow: const [
+                        BoxShadow(offset: Offset(0, 1), blurRadius: 3, color: Color.fromRGBO(0, 0, 0, .12)),
+                      ],
                     ),
                   ),
                 ),
@@ -147,25 +145,29 @@ class AideaSwitch extends StatelessWidget {
         label: label,
         disabled: onChanged == null,
         onPressed: () => onChanged?.call(!value),
-        child: AnimatedContainer(
-          duration: t.motion.ms(200),
-          width: t.touch ? 51 : 42,
-          height: t.touch ? 31 : 25,
-          padding: const EdgeInsets.all(2),
-          decoration: BoxDecoration(borderRadius: t.radii.pill, color: value ? c.positive : c.fill),
-          child: AnimatedAlign(
-            duration: t.motion.toggle,
-            curve: AideaMotion.toggleCurve,
-            alignment: value ? Alignment.centerRight : Alignment.centerLeft,
-            child: AspectRatio(
-              aspectRatio: 1,
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: c.onAccent,
-                  shape: BoxShape.circle,
-                  boxShadow: const [
-                    BoxShadow(color: Color.fromRGBO(0, 0, 0, .25), offset: Offset(0, 1), blurRadius: 3),
-                  ],
+        child: Center(
+          widthFactor: 1,
+          heightFactor: 1,
+          child: AnimatedContainer(
+            duration: t.motion.ms(200),
+            width: t.touch ? 51 : 42,
+            height: t.touch ? 31 : 25,
+            padding: const EdgeInsets.all(2),
+            decoration: BoxDecoration(borderRadius: t.radii.pill, color: value ? c.positive : c.fill),
+            child: AnimatedAlign(
+              duration: t.motion.toggle,
+              curve: AideaMotion.toggleCurve,
+              alignment: value ? Alignment.centerRight : Alignment.centerLeft,
+              child: AspectRatio(
+                aspectRatio: 1,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: c.onAccent,
+                    shape: BoxShape.circle,
+                    boxShadow: const [
+                      BoxShadow(color: Color.fromRGBO(0, 0, 0, .25), offset: Offset(0, 1), blurRadius: 3),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -224,7 +226,14 @@ class _Check extends StatelessWidget {
                     ? null
                     : Border.all(color: value ? c.accent : c.labelTertiary, width: value ? 5.5 : 1.5),
               ),
-              child: value && !radio ? Icon(Icons.check_rounded, size: 13, color: c.onAccent) : null,
+              child: radio
+                  ? null
+                  : AnimatedScale(
+                      duration: t.motion.toggle,
+                      curve: AideaMotion.toggleCurve,
+                      scale: value ? 1 : 0,
+                      child: Icon(Icons.check_rounded, size: 13, color: c.onAccent),
+                    ),
             ),
           ),
         ),
@@ -241,7 +250,7 @@ class AideaChip extends StatelessWidget {
   final VoidCallback? onPressed;
   @override
   Widget build(BuildContext context) {
-    final t = context.aidea, c = t.colors, fg = selected ? c.bg : c.label;
+    final t = context.aidea, c = t.colors, fg = selected ? c.accentInk : c.label;
     return AideaAction(
       onPressed: onPressed,
       disabled: onPressed == null,
@@ -252,8 +261,8 @@ class AideaChip extends StatelessWidget {
         padding: EdgeInsets.symmetric(horizontal: t.touch ? 15 : 13),
         decoration: BoxDecoration(
           borderRadius: t.radii.pill,
-          color: selected ? c.label : c.fillSecondary,
-          border: Border.all(width: .5, color: selected ? Colors.transparent : c.hairline),
+          color: selected ? c.accentTint : c.fillSecondary,
+          border: Border.all(width: .5, color: selected ? c.accent.withValues(alpha: .48) : c.hairline),
         ),
         child: IconTheme(
           data: IconThemeData(color: fg, size: t.metrics.smallIcon),
@@ -295,7 +304,8 @@ class AideaChoiceGroup<T> extends StatelessWidget {
             selected: e.key == value,
             disabled: onChanged == null,
             onPressed: () => onChanged?.call(e.key),
-            child: Container(
+            child: AnimatedContainer(
+              duration: context.aidea.motion.feedback,
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               decoration: BoxDecoration(
                 borderRadius: r,
@@ -308,7 +318,13 @@ class AideaChoiceGroup<T> extends StatelessWidget {
                   width: e.key == value ? 2 : .5,
                 ),
               ),
-              child: Text(e.value, style: context.type.body),
+              child: Text(
+                e.value,
+                style: context.type.body.copyWith(
+                  fontWeight: FontWeight.w500,
+                  color: e.key == value ? c.accentInk : c.label,
+                ),
+              ),
             ),
           ),
       ],

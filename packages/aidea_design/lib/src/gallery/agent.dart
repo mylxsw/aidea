@@ -1,5 +1,6 @@
 part of 'gallery.dart';
 
+const _level = _Param('level', '思考级别', ['中', '高', '低', '关闭']);
 const _thinking = _Param('thinking', '思考', [true, false]);
 const _sendMode = _Param('sendMode', '发送快捷键', AideaSendMode.values);
 const _busy = _Param('busy', '生成中', [false, true]);
@@ -10,50 +11,86 @@ const _quote = _Param('quote', '引用', [true, false]);
 const _user = _Param('user', '用户消息', [false, true]);
 const _decision = _Param('decision', '处理状态', AideaDecision.values);
 const _updated = _Param('updated', '新更新', [true, false]);
-const _prompts = _Param('prompts', '提示卡', [4, 2, 1]);
+const _prompts = _Param('starters', '提示卡', [4, 2, 1]);
 const _steps = [
-  AideaTaskStep('整理行程', AideaTaskStatus.done, detail: '京都 · 5 天'),
-  AideaTaskStep('检查日程冲突', AideaTaskStatus.done, detail: '没有冲突'),
-  AideaTaskStep('写入日历', AideaTaskStatus.waitingConfirm, detail: '5 个全天事项'),
+  AideaTaskStep('整理行程', AideaTaskStatus.done, detail: '京都 · 5 天', tool: '地图', elapsed: Duration(seconds: 6)),
+  AideaTaskStep('检查日程冲突', AideaTaskStatus.done, detail: '没有冲突', tool: '日历', elapsed: Duration(seconds: 2)),
+  AideaTaskStep('写入日历', AideaTaskStatus.waitingConfirm, detail: '5 个全天事项', tool: '日历'),
 ];
 const _details = {'日历': '个人', '时间': '12 月 18 日至 22 日', '地点': '日本 · 京都'};
-const _suggestions = ['帮我规划一次旅行', '整理本周工作进展', '分析一份数据', '安排明天的日程'];
+const _suggestions = [
+  AideaStarter('整理本周周报', icon: Icons.trending_up, subtitle: '根据日历和提交记录生成', color: Color(0xff4c7bb5)),
+  AideaStarter('规划一次短途旅行', icon: Icons.place_outlined, subtitle: '周末两日游及花费估算', color: Color(0xff3e8e6e)),
+  AideaStarter('读文件并总结', icon: Icons.description_outlined, subtitle: '找出合同里的付款时间', color: Color(0xffc9962b)),
+  AideaStarter(
+    '比较后给建议',
+    icon: Icons.auto_awesome_outlined,
+    subtitle: '换一台适合出差的笔记本',
+    color: Color(0xff8a64b0),
+  ),
+];
 const _art = _MapPreview();
+const _days = [
+  (
+    date: '11/20',
+    title: '抵达 · 京都站',
+    color: Color(0xffd4572c),
+    steps: '3,800',
+    detail: '13:40   抵达关西机场 · HARUKA 特急到京都站',
+  ),
+  (
+    date: '11/21',
+    title: '东福寺 · 泉涌寺',
+    color: Color(0xffc9962b),
+    steps: '5,200',
+    detail: '08:00   通天桥看红叶 · 午餐后回酒店休息',
+  ),
+  (
+    date: '11/22',
+    title: '锦市场 · 高台寺',
+    color: Color(0xff3e8e6e),
+    steps: '4,100',
+    detail: '09:45   逛锦市场 · 傍晚看高台寺夜间点灯',
+  ),
+  (
+    date: '11/23',
+    title: '永观堂 · 南禅寺',
+    color: Color(0xff4c7bb5),
+    steps: '5,600',
+    detail: '09:20   永观堂放生池 · 南禅寺水路阁',
+  ),
+  (
+    date: '11/24',
+    title: '伴手礼 · 返程',
+    color: Color(0xff8a64b0),
+    steps: '2,900',
+    detail: '09:30   伊势丹买伴手礼 · 下午去关西机场',
+  ),
+];
 
 final _agent = [
-  _Demo('模型选择', 'AideaModelPickerPill', Icons.auto_awesome_outlined, [_provider, _thinking], (context, a) {
-    final p = a.get(_provider), think = a.get(_thinking);
+  _Demo('模型选择', 'AideaModelPickerPill', Icons.auto_awesome_outlined, [_provider, _level], (context, a) {
+    final p = a.get(_provider), level = a.get(_level);
     return (
       view: Builder(
         builder: (anchor) => AideaModelPickerPill(
           provider: p,
-          model: p.label,
-          thinking: think ? '思考 中' : null,
+          model: _modelName(p),
+          thinking: level == '关闭' ? null : '思考 $level',
           onPressed: () async {
-            final selected = await showAideaPopover<AideaProvider>(
-              anchor,
-              builder: (context) => AideaButtonList(
-                grouped: false,
-                items: [
-                  for (final provider in AideaProvider.values)
-                    AideaButtonListItem(
-                      provider.label,
-                      leading: AideaProviderMark(provider),
-                      checked: p == provider,
-                      onPressed: () => Navigator.pop(context, provider),
-                    ),
-                ],
-              ),
-            );
-            if (anchor.mounted && selected != null) a.set(_provider, selected);
+            final selected = await _pickModel(anchor, p, level);
+            if (anchor.mounted && selected != null) {
+              a.set(_provider, selected.provider);
+              a.set(_level, selected.level);
+            }
           },
         ),
       ),
       code:
           """AideaModelPickerPill(
   provider: AideaProvider.${p.name},
-  model: '${p.label}',
-  thinking: ${think ? "'思考 中'" : "null"},
+  model: '${_modelName(p)}',
+  thinking: ${level == '关闭' ? "null" : "'思考 $level'"},
   onPressed: () {},
 )""",
     );
@@ -113,7 +150,15 @@ final _agent = [
   _Demo('任务状态', 'AideaTaskStatusGlyph', Icons.timelapse, [_status, _progress], (context, a) {
     final status = a.get(_status), p = a.get(_progress);
     return (
-      view: AideaTaskStatusGlyph(status, progress: p),
+      view: AideaButtonList(
+        items: [
+          AideaButtonListItem(
+            '京都五日行程',
+            subtitle: status.label,
+            leading: AideaTaskStatusGlyph(status, progress: p),
+          ),
+        ],
+      ),
       code: 'AideaTaskStatusGlyph(AideaTaskStatus.${status.name}, progress: $p)',
     );
   }),
@@ -124,16 +169,27 @@ final _agent = [
         title: '同步京都行程',
         status: s,
         progress: p,
-        steps: [..._steps.take(2), AideaTaskStep('写入日历', s)],
+        steps: [
+          ..._steps.take(2),
+          AideaTaskStep(
+            '写入日历',
+            s,
+            tool: '日历',
+            detail: s == AideaTaskStatus.running ? '正在同步日程 · ${(p * 100).round()}%' : s.label,
+          ),
+        ],
+        onPause: () => a.set(_status, AideaTaskStatus.paused),
+        onResume: () => a.set(_status, AideaTaskStatus.running),
       ),
       code:
           """AideaTaskCard(
   title: '同步京都行程',
   status: AideaTaskStatus.${s.name}, progress: $p,
+  onPause: () {}, onResume: () {},
   steps: const [
     AideaTaskStep('整理行程', AideaTaskStatus.done),
     AideaTaskStep('检查日程冲突', AideaTaskStatus.done),
-    AideaTaskStep('写入日历', AideaTaskStatus.${s.name}),
+    AideaTaskStep('写入日历', AideaTaskStatus.${s.name}, tool: '日历'),
   ],
 )""",
     );
@@ -178,21 +234,36 @@ final _agent = [
   _Demo('欢迎页', 'AideaEmptyState', Icons.lightbulb_outline, [_prompts], (context, a) {
     final prompts = _suggestions.take(a.get(_prompts)).toList();
     return (
-      view: AideaEmptyState(prompts: prompts, onPrompt: (v) => _notice(context, v)),
-      code: "AideaEmptyState(\n  prompts: const ['${prompts.join("', '")}'],\n  onPrompt: (text) {},\n)",
+      view: AideaEmptyState(
+        title: '下午好，林夏',
+        subtitle: '今天想让我帮你做点什么？',
+        starters: prompts,
+        onPrompt: (v) => _notice(context, v),
+      ),
+      code: [
+        'AideaEmptyState(',
+        '  starters: const [',
+        for (final (i, item) in prompts.indexed)
+          "    AideaStarter('${item.title}', icon: Icons.${['trending_up', 'place_outlined', 'description_outlined', 'auto_awesome_outlined'][i]}, subtitle: '${item.subtitle}'),",
+        '  ],',
+        '  onPrompt: (text) {},',
+        ')',
+      ].join('\n'),
     );
   }, aliases: '空状态'),
 ];
 
 class _MapPreview extends StatelessWidget {
-  const _MapPreview();
+  const _MapPreview({this.labels = false, this.day});
+  final int? day;
+  final bool labels;
   @override
   Widget build(BuildContext context) => Semantics(
     image: true,
     label: '京都行程示意图',
     child: ClipRRect(
       borderRadius: BorderRadius.circular(context.aidea.radii.menu),
-      child: CustomPaint(painter: _TripMap(context.colors.isDark)),
+      child: CustomPaint(painter: _TripMap(context.colors.isDark, labels, day)),
     ),
   );
 }
@@ -200,7 +271,9 @@ class _MapPreview extends StatelessWidget {
 // Miniature of the itinerary in the HTML prototype. Coordinates are local
 // illustration data, never a geographic or routing source.
 class _TripMap extends CustomPainter {
-  const _TripMap(this.dark);
+  const _TripMap(this.dark, this.labels, this.day);
+  final int? day;
+  final bool labels;
   final bool dark;
   @override
   void paint(Canvas canvas, Size size) {
@@ -246,23 +319,45 @@ class _TripMap extends CustomPainter {
       paint,
     );
     const origin = Offset(318, 268);
+    const airport = Offset(300, 352);
     const routes = [
-      (Color(0xff3e8e6e), [origin, Offset(96, 135), Offset(142, 102)]),
-      (Color(0xff4c7bb5), [origin, Offset(322, 172), Offset(408, 111), Offset(432, 60)]),
-      (Color(0xffd4572c), [origin, Offset(418, 212), Offset(394, 156), Offset(285, 109)]),
+      [airport, origin],
+      [origin, Offset(364, 300), Offset(400, 288)],
+      [origin, Offset(300, 168), Offset(402, 180)],
+      [origin, Offset(440, 106), Offset(428, 128)],
+      [origin, airport],
     ];
-    for (final (color, points) in routes) {
+    for (final (index, points) in routes.indexed) {
+      final color = _days[index].color;
+      final selected = day == null || index == day;
       paint
-        ..color = color
-        ..strokeWidth = 4
+        ..color = color.withValues(alpha: selected ? .95 : .12)
+        ..strokeWidth = !labels
+            ? 4
+            : day == index
+            ? 3.6
+            : 2.6
+        ..strokeCap = StrokeCap.round
         ..strokeJoin = StrokeJoin.round
         ..style = PaintingStyle.stroke;
-      final path = Path()..moveTo(origin.dx, origin.dy);
+      final path = Path()..moveTo(points.first.dx, points.first.dy);
       for (var i = 1; i < points.length; i++) {
-        final mid = Offset.lerp(points[i - 1], points[i], .5)!;
-        path.quadraticBezierTo(mid.dx - 24, mid.dy - 8, points[i].dx, points[i].dy);
+        final delta = points[i] - points[i - 1];
+        final off = (index.isOdd ? 1 : -1) * (.2 * delta.distance).clamp(0, 26);
+        final mid =
+            Offset.lerp(points[i - 1], points[i], .5)! + Offset(-delta.dy, delta.dx) * (off / delta.distance);
+        path.quadraticBezierTo(mid.dx, mid.dy, points[i].dx, points[i].dy);
+      }
+      if (index == 0 || index == 4) {
+        for (final metric in path.computeMetrics()) {
+          for (double i = 0; i < metric.length; i += 7) {
+            canvas.drawPath(metric.extractPath(i, i + 1), paint);
+          }
+        }
+        continue;
       }
       canvas.drawPath(path, paint);
+      if (!selected) continue;
       for (final point in points.skip(1)) {
         canvas.drawCircle(
           point,
@@ -288,8 +383,138 @@ class _TripMap extends CustomPainter {
         ..color = const Color(0xff1d1d1f),
     );
     canvas.drawCircle(origin, 4, paint..color = Colors.white);
+    if (labels) {
+      for (final (text, offset) in [
+        ('京都站 · 酒店', Offset(214, 261)),
+        if (day == null || day == 1) ...[('东福寺', Offset(356, 309)), ('泉涌寺', Offset(411, 282))],
+        if (day == null || day == 2) ...[('锦市场', Offset(247, 160)), ('高台寺', Offset(413, 173))],
+        if (day == null || day == 3) ...[('永观堂', Offset(451, 96)), ('南禅寺', Offset(439, 127))],
+      ]) {
+        final label = TextPainter(
+          textDirection: TextDirection.ltr,
+          text: TextSpan(
+            text: text,
+            style: TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w600,
+              fontFamily: 'PingFang SC',
+              color: dark ? Colors.white : const Color(0xff333334),
+            ),
+          ),
+        )..layout();
+        label.paint(canvas, offset);
+        label.dispose();
+      }
+    }
   }
 
   @override
-  bool shouldRepaint(_TripMap old) => old.dark != dark;
+  bool shouldRepaint(_TripMap old) => old.dark != dark || old.labels != labels || old.day != day;
+}
+
+String _modelName(AideaProvider p) => switch (p) {
+  AideaProvider.claude => 'Claude Sonnet 5.5',
+  AideaProvider.gpt => 'GPT-5',
+  AideaProvider.gemini => 'Gemini 2.5 Pro',
+  AideaProvider.deepSeek => 'DeepSeek V3.2',
+  _ => p.label,
+};
+
+typedef _ModelChoice = ({AideaProvider provider, String level});
+
+Future<_ModelChoice?> _pickModel(BuildContext anchor, AideaProvider current, String level) {
+  Widget content(BuildContext context) => _ModelList(current: current, level: level);
+  return MediaQuery.sizeOf(anchor).width < 640
+      ? showAideaSheet<_ModelChoice>(anchor, title: '模型', builder: content)
+      : showAideaPopover<_ModelChoice>(anchor, width: 380, builder: content);
+}
+
+class _ModelList extends StatefulWidget {
+  const _ModelList({required this.current, required this.level});
+  final String level;
+  final AideaProvider current;
+  @override
+  State<_ModelList> createState() => _ModelListState();
+}
+
+class _ModelListState extends State<_ModelList> {
+  String query = '';
+  late String level = widget.level;
+  @override
+  Widget build(BuildContext context) {
+    final filtered = AideaProvider.values.where(
+      (p) => ('${p.label} ${_modelName(p)}').toLowerCase().contains(query.trim().toLowerCase()),
+    );
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 8,
+      children: [
+        AideaTextField(
+          placeholder: '搜索模型或服务商',
+          leading: const Icon(Icons.search_rounded),
+          clearable: true,
+          onChanged: (v) => setState(() => query = v),
+        ),
+        if (query.isEmpty) ...[
+          Row(
+            spacing: 6,
+            children: [
+              Icon(Icons.speed_rounded, size: 15, color: context.colors.labelSecondary),
+              Text('思考级别', style: context.type.caption),
+              Expanded(
+                child: Text(
+                  _modelName(widget.current),
+                  textAlign: TextAlign.end,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: context.type.caption,
+                ),
+              ),
+            ],
+          ),
+          AideaSegmentedControl<String>(
+            items: const {'关闭': '关闭', '低': '低', '中': '中', '高': '高'},
+            expanded: true,
+            style: AideaSegmentStyle.flat,
+            value: level,
+            onChanged: (v) => setState(() => level = v),
+          ),
+          Divider(height: 12, thickness: .5, color: context.colors.hairline),
+        ],
+        if (filtered.isEmpty)
+          Padding(
+            padding: const EdgeInsets.all(20),
+            child: Text('没有匹配的模型', style: context.type.caption),
+          ),
+        for (final p in filtered) ...[
+          if (query.isEmpty && (p.index < 3 || p == AideaProvider.deepSeek || p == AideaProvider.grok))
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 6, 10, 0),
+              child: Text(switch (p) {
+                AideaProvider.claude => 'Anthropic',
+                AideaProvider.gpt => 'OpenAI',
+                AideaProvider.gemini => 'Google',
+                AideaProvider.deepSeek => '更多服务商',
+                _ => 'xAI',
+              }, style: context.type.caption),
+            ),
+          AideaButtonListItem(
+            _modelName(p),
+            leading: AideaProviderMark(p, size: context.aidea.touch ? 32 : 28),
+            subtitle: switch (p) {
+              AideaProvider.claude => '均衡 · 200K · 看图 · 可调思考',
+              AideaProvider.gpt => '通用旗舰 · 400K · 可调思考',
+              AideaProvider.gemini => '长上下文 · 1M · 看图',
+              AideaProvider.deepSeek => '快速响应 · 128K · 可调思考',
+              _ => null,
+            },
+            selected: p == widget.current,
+            checked: p == widget.current,
+            onPressed: () => Navigator.pop(context, (provider: p, level: level)),
+          ),
+        ],
+      ],
+    );
+  }
 }

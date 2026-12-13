@@ -33,62 +33,70 @@ class AideaButton extends StatelessWidget {
     final (bg, fg) = switch (role) {
       AideaButtonRole.primary => (c.accentFill, c.onAccent),
       AideaButtonRole.secondary => (c.fill, c.label),
-      AideaButtonRole.glass => (c.glassLens, c.label),
-      AideaButtonRole.text => (Colors.transparent, c.accent),
+      AideaButtonRole.glass => (Colors.transparent, c.label),
+      AideaButtonRole.text => (Colors.transparent, c.accentInk),
       AideaButtonRole.danger => (c.critical.withValues(alpha: .12), c.critical),
     };
-    final joined = _Joined.of(context);
+    final joined = _Group.styleOf(context) == AideaButtonGroupStyle.joined;
+    final toolbar = _Group.styleOf(context) == AideaButtonGroupStyle.glassToolbar;
     final r = joined ? BorderRadius.zero : t.radii.pill;
     final icon = t.metrics.smallIcon;
-    Widget result = AideaAction(
+    Widget result = Container(
+      width: expanded ? double.infinity : null,
+      constraints: BoxConstraints(minHeight: t.metrics.height(size)),
+      padding: EdgeInsets.symmetric(
+        horizontal: small
+            ? 12
+            : role == AideaButtonRole.text
+            ? (t.touch ? 16 : 12)
+            : t.touch
+            ? 20
+            : 16,
+      ),
+      decoration: BoxDecoration(
+        color: toolbar && role == AideaButtonRole.secondary ? Colors.transparent : bg,
+        borderRadius: r,
+      ),
+      child: IconTheme(
+        data: IconThemeData(size: icon, color: fg),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.center,
+          spacing: 6,
+          children: [
+            if (loading) AideaProgressRing(size: icon, color: fg) else ?leading,
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: t.typography.control.copyWith(
+                  color: fg,
+                  fontSize: small ? (t.touch ? 13 : 12) : t.metrics.fontSize,
+                  fontWeight: role == AideaButtonRole.text ? FontWeight.w500 : FontWeight.w600,
+                ),
+              ),
+            ),
+            ?trailing,
+          ],
+        ),
+      ),
+    );
+    if (role == AideaButtonRole.glass && !joined && !toolbar) {
+      result = AideaGlassSurface(radius: r, child: result);
+    }
+    final primary = role == AideaButtonRole.primary;
+    return AideaAction(
       onPressed: onPressed,
       busy: loading,
       label: loading ? label : null,
       disabled: disabled || (!loading && onPressed == null),
       radius: r,
-      child: Container(
-        width: expanded ? double.infinity : null,
-        constraints: BoxConstraints(minHeight: t.metrics.height(size)),
-        padding: EdgeInsets.symmetric(
-          horizontal: small
-              ? 12
-              : role == AideaButtonRole.text
-              ? (t.touch ? 16 : 12)
-              : t.touch
-              ? 20
-              : 16,
-        ),
-        decoration: BoxDecoration(color: bg, borderRadius: r),
-        child: IconTheme(
-          data: IconThemeData(size: icon, color: fg),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            mainAxisAlignment: MainAxisAlignment.center,
-            spacing: 6,
-            children: [
-              if (loading) AideaProgressRing(size: icon, color: fg) else ?leading,
-              Flexible(
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: t.typography.control.copyWith(
-                    color: fg,
-                    fontSize: small ? (t.touch ? 13 : 12) : t.metrics.fontSize,
-                    fontWeight: role == AideaButtonRole.text ? FontWeight.w500 : FontWeight.w600,
-                  ),
-                ),
-              ),
-              ?trailing,
-            ],
-          ),
-        ),
-      ),
+      scale: !joined,
+      hoverColor: primary ? const Color(0x13FFFFFF) : null,
+      pressColor: primary ? const Color(0x20000000) : null,
+      child: result,
     );
-    if (role == AideaButtonRole.glass && !joined) {
-      result = AideaGlassSurface(radius: r, padding: const EdgeInsets.all(3), child: result);
-    }
-    return result;
   }
 }
 
@@ -120,7 +128,8 @@ class AideaIconButton extends StatelessWidget {
     final t = context.aidea, c = t.colors;
     final glass = style == AideaIconButtonStyle.glass;
     final close = style == AideaIconButtonStyle.close;
-    final joined = _Joined.of(context);
+    final joined = _Group.styleOf(context) == AideaButtonGroupStyle.joined;
+    final toolbar = _Group.styleOf(context) == AideaButtonGroupStyle.glassToolbar;
     final r = joined ? BorderRadius.zero : t.radii.pill;
     final button = AideaAction(
       onPressed: onPressed,
@@ -153,18 +162,20 @@ class AideaIconButton extends StatelessWidget {
     );
     return Tooltip(
       message: tooltip,
-      child: glass && !joined ? AideaGlassSurface(oval: true, child: button) : button,
+      child: glass && !joined && !toolbar ? AideaGlassSurface(oval: true, child: button) : button,
     );
   }
 }
 
 enum AideaButtonGroupStyle { glassToolbar, joined, spaced }
 
-class _Joined extends InheritedWidget {
-  const _Joined({required super.child});
-  static bool of(BuildContext context) => context.dependOnInheritedWidgetOfExactType<_Joined>() != null;
+class _Group extends InheritedWidget {
+  const _Group({required this.style, required super.child});
+  final AideaButtonGroupStyle style;
+  static AideaButtonGroupStyle? styleOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_Group>()?.style;
   @override
-  bool updateShouldNotify(_Joined oldWidget) => false;
+  bool updateShouldNotify(_Group oldWidget) => style != oldWidget.style;
 }
 
 class AideaButtonGroup extends StatelessWidget {
@@ -189,7 +200,9 @@ class AideaButtonGroup extends StatelessWidget {
     final group = Flex(
       direction: direction,
       mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: !horizontal && equalWidth ? CrossAxisAlignment.stretch : CrossAxisAlignment.center,
+      crossAxisAlignment: joined || !horizontal && equalWidth
+          ? CrossAxisAlignment.stretch
+          : CrossAxisAlignment.center,
       spacing: joined
           ? 0
           : glass
@@ -200,7 +213,7 @@ class AideaButtonGroup extends StatelessWidget {
           if (joined && i > 0)
             Container(
               width: horizontal ? 0.5 : null,
-              height: horizontal ? context.aidea.metrics.small : .5,
+              height: horizontal ? null : .5,
               color: context.colors.separator,
             ),
           if (horizontal && equalWidth) Expanded(child: w) else w,
@@ -212,13 +225,22 @@ class AideaButtonGroup extends StatelessWidget {
       return AideaGlassSurface(
         radius: horizontal ? r : BorderRadius.circular(20),
         padding: const EdgeInsets.all(3),
-        child: group,
+        child: _Group(style: style, child: group),
       );
     }
     if (joined) {
-      return ClipRRect(
-        borderRadius: horizontal ? r : BorderRadius.circular(context.aidea.radii.card),
-        child: _Joined(child: group),
+      final radius = horizontal ? r : BorderRadius.circular(context.aidea.radii.card);
+      return Container(
+        clipBehavior: Clip.antiAlias,
+        decoration: BoxDecoration(borderRadius: radius),
+        foregroundDecoration: BoxDecoration(
+          borderRadius: radius,
+          border: Border.all(color: context.colors.separator, width: .5),
+        ),
+        child: _Group(
+          style: style,
+          child: horizontal ? IntrinsicHeight(child: group) : IntrinsicWidth(child: group),
+        ),
       );
     }
     return group;

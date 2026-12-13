@@ -15,19 +15,22 @@ class AideaHud extends StatelessWidget {
     liveRegion: true,
     child: AideaGlassSurface(
       radius: context.aidea.radii.pill,
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
+      padding: action == null
+          ? const EdgeInsets.symmetric(horizontal: 16, vertical: 9)
+          : const EdgeInsets.fromLTRB(16, 5, 6, 5),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         spacing: 8,
         children: [
           Icon(
-            warning ? Icons.info_outline_rounded : Icons.check_circle_outline_rounded,
+            warning ? Icons.info_outline_rounded : Icons.check_rounded,
+            size: context.aidea.metrics.smallIcon,
             color: warning ? context.colors.caution : context.colors.positive,
           ),
           Flexible(
             child: Text(message, maxLines: 1, overflow: TextOverflow.ellipsis, style: context.type.control),
           ),
-          ?action,
+          if (action != null) Flexible(child: action!),
         ],
       ),
     ),
@@ -39,7 +42,7 @@ class AideaHudController extends ValueNotifier<AideaHud?> {
   Timer? _timer;
   void show(String message, {bool warning = false, Widget? action, Duration? duration}) {
     _timer?.cancel();
-    value = AideaHud(message, warning: warning, action: action);
+    value = AideaHud(message, key: UniqueKey(), warning: warning, action: action);
     _timer = Timer(duration ?? Duration(milliseconds: action == null ? 2600 : 4200), dismiss);
   }
 
@@ -58,6 +61,17 @@ class AideaHudController extends ValueNotifier<AideaHud?> {
 class AideaHudOverlay extends StatelessWidget {
   const AideaHudOverlay({super.key, required this.controller, required this.child});
   final AideaHudController controller;
+  static Widget _transition(Widget child, Animation<double> progress) {
+    final spring = progress.drive(CurveTween(curve: const Cubic(.3, 1.3, .5, 1)));
+    return FadeTransition(
+      opacity: progress,
+      child: SlideTransition(
+        position: Tween(begin: const Offset(0, -.35), end: Offset.zero).animate(spring),
+        child: ScaleTransition(scale: Tween(begin: .96, end: 1.0).animate(spring), child: child),
+      ),
+    );
+  }
+
   final Widget child;
   static AideaHudController of(BuildContext context) =>
       context.findAncestorWidgetOfExactType<AideaHudOverlay>()!.controller;
@@ -67,14 +81,31 @@ class AideaHudOverlay extends StatelessWidget {
     children: [
       child,
       Positioned(
-        top: 64,
+        top: MediaQuery.sizeOf(context).width < 640 ? 96 : 64,
         left: 16,
         right: 16,
         child: SafeArea(
           child: Center(
             child: ValueListenableBuilder(
               valueListenable: controller,
-              builder: (context, hud, _) => hud ?? const SizedBox.shrink(),
+              builder: (context, hud, _) => AnimatedSwitcher(
+                duration: context.aidea.motion.ms(300),
+                reverseDuration: context.aidea.motion.ms(180),
+                layoutBuilder: (current, outgoing) => Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    for (final old in outgoing)
+                      ExcludeFocus(
+                        child: ExcludeSemantics(child: IgnorePointer(child: old)),
+                      ),
+                    ?current,
+                  ],
+                ),
+                transitionBuilder: _transition,
+                child: hud == null
+                    ? null
+                    : IgnorePointer(key: hud.key, ignoring: hud.action == null, child: hud),
+              ),
             ),
           ),
         ),

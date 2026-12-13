@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'colors.dart';
@@ -55,6 +56,9 @@ class AideaControlMetrics {
   double get control => touch ? 44 : 30;
   double get small => touch ? 34 : 24;
   double get fontSize => touch ? 15 : 13;
+  double get listInset => touch ? 16 : 14;
+  double get leadingSlot => touch ? 28 : 24;
+  double get listGap => 12;
   double get hairline => .5;
   double get icon => touch ? 21 : 18;
   double get smallIcon => touch ? 17 : 15;
@@ -68,6 +72,12 @@ class AideaTypography {
   final bool touch;
   static const tabularFigures = [FontFeature.tabularFigures()];
   TextStyle get body => TextStyle(
+    fontFamily: switch (defaultTargetPlatform) {
+      TargetPlatform.iOS || TargetPlatform.macOS => 'CupertinoSystemText',
+      TargetPlatform.windows => 'Segoe UI',
+      _ => null,
+    },
+    leadingDistribution: TextLeadingDistribution.even,
     fontFamilyFallback: const ['PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', 'Noto Sans CJK SC'],
     fontSize: touch ? 15 : 13,
     color: colors.label,
@@ -81,7 +91,7 @@ class AideaTypography {
   TextStyle get caption => body.copyWith(fontSize: touch ? 13 : 12, color: colors.labelSecondary);
   TextStyle get mono => body.copyWith(
     fontFamily: 'Menlo',
-    fontFamilyFallback: const ['Consolas', 'monospace', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC'],
+    fontFamilyFallback: const ['Consolas', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', 'monospace'],
     fontSize: touch ? 13 : 12,
     fontFeatures: tabularFigures,
     height: 1.6,

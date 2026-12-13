@@ -76,12 +76,21 @@ class AideaKeycap extends StatelessWidget {
   const AideaKeycap(this.keys, {super.key});
   final String keys;
   @override
-  Widget build(BuildContext context) => Text(
-    keys,
-    style: context.type.caption.copyWith(
-      fontSize: 11,
-      letterSpacing: .22,
-      color: context.colors.labelTertiary,
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+    decoration: BoxDecoration(
+      color: context.colors.fillSecondary,
+      borderRadius: BorderRadius.circular(5),
+      border: Border.all(width: .5, color: context.colors.hairline),
+    ),
+    child: Text(
+      keys,
+      style: context.type.caption.copyWith(
+        fontSize: 11,
+        letterSpacing: .22,
+        height: 1.25,
+        color: context.colors.labelSecondary,
+      ),
     ),
   );
 }
@@ -121,14 +130,18 @@ class AideaProgressRing extends StatelessWidget {
   @override
   Widget build(BuildContext context) => SizedBox.square(
     dimension: size,
-    child: CircularProgressIndicator(
-      value: value?.clamp(0, 1) ?? (context.aidea.reducedMotion ? 0.72 : null),
-      color: color ?? context.colors.accent,
-      backgroundColor: context.colors.fill,
-      strokeCap: StrokeCap.round,
-      strokeWidth: 2,
-      strokeAlign: -1,
-      padding: EdgeInsets.zero,
+    child: TweenAnimationBuilder<double>(
+      duration: context.aidea.motion.ms(300),
+      tween: Tween(end: value?.clamp(0, 1).toDouble() ?? .72),
+      builder: (context, progress, _) => CircularProgressIndicator(
+        value: value == null && !context.aidea.reducedMotion ? null : progress,
+        color: color ?? context.colors.accent,
+        backgroundColor: context.colors.fill,
+        strokeCap: StrokeCap.round,
+        strokeWidth: 2,
+        strokeAlign: -1,
+        padding: EdgeInsets.zero,
+      ),
     ),
   );
 }

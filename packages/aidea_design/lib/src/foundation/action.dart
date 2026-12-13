@@ -15,9 +15,12 @@ class AideaAction extends StatefulWidget {
     this.disabled = false,
     this.busy = false,
     this.scale = true,
+    this.hoverColor,
+    this.pressColor,
   });
   final VoidCallback? onPressed;
   final BorderRadius? radius;
+  final Color? hoverColor, pressColor;
   final String? label;
   final bool? selected;
   final bool disabled, busy, scale;
@@ -70,14 +73,18 @@ class _ActionState extends State<AideaAction> {
             scale: widget.scale && enabled && pressed ? 0.97 : 1,
             duration: t.motion.ms(100),
             child: AnimatedContainer(
-              duration: t.motion.feedback,
+              duration: t.motion.ms(pressed ? 70 : 150),
+              decoration: BoxDecoration(
+                borderRadius: radius,
+                boxShadow: enabled && focused ? [c.focusHalo] : null,
+              ),
               foregroundDecoration: BoxDecoration(
                 borderRadius: radius,
                 border: enabled && focused ? Border.all(width: 2, color: c.accent) : null,
                 color: enabled && pressed
-                    ? c.pressed
+                    ? widget.pressColor ?? c.pressed
                     : enabled && hover
-                    ? c.hover
+                    ? widget.hoverColor ?? c.hover
                     : Colors.transparent,
               ),
               child: IgnorePointer(

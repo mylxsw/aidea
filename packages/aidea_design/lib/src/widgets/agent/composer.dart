@@ -31,27 +31,33 @@ class AideaModelPickerPill extends StatelessWidget {
         child: Container(
           constraints: BoxConstraints(maxWidth: 280, minHeight: t.metrics.control),
           padding: const EdgeInsets.fromLTRB(6, 0, 10, 0),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            spacing: 7,
-            children: [
-              AideaProviderMark(provider),
-              Flexible(
-                flex: 3,
-                child: Text(model, style: t.typography.control, maxLines: 1, overflow: TextOverflow.ellipsis),
-              ),
-              if (thinking != null)
+          child: LayoutBuilder(
+            builder: (context, box) => Row(
+              mainAxisSize: MainAxisSize.min,
+              spacing: 7,
+              children: [
+                AideaProviderMark(provider),
                 Flexible(
-                  flex: 2,
                   child: Text(
-                    thinking!,
-                    style: t.typography.caption,
+                    model,
+                    style: t.typography.control,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),
-              Icon(Icons.keyboard_arrow_down_rounded, color: t.colors.labelTertiary, size: 14),
-            ],
+                if (thinking != null)
+                  ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: box.maxWidth * .26),
+                    child: Text(
+                      thinking!,
+                      style: t.typography.caption.copyWith(fontWeight: FontWeight.w500),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                Icon(Icons.keyboard_arrow_down_rounded, color: t.colors.labelTertiary, size: 14),
+              ],
+            ),
           ),
         ),
       ),
@@ -234,76 +240,143 @@ class _ComposerState extends State<AideaComposer> {
               Focus(
                 canRequestFocus: false,
                 onKeyEvent: _onKey,
-                child: TextField(
-                  controller: controller,
-                  minLines: 1,
-                  maxLines: 6,
-                  style: t.typography.body.copyWith(fontSize: t.touch ? 16 : 14, height: 1.5),
-                  decoration: InputDecoration(
-                    isDense: true,
-                    border: InputBorder.none,
-                    contentPadding: const EdgeInsets.fromLTRB(4, 10, 4, 6),
-                    hintText: widget.placeholder,
-                    hintStyle: TextStyle(color: c.labelTertiary),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(minHeight: t.touch ? 46 : 42, maxHeight: 168),
+                  child: TextField(
+                    controller: controller,
+                    minLines: 1,
+                    maxLines: 6,
+                    style: t.typography.body.copyWith(fontSize: t.touch ? 16 : 14, height: 1.5),
+                    decoration: InputDecoration(
+                      isDense: true,
+                      border: InputBorder.none,
+                      contentPadding: const EdgeInsets.fromLTRB(4, 10, 4, 6),
+                      hintText: widget.placeholder,
+                      hintStyle: TextStyle(color: c.labelTertiary),
+                    ),
                   ),
                 ),
               ),
-              Row(
-                spacing: 2,
-                children: [
-                  if (widget.onAttach != null)
-                    AideaIconButton(Icons.add_rounded, tooltip: '添加附件', onPressed: widget.onAttach),
-                  if (widget.onTools != null)
-                    AideaIconButton(
-                      Icons.tune_rounded,
-                      tooltip: '工具',
-                      active: widget.tools,
-                      onPressed: () => widget.onTools!(!widget.tools),
-                    ),
-                  if (widget.onThinking != null)
-                    AideaIconButton(
-                      Icons.auto_awesome_outlined,
-                      tooltip: '思考',
-                      active: widget.thinking,
-                      onPressed: () => widget.onThinking!(!widget.thinking),
-                    ),
-                  const Spacer(),
-                  ValueListenableBuilder(
-                    valueListenable: controller,
-                    builder: (context, value, _) {
-                      final busy = widget.busy;
-                      final enabled = busy ? widget.onStop != null : _canSend(value);
-                      return AideaAction(
-                        label: busy ? '停止' : '发送',
-                        onPressed: enabled ? (busy ? widget.onStop : _send) : null,
-                        child: Container(
-                          width: t.touch ? 38 : 32,
-                          height: t.touch ? 38 : 32,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: !enabled
-                                ? c.fill
-                                : busy
-                                ? c.label
-                                : c.accentFill,
-                          ),
-                          child: Icon(
-                            busy ? Icons.stop_rounded : Icons.arrow_upward_rounded,
-                            size: 18,
-                            color: !enabled
-                                ? c.labelTertiary
-                                : busy
-                                ? c.bg
-                                : c.onAccent,
+              LayoutBuilder(
+                builder: (context, box) {
+                  final labels =
+                      box.maxWidth >= (t.touch ? 324 : 292) &&
+                      MediaQuery.textScalerOf(context).scale(14) <= 16;
+                  return Row(
+                    spacing: 2,
+                    children: [
+                      if (widget.onAttach != null)
+                        AideaIconButton(Icons.add_rounded, tooltip: '添加附件', onPressed: widget.onAttach),
+                      if (widget.onTools != null)
+                        _ComposerTool(
+                          icon: Icons.build_outlined,
+                          title: '工具',
+                          labels: labels,
+                          active: widget.tools,
+                          onPressed: () => widget.onTools!(!widget.tools),
+                        ),
+                      if (widget.onThinking != null)
+                        _ComposerTool(
+                          icon: Icons.speed_rounded,
+                          title: '思考',
+                          labels: labels,
+                          active: widget.thinking,
+                          onPressed: () => widget.onThinking!(!widget.thinking),
+                        ),
+                      const Spacer(),
+                      if (!t.touch && box.maxWidth >= 460 && !widget.busy)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 10),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            spacing: 4,
+                            children: [
+                              if (widget.sendMode != AideaSendMode.enter)
+                                Text('⌘/Ctrl +', style: t.typography.caption),
+                              Icon(Icons.keyboard_return_rounded, size: 13, color: c.labelSecondary),
+                              Text('发送', style: t.typography.caption),
+                            ],
                           ),
                         ),
-                      );
-                    },
-                  ),
-                ],
+                      ValueListenableBuilder(
+                        valueListenable: controller,
+                        builder: (context, value, _) {
+                          final busy = widget.busy;
+                          final enabled = busy ? widget.onStop != null : _canSend(value);
+                          return AideaAction(
+                            label: busy ? '停止' : '发送',
+                            onPressed: enabled ? (busy ? widget.onStop : _send) : null,
+                            child: Container(
+                              width: t.touch ? 38 : 32,
+                              height: t.touch ? 38 : 32,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: !enabled
+                                    ? c.fill
+                                    : busy
+                                    ? c.label
+                                    : c.accentFill,
+                              ),
+                              child: Icon(
+                                busy ? Icons.stop_rounded : Icons.arrow_upward_rounded,
+                                size: 18,
+                                color: !enabled
+                                    ? c.labelTertiary
+                                    : busy
+                                    ? c.bg
+                                    : c.onAccent,
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ],
+                  );
+                },
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ComposerTool extends StatelessWidget {
+  const _ComposerTool({
+    required this.title,
+    required this.icon,
+    required this.active,
+    required this.labels,
+    required this.onPressed,
+  });
+  final String title;
+  final IconData icon;
+  final bool active, labels;
+  final VoidCallback onPressed;
+  @override
+  Widget build(BuildContext context) {
+    final t = context.aidea, c = t.colors;
+    if (!labels) return AideaIconButton(icon, tooltip: title, active: active, onPressed: onPressed);
+    final color = active ? c.accentInk : c.labelSecondary;
+    return AideaAction(
+      selected: active,
+      onPressed: onPressed,
+      child: Container(
+        height: t.touch ? 40 : 32,
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        decoration: BoxDecoration(color: active ? c.accentTint : null, borderRadius: t.radii.pill),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          spacing: 5,
+          children: [
+            Icon(icon, color: color, size: t.metrics.smallIcon),
+            Text(
+              title,
+              style: t.typography.control.copyWith(color: color, fontSize: t.touch ? 14 : 13),
+            ),
+            Icon(Icons.keyboard_arrow_down_rounded, color: color, size: 13),
+          ],
         ),
       ),
     );

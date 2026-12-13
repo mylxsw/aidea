@@ -3,8 +3,8 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../../theme/aidea_theme.dart';
-import '../../tokens/metrics.dart';
-import '../controls/buttons.dart';
+
+import '../../foundation/action.dart';
 import '../controls/indicators.dart';
 import '../surface/materials.dart';
 
@@ -41,25 +41,53 @@ class _MessageState extends State<AideaMessageBubble> {
     }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
-      spacing: 10,
+      spacing: 0,
       children: [
         if (widget.thinking != null) ...[
-          AideaButton(
-            '思考过程',
-            size: AideaSize.small,
-            leading: const Icon(Icons.auto_awesome_outlined),
-            trailing: Icon(open ? Icons.expand_less : Icons.expand_more),
-            onPressed: () => setState(() => open = !open),
-          ),
-          if (open)
-            Container(
-              padding: const EdgeInsets.only(left: 12),
-              decoration: BoxDecoration(
-                border: Border(left: BorderSide(width: 2, color: c.separator)),
+          Semantics(
+            expanded: open,
+            child: AideaAction(
+              onPressed: () => setState(() => open = !open),
+              child: Container(
+                constraints: BoxConstraints(minHeight: t.touch ? 30 : 26),
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                decoration: BoxDecoration(color: c.fillSecondary, borderRadius: t.radii.pill),
+                child: IconTheme(
+                  data: IconThemeData(size: 14, color: c.labelSecondary),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    spacing: 6,
+                    children: [
+                      const Icon(Icons.speed_rounded),
+                      Text('思考过程', style: t.typography.caption.copyWith(fontSize: t.touch ? 13.5 : 12.5)),
+                      AnimatedRotation(
+                        turns: open ? .5 : 0,
+                        duration: t.motion.toggle,
+                        child: const Icon(Icons.expand_more),
+                      ),
+                    ],
+                  ),
+                ),
               ),
-              child: SelectableText(widget.thinking!, style: t.typography.caption),
             ),
+          ),
         ],
+        if (widget.thinking != null) const SizedBox(height: 10),
+        AnimatedSize(
+          alignment: Alignment.topLeft,
+          duration: t.motion.toggle,
+          curve: Curves.easeOutCubic,
+          child: open && widget.thinking != null
+              ? Container(
+                  padding: const EdgeInsets.only(left: 12),
+                  margin: const EdgeInsets.only(bottom: 10),
+                  decoration: BoxDecoration(
+                    border: Border(left: BorderSide(width: 2, color: c.separator)),
+                  ),
+                  child: SelectableText(widget.thinking!, style: t.typography.caption.copyWith(height: 1.62)),
+                )
+              : const SizedBox.shrink(),
+        ),
         SelectableText(widget.text, style: t.typography.body.copyWith(height: 1.72)),
       ],
     );
@@ -91,7 +119,7 @@ class AideaArtifactCard extends StatelessWidget {
         final small = box.maxWidth < 330;
         final image = ClipRRect(
           borderRadius: BorderRadius.circular(10),
-          child: SizedBox(width: small ? double.infinity : 128, height: small ? 124 : 84, child: preview),
+          child: SizedBox(width: small ? double.infinity : 128, height: small ? 124 : 86, child: preview),
         );
         final info = Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -100,8 +128,9 @@ class AideaArtifactCard extends StatelessWidget {
             Row(
               spacing: 6,
               children: [
+                Icon(Icons.article_outlined, size: 13, color: context.colors.labelSecondary),
                 Text('成果物', style: context.type.caption),
-                if (updated) const AideaBadge('新更新'),
+                if (updated) const AideaBadge('新'),
               ],
             ),
             Text(title, style: context.type.heading, maxLines: 1, overflow: TextOverflow.ellipsis),
@@ -115,7 +144,7 @@ class AideaArtifactCard extends StatelessWidget {
                 children: [
                   image,
                   Expanded(child: info),
-                  const Icon(Icons.chevron_right_rounded),
+                  Icon(Icons.chevron_right_rounded, size: 16, color: context.colors.labelTertiary),
                 ],
               );
       },
@@ -123,17 +152,27 @@ class AideaArtifactCard extends StatelessWidget {
   );
 }
 
+class AideaStarter {
+  const AideaStarter(this.title, {required this.icon, this.subtitle, this.color, this.prompt});
+  final String title;
+  final String? subtitle, prompt;
+  final IconData icon;
+  final Color? color;
+}
+
 class AideaEmptyState extends StatelessWidget {
   const AideaEmptyState({
     super.key,
     this.title = '今天想做点什么？',
     this.subtitle,
-    required this.prompts,
+    this.prompts = const [],
+    this.starters = const [],
     required this.onPrompt,
   });
   final String title;
   final String? subtitle;
   final List<String> prompts;
+  final List<AideaStarter> starters;
   final ValueChanged<String> onPrompt;
   @override
   Widget build(BuildContext context) => Center(
@@ -143,7 +182,16 @@ class AideaEmptyState extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         spacing: 8,
         children: [
-          Image.asset('assets/aidea.webp', package: 'aidea_design', width: 56, height: 56),
+          DecoratedBox(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(15),
+              boxShadow: context.colors.cardShadow,
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(15),
+              child: Image.asset('assets/aidea.webp', package: 'aidea_design', width: 62, height: 62),
+            ),
+          ),
           Text(title, textAlign: TextAlign.center, style: context.type.display.copyWith(fontSize: 26)),
           if (subtitle != null) Text(subtitle!, textAlign: TextAlign.center, style: context.type.caption),
           const SizedBox(height: 8),
@@ -152,18 +200,47 @@ class AideaEmptyState extends StatelessWidget {
               spacing: 10,
               runSpacing: 10,
               children: [
-                for (final prompt in prompts)
+                for (final item in [
+                  ...starters,
+                  for (final (i, prompt) in prompts.indexed)
+                    AideaStarter(
+                      prompt,
+                      icon: const [
+                        Icons.trending_up,
+                        Icons.place_outlined,
+                        Icons.description_outlined,
+                        Icons.auto_awesome_outlined,
+                      ][i % 4],
+                    ),
+                ])
                   SizedBox(
                     width: box.maxWidth < 480 ? box.maxWidth : (box.maxWidth - 10) / 2,
                     child: AideaCard(
                       elevated: false,
-                      onPressed: () => onPrompt(prompt),
+                      onPressed: () => onPrompt(item.prompt ?? item.title),
                       padding: const EdgeInsets.all(14),
                       child: Row(
                         spacing: 12,
                         children: [
-                          Icon(Icons.auto_awesome_outlined, color: context.colors.accent),
-                          Expanded(child: Text(prompt, style: context.type.control)),
+                          Container(
+                            width: 32,
+                            height: 32,
+                            decoration: BoxDecoration(
+                              color: item.color ?? context.colors.accentFill,
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Icon(item.icon, color: Colors.white, size: 18),
+                          ),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              spacing: 2,
+                              children: [
+                                Text(item.title, style: context.type.control),
+                                if (item.subtitle != null) Text(item.subtitle!, style: context.type.caption),
+                              ],
+                            ),
+                          ),
                         ],
                       ),
                     ),

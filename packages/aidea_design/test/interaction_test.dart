@@ -302,6 +302,8 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     expect(find.text('已保存'), findsOneWidget);
     await tester.pump(const Duration(seconds: 2));
+    expect(controller.value, isNull);
+    await tester.pump(const Duration(milliseconds: 200));
     expect(find.text('已保存'), findsNothing);
   });
   testWidgets('agent disclosure, approval, sending and stop callbacks', (tester) async {

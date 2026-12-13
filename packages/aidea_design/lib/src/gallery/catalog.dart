@@ -38,8 +38,10 @@ class _Demo {
   // Some playground toggles add a slot or disable a callback. Document
   // the actual Dart argument rather than treating each toggle as a bool.
   String argument(_Param p) => switch ((api, p.name)) {
+    ('AideaModelPickerPill', 'level') => 'thinking',
     ('AideaIconButton', 'selected') => 'active',
     ('AideaTextField', 'disabled') => 'enabled',
+    ('AideaTextField', 'verification') => 'trailing',
     ('AideaRadio' || 'AideaChip', 'value') => 'selected',
     ('AideaSwitch' || 'AideaCheckbox' || 'AideaSegmentedControl' || 'AideaChoiceGroup', 'disabled') =>
       'onChanged',
@@ -58,6 +60,7 @@ class _Demo {
     if (const {'leading', 'trailing', 'child', 'action', 'dock', 'sidebar', 'inspector'}.contains(field)) {
       return 'Widget?';
     }
+    if (field == 'starters') return 'List<AideaStarter>';
     if (field == 'attachments' || field == 'prompts') return 'List<String>';
     if (field == 'error' || field == 'quote' || field == 'thinking' && api != 'AideaComposer') {
       return 'String?';
@@ -98,6 +101,7 @@ const _count = _Param('count', '数量', [3, 12, 99]);
 const _keycap = _Param('keys', '快捷键', ['⌘K', 'Ctrl K', 'Esc']);
 const _result = _Param('status', '状态', AideaStatus.values);
 const _trailing = _Param('trailing', '后置图标', [false, true]);
+const _codeField = _Param('verification', '验证码', [false, true]);
 const _secret = _Param('obscureText', '密码', [false, true]);
 
 String _name(Object value) => switch (value) {
@@ -237,6 +241,7 @@ final _controls = [
               'Claude',
               leading: const AideaProviderMark(AideaProvider.claude),
               subtitle: '默认模型',
+              value: 'Sonnet 5.5',
               checked: selected,
               selected: selected,
               onPressed: () => a.set(_selected, !selected),
@@ -259,7 +264,7 @@ final _controls = [
             """AideaButtonList(
   grouped: $grouped,
   items: [
-    AideaButtonListItem('Claude', subtitle: '默认模型',
+    AideaButtonListItem('Claude', subtitle: '默认模型', value:'Sonnet 5.5',
       leading: const AideaProviderMark(AideaProvider.claude),
       checked: $selected, selected: $selected, onPressed: () {}),
     AideaButtonListItem('消息提醒', leading: const Icon(Icons.notifications_none),
@@ -295,35 +300,59 @@ final _controls = [
 )''',
     );
   }),
-  _Demo('输入框', 'AideaTextField', Icons.text_fields_rounded, [_error, _disabled, _icon, _secret], (
+  _Demo('输入框', 'AideaTextField', Icons.text_fields_rounded, [_error, _disabled, _icon, _secret, _codeField], (
     context,
     a,
   ) {
-    final error = a.get(_error), enabled = !a.get(_disabled), icon = a.get(_icon), secret = a.get(_secret);
-    final hint = secret ? '输入密码' : '搜索对话';
+    final error = a.get(_error),
+        enabled = !a.get(_disabled),
+        icon = a.get(_icon),
+        verification = a.get(_codeField),
+        secret = !verification && a.get(_secret);
+    final hint = verification
+        ? '验证码'
+        : secret
+        ? '输入密码'
+        : '搜索对话';
+    final glyph = verification
+        ? 'sms_outlined'
+        : secret
+        ? 'key_rounded'
+        : 'search_rounded';
     return (
       view: AideaTextField(
+        key: ValueKey(hint),
         placeholder: hint,
         enabled: enabled,
         obscureText: secret,
+        revealable: secret,
+        clearable: !secret && !verification,
         error: error ? '请输入有效内容' : null,
-        leading: icon ? Icon(secret ? Icons.key_rounded : Icons.search_rounded) : null,
-        trailing: secret
-            ? AideaIconButton(
-                Icons.visibility_outlined,
-                tooltip: '显示',
-                size: AideaSize.small,
-                onPressed: () => a.set(_secret, false),
+        leading: icon
+            ? Icon(
+                verification
+                    ? Icons.sms_outlined
+                    : secret
+                    ? Icons.key_rounded
+                    : Icons.search_rounded,
               )
+            : null,
+        trailing: verification
+            ? const _CodeRequest()
+            : secret
+            ? null
             : const AideaKeycap('⌘K'),
       ),
       code:
           """AideaTextField(
-  placeholder: '$hint',
-  enabled: $enabled,
-  obscureText: $secret,
-  leading: ${icon ? 'const Icon(Icons.${secret ? 'key_rounded' : 'search_rounded'})' : 'null'},
-  trailing: ${secret ? "AideaIconButton(Icons.visibility_outlined, tooltip: '显示', size: AideaSize.small, onPressed: () {})" : "const AideaKeycap('⌘K')"},
+  placeholder: '$hint', enabled: $enabled,
+  obscureText: $secret, revealable: $secret, clearable: ${!secret && !verification},
+  leading: ${icon ? 'const Icon(Icons.$glyph)' : 'null'},
+  trailing: ${verification
+              ? "AideaButton('获取验证码', size: AideaSize.small, onPressed: () {})"
+              : secret
+              ? 'null'
+              : "const AideaKeycap('⌘K')"},
   error: ${error ? "'请输入有效内容'" : 'null'},
 )""",
     );
@@ -349,7 +378,31 @@ final _controls = [
         'AideaChip' => "AideaChip('深度思考', selected: $v, onPressed: ${_callback(disabled)})",
         _ => '$api(value: $v, onChanged: ${disabled ? 'null' : '(value) {}'})',
       };
-      return (view: view, code: code);
+      final example = switch (api) {
+        'AideaChip' => view,
+        'AideaRadio' => AideaGroupedSurface(
+          children: [
+            AideaButtonListItem('跟随系统', trailing: view, disabled: disabled, onPressed: () => toggle(true)),
+            AideaButtonListItem(
+              '简体中文',
+              trailing: AideaRadio(selected: !v, onPressed: disabled ? null : () => toggle(false)),
+              disabled: disabled,
+              onPressed: () => toggle(false),
+            ),
+          ],
+        ),
+        _ => AideaGroupedSurface(
+          children: [
+            AideaButtonListItem(
+              api == 'AideaSwitch' ? '任务完成时通知' : '保留对话记录',
+              trailing: view,
+              disabled: disabled,
+              onPressed: callback,
+            ),
+          ],
+        ),
+      };
+      return (view: example, code: code);
     }),
   _Demo('选项组', 'AideaChoiceGroup', Icons.grid_view_outlined, [_index, _disabled], (context, a) {
     final index = a.get(_index), disabled = a.get(_disabled);
@@ -370,7 +423,13 @@ final _controls = [
   _Demo('徽章与计数', 'AideaBadge', Icons.looks_3_outlined, [_count, _keycap], (context, a) {
     final n = a.get(_count), key = a.get(_keycap);
     return (
-      view: Wrap(spacing: 16, children: [AideaBadge('$n'), AideaCountPill(n), AideaKeycap(key)]),
+      view: AideaGroupedSurface(
+        children: [
+          AideaButtonListItem('任务', leading: const Icon(Icons.checklist_rounded), trailing: AideaBadge('$n')),
+          AideaButtonListItem('最近对话', leading: const Icon(Icons.forum_outlined), trailing: AideaCountPill(n)),
+          AideaButtonListItem('搜索', leading: const Icon(Icons.search), trailing: AideaKeycap(key)),
+        ],
+      ),
       code:
           """Wrap(
   spacing: AideaSpacing.s4,
@@ -381,7 +440,9 @@ final _controls = [
   _Demo('状态标记', 'AideaStatusBadge', Icons.circle_outlined, [_result], (context, a) {
     final s = a.get(_result), label = ['已连接', '失败', '等待中', '未启用'][s.index];
     return (
-      view: AideaStatusBadge(label, status: s),
+      view: AideaGroupedSurface(
+        children: [AideaButtonListItem('对话服务', trailing: AideaStatusBadge(label, status: s))],
+      ),
       code: "AideaStatusBadge('$label', status: AideaStatus.${s.name})",
     );
   }),
@@ -406,3 +467,35 @@ final _controls = [
     );
   }, aliases: 'AideaProgressRing 进度环'),
 ];
+
+class _CodeRequest extends StatefulWidget {
+  const _CodeRequest();
+  @override
+  State<_CodeRequest> createState() => _CodeRequestState();
+}
+
+class _CodeRequestState extends State<_CodeRequest> {
+  Timer? timer;
+  int remaining = 0;
+  void start() {
+    setState(() => remaining = 60);
+    timer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      setState(() => remaining--);
+      if (remaining == 0) timer.cancel();
+    });
+  }
+
+  @override
+  void dispose() {
+    timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AideaButton(
+    remaining == 0 ? '获取验证码' : '${remaining}s',
+    size: AideaSize.small,
+    role: AideaButtonRole.text,
+    onPressed: remaining == 0 ? start : null,
+  );
+}
