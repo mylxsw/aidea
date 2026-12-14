@@ -66,7 +66,9 @@ void main() {
       await t.pumpAndSettle();
       await navigate(find.widgetWithText(AideaNavItem, '任务'));
       expect(find.text('First task'), findsOneWidget);
-      await io(t, () => t.tap(find.text('Second task')));
+      final view = find.widgetWithText(AideaButton, '查看');
+      expect(view, findsNWidgets(2));
+      await io(t, () => t.tap(view.first));
       await ui.flush(t, () => f.app.agent.selected == old);
       expect(find.byType(AideaComposer), findsOneWidget);
       await t.pumpWidget(const SizedBox());

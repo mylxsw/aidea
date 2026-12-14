@@ -437,13 +437,13 @@ class AideaAppShellState extends State<AideaAppShell> {
       _inspecting = false;
     }
   });
-  void toggleInspector() => setState(() {
-    if (_canSplit) {
-      _split = !_split;
-    } else {
-      _inspecting = !_inspecting;
-      _drawer = false;
-    }
+  void toggleInspector() => showInspector(!inspectorOpen);
+
+  // The host may supply the inspector in the same frame as this request.
+  void showInspector(bool open) => setState(() {
+    _split = open && _canSplit;
+    _inspecting = open && !_canSplit;
+    if (_inspecting) _drawer = false;
   });
   void closeDrawer() {
     if (_drawer || _inspecting) {
@@ -494,7 +494,10 @@ class AideaAppShellState extends State<AideaAppShell> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.sidebarVisible != widget.sidebarVisible) _pinned = widget.sidebarVisible;
     if (oldWidget.inspectorVisible != widget.inspectorVisible) _split = widget.inspectorVisible;
-    if (widget.inspector == null) _inspecting = false;
+    if (widget.inspector == null) {
+      _split = false;
+      _inspecting = false;
+    }
     if (widget.sidebar == null) _drawer = false;
   }
 
@@ -514,62 +517,60 @@ class AideaAppShellState extends State<AideaAppShell> {
   );
   Widget _trailingTools(AideaThemeData t, bool split, bool inspect) => TextFieldTapRegion(
     enabled: !split,
-    child: AideaFloatingToolbar(
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        spacing: 2,
-        children: [
-          if (widget.onTasks != null)
-            Tooltip(
-              key: widget.tasksKey,
-              message: '任务',
-              child: AideaAction(
-                onPressed: widget.onTasks,
-                child: SizedBox.square(
-                  dimension: t.metrics.control,
-                  child: Stack(
-                    alignment: Alignment.center,
-                    clipBehavior: Clip.none,
-                    children: [
-                      if (widget.taskProgress == null)
-                        Icon(LucideIcons.listChecks, size: t.metrics.icon)
-                      else
-                        AideaProgressRing(value: widget.taskProgress == 0 ? null : widget.taskProgress),
-                      if (widget.taskCount > 0)
-                        Positioned(
-                          top: -2,
-                          right: -2,
-                          child: Container(
-                            constraints: const BoxConstraints(minWidth: 15, minHeight: 15),
-                            padding: const EdgeInsets.symmetric(horizontal: 3),
-                            decoration: BoxDecoration(color: t.colors.accentFill, borderRadius: t.radii.pill),
-                            child: Text(
-                              widget.taskCount > 99 ? '99+' : '${widget.taskCount}',
-                              textAlign: TextAlign.center,
-                              style: t.typography.control.copyWith(
-                                fontSize: 10,
-                                height: 1.5,
-                                color: t.colors.onAccent,
-                              ),
-                            ),
-                          ),
-                        ),
-                    ],
+    child: Stack(
+      clipBehavior: Clip.none,
+      children: [
+        AideaFloatingToolbar(
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            spacing: 2,
+            children: [
+              if (widget.onTasks != null)
+                Tooltip(
+                  key: widget.tasksKey,
+                  message: '任务',
+                  child: AideaAction(
+                    onPressed: widget.onTasks,
+                    child: SizedBox.square(
+                      dimension: t.metrics.control,
+                      child: Center(
+                        child: widget.taskProgress == null
+                            ? Icon(LucideIcons.listChecks, size: t.metrics.icon)
+                            : AideaProgressRing(value: widget.taskProgress == 0 ? null : widget.taskProgress),
+                      ),
+                    ),
                   ),
+                ),
+              if (inspect)
+                AideaIconButton(
+                  LucideIcons.panelRight,
+                  tooltip: '检视面板',
+                  active: inspectorOpen,
+                  onPressed: toggleInspector,
+                ),
+              if (widget.onMore != null)
+                AideaIconButton(LucideIcons.ellipsis, tooltip: '更多', onPressed: widget.onMore),
+            ],
+          ),
+        ),
+        // Paint above the glass clip, including when the toolbar is a single circle.
+        if (widget.onTasks != null && widget.taskCount > 0)
+          Padding(
+            padding: EdgeInsets.only(top: 1, left: t.metrics.control - 10),
+            child: IgnorePointer(
+              child: Container(
+                constraints: const BoxConstraints(minWidth: 15, minHeight: 15),
+                padding: const EdgeInsets.symmetric(horizontal: 3),
+                decoration: BoxDecoration(color: t.colors.accentFill, borderRadius: t.radii.pill),
+                child: Text(
+                  widget.taskCount > 99 ? '99+' : '${widget.taskCount}',
+                  textAlign: TextAlign.center,
+                  style: t.typography.control.copyWith(fontSize: 10, height: 1.5, color: t.colors.onAccent),
                 ),
               ),
             ),
-          if (inspect)
-            AideaIconButton(
-              LucideIcons.panelRight,
-              tooltip: '检视面板',
-              active: inspectorOpen,
-              onPressed: toggleInspector,
-            ),
-          if (widget.onMore != null)
-            AideaIconButton(LucideIcons.ellipsis, tooltip: '更多', onPressed: widget.onMore),
-        ],
-      ),
+          ),
+      ],
     ),
   );
 

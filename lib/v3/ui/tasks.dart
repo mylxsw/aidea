@@ -101,6 +101,8 @@ class _TasksState extends State<_Tasks> {
                       status == AideaTaskStatus.failed)) {
             continue;
           }
+          void openTask() => widget.select(info.id);
+          final confirm = status == AideaTaskStatus.waitingConfirm;
           (groups[status] ??= []).add(
             AideaButtonListItem(
               compact || run.prompt.isEmpty ? info.title : run.prompt,
@@ -113,8 +115,15 @@ class _TasksState extends State<_Tasks> {
                         ? toolSummary(live!.approvals.first.proposal)
                         : p.basename(info.workspace)
                   : '${info.title} · ${info.model.name ?? info.model.id}',
-              chevron: true,
-              onPressed: () => widget.select(info.id),
+              trailing: AideaButton(
+                confirm ? '去确认' : '查看',
+                role: confirm
+                    ? AideaButtonRole.primary
+                    : AideaButtonRole.secondary,
+                size: AideaSize.small,
+                onPressed: openTask,
+              ),
+              onPressed: openTask,
             ),
           );
         }

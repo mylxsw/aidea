@@ -33,6 +33,49 @@ void main() {
     expect(find.text('引用追问'), findsNothing);
   });
 
+  testWidgets('a removed inspector stays closed until explicitly opened', (t) async {
+    final key = GlobalKey<AideaAppShellState>();
+    Future<void> mount(bool available) async {
+      await t.pumpWidget(
+        host(
+          AideaAppShell(key: key, inspector: available ? const Text('详情') : null, child: const Text('对话')),
+        ),
+      );
+      await t.pumpAndSettle();
+    }
+
+    await mount(true);
+    key.currentState!.showInspector(true);
+    await t.pumpAndSettle();
+    expect(find.byType(AideaSplitPane), findsOneWidget);
+    await mount(false);
+    await mount(true);
+    expect(find.byType(AideaSplitPane), findsNothing);
+    key.currentState!
+      ..showInspector(true)
+      ..showInspector(true);
+    await t.pumpAndSettle();
+    expect(find.text('详情'), findsOneWidget);
+  });
+
+  testWidgets('single task badge stays outside the glass clip and passes taps through', (t) async {
+    var taps = 0;
+    for (final count in [1, 100]) {
+      await t.pumpWidget(
+        host(AideaAppShell(taskCount: count, onTasks: () => taps++, child: const Text('任务页'))),
+      );
+      await t.pumpAndSettle();
+      final badge = find.text(count == 1 ? '1' : '99+');
+      expect(find.ancestor(of: badge, matching: find.byType(AideaGlassSurface)), findsNothing);
+      final rect = t.getRect(badge);
+      expect(rect.right, lessThanOrEqualTo(t.getRect(find.byType(AideaAppShell)).right));
+      expect(rect.top, greaterThan(0));
+      await t.tapAt(t.getRect(find.byTooltip('任务')).topRight + const Offset(-6, 6));
+      await t.pumpAndSettle();
+    }
+    expect(taps, 2);
+  });
+
   testWidgets('preview is opt-in and toolbar actions preserve the draft', (t) async {
     final calls = <String>[];
     await t.pumpWidget(

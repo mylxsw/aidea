@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:markdown/markdown.dart' as md;
 
+import '../../foundation/action.dart';
 import '../../theme/aidea_theme.dart';
 import '../../tokens/metrics.dart';
 import '../controls/buttons.dart';
@@ -317,29 +318,43 @@ class _QuoteSelectionState extends State<AideaQuoteSelection> {
     scroll?.addListener(menu.remove);
     menu.show(
       context: context,
-      contextMenuBuilder: (_) => TextSelectionToolbar(
-        toolbarBuilder: (context, child) => AideaGlassSurface(
-          radius: context.aidea.radii.pill,
-          padding: const EdgeInsets.all(3),
-          child: child,
-        ),
-        anchorAbove: anchors.primaryAnchor,
-        anchorBelow: anchors.secondaryAnchor ?? event.position,
-        children: [
-          AideaButton(
-            '引用追问',
-            role: AideaButtonRole.text,
-            leading: const Icon(LucideIcons.quote),
-            onPressed: () => finish(() => widget.onQuote?.call(text)),
+      contextMenuBuilder: (context) {
+        final t = context.aidea;
+        Widget action(String label, VoidCallback onPressed, {IconData? icon}) => AideaAction(
+          onPressed: () => finish(onPressed),
+          child: Container(
+            height: t.touch ? 40 : 32,
+            padding: const EdgeInsets.symmetric(horizontal: 11),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              spacing: 6,
+              children: [
+                if (icon != null) Icon(icon, size: 14, color: t.colors.label),
+                Text(label, style: t.typography.control.copyWith(fontWeight: FontWeight.w500)),
+              ],
+            ),
           ),
-          AideaButton(
-            '复制',
-            leading: const Icon(LucideIcons.copy),
-            role: AideaButtonRole.text,
-            onPressed: () => finish(() => Clipboard.setData(ClipboardData(text: text))),
+        );
+        return TextSelectionToolbar(
+          toolbarBuilder: (context, child) => AideaGlassSurface(
+            radius: t.radii.pill,
+            padding: const EdgeInsets.all(4),
+            child: Material(type: MaterialType.transparency, child: child),
           ),
-        ],
-      ),
+          anchorAbove: anchors.primaryAnchor,
+          anchorBelow: anchors.secondaryAnchor ?? event.position,
+          children: [
+            action('引用追问', () => widget.onQuote?.call(text), icon: LucideIcons.quote),
+            Container(
+              width: .5,
+              height: 18,
+              margin: const EdgeInsets.symmetric(horizontal: 4),
+              color: t.colors.separator,
+            ),
+            action('复制', () => Clipboard.setData(ClipboardData(text: text))),
+          ],
+        );
+      },
     );
   }
 

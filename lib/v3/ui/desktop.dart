@@ -107,17 +107,48 @@ class _DesktopState extends State<Desktop> {
   final tasksKey = GlobalKey();
   _Preview? preview;
 
+  bool hasPreviewFiles(Conversation c) =>
+      c.artifacts.values.any((a) => a.operation != 'delete_file') ||
+      _attachmentPaths(c).isNotEmpty;
+
+  Future<void> showTaskDetails() async {
+    final id = current;
+    if (id == null) return;
+    final target = await modal<_Preview>(
+      context,
+      Builder(
+        builder: (c) => _Inspector(
+          app,
+          session,
+          workspace,
+          null,
+          (value) => Navigator.pop(c, value),
+          setQuote,
+          () => Navigator.pop(c),
+        ),
+      ),
+      width: 560,
+      padding: EdgeInsets.zero,
+    );
+    if (mounted && target != null && current == id) showPreview(target);
+  }
+
   void showPreview(_Preview? next) {
+    final c = session?.conversation;
+    if (c == null) return;
+    if (next == null && !hasPreviewFiles(c)) {
+      setState(resetPanel);
+      showTaskDetails();
+      return;
+    }
     setState(() => preview = next);
-    final state = shell.currentState!;
-    if (!state.inspectorOpen) state.toggleInspector();
+    shell.currentState!.showInspector(true);
   }
 
   void resetPanel() {
     preview = null;
-    final state = shell.currentState;
-    if (state?.inspectorOpen == true) state!.toggleInspector();
-    state?.closeDrawer();
+    shell.currentState?.showInspector(false);
+    shell.currentState?.closeDrawer();
   }
 
   String? quote;
@@ -567,23 +598,7 @@ class _DesktopState extends State<Desktop> {
     if (!mounted || action == null) return;
     switch (action) {
       case '任务详情':
-        final target = await modal<_Preview>(
-          context,
-          Builder(
-            builder: (c) => _Inspector(
-              app,
-              session,
-              workspace,
-              null,
-              (value) => Navigator.pop(c, value),
-              setQuote,
-              () => Navigator.pop(c),
-            ),
-          ),
-          width: 560,
-          padding: EdgeInsets.zero,
-        );
-        if (mounted && target != null && current == s.id) showPreview(target);
+        if (current == s.id) await showTaskDetails();
       case '重命名':
         var title = s.title;
         final result = await modal<String>(
@@ -846,11 +861,7 @@ class _DesktopState extends State<Desktop> {
           !allTasks &&
           s != null &&
           meta != null &&
-          (preview != null ||
-              s.conversation.artifacts.values.any(
-                (a) => a.operation != 'delete_file',
-              ) ||
-              _attachmentPaths(s.conversation).isNotEmpty);
+          (preview != null || hasPreviewFiles(s.conversation));
       final running = opened.values.where(
         (v) => taskStatus(v) == AideaTaskStatus.running,
       );

@@ -157,6 +157,16 @@ void main() {
       tester.widget<AideaTaskCard>(find.byType(AideaTaskCard)).status,
       AideaTaskStatus.waitingConfirm,
     );
+    await tester.tap(find.byTooltip('任务'));
+    await tester.pumpAndSettle();
+    final confirm = find.widgetWithText(AideaButton, '去确认');
+    expect(tester.widget<AideaButton>(confirm).role, AideaButtonRole.primary);
+    await tester.tap(find.text('查看全部'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<AideaButton>(confirm).role, AideaButtonRole.primary);
+    await tester.runAsync(() => tester.tap(confirm));
+    await waitFor(() => find.byType(AideaConfirmCard).evaluate().isNotEmpty);
+    expect(session.approvals, hasLength(1));
     final actions = find
         .ancestor(of: find.text('批准'), matching: find.byType(Wrap))
         .first;
