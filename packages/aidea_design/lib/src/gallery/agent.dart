@@ -19,14 +19,24 @@ const _steps = [
 ];
 const _details = {'日历': '个人', '时间': '12 月 18 日至 22 日', '地点': '日本 · 京都'};
 const _suggestions = [
-  AideaStarter('整理本周周报', icon: Icons.trending_up, subtitle: '根据日历和提交记录生成', color: Color(0xff4c7bb5)),
-  AideaStarter('规划一次短途旅行', icon: Icons.place_outlined, subtitle: '周末两日游及花费估算', color: Color(0xff3e8e6e)),
-  AideaStarter('读文件并总结', icon: Icons.description_outlined, subtitle: '找出合同里的付款时间', color: Color(0xffc9962b)),
+  AideaStarter('整理本周周报', icon: Icons.trending_up, subtitle: '根据日历和提交记录生成', color: AideaColors.starterReport),
+  AideaStarter(
+    '规划一次短途旅行',
+    icon: Icons.place_outlined,
+    subtitle: '周末两日游及花费估算',
+    color: AideaColors.starterTravel,
+  ),
+  AideaStarter(
+    '读文件并总结',
+    icon: Icons.description_outlined,
+    subtitle: '找出合同里的付款时间',
+    color: AideaColors.starterFile,
+  ),
   AideaStarter(
     '比较后给建议',
     icon: Icons.auto_awesome_outlined,
     subtitle: '换一台适合出差的笔记本',
-    color: Color(0xff8a64b0),
+    color: AideaColors.starterCompare,
   ),
 ];
 const _art = _MapPreview();

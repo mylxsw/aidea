@@ -4,20 +4,24 @@ import '../../theme/aidea_theme.dart';
 import '../../tokens/metrics.dart';
 
 class AideaBadge extends StatelessWidget {
-  const AideaBadge(this.label, {super.key});
+  const AideaBadge(this.label, {super.key, this.subtle = false});
+  final bool subtle;
   final String label;
   @override
   Widget build(BuildContext context) => Container(
     constraints: const BoxConstraints(minHeight: 18, minWidth: 18),
     padding: const EdgeInsets.symmetric(horizontal: 6),
-    decoration: BoxDecoration(color: context.colors.accentFill, borderRadius: context.aidea.radii.pill),
+    decoration: BoxDecoration(
+      color: subtle ? context.colors.accentTint : context.colors.accentFill,
+      borderRadius: subtle ? BorderRadius.circular(6) : context.aidea.radii.pill,
+    ),
     child: Text(
       label,
       textAlign: TextAlign.center,
       style: context.type.control.copyWith(
-        fontSize: 11,
+        fontSize: subtle ? 10.5 : 11,
         height: 1.62,
-        color: context.colors.onAccent,
+        color: subtle ? context.colors.accent : context.colors.onAccent,
         fontFeatures: AideaTypography.tabularFigures,
       ),
     ),

@@ -10,21 +10,7 @@ import '../controls/selection.dart';
 import '../controls/text_field.dart';
 import '../overlays/presentation.dart';
 import 'composer.dart';
-
-enum AideaReasoning {
-  off('关闭', 0),
-  minimal('最少', .5),
-  low('低', 1),
-  auto('自动', 1.5),
-  medium('中', 2),
-  enabled('开启', 2),
-  high('高', 3),
-  always('始终开启', 2);
-
-  const AideaReasoning(this.label, this.weight);
-  final String label;
-  final double weight;
-}
+import '../../../reasoning.dart';
 
 class AideaModelOption {
   const AideaModelOption(
@@ -54,13 +40,7 @@ class AideaModelOption {
   final AideaProvider provider;
   final bool byok;
   final List<AideaReasoning> levels;
-  AideaReasoning? nearest(AideaReasoning? requested) {
-    if (levels.isEmpty) return null;
-    if (levels.contains(requested)) return requested;
-    final weight = requested?.weight ?? AideaReasoning.medium.weight;
-    double distance(AideaReasoning x) => (x.weight - weight).abs();
-    return levels.reduce((a, b) => distance(a) <= distance(b) ? a : b);
-  }
+  AideaReasoning? nearest(AideaReasoning? requested) => levels.nearest(requested);
 }
 
 typedef AideaModelSelection = ({AideaModelOption model, AideaReasoning? level});
@@ -85,10 +65,13 @@ class AideaModelPicker extends StatelessWidget {
   Widget build(BuildContext context) {
     void show() => showAideaPopover<void>(context, width: 380, builder: (_) => _PickerMenu(this));
     if (triggerLabel != null) return AideaButton(triggerLabel!, onPressed: show);
+    final reasoning = model.nearest(level);
     return AideaModelPickerPill(
       provider: model.provider,
       model: model.name,
-      thinking: model.nearest(level)?.label,
+      thinking: reasoning == null || reasoning == AideaReasoning.off || model.levels.length == 1
+          ? null
+          : '思考 ${reasoning.label}',
       onPressed: show,
     );
   }
@@ -108,8 +91,17 @@ class _MenuState extends State<_PickerMenu> {
   final highlightedKey = GlobalKey();
   late final current = widget.picker.model;
   late var level = current.nearest(widget.picker.level);
-  late List<AideaModelOption> results = filtered('');
-  int highlighted = 0;
+  late final all = filtered('');
+  late final currentIndex = all.indexWhere(isCurrent);
+  late List<AideaModelOption> results = all;
+  // Only an explicit search or navigation creates a candidate to submit.
+  int? highlighted;
+
+  bool isCurrent(AideaModelOption m) =>
+      m.byok == current.byok &&
+      m.provider == current.provider &&
+      m.group == current.group &&
+      m.id == current.id;
 
   // The same flattened order drives group headers, focus and submission,
   // including identically named models billed to different channels.
@@ -137,17 +129,25 @@ class _MenuState extends State<_PickerMenu> {
       if (!search.value.composing.isCollapsed) return KeyEventResult.ignored;
       final key = event.logicalKey;
       if (key == LogicalKeyboardKey.enter || key == LogicalKeyboardKey.numpadEnter) {
-        if (event is KeyDownEvent) choose(highlighted);
+        if (event is KeyDownEvent) submit();
         return KeyEventResult.handled;
       }
       if (key != LogicalKeyboardKey.arrowDown && key != LogicalKeyboardKey.arrowUp) {
         return KeyEventResult.ignored;
       }
-      highlight((highlighted + (key == LogicalKeyboardKey.arrowDown ? 1 : -1)) % results.length);
+      final down = key == LogicalKeyboardKey.arrowDown;
+      final from = highlighted ?? currentIndex;
+      if (from < 0) {
+        highlight(down ? 0 : results.length - 1);
+      } else {
+        highlight((from + (down ? 1 : -1)) % results.length);
+      }
       return KeyEventResult.handled;
     };
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && !context.aidea.touch) focus.requestFocus();
+      if (!mounted) return;
+      if (!context.aidea.touch) focus.requestFocus();
+      revealHighlight();
     });
   }
 
@@ -158,26 +158,34 @@ class _MenuState extends State<_PickerMenu> {
     super.dispose();
   }
 
-  void highlight(int index) {
-    setState(() => highlighted = index);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      final target = highlightedKey.currentContext;
-      if (target != null) Scrollable.ensureVisible(target, alignment: .5);
-    });
+  void revealHighlight() {
+    final target = highlightedKey.currentContext;
+    if (target != null) Scrollable.ensureVisible(target, alignment: .5);
   }
 
-  void choose(int index) {
-    if (closing || index >= results.length) return;
+  void highlight(int? index) {
+    setState(() => highlighted = index);
+    WidgetsBinding.instance.addPostFrameCallback((_) => revealHighlight());
+  }
+
+  void submit() {
+    if (results.isEmpty || !search.value.composing.isCollapsed) return;
+    final index = highlighted;
+    choose(index == null ? null : results[index]);
+  }
+
+  void choose(AideaModelOption? model) {
+    if (closing) return;
     closing = true;
-    final model = results[index];
     Navigator.pop(context);
-    widget.picker.onChanged((model: model, level: model.nearest(level ?? widget.picker.level)));
+    if (model == null) return;
+    widget.picker.onChanged((model: model, level: model.nearest(level)));
   }
 
   Widget row(int index, AideaModelOption m) {
     final t = context.aidea;
-    final selected = m.id == current.id && m.byok == current.byok && m.group == current.group;
-    final active = index == highlighted;
+    final selected = isCurrent(m);
+    final active = index == (highlighted ?? currentIndex);
     return Focus(
       canRequestFocus: false,
       onFocusChange: (focused) {
@@ -185,20 +193,21 @@ class _MenuState extends State<_PickerMenu> {
       },
       child: AideaAction(
         selected: selected,
-        onPressed: () => choose(index),
-        radius: BorderRadius.circular(t.radii.row),
+        onPressed: () => choose(m),
+        radius: BorderRadius.circular(12),
+        hoverColor: active ? Colors.transparent : t.colors.glassLens,
         child: Container(
           key: active ? highlightedKey : null,
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-          constraints: BoxConstraints(minHeight: t.touch ? 54 : 46),
+          padding: EdgeInsets.symmetric(horizontal: 10, vertical: t.touch ? 10 : 7),
+          constraints: BoxConstraints(minHeight: t.touch ? 52 : 42),
           decoration: BoxDecoration(
-            color: active ? t.colors.accentTint : null,
-            borderRadius: BorderRadius.circular(t.radii.row),
+            color: active ? t.colors.glassLens : null,
+            borderRadius: BorderRadius.circular(12),
           ),
           child: Row(
-            spacing: 8,
+            spacing: 10,
             children: [
-              AideaProviderMark(m.provider),
+              AideaProviderMark(m.provider, size: 28),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -212,10 +221,17 @@ class _MenuState extends State<_PickerMenu> {
                           Container(
                             margin: const EdgeInsets.only(left: 6),
                             padding: const EdgeInsets.symmetric(horizontal: 5),
-                            decoration: BoxDecoration(color: t.colors.accentTint, borderRadius: t.radii.pill),
+                            decoration: BoxDecoration(
+                              color: t.colors.fill,
+                              borderRadius: BorderRadius.circular(5),
+                            ),
                             child: Text(
                               '默认',
-                              style: t.typography.caption.copyWith(color: t.colors.accentInk),
+                              style: t.typography.caption.copyWith(
+                                color: t.colors.labelSecondary,
+                                fontSize: 10,
+                                fontWeight: FontWeight.w700,
+                              ),
                             ),
                           ),
                       ],
@@ -293,10 +309,11 @@ class _MenuState extends State<_PickerMenu> {
           leading: const Icon(Icons.search),
           clearable: true,
           onChanged: (s) {
-            results = filtered(s);
-            highlight(0);
+            final empty = s.trim().isEmpty;
+            results = empty ? all : filtered(s);
+            highlight(empty ? null : 0);
           },
-          onSubmitted: (_) => choose(highlighted),
+          onSubmitted: (_) => submit(),
         ),
         if (phone) thinking,
         ConstrainedBox(

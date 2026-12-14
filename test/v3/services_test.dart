@@ -184,6 +184,7 @@ while read -r line; do :; done
                 ModelDescriptor(
                   p.id,
                   p.protocol == Protocol.gemini ? 'gemini-2.5-flash' : 'test',
+                  supportReasoning: true,
                 ),
             ],
             appearance: Appearance.dark,

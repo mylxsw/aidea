@@ -1,6 +1,8 @@
 /// AIdea V3. The optional gallery has a separate entry point.
 library;
 
+export 'reasoning.dart';
+
 export 'src/foundation/glass_scope.dart';
 export 'src/foundation/provider_mark.dart';
 export 'src/theme/aidea_theme.dart';

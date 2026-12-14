@@ -12,6 +12,7 @@ enum AideaTaskStatus {
   waitingConfirm('等你确认'),
   paused('已暂停'),
   done('已完成'),
+  denied('已拒绝'),
   failed('失败');
 
   const AideaTaskStatus(this.label);
@@ -30,7 +31,7 @@ class AideaTaskStatusGlyph extends StatelessWidget {
       child: SizedBox.square(
         dimension: 18,
         child: switch (status) {
-          AideaTaskStatus.running => AideaProgressRing(value: progress),
+          AideaTaskStatus.running => AideaProgressRing(value: progress == 0 ? null : progress),
           AideaTaskStatus.waitingConfirm => DecoratedBox(
             decoration: BoxDecoration(shape: BoxShape.circle, color: c.accentFill),
             child: Center(
@@ -49,6 +50,7 @@ class AideaTaskStatusGlyph extends StatelessWidget {
             decoration: BoxDecoration(shape: BoxShape.circle, color: c.positive.withValues(alpha: .14)),
             child: Icon(Icons.check_rounded, color: c.positive, size: 14),
           ),
+          AideaTaskStatus.denied => Icon(Icons.block_rounded, color: c.caution, size: 18),
           AideaTaskStatus.failed => Icon(Icons.error_outline_rounded, color: c.critical, size: 18),
         },
       ),

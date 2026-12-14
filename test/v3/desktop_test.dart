@@ -4,7 +4,9 @@ import 'package:aidea_design/aidea_design.dart';
 import 'package:askaide/v3/agent/session.dart';
 import 'package:askaide/v3/models/config.dart';
 import 'package:askaide/v3/ui/desktop.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'fixture.dart';
 import 'session_test.dart' show reply;
@@ -103,6 +105,46 @@ void main() {
       find.text('本会话同类放行'),
       session.approvals.single.supportsSession ? findsOneWidget : findsNothing,
     );
+    expect(find.byIcon(Icons.shield_outlined), findsOneWidget);
+    final row = find.widgetWithText(AideaButtonListItem, '文件任务');
+    final badge = find.descendant(of: row, matching: find.text('审批'));
+    expect(badge, findsOneWidget);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer();
+    await mouse.moveTo(tester.getCenter(row));
+    await tester.pump();
+    expect(badge, findsNothing);
+    final more = find.byTooltip('对话操作');
+    await tester.tap(more);
+    await tester.pump(const Duration(milliseconds: 350));
+    await mouse.moveTo(const Offset(4, 4));
+    await tester.pump();
+    expect(find.text('取消置顶'), findsOneWidget);
+    expect(badge, findsNothing);
+    await tester.tapAt(const Offset(4, 4));
+    await tester.pumpAndSettle();
+    await mouse.removePointer();
+    await tester.pump();
+    expect(badge, findsOneWidget);
+    final buttonFocus = Focus.of(
+      tester.element(
+        find.descendant(of: more, matching: find.byIcon(Icons.more_horiz)),
+      ),
+    );
+    buttonFocus.requestFocus();
+    await tester.pumpAndSettle();
+    expect(buttonFocus.hasPrimaryFocus, isTrue);
+    expect(badge, findsNothing);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(find.text('取消置顶'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.text('写入文件 report.txt'), findsOneWidget);
+    final actions = find
+        .ancestor(of: find.text('允许本次'), matching: find.byType(Wrap))
+        .first;
+    expect(tester.widget<Wrap>(actions).alignment, WrapAlignment.end);
     await tester.tap(find.text('允许本次'));
     await waitFor(() => done.isCompleted);
     await tester.pumpAndSettle();

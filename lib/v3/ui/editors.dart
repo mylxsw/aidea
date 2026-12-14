@@ -108,7 +108,13 @@ class _EditorState extends State<_Editor> {
       throw StateError('供应商已存在，请编辑原配置');
     }
     final providers = s.providers..removeWhere((e) => e.id == id);
-    final models = s.customModels..removeWhere((e) => e.provider == id);
+    final models = s.customModels;
+    // The budget belongs to the provider. Capabilities belong to each model.
+    final existing = {
+      for (final m in models)
+        if (m.provider == id) m.id: m,
+    };
+    models.removeWhere((m) => m.provider == id);
     if (remove) {
       await s.save(providers: providers, customModels: models);
       await app.models.forget(old!);
@@ -148,9 +154,7 @@ class _EditorState extends State<_Editor> {
       );
     }
     providers.add(next);
-    models.addAll(
-      ids.map((m) => ModelDescriptor(id, m, supportReasoning: true)),
-    );
+    models.addAll(ids.map((m) => existing[m] ?? ModelDescriptor(id, m)));
     await s.save(providers: providers, customModels: models);
     if (old != null && originChanged) await app.models.forget(old!);
   }

@@ -126,7 +126,7 @@ class _Thread extends StatelessWidget {
           thought.text,
           key: ValueKey(e.attemptId),
           elapsed: thought.elapsed,
-          summary: AideaReasoning.values.byName(thought.level.name).label,
+          summary: thought.level.label,
         );
       }
     }
@@ -163,21 +163,28 @@ class _Thread extends StatelessWidget {
 
   Widget tasks(List<TimelineEntry> entries, String? status) {
     final tools = {for (final e in entries) e.toolCallId: e}.values;
-    final steps = [
-      for (final e in tools)
-        AideaTaskStep(
-          e.tool ?? '工具',
-          e.kind == TimelineKind.toolFinished
-              ? (e.data['result']?['status'] == null ||
-                        e.data['result']?['status'] == 'ok'
-                    ? AideaTaskStatus.done
-                    : AideaTaskStatus.failed)
-              : status == 'running'
+    AideaTaskStep step(TimelineEntry entry) {
+      final result = entry.data['result']?['status'];
+      final state = switch ((entry.kind, entry.tool, result)) {
+        (TimelineKind.toolStarted, _, _) =>
+          status == 'running'
               ? AideaTaskStatus.running
               : AideaTaskStatus.paused,
-          detail: e.data['arguments']?['path']?.toString(),
-        ),
-    ];
+        (_, 'ask_user', 'answered' || 'declined') => AideaTaskStatus.done,
+        (_, _, null || 'ok') => AideaTaskStatus.done,
+        (_, _, 'denied') => AideaTaskStatus.denied,
+        _ => AideaTaskStatus.failed,
+      };
+      return AideaTaskStep(
+        entry.tool ?? '工具',
+        state,
+        detail: entry.tool == 'ask_user' && result == 'declined'
+            ? '已跳过'
+            : entry.data['arguments']?['path']?.toString(),
+      );
+    }
+
+    final steps = tools.map(step).toList();
     final done = steps.where((s) => s.status == AideaTaskStatus.done).length;
     return AideaTaskCard(
       title: '工具调用',
@@ -191,21 +198,71 @@ class _Thread extends StatelessWidget {
 
   Widget approval(BuildContext context, Approval item) {
     final proposal = item.proposal;
+    final arguments = proposal['arguments'] as Map? ?? {};
+    final path = arguments['path'];
+    final summary = switch (proposal['name']) {
+      'write_file' => '写入文件 $path',
+      'edit_file' => '编辑文件 $path',
+      'delete_file' => '删除文件 $path',
+      'run_command' || 'run_shell' => '运行命令',
+      'mcp_discover' => '获取 MCP 服务器的工具列表',
+      _ => '调用工具 ${proposal['name']}',
+    };
     final scope = proposal['offeredScope'];
     final scopeLabel = switch (scope) {
       {'kind': 'path', 'path': String path, 'match': 'exact'} => '仅限 $path',
       _ => jsonEncode(scope),
     };
     return AideaCard(
-      border: Border.all(color: context.colors.accent),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      border: Border.all(color: context.colors.accent.withValues(alpha: .4)),
+      shadows: [
+        BoxShadow(
+          color: context.colors.accent.withValues(alpha: .1),
+          offset: const Offset(0, 6),
+          blurRadius: 24,
+        ),
+      ],
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         spacing: gap,
         children: [
-          Text('需要你确认 · ${proposal['name']}', style: context.type.heading),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: 6,
+            children: [
+              Row(
+                spacing: 6,
+                children: [
+                  Icon(
+                    Icons.shield_outlined,
+                    size: 14,
+                    color: context.colors.accent,
+                  ),
+                  Expanded(
+                    child: Text(
+                      '需要你确认 · ${proposal['name']}',
+                      style: context.type.caption.copyWith(
+                        color: context.colors.accent,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              Text(
+                summary,
+                style: context.type.heading.copyWith(
+                  fontSize: 15,
+                  height: 1.4,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
           AideaGroupedSurface(
             children: [
-              for (final entry in (proposal['arguments'] as Map? ?? {}).entries)
+              for (final entry in arguments.entries)
                 Padding(
                   padding: const EdgeInsets.all(AideaSpacing.s2),
                   child: Column(
@@ -236,27 +293,31 @@ class _Thread extends StatelessWidget {
             SelectableText(preview.toString(), style: context.type.mono),
           if (item.supportsSession && proposal['offeredScope'] != null)
             Text('本会话放行范围 · $scopeLabel', style: context.type.caption),
-          Wrap(
-            spacing: gap,
-            runSpacing: gap,
-            children: [
-              AideaButton(
-                '拒绝',
-                role: AideaButtonRole.secondary,
-                onPressed: () => session.decide(item, Decision.deny),
-              ),
-              if (item.supportsSession)
+          SizedBox(
+            width: double.infinity,
+            child: Wrap(
+              alignment: WrapAlignment.end,
+              spacing: AideaSpacing.s2,
+              runSpacing: AideaSpacing.s2,
+              children: [
                 AideaButton(
-                  '本会话同类放行',
+                  '拒绝',
                   role: AideaButtonRole.secondary,
-                  onPressed: () => session.decide(item, Decision.session),
+                  onPressed: () => session.decide(item, Decision.deny),
                 ),
-              AideaButton(
-                '允许本次',
-                role: AideaButtonRole.primary,
-                onPressed: () => session.decide(item, Decision.once),
-              ),
-            ],
+                if (item.supportsSession)
+                  AideaButton(
+                    '本会话同类放行',
+                    role: AideaButtonRole.secondary,
+                    onPressed: () => session.decide(item, Decision.session),
+                  ),
+                AideaButton(
+                  '允许本次',
+                  role: AideaButtonRole.primary,
+                  onPressed: () => session.decide(item, Decision.once),
+                ),
+              ],
+            ),
           ),
         ],
       ),
@@ -300,6 +361,7 @@ class _Thread extends StatelessWidget {
               if (selected.isNotEmpty)
                 AideaButton(
                   '提交',
+                  role: AideaButtonRole.primary,
                   onPressed: () =>
                       answer(QuestionAnswer.choices(selected.toList())),
                 ),
@@ -374,6 +436,16 @@ class _InspectorState extends State<_Inspector> {
                       subtitle: root == null ? null : displayPath(root!),
                       leading: const Icon(Icons.folder_outlined),
                     ),
+                    for (final path in app.settings.skillDirectories)
+                      AideaButtonListItem(
+                        'Skill 目录',
+                        subtitle: displayPath(path),
+                        leading: Icon(
+                          app.failedDirectories.value.contains(path)
+                              ? Icons.folder_off_outlined
+                              : Icons.folder_outlined,
+                        ),
+                      ),
                     AideaButtonListItem(
                       'MCP',
                       subtitle: servers.isEmpty

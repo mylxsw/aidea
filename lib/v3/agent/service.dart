@@ -4,24 +4,28 @@ import 'package:flutter_agent_harness/harness.dart';
 import 'package:path/path.dart' as p;
 import '../capabilities/service.dart';
 import '../models/config.dart';
+import '../models/reasoning.dart';
 import '../models/router.dart';
 import '../settings/store.dart';
 import 'session.dart';
 import 'session_lock.dart';
 
 class SessionInfo {
-  SessionInfo(Json j)
+  SessionInfo(Json j, V3SettingsStore settings)
     : id = j['id'],
       title = j['title'],
       workspace = j['workspace'],
       pinned = j['pinned'] ?? false,
       archived = j['archived'] ?? false,
       model = ModelDescriptor.fromJson(j['model']),
-      thinking = ThinkingLevel.values.byName(j['thinking']);
+      createdAt = DateTime.tryParse(j['createdAt'] ?? '')?.toLocal() {
+    thinking = settings.profile(model).read(j['thinking']).slot;
+  }
   final String id, title, workspace;
   final bool pinned, archived;
   final ModelDescriptor model;
-  final ThinkingLevel thinking;
+  late final ThinkingLevel thinking;
+  final DateTime? createdAt;
 }
 
 class AgentService extends ChangeNotifier {
@@ -46,7 +50,7 @@ class AgentService extends ChangeNotifier {
   List<SessionInfo> get sessions {
     final items = _index.data.values
         .whereType<Json>()
-        .map(SessionInfo.new)
+        .map((j) => SessionInfo(j, router.settings))
         .toList();
     return [...items.where((s) => s.pinned), ...items.where((s) => !s.pinned)];
   }
@@ -57,7 +61,8 @@ class AgentService extends ChangeNotifier {
     return row;
   }
 
-  SessionInfo info(String id) => SessionInfo(_requireSession(_index.data, id));
+  SessionInfo info(String id) =>
+      SessionInfo(_requireSession(_index.data, id), router.settings);
 
   Future<String> create(
     String title, {
@@ -87,7 +92,8 @@ class AgentService extends ChangeNotifier {
         'title': title,
         'workspace': canonical,
         'model': chosen,
-        'thinking': (thinking ?? settings.thinking).name,
+        'createdAt': DateTime.now().toUtc().toIso8601String(),
+        'thinking': settings.initialReasoning(chosen, thinking).name,
       };
       j['selected'] = id;
     });
@@ -104,13 +110,24 @@ class AgentService extends ChangeNotifier {
   }) async {
     if (_closed || _deleting.containsKey(id)) throw StateError('会话已关闭');
     await _index.update((j) {
+      final old = _requireSession(j, id);
+      final previous = ModelDescriptor.fromJson(old['model']);
+      final profile = router.settings.profile(model ?? previous);
       j[id] = {
-        ..._requireSession(j, id),
+        ...old,
         'title': ?title,
         'pinned': ?pinned,
         'archived': ?archived,
         'model': ?model,
-        'thinking': ?thinking?.name,
+        if (thinking != null || model != null)
+          'thinking':
+              (thinking == null
+                      ? profile.switchFrom(
+                          router.settings.profile(previous),
+                          old['thinking'],
+                        )
+                      : profile.resolve(thinking))
+                  .name,
       };
     });
   }
@@ -150,13 +167,21 @@ class AgentService extends ChangeNotifier {
     }
   }
 
-  Future<AgentSession> select(String id) async {
+  Future<AgentSession> select(
+    String id, {
+    bool Function()? canCommit,
+    ValueChanged<AgentSession>? onSelected,
+  }) async {
     final session = await open(id);
     if (_closed || _deleting.containsKey(id)) throw StateError('会话已关闭');
-    await _index.update((j) {
-      _requireSession(j, id);
-      j['selected'] = id;
-    });
+    await _index.update(
+      (j) {
+        _requireSession(j, id);
+        j['selected'] = id;
+      },
+      canCommit: canCommit,
+      onCommitted: () => onSelected?.call(session),
+    );
     return session;
   }
 

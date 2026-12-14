@@ -4,6 +4,23 @@ import 'package:flutter_agent_harness/local_capabilities.dart'
 
 enum ApprovalMode { auto, ask, deny }
 
+// The composer counts the same built-ins that can be toggled in Settings.
+const readTools = {
+  'read_file',
+  'list_dir',
+  'search_text',
+  'glob_files',
+  'ask_user',
+};
+const builtInTools = {
+  ...readTools,
+  'write_file',
+  'edit_file',
+  'delete_file',
+  'run_command',
+  'run_shell',
+};
+
 enum McpType { stdio, streamableHttp, sse }
 
 class McpServer {

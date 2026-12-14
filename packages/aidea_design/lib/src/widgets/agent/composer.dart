@@ -50,12 +50,19 @@ class AideaModelPickerPill extends StatelessWidget {
                     constraints: BoxConstraints(maxWidth: box.maxWidth * .26),
                     child: Text(
                       thinking!,
-                      style: t.typography.caption.copyWith(fontWeight: FontWeight.w500),
+                      style: t.typography.body.copyWith(
+                        fontWeight: FontWeight.w500,
+                        color: t.colors.labelTertiary,
+                      ),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
-                Icon(Icons.keyboard_arrow_down_rounded, color: t.colors.labelTertiary, size: 14),
+                Icon(
+                  Icons.keyboard_arrow_down_rounded,
+                  color: t.colors.labelTertiary,
+                  size: t.touch ? 14 : 12,
+                ),
               ],
             ),
           ),
@@ -86,10 +93,14 @@ class AideaComposer extends StatefulWidget {
     this.quote,
     this.onClearQuote,
     this.tools = false,
+    this.toolCount,
     this.thinking = false,
     this.onTools,
     this.onThinking,
-    this.placeholder = '给 AIdea 发送消息',
+    this.thinkingLevel,
+    this.fixedThinking = false,
+    this.onThinkingMenu,
+    this.placeholder = '给 AIdea 发消息',
   });
   final TextEditingController? controller;
   final ValueChanged<String> onSend;
@@ -101,7 +112,13 @@ class AideaComposer extends StatefulWidget {
   /// Disable when the owner validates a draft before clearing its controller.
   final bool clearOnSend;
   final bool busy, dragging, tools, thinking;
+  final int? toolCount;
   final ValueChanged<bool>? onTools, onThinking;
+
+  /// Anchor the level picker to the same control in compact and labelled layouts.
+  final ValueChanged<BuildContext>? onThinkingMenu;
+  final String? thinkingLevel;
+  final bool fixedThinking;
   final String? quote;
   final String placeholder;
   final List<String> attachments;
@@ -276,7 +293,7 @@ class _ComposerState extends State<AideaComposer> {
               LayoutBuilder(
                 builder: (context, box) {
                   final labels =
-                      box.maxWidth >= (t.touch ? 324 : 292) &&
+                      box.maxWidth >= (t.touch ? 350 : 316) &&
                       MediaQuery.textScalerOf(context).scale(14) <= 16;
                   return Row(
                     spacing: 2,
@@ -287,17 +304,32 @@ class _ComposerState extends State<AideaComposer> {
                         _ComposerTool(
                           icon: Icons.build_outlined,
                           title: '工具',
+                          count: widget.toolCount,
+                          showArrow: widget.toolCount == null,
                           labels: labels,
                           active: widget.tools,
                           onPressed: () => widget.onTools!(!widget.tools),
                         ),
-                      if (widget.onThinking != null)
-                        _ComposerTool(
-                          icon: Icons.speed_rounded,
-                          title: '思考',
-                          labels: labels,
-                          active: widget.thinking,
-                          onPressed: () => widget.onThinking!(!widget.thinking),
+                      if (widget.onThinking != null || widget.onThinkingMenu != null)
+                        Builder(
+                          builder: (anchor) => _ComposerTool(
+                            icon: Icons.speed_rounded,
+                            showArrow: !widget.fixedThinking,
+                            title: widget.fixedThinking
+                                ? '始终思考'
+                                : widget.thinking && widget.thinkingLevel != null
+                                ? '思考 · ${widget.thinkingLevel}'
+                                : '思考',
+                            labels: labels,
+                            active: widget.thinking,
+                            onPressed: () {
+                              if (widget.onThinkingMenu case final show?) {
+                                show(anchor);
+                              } else {
+                                widget.onThinking!(!widget.thinking);
+                              }
+                            },
+                          ),
                         ),
                       const Spacer(),
                       if (!t.touch && box.maxWidth >= 460 && !widget.busy)
@@ -335,7 +367,7 @@ class _ComposerState extends State<AideaComposer> {
                               ),
                               child: Icon(
                                 busy ? Icons.stop_rounded : Icons.arrow_upward_rounded,
-                                size: 18,
+                                size: 17,
                                 color: !enabled
                                     ? c.labelTertiary
                                     : busy
@@ -364,24 +396,33 @@ class _ComposerTool extends StatelessWidget {
     required this.icon,
     required this.active,
     required this.labels,
+    this.showArrow = true,
+    this.count,
     required this.onPressed,
   });
   final String title;
   final IconData icon;
-  final bool active, labels;
+  final bool active, labels, showArrow;
+  final int? count;
   final VoidCallback onPressed;
   @override
   Widget build(BuildContext context) {
     final t = context.aidea, c = t.colors;
-    if (!labels) return AideaIconButton(icon, tooltip: title, active: active, onPressed: onPressed);
-    final color = active ? c.accentInk : c.labelSecondary;
+    if (!labels) {
+      return AideaIconButton(
+        icon,
+        tooltip: count == null ? title : "$title · $count",
+        active: active,
+        onPressed: onPressed,
+      );
+    }
+    final color = active ? c.accent : c.labelSecondary;
     return AideaAction(
       selected: active,
       onPressed: onPressed,
       child: Container(
         height: t.touch ? 40 : 32,
-        padding: const EdgeInsets.symmetric(horizontal: 10),
-        decoration: BoxDecoration(color: active ? c.accentTint : null, borderRadius: t.radii.pill),
+        padding: t.touch ? const EdgeInsets.fromLTRB(10, 0, 12, 0) : const EdgeInsets.fromLTRB(8, 0, 10, 0),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           spacing: 5,
@@ -389,9 +430,29 @@ class _ComposerTool extends StatelessWidget {
             Icon(icon, color: color, size: t.metrics.smallIcon),
             Text(
               title,
-              style: t.typography.control.copyWith(color: color, fontSize: t.touch ? 14 : 13),
+              style: t.typography.control.copyWith(
+                color: color,
+                fontWeight: FontWeight.w500,
+                fontSize: t.touch ? 14 : 12.5,
+              ),
             ),
-            Icon(Icons.keyboard_arrow_down_rounded, color: color, size: 13),
+            if (count case final n? when n > 0)
+              Container(
+                constraints: const BoxConstraints(minWidth: 16, minHeight: 16),
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                decoration: BoxDecoration(color: c.accentTint, borderRadius: t.radii.pill),
+                child: Text(
+                  '$n',
+                  textAlign: TextAlign.center,
+                  style: t.typography.caption.copyWith(
+                    color: c.accentInk,
+                    fontSize: 10.5,
+                    height: 1.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            if (showArrow) Icon(Icons.keyboard_arrow_down_rounded, color: color, size: t.touch ? 13 : 12),
           ],
         ),
       ),

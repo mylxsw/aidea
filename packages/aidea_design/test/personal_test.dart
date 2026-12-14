@@ -20,6 +20,10 @@ void main() {
     expect(find.text('一步两步'), findsOneWidget);
     await show('完成', false);
     expect(find.text('完成'), findsNothing);
+    expect(
+      find.descendant(of: find.byType(AideaThinkingBlock), matching: find.byType(AideaGlassSurface)),
+      findsNothing,
+    );
     await tester.tap(find.text('已思考 4 秒'));
     await tester.pumpAndSettle();
     expect(find.text('完成'), findsOneWidget);
@@ -126,6 +130,16 @@ void main() {
     );
     await tester.tap(find.byType(AideaModelPickerPill));
     await tester.pumpAndSettle();
+    final mark = find
+        .descendant(of: find.byType(AideaPopover), matching: find.byType(AideaProviderMark))
+        .first;
+    expect(tester.getSize(mark), const Size.square(28));
+    final name = find.descendant(of: find.byType(AideaPopover), matching: find.text('Claude')).last;
+    expect(tester.getTopLeft(name).dx - tester.getTopRight(mark).dx, 10);
+    final row = tester.widget<Container>(find.ancestor(of: mark, matching: find.byType(Container)).first);
+    final style = row.decoration! as BoxDecoration;
+    expect(style.borderRadius, BorderRadius.circular(12));
+    expect(style.color, tester.element(mark).colors.glassLens);
     await tester.tap(find.text('高').first);
     await tester.pumpAndSettle();
     expect(selected!.level, AideaReasoning.high);
@@ -142,6 +156,22 @@ void main() {
     await tester.pumpAndSettle();
     expect(selected!.model.id, 'c');
     expect(selected!.level, isNull);
+    // A stale off slot on an unsupported model is not an explicit choice.
+    await tester.pumpWidget(
+      host(
+        AideaModelPicker(
+          models: models,
+          model: models.last,
+          level: AideaReasoning.off,
+          onChanged: (v) => selected = v,
+        ),
+      ),
+    );
+    await tester.tap(find.byType(AideaModelPickerPill));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Claude').last);
+    await tester.pumpAndSettle();
+    expect(selected!.level, AideaReasoning.medium);
   });
   testWidgets('account validation, consent, social buttons and password login', (tester) async {
     AideaAuthInput? sent;

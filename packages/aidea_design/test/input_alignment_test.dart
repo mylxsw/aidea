@@ -93,7 +93,7 @@ void main() {
       final field = find.byType(TextField);
       final initial = tester.getRect(field);
       expect(initial.height, touch ? 46 : 42);
-      _expectCentered(tester, initial, hint: '给 AIdea 发送消息');
+      _expectCentered(tester, initial, hint: '给 AIdea 发消息');
       await tester.enterText(field, '给 AIdea 发送消息');
       await tester.pump();
       _expectCentered(tester, initial);

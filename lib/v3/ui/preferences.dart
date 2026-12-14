@@ -1,5 +1,23 @@
 part of 'desktop.dart';
 
+void _modelHint(
+  AideaHudController hud,
+  ModelDescriptor model,
+  AideaReasoning? before,
+  AideaReasoning? after,
+) {
+  final name = model.name ?? model.id;
+  if (after == null) {
+    hud.show('$name 不支持思考', warning: true);
+  } else if (model.reasoning.fixedOn) {
+    hud.show('$name 始终思考');
+  } else if (before != null && before != after) {
+    hud.show('已切换到 $name，思考级别调整为「${after.label}」');
+  } else {
+    hud.show('已切换到 $name');
+  }
+}
+
 class _Models extends StatelessWidget {
   const _Models(this.app, this.session, this.manage, {this.switching = false});
   final bool switching;
@@ -26,21 +44,26 @@ class _Models extends StatelessWidget {
                 .firstOrNull ??
             AideaProvider.custom,
     };
+    AideaProvider mark(ModelDescriptor model) {
+      if (!model.official) return provider(model.provider);
+      final name = (model.name ?? model.id).toLowerCase();
+      return AideaProvider.values.firstWhere(
+        (p) => name.startsWith(p.label.toLowerCase()),
+        orElse: () => AideaProvider.custom,
+      );
+    }
+
     final options = [
       for (final m in all)
         AideaModelOption(
           key(m),
           m.name ?? m.id,
-          provider(m.provider),
+          mark(m),
           byok: !m.official,
           vendor: m.official ? 'AIdea' : m.provider,
           isDefault: s.model != null && key(s.model!) == key(m),
-          levels: !s.canThink(m)
-              ? const []
-              : [
-                  for (final v in ThinkingLevel.values)
-                    AideaReasoning.values.byName(v.name),
-                ],
+          levels: m.reasoning.levels,
+          tools: m.reasoning.supportsTools,
         ),
     ];
     final selected = options
@@ -56,6 +79,8 @@ class _Models extends StatelessWidget {
         onPressed: manage,
       );
     }
+    final profile = s.profile(current);
+    final before = profile.choice(session?.thinking ?? s.thinking);
     return AideaModelPicker(
       models: options,
       triggerLabel: switching ? '切换模型' : null,
@@ -66,21 +91,28 @@ class _Models extends StatelessWidget {
             current != null && !current.official ? '请重新选择模型' : '选择模型',
             AideaProvider.custom,
           ),
-      level: AideaReasoning.values.byName(
-        (session?.thinking ?? s.thinking).name,
-      ),
+      level: before,
       onManage: manage,
       onChanged: (value) {
         final model = all.firstWhere((m) => key(m) == value.model.id);
-        final thinking = ThinkingLevel.values.byName(
-          value.level?.name ?? 'off',
-        );
-        guard(
-          context,
-          () => session == null
-              ? s.save(model: model, thinking: thinking)
-              : app.agent.edit(session!.id, model: model, thinking: thinking),
-        );
+        // Initial setup preserves the default off slot. Switching from a
+        // model without levels instead uses the picker's medium fallback.
+        final level = current == null
+            ? value.model.nearest(AideaReasoning.off)
+            : value.level;
+        final thinking = level?.slot ?? ThinkingLevel.off;
+        guard(context, () async {
+          if (session == null) {
+            await s.save(model: model, thinking: thinking);
+          } else {
+            await app.agent.edit(session!.id, model: model, thinking: thinking);
+          }
+          if (context.mounted &&
+              current != null &&
+              key(current) != value.model.id) {
+            _modelHint(AideaHudOverlay.of(context), model, before, level);
+          }
+        });
       },
     );
   }
@@ -96,6 +128,7 @@ class _Preferences extends StatefulWidget {
 }
 
 class _PreferencesState extends State<_Preferences> {
+  final hud = AideaHudController();
   late int tab = widget.tab;
   V3AppServices get app => widget.app;
   V3SettingsStore get s => app.settings;
@@ -124,6 +157,7 @@ class _PreferencesState extends State<_Preferences> {
 
   @override
   void dispose() {
+    hud.dispose();
     s.removeListener(syncProbes);
     super.dispose();
   }
@@ -149,20 +183,28 @@ class _PreferencesState extends State<_Preferences> {
   }
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
+  Widget build(BuildContext context) =>
+      SizedBox(height: 560, child: _preferences());
+
+  Widget _preferences() => ListenableBuilder(
     listenable: Listenable.merge([s, app.account]),
     builder: (context, _) {
       final content = pages;
-      return SizedBox(
-        height: 560,
+      return AideaHudOverlay(
+        controller: hud,
         child: Column(
           children: [
             Padding(
-              padding: inset,
+              padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
               child: Stack(
                 alignment: Alignment.center,
                 children: [
-                  Text('设置', style: context.type.heading),
+                  Text(
+                    '设置',
+                    style: context.type.heading.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
                   Align(
                     alignment: Alignment.centerLeft,
                     child: AideaIconButton.close(
@@ -188,7 +230,7 @@ class _PreferencesState extends State<_Preferences> {
                         ),
                       ),
                       child: ListView(
-                        padding: const EdgeInsets.symmetric(horizontal: gap),
+                        padding: const EdgeInsets.fromLTRB(10, 4, 10, 12),
                         children: [
                           for (final (i, t) in tabs.entries.indexed)
                             AideaNavItem(
@@ -210,20 +252,22 @@ class _PreferencesState extends State<_Preferences> {
                   ),
                   Expanded(
                     child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: AideaSpacing.s6,
-                      ),
+                      padding: const EdgeInsets.fromLTRB(24, 4, 24, 0),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
                             tabs.keys.elementAt(tab),
-                            style: context.type.title,
+                            style: context.type.caption.copyWith(
+                              fontWeight: FontWeight.w600,
+                              color: context.colors.labelTertiary,
+                            ),
                           ),
-                          const SizedBox(height: gap),
+                          const SizedBox(height: 6),
                           Expanded(
                             child: ListView.separated(
                               key: ValueKey(tab),
+                              padding: const EdgeInsets.only(bottom: 26),
                               itemCount: content.length,
                               itemBuilder: (_, i) => content[i],
                               separatorBuilder: (_, _) =>
@@ -269,6 +313,7 @@ class _PreferencesState extends State<_Preferences> {
         AideaButtonListItem(
           '外观',
           trailing: AideaSegmentedControl(
+            style: AideaSegmentStyle.flat,
             items: const {
               Appearance.system: '跟随系统',
               Appearance.light: '浅色',
@@ -297,17 +342,19 @@ class _PreferencesState extends State<_Preferences> {
             '默认模型',
             trailing: _Models(app, null, () => change(1)),
           ),
-          if (s.canThink(s.model))
+          if (s.profile(s.model) case final profile
+              when profile.levels.isNotEmpty)
             AideaButtonListItem(
               '思考级别',
-              trailing: AideaSegmentedControl(
-                items: {
-                  for (final v in ThinkingLevel.values)
-                    v: AideaReasoning.values.byName(v.name).label,
-                },
-                value: s.thinking,
-                onChanged: (v) => guard(context, () => s.save(thinking: v)),
-              ),
+              trailing: profile.fixedOn
+                  ? Text(profile.defaultLevel.label)
+                  : AideaSegmentedControl(
+                      style: AideaSegmentStyle.flat,
+                      items: {for (final v in profile.levels) v.slot: v.label},
+                      value: s.thinking,
+                      onChanged: (v) =>
+                          guard(context, () => s.save(thinking: v)),
+                    ),
             ),
         ],
       ),
@@ -363,11 +410,17 @@ class _PreferencesState extends State<_Preferences> {
   Widget modelRow(ModelDescriptor m) => AideaButtonListItem(
     m.name ?? m.id,
     checked: s.model?.id == m.id && s.model?.provider == m.provider,
-    onPressed: () => guard(
-      context,
-      () =>
-          s.save(model: m, thinking: s.canThink(m) ? null : ThinkingLevel.off),
-    ),
+    onPressed: () => guard(context, () async {
+      final current = s.model;
+      final profile = s.profile(current);
+      final before = profile.choice(s.thinking);
+      await s.save(model: m);
+      if (mounted &&
+          current != null &&
+          (current.provider != m.provider || current.id != m.id)) {
+        _modelHint(hud, m, before, m.reasoning.choice(s.thinking));
+      }
+    }),
   );
   void editProvider([ModelProviderConfig? provider]) =>
       modal<void>(context, _Editor(app, provider: provider), width: 520);
@@ -378,6 +431,7 @@ class _PreferencesState extends State<_Preferences> {
         AideaButtonListItem(
           '审批策略',
           trailing: AideaSegmentedControl(
+            style: AideaSegmentStyle.flat,
             items: const {
               ApprovalMode.ask: '询问',
               ApprovalMode.auto: '自动',
@@ -404,18 +458,7 @@ class _PreferencesState extends State<_Preferences> {
       title: '内置工具',
       child: AideaGroupedSurface(
         children: [
-          for (final name in [
-            'read_file',
-            'write_file',
-            'edit_file',
-            'delete_file',
-            'list_dir',
-            'search_text',
-            'glob_files',
-            'run_command',
-            'run_shell',
-            'ask_user',
-          ])
+          for (final name in builtInTools)
             AideaButtonListItem(
               name,
               trailing: AideaSwitch(
@@ -469,7 +512,7 @@ class _PreferencesState extends State<_Preferences> {
         children: [
           for (final path in s.skillDirectories)
             AideaButtonListItem(
-              path,
+              displayPath(path),
               trailing: AideaIconButton(
                 Icons.remove_circle_outline,
                 tooltip: '移除目录',

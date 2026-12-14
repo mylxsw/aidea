@@ -4,6 +4,20 @@ import FlutterMacOS
 
 class MainFlutterWindow: NSWindow {
 
+  // Full-size content keeps AppKit's traffic lights on a shorter title bar.
+  // Move the container, not the controls, to preserve hit testing and spacing.
+  override func update() {
+    super.update()
+    guard !styleMask.contains(.fullScreen),
+          let close = standardWindowButton(.closeButton),
+          let bar = close.superview?.superview, let parent = bar.superview else { return }
+    let center = close.convert(close.bounds, to: parent).midY
+    let target = parent.isFlipped ? parent.bounds.minY + 28 : parent.bounds.maxY - 28
+    if abs(center - target) > 0.1 {
+      bar.setFrameOrigin(NSPoint(x: bar.frame.minX, y: bar.frame.minY + target - center))
+    }
+  }
+
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController.init()
     let windowFrame = self.frame

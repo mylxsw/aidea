@@ -231,13 +231,7 @@ class _SandboxState extends State<_Sandbox> {
                         const SizedBox(width: 8),
                         Text('AIdea', style: t.typography.heading),
                         const SizedBox(width: 6),
-                        Text(
-                          'V3',
-                          style: t.typography.caption.copyWith(
-                            color: t.colors.accentInk,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
+                        const AideaBadge('V3', subtle: true),
                         const Spacer(),
                         if (widget.fullscreen && MediaQuery.sizeOf(context).width < 640)
                           AideaIconButton(
@@ -259,11 +253,7 @@ class _SandboxState extends State<_Sandbox> {
               footer: AideaButtonListItem(
                 '林夏',
                 subtitle: '1,280 智慧果',
-                leading: CircleAvatar(
-                  radius: 15,
-                  backgroundColor: t.colors.accentFill,
-                  child: Text('林', style: t.typography.control.copyWith(color: t.colors.onAccent)),
-                ),
+                leading: const AideaAccountAvatar(name: '林夏'),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -376,7 +366,8 @@ class _SandboxState extends State<_Sandbox> {
               tools: tools,
               thinking: level != '关闭',
               busy: running,
-              placeholder: running ? '任务进行中，可以先写下一条' : '给 AIdea 发送消息',
+              thinkingLevel: level,
+              placeholder: running ? '任务进行中，可以先写下一条' : '给 AIdea 发消息',
               onStop: () => setState(() => paused = true),
               onThinking: (v) => setState(() => level = v ? '中' : '关闭'),
               onTools: (v) => setState(() => tools = v),
