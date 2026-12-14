@@ -29,6 +29,7 @@ enum AideaViewportClass {
 }
 
 abstract final class AideaSpacing {
+  static const double sidebarIcon = 30, messageMaxWidth = 700;
   static const double attachmentGap = 6, messageInset = 28, sidebarToolbar = 40;
   static const double s1 = 4, s2 = 8, s3 = 12, s4 = 16, s5 = 20, s6 = 24, s8 = 32;
   static const values = [s1, s2, s3, s4, s5, s6, s8];
@@ -86,6 +87,8 @@ class AideaTypography {
   );
   TextStyle get display =>
       body.copyWith(fontSize: touch ? 32 : 28, fontWeight: FontWeight.w700, letterSpacing: -.56, height: 1.2);
+  TextStyle get sidebarBrand =>
+      heading.copyWith(fontWeight: FontWeight.w700, letterSpacing: -.15, height: 1.2);
   TextStyle get title => body.copyWith(fontSize: 19, fontWeight: FontWeight.w700, letterSpacing: -.19);
   TextStyle get heading => body.copyWith(fontSize: touch ? 17 : 15, fontWeight: FontWeight.w600);
   TextStyle get control => body.copyWith(fontWeight: FontWeight.w600, height: 1.2);

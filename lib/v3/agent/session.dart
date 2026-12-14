@@ -337,9 +337,23 @@ class AgentSession extends ChangeNotifier {
           text = previous.text;
         }
         // Preserve the checkpoint and retry marker when the bound model is gone.
-        if (resume || retryTarget != null) router.requireAvailable(model);
+        router.requireAvailable(model);
+        // Credential lookup may yield to a peer edit. A retry must keep its
+        // original ID until the bound client has passed that second check.
+        final prepared = retryTarget != null && !model.official
+            ? await router.client(model, thinking)
+            : null;
+        if (waiting.cancelled) return null;
         _queued = null;
-        return _submit(model, thinking, text, history, marker, answer);
+        return _submit(
+          model,
+          thinking,
+          text,
+          history,
+          marker,
+          answer,
+          prepared,
+        );
       }, waiting: waiting);
     } on StateError {
       if (waiting.cancelled) return null;
@@ -354,6 +368,7 @@ class AgentSession extends ChangeNotifier {
     Transcript history,
     AtomicJson marker,
     QuestionAnswer? answer,
+    WireClient? prepared,
   ) async {
     final pause = history.pause;
     final resume = pause != null;
@@ -388,7 +403,7 @@ class AgentSession extends ChangeNotifier {
       if (pause != null) {
         targetRequest = history.starts[pause['runId']]?['requestId'];
       }
-      final client = await router.client(model, thinking);
+      final client = prepared ?? await router.client(model, thinking);
       local = await capabilities.open(workspace);
       if (token.cancelled) return null;
       _private = {
@@ -401,6 +416,7 @@ class AgentSession extends ChangeNotifier {
       // request ID, binds a new resume operation to the paused run.
       if (question != null) {
         try {
+          router.requireAvailable(model);
           await _answer(question, text, answer);
         } on FormatException {
           error = '回答格式无效，请检查选项、可选数量或自由文本要求';
@@ -437,6 +453,8 @@ class AgentSession extends ChangeNotifier {
       );
       if (model.official) unawaited(router.account.refresh());
       return result;
+    } on ModelUnavailable {
+      rethrow;
     } on SessionBusy {
       error = '会话正被占用，请稍后重试';
       return null;

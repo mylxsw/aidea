@@ -77,6 +77,7 @@ class AideaComposer extends StatefulWidget {
     this.onStop,
     this.busy = false,
     this.enabled = true,
+    this.clearOnSend = true,
     this.dragging = false,
     this.onDrop,
     this.onAttach,
@@ -96,6 +97,9 @@ class AideaComposer extends StatefulWidget {
   final ValueChanged<String>? onDrop, onRemove;
   final VoidCallback? onAttach, onStop, onClearQuote;
   final bool enabled;
+
+  /// Disable when the owner validates a draft before clearing its controller.
+  final bool clearOnSend;
   final bool busy, dragging, tools, thinking;
   final ValueChanged<bool>? onTools, onThinking;
   final String? quote;
@@ -125,7 +129,7 @@ class _ComposerState extends State<AideaComposer> {
   void _send() {
     if (!_canSend(controller.value)) return;
     final text = controller.text.trim();
-    controller.clear();
+    if (widget.clearOnSend) controller.clear();
     widget.onSend(text);
   }
 

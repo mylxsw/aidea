@@ -22,6 +22,10 @@ String modelError(Json e, {required bool official}) {
   };
 }
 
+class ModelUnavailable extends StateError {
+  ModelUnavailable() : super('模型配置已变更，请重新选择模型');
+}
+
 class ModelRouter {
   ModelRouter(this.account, this.settings, this._store);
   final AccountController account;
@@ -62,14 +66,24 @@ class ModelRouter {
   }) => _store.write(_slot(p), jsonEncode({'key': key, 'headers': headers}));
   Future<void> forget(ModelProviderConfig p) => _store.delete(_slot(p));
 
-  void requireAvailable(ModelDescriptor model) {
-    if (model.official) return;
-    if (!settings.providers.any((p) => p.id == model.provider) ||
-        !settings.customModels.any(
-          (m) => m.provider == model.provider && m.id == model.id,
-        )) {
-      throw StateError('模型配置已移除，请重新选择模型');
+  ModelProviderConfig? requireAvailable(ModelDescriptor model) {
+    if (model.official) return null;
+    try {
+      settings.refresh();
+      final provider = settings.providers
+          .where((p) => p.id == model.provider)
+          .firstOrNull;
+      if (provider != null &&
+          settings.customModels.any(
+            (m) => m.provider == provider.id && m.id == model.id,
+          )) {
+        return provider;
+      }
+    } on Exception {
+      // Fail closed on an unreadable snapshot instead of trusting cached IDs.
+      throw ModelUnavailable();
     }
+    throw ModelUnavailable();
   }
 
   Future<WireClient> client(ModelDescriptor model, ThinkingLevel level) async {
@@ -101,14 +115,29 @@ class ModelRouter {
         endpointPath: '/v1/chat/completions',
       );
     }
-    requireAvailable(model);
-    final p = settings.providers
-        .where((p) => p.id == model.provider)
-        .firstOrNull;
-    if (p == null) throw StateError('请先配置模型供应商');
-    final transport = p.transport();
+    final p = requireAvailable(model)!;
+    final send = p.transport();
+    final binding = jsonEncode(p);
+    void checkBinding() {
+      if (jsonEncode(requireAvailable(model)) != binding) {
+        throw ModelUnavailable();
+      }
+    }
+
     final saved = await _store.read(_slot(p));
-    requireAvailable(model);
+    checkBinding();
+    // A client may outlive the configuration across retries or tool calls.
+    Stream<Json> transport(
+      String path,
+      Map<String, String> headers,
+      Json body,
+      bool stream,
+      Cancellation cancel,
+    ) {
+      checkBinding();
+      return send(path, headers, body, stream, cancel);
+    }
+
     if (saved == null) throw StateError('请先配置供应商密钥');
     final auth = jsonDecode(saved) as Json;
     final String key = auth['key'];

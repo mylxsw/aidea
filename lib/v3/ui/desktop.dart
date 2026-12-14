@@ -14,6 +14,7 @@ import '../app/services.dart';
 import '../capabilities/config.dart';
 import '../capabilities/service.dart';
 import '../models/config.dart';
+import '../models/router.dart';
 import '../security/secret_store.dart';
 import '../settings/store.dart';
 part 'thread.dart';
@@ -162,6 +163,20 @@ class _DesktopState extends State<Desktop> {
       if (mounted) setState(attachments.clear);
     }
   });
+  Future<void> reauthorize(String path) => guard(context, () async {
+    final picked = await choose();
+    if (picked == null || !mounted) return;
+    await app.syncDirectories();
+    if (!mounted) return;
+    setState(() => accessRevision++);
+    if (app.failedDirectories.value.contains(path)) {
+      throw StateError(
+        picked == path
+            ? '授权失败，请重新授权：${displayPath(path)}'
+            : '请重新授权原目录：${displayPath(path)}',
+      );
+    }
+  });
   Future<void> attach() => guard(context, () async {
     final root = workspace;
     if (root == null) return directory();
@@ -219,16 +234,23 @@ class _DesktopState extends State<Desktop> {
       }
       return;
     }
+    final model = (info?.model ?? settings.model)!;
+    final root = workspace!;
+    final files = attachments.toList();
     try {
-      app.models.requireAvailable((info?.model ?? settings.model)!);
+      app.models.requireAvailable(model);
+      if (root != workspace || (files.isNotEmpty && attachments.isEmpty)) {
+        throw StateError('工作区已更改，请确认后重新发送');
+      }
     } on StateError {
-      input.text = text;
+      if (input.text.isEmpty) input.text = text;
       rethrow;
     }
     final message = [
       text,
       if (attachments.isNotEmpty) '工作区附件：${jsonEncode(attachments)}',
     ].join('\n').trim();
+    input.clear();
     var id = current;
     if (id == null) {
       final ticket = ++selection;
@@ -236,9 +258,8 @@ class _DesktopState extends State<Desktop> {
       try {
         id = await agent.create(
           message.characters.take(24).toString(),
-          workspace: Directory(
-            attachments.isEmpty ? workspace! : attachmentRoot!,
-          ),
+          workspace: Directory(files.isEmpty ? root : attachmentRoot!),
+          model: model,
         );
         final next = await agent.open(id);
         if (!mounted || ticket != selection) return;
@@ -255,10 +276,22 @@ class _DesktopState extends State<Desktop> {
       }
     }
     setState(attachments.clear);
-    if (session!.conversation.status == 'paused') {
-      await agent.resumeWithAnswer(id, QuestionAnswer.text(message));
-    } else {
-      await agent.send(id, message);
+    final ticket = selection;
+    try {
+      if (session!.conversation.status == 'paused') {
+        await agent.resumeWithAnswer(id, QuestionAnswer.text(message));
+      } else {
+        await agent.send(id, message);
+      }
+    } on ModelUnavailable {
+      // The binding may have disappeared while waiting for the session lock.
+      if (mounted && ticket == selection) {
+        if (input.text.isEmpty) input.text = text;
+        if (workspace == root && attachments.isEmpty) {
+          setState(() => attachments.addAll(files));
+        }
+      }
+      rethrow;
     }
   });
   Future<void> menu(SessionInfo s) => guard(context, () async {
@@ -367,13 +400,14 @@ class _DesktopState extends State<Desktop> {
               Image.asset(
                 'assets/aidea.webp',
                 package: 'aidea_design',
-                width: 32,
+                width: AideaSpacing.sidebarIcon,
+                height: AideaSpacing.sidebarIcon,
               ),
               const SizedBox(width: gap),
               Flexible(
                 child: Text(
                   'AIdea',
-                  style: context.type.title,
+                  style: context.type.sidebarBrand,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
@@ -505,20 +539,27 @@ class _DesktopState extends State<Desktop> {
               mainAxisSize: MainAxisSize.min,
               spacing: AideaSpacing.s1,
               children: [
-                if (app.failedDirectories.value case [final path, ...])
-                  AideaButtonListItem(
-                    '目录授权失效，请重新授权',
-                    subtitle: displayPath(path),
-                    leading: const Icon(Icons.folder_off_outlined),
-                    chevron: true,
-                    onPressed: () => guard(context, () async {
-                      if (await choose() == null) return;
-                      await app.syncDirectories();
-                      if (app.failedDirectories.value.contains(path)) {
-                        throw StateError('请重新授权原目录：${displayPath(path)}');
-                      }
-                      if (mounted) setState(() => accessRevision++);
-                    }),
+                if (app.failedDirectories.value.isNotEmpty)
+                  ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxHeight: MediaQuery.sizeOf(context).height * .24,
+                    ),
+                    child: SingleChildScrollView(
+                      primary: false,
+                      child: Column(
+                        children: [
+                          for (final path in app.failedDirectories.value)
+                            AideaButtonListItem(
+                              '目录授权失效，请重新授权',
+                              key: ValueKey(path),
+                              subtitle: displayPath(path),
+                              leading: const Icon(Icons.folder_off_outlined),
+                              chevron: true,
+                              onPressed: () => reauthorize(path),
+                            ),
+                        ],
+                      ),
+                    ),
                   ),
                 Align(
                   alignment: Alignment.centerLeft,
@@ -538,6 +579,7 @@ class _DesktopState extends State<Desktop> {
                 ),
                 AideaComposer(
                   controller: input,
+                  clearOnSend: false,
                   onSend: send,
                   enabled: s?.acceptsText ?? true,
                   busy: creating || s?.busy == true,

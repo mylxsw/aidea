@@ -556,7 +556,15 @@ class _MessageListState extends State<_MessageList> {
           ),
           itemCount: widget.items.length,
           separatorBuilder: (_, _) => const SizedBox(height: AideaSpacing.s5),
-          itemBuilder: (_, i) => widget.items[i],
+          itemBuilder: (_, i) => Align(
+            alignment: Alignment.topCenter,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(
+                maxWidth: AideaSpacing.messageMaxWidth,
+              ),
+              child: SizedBox(width: double.infinity, child: widget.items[i]),
+            ),
+          ),
         ),
       ),
     );
@@ -668,7 +676,11 @@ class _ArtifactPreviewState extends State<_ArtifactPreview> {
                           children: [
                             Text(
                               switch (data.changed) {
-                                true => '文件已在磁盘上更改，以下为当前内容',
+                                true
+                                    when body != null &&
+                                        body.trim().isNotEmpty =>
+                                  '文件已在磁盘上更改，以下为当前内容',
+                                true => '文件已在磁盘上更改',
                                 false => '磁盘内容与记录版本一致',
                                 null => '当前磁盘文件 · 未核对版本',
                               },

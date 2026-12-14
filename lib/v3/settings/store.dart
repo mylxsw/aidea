@@ -25,7 +25,9 @@ class AtomicJson extends ChangeNotifier {
   // without acquiring a write lock or holding it while opening a session.
   void refresh() {
     if (_closing != null) throw StateError('存储已关闭');
-    _data = _read();
+    final committed = _read();
+    if (jsonEncode(committed) == jsonEncode(_data)) return;
+    _data = committed;
     notifyListeners();
   }
 
@@ -97,6 +99,11 @@ class V3SettingsStore extends ChangeNotifier {
     _file.addListener(notifyListeners);
   }
   final AtomicJson _file;
+
+  // A second desktop process can atomically replace settings.json at any time.
+  // Publish that committed snapshot to the picker before checking a binding.
+  void refresh() => _file.refresh();
+
   Json get _data => _file.data;
   Future<void>? _closing;
   Future<void> close() => _closing ??= _file.close().then((_) => dispose());
