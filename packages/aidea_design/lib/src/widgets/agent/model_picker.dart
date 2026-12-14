@@ -10,21 +10,7 @@ import '../controls/selection.dart';
 import '../controls/text_field.dart';
 import '../overlays/presentation.dart';
 import 'composer.dart';
-
-enum AideaReasoning {
-  off('关闭', 0),
-  minimal('最少', .5),
-  low('低', 1),
-  auto('自动', 1.5),
-  medium('中', 2),
-  enabled('开启', 2),
-  high('高', 3),
-  always('始终开启', 2);
-
-  const AideaReasoning(this.label, this.weight);
-  final String label;
-  final double weight;
-}
+import '../../../reasoning.dart';
 
 class AideaModelOption {
   const AideaModelOption(
@@ -54,13 +40,7 @@ class AideaModelOption {
   final AideaProvider provider;
   final bool byok;
   final List<AideaReasoning> levels;
-  AideaReasoning? nearest(AideaReasoning? requested) {
-    if (levels.isEmpty) return null;
-    if (levels.contains(requested)) return requested;
-    final weight = requested?.weight ?? AideaReasoning.medium.weight;
-    double distance(AideaReasoning x) => (x.weight - weight).abs();
-    return levels.reduce((a, b) => distance(a) <= distance(b) ? a : b);
-  }
+  AideaReasoning? nearest(AideaReasoning? requested) => levels.nearest(requested);
 }
 
 typedef AideaModelSelection = ({AideaModelOption model, AideaReasoning? level});
@@ -113,6 +93,7 @@ class _MenuState extends State<_PickerMenu> {
   late var level = current.nearest(widget.picker.level);
   late List<AideaModelOption> results = filtered('');
   int highlighted = 0;
+  bool navigating = false;
 
   // The same flattened order drives group headers, focus and submission,
   // including identically named models billed to different channels.
@@ -162,7 +143,10 @@ class _MenuState extends State<_PickerMenu> {
   }
 
   void highlight(int index) {
-    setState(() => highlighted = index);
+    setState(() {
+      highlighted = index;
+      navigating = true;
+    });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final target = highlightedKey.currentContext;
       if (target != null) Scrollable.ensureVisible(target, alignment: .5);
@@ -180,7 +164,7 @@ class _MenuState extends State<_PickerMenu> {
   Widget row(int index, AideaModelOption m) {
     final t = context.aidea;
     final selected = m.id == current.id && m.byok == current.byok && m.group == current.group;
-    final active = index == highlighted;
+    final active = navigating && index == highlighted;
     return Focus(
       canRequestFocus: false,
       onFocusChange: (focused) {
@@ -189,19 +173,20 @@ class _MenuState extends State<_PickerMenu> {
       child: AideaAction(
         selected: selected,
         onPressed: () => choose(index),
-        radius: BorderRadius.circular(t.radii.row),
+        radius: BorderRadius.circular(12),
+        hoverColor: active || selected ? Colors.transparent : t.colors.glassLens,
         child: Container(
           key: active ? highlightedKey : null,
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-          constraints: BoxConstraints(minHeight: t.touch ? 54 : 46),
+          padding: EdgeInsets.symmetric(horizontal: 10, vertical: t.touch ? 10 : 7),
+          constraints: BoxConstraints(minHeight: t.touch ? 52 : 42),
           decoration: BoxDecoration(
-            color: active ? t.colors.accentTint : null,
-            borderRadius: BorderRadius.circular(t.radii.row),
+            color: selected || active ? t.colors.glassLens : null,
+            borderRadius: BorderRadius.circular(12),
           ),
           child: Row(
-            spacing: 8,
+            spacing: 10,
             children: [
-              AideaProviderMark(m.provider),
+              AideaProviderMark(m.provider, size: 28),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -215,10 +200,17 @@ class _MenuState extends State<_PickerMenu> {
                           Container(
                             margin: const EdgeInsets.only(left: 6),
                             padding: const EdgeInsets.symmetric(horizontal: 5),
-                            decoration: BoxDecoration(color: t.colors.accentTint, borderRadius: t.radii.pill),
+                            decoration: BoxDecoration(
+                              color: t.colors.fill,
+                              borderRadius: BorderRadius.circular(5),
+                            ),
                             child: Text(
                               '默认',
-                              style: t.typography.caption.copyWith(color: t.colors.accentInk),
+                              style: t.typography.caption.copyWith(
+                                color: t.colors.labelSecondary,
+                                fontSize: 10,
+                                fontWeight: FontWeight.w700,
+                              ),
                             ),
                           ),
                       ],

@@ -1,0 +1,91 @@
+import 'package:aidea_design/reasoning.dart';
+import 'package:flutter_agent_harness/harness.dart' show ThinkingLevel;
+
+/// The picker and persisted settings use the full vocabulary. The Harness has
+/// only four slots. A slot is unique within a profile, not across models.
+extension ReasoningSlot on AideaReasoning {
+  ThinkingLevel get slot => switch (this) {
+    AideaReasoning.minimal || AideaReasoning.off => ThinkingLevel.off,
+    AideaReasoning.low || AideaReasoning.auto => ThinkingLevel.low,
+    AideaReasoning.high => ThinkingLevel.high,
+    _ => ThinkingLevel.medium,
+  };
+}
+
+enum ModelReasoning {
+  none([]),
+  standard([
+    AideaReasoning.off,
+    AideaReasoning.low,
+    AideaReasoning.medium,
+    AideaReasoning.high,
+  ]),
+  light([AideaReasoning.off, AideaReasoning.low]),
+  gpt5([
+    AideaReasoning.minimal,
+    AideaReasoning.low,
+    AideaReasoning.medium,
+    AideaReasoning.high,
+  ]),
+  requiredLevels([
+    AideaReasoning.low,
+    AideaReasoning.medium,
+    AideaReasoning.high,
+  ]),
+  toggle([AideaReasoning.off, AideaReasoning.enabled]),
+  adaptive([AideaReasoning.off, AideaReasoning.auto, AideaReasoning.enabled]),
+  fixed([AideaReasoning.always]),
+  deepSeekR1([AideaReasoning.always], supportsTools: false);
+
+  const ModelReasoning(this.levels, {this.supportsTools = true});
+  final List<AideaReasoning> levels;
+  final bool supportsTools;
+  bool get fixedOn => levels.length == 1;
+  AideaReasoning get defaultLevel => levels.firstOrNull ?? AideaReasoning.off;
+
+  AideaReasoning normalize(AideaReasoning? requested) =>
+      levels.nearest(requested ?? defaultLevel) ?? AideaReasoning.off;
+
+  AideaReasoning read(String? saved) =>
+      normalize(AideaReasoning.values.asNameMap()[saved]);
+
+  AideaReasoning resolve(ThinkingLevel level) =>
+      levels.where((r) => r.slot == level).firstOrNull ?? read(level.name);
+
+  static String keyOf(String value) =>
+      value.toLowerCase().split('/').last.replaceAll(RegExp('[^a-z0-9]'), '');
+
+  static ModelReasoning? identify(String value) {
+    final key = keyOf(value);
+    return switch (key) {
+      'dsr1' || 'deepseekr1' || 'deepseekreasoner' => deepSeekR1,
+      'kimik2t' ||
+      'kimik2thinking' ||
+      'mmm2' ||
+      'minimaxm2' ||
+      'grok4' => fixed,
+      'kimik2' ||
+      'orllama' ||
+      'llama4maverick' ||
+      'gpt4o' ||
+      'gpt4omini' => none,
+      'gpt5' || 'gpt5mini' || 'gpt5nano' => gpt5,
+      'geminipro' || 'gemini25pro' => requiredLevels,
+      'claudehaiku' || 'claudehaiku55' => light,
+      'dsv3' ||
+      'deepseekv32' ||
+      'qwenmax' ||
+      'qwen3max' ||
+      'glm' ||
+      'glm46' => toggle,
+      'doubaoseed' || 'doubaoseed16' => adaptive,
+      'claudeopus' ||
+      'claudeopus55' ||
+      'claudesonnet' ||
+      'claudesonnet55' ||
+      'geminiflash' ||
+      'gemini25flash' => standard,
+      _ => null,
+    };
+  }
+}

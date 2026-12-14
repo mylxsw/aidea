@@ -261,7 +261,9 @@ class AideaEmptyState extends StatelessWidget {
                                 if (item.subtitle != null)
                                   Text(
                                     item.subtitle!,
-                                    style: context.type.caption.copyWith(color: context.colors.labelTertiary),
+                                    style: context.type.caption.copyWith(
+                                      color: context.colors.labelSecondary,
+                                    ),
                                   ),
                               ],
                             ),

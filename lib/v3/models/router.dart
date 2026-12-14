@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:aidea_design/reasoning.dart';
 import 'package:flutter_agent_harness/harness.dart';
 import 'package:flutter_agent_harness/http_io.dart';
 import 'package:flutter_agent_harness/providers/anthropic.dart';
@@ -9,6 +10,7 @@ import '../account/controller.dart';
 import '../security/secret_store.dart';
 import '../settings/store.dart';
 import 'config.dart';
+import 'reasoning.dart';
 
 String modelError(Json e, {required bool official}) {
   if (e['kind'] == 'quotaExhausted' || e['httpStatus'] == 402) {
@@ -97,8 +99,10 @@ class ModelRouter {
       if (token == null || token.isEmpty) {
         throw StateError('请先登录 AIdea 或选择自配模型');
       }
+      final profile = settings.profile(model);
+      final reasoning = profile.resolve(level);
       final transport = ioTransport(account.api.base.toString());
-      return OpenAiChatClient(
+      return _ChatClient(
         id,
         token,
         (path, headers, body, stream, cancel) {
@@ -115,7 +119,8 @@ class ModelRouter {
         },
         true,
         null,
-        thinkingLevel: settings.canThink(model) ? level : ThinkingLevel.off,
+        reasoning: reasoning,
+        supportsTools: profile.supportsTools,
         endpointPath: '/v1/chat/completions',
       );
     }
@@ -150,27 +155,31 @@ class ModelRouter {
       });
     }
     final attribution = p.id == 'openrouter' ? public : const <String>{};
+    final profile = settings.profile(model);
+    final reasoning = profile.resolve(level);
     return switch (p.protocol) {
-      Protocol.chat => OpenAiChatClient(
+      Protocol.chat => _ChatClient(
         id,
         key,
         transport,
         true,
         null,
-        thinkingLevel: level,
+        reasoning: reasoning,
+        supportsTools: profile.supportsTools,
         thinkingBudget: p.thinkingBudget,
         endpointPath: p.endpointPath,
         extraHeaders: headers,
         publicAttributionHeaders: attribution,
         includeStreamUsage: p.includeStreamUsage,
       ),
-      Protocol.responses => OpenAiResponsesClient(
+      Protocol.responses => _ResponsesClient(
         id,
         key,
         transport,
         true,
         null,
-        thinkingLevel: level,
+        reasoning: reasoning,
+        supportsTools: profile.supportsTools,
         thinkingBudget: p.thinkingBudget,
         endpointPath: p.endpointPath,
         extraHeaders: headers,
@@ -182,7 +191,7 @@ class ModelRouter {
         transport,
         true,
         null,
-        thinkingLevel: level,
+        thinkingLevel: reasoning.slot,
         thinkingBudget: p.thinkingBudget,
         endpointPath: p.endpointPath,
         extraHeaders: headers,
@@ -194,7 +203,7 @@ class ModelRouter {
         transport,
         true,
         null,
-        thinkingLevel: level,
+        thinkingLevel: reasoning.slot,
         thinkingBudget: p.thinkingBudget,
         endpointPath: p.endpointPath,
         extraHeaders: headers,
@@ -202,4 +211,65 @@ class ModelRouter {
       ),
     };
   }
+}
+
+// OpenAI distinguishes minimal from an omitted effort. The Harness only
+// exposes off/low/medium/high, so override the wire value for both APIs.
+mixin _ModelOptions on WireClient {
+  AideaReasoning get reasoning;
+  bool get supportsTools;
+
+  @override
+  String? get thinkingEffort => switch (reasoning) {
+    AideaReasoning.minimal => 'minimal',
+    AideaReasoning.auto => null,
+    _ => super.thinkingEffort,
+  };
+}
+
+class _ChatClient extends OpenAiChatClient with _ModelOptions {
+  _ChatClient(
+    super.model,
+    super.key,
+    super.transport,
+    super.streaming,
+    super.maxOutputTokens, {
+    required this.reasoning,
+    required this.supportsTools,
+    super.thinkingBudget,
+    super.endpointPath,
+    super.extraHeaders,
+    super.publicAttributionHeaders,
+    super.includeStreamUsage,
+  }) : super(thinkingLevel: reasoning.slot);
+  @override
+  final AideaReasoning reasoning;
+  @override
+  final bool supportsTools;
+  @override
+  Json request(List<Json> messages, Map<String, Json> tools) =>
+      super.request(messages, supportsTools ? tools : const {});
+}
+
+class _ResponsesClient extends OpenAiResponsesClient with _ModelOptions {
+  _ResponsesClient(
+    super.model,
+    super.key,
+    super.transport,
+    super.streaming,
+    super.maxOutputTokens, {
+    required this.reasoning,
+    required this.supportsTools,
+    super.thinkingBudget,
+    super.endpointPath,
+    super.extraHeaders,
+    super.publicAttributionHeaders,
+  }) : super(thinkingLevel: reasoning.slot);
+  @override
+  final AideaReasoning reasoning;
+  @override
+  final bool supportsTools;
+  @override
+  Json request(List<Json> messages, Map<String, Json> tools) =>
+      super.request(messages, supportsTools ? tools : const {});
 }

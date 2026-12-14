@@ -93,10 +93,12 @@ class AideaComposer extends StatefulWidget {
     this.quote,
     this.onClearQuote,
     this.tools = false,
+    this.toolCount,
     this.thinking = false,
     this.onTools,
     this.onThinking,
     this.thinkingLevel,
+    this.fixedThinking = false,
     this.onThinkingMenu,
     this.placeholder = '给 AIdea 发消息',
   });
@@ -110,11 +112,13 @@ class AideaComposer extends StatefulWidget {
   /// Disable when the owner validates a draft before clearing its controller.
   final bool clearOnSend;
   final bool busy, dragging, tools, thinking;
+  final int? toolCount;
   final ValueChanged<bool>? onTools, onThinking;
 
   /// Anchor the level picker to the same control in compact and labelled layouts.
   final ValueChanged<BuildContext>? onThinkingMenu;
   final String? thinkingLevel;
+  final bool fixedThinking;
   final String? quote;
   final String placeholder;
   final List<String> attachments;
@@ -300,6 +304,8 @@ class _ComposerState extends State<AideaComposer> {
                         _ComposerTool(
                           icon: Icons.build_outlined,
                           title: '工具',
+                          count: widget.toolCount,
+                          showArrow: widget.toolCount == null,
                           labels: labels,
                           active: widget.tools,
                           onPressed: () => widget.onTools!(!widget.tools),
@@ -308,7 +314,10 @@ class _ComposerState extends State<AideaComposer> {
                         Builder(
                           builder: (anchor) => _ComposerTool(
                             icon: Icons.speed_rounded,
-                            title: widget.thinking && widget.thinkingLevel != null
+                            showArrow: !widget.fixedThinking,
+                            title: widget.fixedThinking
+                                ? '始终思考'
+                                : widget.thinking && widget.thinkingLevel != null
                                 ? '思考 · ${widget.thinkingLevel}'
                                 : '思考',
                             labels: labels,
@@ -387,16 +396,26 @@ class _ComposerTool extends StatelessWidget {
     required this.icon,
     required this.active,
     required this.labels,
+    this.showArrow = true,
+    this.count,
     required this.onPressed,
   });
   final String title;
   final IconData icon;
-  final bool active, labels;
+  final bool active, labels, showArrow;
+  final int? count;
   final VoidCallback onPressed;
   @override
   Widget build(BuildContext context) {
     final t = context.aidea, c = t.colors;
-    if (!labels) return AideaIconButton(icon, tooltip: title, active: active, onPressed: onPressed);
+    if (!labels) {
+      return AideaIconButton(
+        icon,
+        tooltip: count == null ? title : "$title · $count",
+        active: active,
+        onPressed: onPressed,
+      );
+    }
     final color = active ? c.accent : c.labelSecondary;
     return AideaAction(
       selected: active,
@@ -417,7 +436,23 @@ class _ComposerTool extends StatelessWidget {
                 fontSize: t.touch ? 14 : 12.5,
               ),
             ),
-            Icon(Icons.keyboard_arrow_down_rounded, color: color, size: t.touch ? 13 : 12),
+            if (count case final n? when n > 0)
+              Container(
+                constraints: const BoxConstraints(minWidth: 16, minHeight: 16),
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                decoration: BoxDecoration(color: c.accentTint, borderRadius: t.radii.pill),
+                child: Text(
+                  '$n',
+                  textAlign: TextAlign.center,
+                  style: t.typography.caption.copyWith(
+                    color: c.accentInk,
+                    fontSize: 10.5,
+                    height: 1.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            if (showArrow) Icon(Icons.keyboard_arrow_down_rounded, color: color, size: t.touch ? 13 : 12),
           ],
         ),
       ),

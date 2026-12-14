@@ -149,7 +149,13 @@ class _EditorState extends State<_Editor> {
     }
     providers.add(next);
     models.addAll(
-      ids.map((m) => ModelDescriptor(id, m, supportReasoning: true)),
+      ids.map(
+        (m) => ModelDescriptor(
+          id,
+          m,
+          supportReasoning: next.thinkingBudget != null,
+        ),
+      ),
     );
     await s.save(providers: providers, customModels: models);
     if (old != null && originChanged) await app.models.forget(old!);

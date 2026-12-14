@@ -44,12 +44,8 @@ class _Models extends StatelessWidget {
           byok: !m.official,
           vendor: m.official ? 'AIdea' : m.provider,
           isDefault: s.model != null && key(s.model!) == key(m),
-          levels: !s.canThink(m)
-              ? const []
-              : [
-                  for (final v in ThinkingLevel.values)
-                    AideaReasoning.values.byName(v.name),
-                ],
+          levels: m.reasoning.levels,
+          tools: m.reasoning.supportsTools,
         ),
     ];
     final selected = options
@@ -75,15 +71,11 @@ class _Models extends StatelessWidget {
             current != null && !current.official ? '请重新选择模型' : '选择模型',
             AideaProvider.custom,
           ),
-      level: AideaReasoning.values.byName(
-        (session?.thinking ?? s.thinking).name,
-      ),
+      level: s.profile(current).resolve(session?.thinking ?? s.thinking),
       onManage: manage,
       onChanged: (value) {
         final model = all.firstWhere((m) => key(m) == value.model.id);
-        final thinking = ThinkingLevel.values.byName(
-          value.level?.name ?? 'off',
-        );
+        final thinking = value.level?.slot ?? ThinkingLevel.off;
         guard(
           context,
           () => session == null
@@ -314,18 +306,19 @@ class _PreferencesState extends State<_Preferences> {
             '默认模型',
             trailing: _Models(app, null, () => change(1)),
           ),
-          if (s.canThink(s.model))
+          if (s.profile(s.model) case final profile
+              when profile.levels.isNotEmpty)
             AideaButtonListItem(
               '思考级别',
-              trailing: AideaSegmentedControl(
-                style: AideaSegmentStyle.flat,
-                items: {
-                  for (final v in ThinkingLevel.values)
-                    v: AideaReasoning.values.byName(v.name).label,
-                },
-                value: s.thinking,
-                onChanged: (v) => guard(context, () => s.save(thinking: v)),
-              ),
+              trailing: profile.fixedOn
+                  ? Text(profile.defaultLevel.label)
+                  : AideaSegmentedControl(
+                      style: AideaSegmentStyle.flat,
+                      items: {for (final v in profile.levels) v.slot: v.label},
+                      value: s.thinking,
+                      onChanged: (v) =>
+                          guard(context, () => s.save(thinking: v)),
+                    ),
             ),
         ],
       ),
@@ -381,11 +374,7 @@ class _PreferencesState extends State<_Preferences> {
   Widget modelRow(ModelDescriptor m) => AideaButtonListItem(
     m.name ?? m.id,
     checked: s.model?.id == m.id && s.model?.provider == m.provider,
-    onPressed: () => guard(
-      context,
-      () =>
-          s.save(model: m, thinking: s.canThink(m) ? null : ThinkingLevel.off),
-    ),
+    onPressed: () => guard(context, () => s.save(model: m)),
   );
   void editProvider([ModelProviderConfig? provider]) =>
       modal<void>(context, _Editor(app, provider: provider), width: 520);
@@ -423,18 +412,7 @@ class _PreferencesState extends State<_Preferences> {
       title: '内置工具',
       child: AideaGroupedSurface(
         children: [
-          for (final name in [
-            'read_file',
-            'write_file',
-            'edit_file',
-            'delete_file',
-            'list_dir',
-            'search_text',
-            'glob_files',
-            'run_command',
-            'run_shell',
-            'ask_user',
-          ])
+          for (final name in builtInTools)
             AideaButtonListItem(
               name,
               trailing: AideaSwitch(

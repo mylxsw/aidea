@@ -3,6 +3,8 @@ import 'package:flutter_agent_harness/http_io.dart';
 import 'package:flutter_agent_harness/http_transport.dart'
     show endpointReference;
 
+import 'reasoning.dart';
+
 enum Protocol { chat, responses, anthropic, gemini }
 
 class ModelDescriptor {
@@ -16,6 +18,10 @@ class ModelDescriptor {
   final String provider, id;
   final String? name;
   final bool recommended, supportReasoning;
+  ModelReasoning get reasoning =>
+      ModelReasoning.identify(id) ??
+      ModelReasoning.identify(name ?? '') ??
+      (supportReasoning ? ModelReasoning.standard : ModelReasoning.none);
   bool get official => provider == 'aidea';
   Json toJson() => {
     'provider': provider,

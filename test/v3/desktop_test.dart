@@ -103,6 +103,12 @@ void main() {
       find.text('本会话同类放行'),
       session.approvals.single.supportsSession ? findsOneWidget : findsNothing,
     );
+    expect(find.byIcon(Icons.shield_outlined), findsOneWidget);
+    expect(find.text('写入文件 report.txt'), findsOneWidget);
+    final actions = find
+        .ancestor(of: find.text('允许本次'), matching: find.byType(Wrap))
+        .first;
+    expect(tester.widget<Wrap>(actions).alignment, WrapAlignment.end);
     await tester.tap(find.text('允许本次'));
     await waitFor(() => done.isCompleted);
     await tester.pumpAndSettle();

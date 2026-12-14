@@ -6,6 +6,7 @@ import 'package:flutter_agent_harness/harness.dart';
 import 'package:path/path.dart' as p;
 import '../capabilities/config.dart';
 import '../models/config.dart';
+import '../models/reasoning.dart';
 
 enum Appearance { system, light, dark }
 
@@ -37,14 +38,24 @@ class AtomicJson extends ChangeNotifier {
   Future<void> _tail = Future.value();
   Future<void>? _closing;
 
-  Future<void> update(void Function(Json) change) {
+  Future<void> update(
+    void Function(Json) change, {
+    bool Function()? canCommit,
+    VoidCallback? onCommitted,
+  }) {
     if (_closing != null) return Future.error(StateError('存储已关闭'));
-    final write = _tail.then((_) => _transaction(change));
+    final write = _tail.then(
+      (_) => _transaction(change, canCommit, onCommitted),
+    );
     _tail = write.catchError((_) {});
     return write;
   }
 
-  Future<void> _transaction(void Function(Json) change) async {
+  Future<void> _transaction(
+    void Function(Json) change,
+    bool Function()? canCommit,
+    VoidCallback? onCommitted,
+  ) async {
     await _file.parent.create(recursive: true);
     final path = p.join(
       await _file.parent.resolveSymbolicLinks(),
@@ -58,7 +69,7 @@ class AtomicJson extends ChangeNotifier {
       final lock = await File('$path.lock').open(mode: FileMode.append);
       try {
         await lock.lock(FileLock.blockingExclusive);
-        await _commit(path, change);
+        await _commit(path, change, canCommit, onCommitted);
       } finally {
         await lock.close();
       }
@@ -68,23 +79,41 @@ class AtomicJson extends ChangeNotifier {
     }
   }
 
-  Future<void> _commit(String path, void Function(Json) change) async {
+  Future<void> _commit(
+    String path,
+    void Function(Json) change,
+    bool Function()? canCommit,
+    VoidCallback? onCommitted,
+  ) async {
     final latest = _read();
     final next = Json.of(latest);
+    var committed = false;
     try {
       change(next);
       final encoded = jsonEncode(next);
       final tmp = File('$path.${newId()}.tmp');
       try {
         await tmp.writeAsString(encoded, flush: true);
-        await tmp.rename(path);
+        // Leave the expensive write/flush asynchronous. For navigation, no
+        // event can intervene between the ticket check, rename and UI commit.
+        if (canCommit == null) {
+          await tmp.rename(path);
+        } else {
+          if (!canCommit()) {
+            _data = latest;
+            return;
+          }
+          tmp.renameSync(path);
+        }
+        committed = true;
       } finally {
-        if (await tmp.exists()) await tmp.delete();
+        if (!committed && await tmp.exists()) await tmp.delete();
       }
       _data = jsonDecode(encoded);
+      onCommitted?.call();
     } catch (_) {
       // A rejected stale edit should also drop deleted rows locally.
-      _data = latest;
+      if (!committed) _data = latest;
       rethrow;
     } finally {
       notifyListeners();
@@ -139,14 +168,19 @@ class V3SettingsStore extends ChangeNotifier {
   String? get workspace => _data['workspace'];
   ModelDescriptor? get model =>
       _data['model'] == null ? null : ModelDescriptor.fromJson(_data['model']);
-  bool canThink(ModelDescriptor? m) {
-    if (m == null || !m.official) return true;
-    return (catalog.where((x) => x.id == m.id).firstOrNull ?? m)
-        .supportReasoning;
+  ModelReasoning profile(ModelDescriptor? m) => _profile(m, _data);
+
+  static ModelReasoning _profile(ModelDescriptor? m, Json data) {
+    if (m == null) return ModelReasoning.none;
+    final source = data[m.official ? 'catalog' : 'customModels'] as List? ?? [];
+    final entry = source
+        .cast<Json>()
+        .where((row) => row['provider'] == m.provider && row['id'] == m.id)
+        .firstOrNull;
+    return (entry == null ? m : ModelDescriptor.fromJson(entry)).reasoning;
   }
 
-  ThinkingLevel get thinking =>
-      ThinkingLevel.values.byName(_data['thinking'] ?? 'off');
+  ThinkingLevel get thinking => profile(model).read(_data['thinking']).slot;
   ApprovalMode get approval =>
       ApprovalMode.values.byName(_data['approval'] ?? 'ask');
   Map<String, bool> get panels => Map<String, bool>.from(_data['panels'] ?? {});
@@ -194,15 +228,30 @@ class V3SettingsStore extends ChangeNotifier {
       if (appearance != null) 'appearance': appearance.name,
       'workspace': ?workspace,
       if (model != null) 'model': model.toJson(),
-      if (thinking != null) 'thinking': thinking.name,
       if (approval != null) 'approval': approval.name,
       'panels': ?panels,
       if (disabledTools != null) 'disabledTools': disabledTools.toList(),
       if (disabledSkills != null) 'disabledSkills': disabledSkills.toList(),
       'skills': ?skillDirectories,
       'providers': ?providers,
-      'catalog': ?catalog,
-      'customModels': ?customModels,
+      'catalog': ?catalog?.map((m) => m.toJson()).toList(),
+      'customModels': ?customModels?.map((m) => m.toJson()).toList(),
     });
+    if (model != null ||
+        thinking != null ||
+        catalog != null ||
+        customModels != null) {
+      if (j['model'] == null) {
+        j.remove('thinking');
+        return;
+      }
+      final selected = ModelDescriptor.fromJson(j['model']);
+      final profile = _profile(selected, j);
+      j['thinking'] =
+          (thinking == null
+                  ? profile.read(j['thinking'])
+                  : profile.resolve(thinking))
+              .name;
+    }
   });
 }

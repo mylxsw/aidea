@@ -4,9 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../foundation/action.dart';
 import '../../theme/aidea_theme.dart';
-import '../../tokens/metrics.dart';
 import '../controls/buttons.dart';
-import '../surface/materials.dart';
 
 class AideaThinkingBlock extends StatefulWidget {
   const AideaThinkingBlock(this.text, {super.key, required this.elapsed, this.live = false, this.summary});
@@ -57,42 +55,39 @@ class _ThinkingState extends State<AideaThinkingBlock> with SingleTickerProvider
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        AideaGlassSurface(
-          tier: AideaGlassTier.clear,
+        AideaAction(
           radius: t.radii.pill,
-          child: AideaAction(
-            onPressed: () => setState(() => open = !open),
-            child: Container(
-              constraints: BoxConstraints(minHeight: t.touch ? 44 : 26),
-              padding: const EdgeInsets.symmetric(horizontal: 9),
-              decoration: BoxDecoration(
-                color: c.fillSecondary,
-                borderRadius: t.radii.pill,
-                border: Border.all(color: c.hairline, width: .5),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                spacing: 6,
-                children: [
-                  Icon(Icons.speed, size: 14, color: ink),
-                  Flexible(
-                    child: FadeTransition(
-                      opacity: pulse,
-                      child: Text(
-                        label,
-                        style: t.typography.caption.copyWith(color: ink, fontSize: t.touch ? 14 : 12.5),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
+          onPressed: () => setState(() => open = !open),
+          child: Container(
+            constraints: BoxConstraints(minHeight: t.touch ? 44 : 26),
+            padding: const EdgeInsets.symmetric(horizontal: 9),
+            decoration: BoxDecoration(
+              color: c.fillSecondary,
+              borderRadius: t.radii.pill,
+              border: Border.all(color: c.hairline, width: .5),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              spacing: 6,
+              children: [
+                Icon(Icons.speed, size: 14, color: ink),
+                Flexible(
+                  child: FadeTransition(
+                    opacity: pulse,
+                    child: Text(
+                      label,
+                      style: t.typography.caption.copyWith(color: ink, fontSize: t.touch ? 14 : 12.5),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
                   ),
-                  AnimatedRotation(
-                    turns: open ? 0.5 : 0,
-                    duration: t.motion.feedback,
-                    child: Icon(Icons.keyboard_arrow_down, size: 14, color: ink),
-                  ),
-                ],
-              ),
+                ),
+                AnimatedRotation(
+                  turns: open ? 0.5 : 0,
+                  duration: t.motion.feedback,
+                  child: Icon(Icons.keyboard_arrow_down, size: 14, color: ink),
+                ),
+              ],
             ),
           ),
         ),

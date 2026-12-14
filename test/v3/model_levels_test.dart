@@ -1,0 +1,177 @@
+import 'package:aidea_design/aidea_design.dart';
+import 'package:askaide/v3/models/config.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_agent_harness/harness.dart' show ThinkingLevel;
+import 'package:flutter_test/flutter_test.dart';
+
+import 'fixture.dart';
+import 'review_r2_test.dart' show io;
+import 'review_regression_test.dart' as ui;
+
+void main() {
+  test('prototype defaults and nearest levels stay in the supported set', () {
+    const cases = {
+      'claude-haiku': ['关闭', '低'],
+      'gpt-5-mini': ['最少', '低', '中', '高'],
+      'gemini-pro': ['低', '中', '高'],
+      'deepseek-v3.2': ['关闭', '开启'],
+      'qwen-max': ['关闭', '开启'],
+      'kimi-k2-thinking': ['始终开启'],
+      'doubao-seed': ['关闭', '自动', '开启'],
+      'glm': ['关闭', '开启'],
+      'grok-4': ['始终开启'],
+    };
+    for (final entry in cases.entries) {
+      final profile = ModelDescriptor('local', entry.key).reasoning;
+      expect(profile.levels.map((v) => v.label), entry.value);
+      expect(profile.defaultLevel.label, entry.value.first);
+      for (final v in profile.levels) {
+        expect(profile.read(v.name), v);
+      }
+      expect(profile.normalize(AideaReasoning.high), profile.levels.last);
+    }
+  });
+
+  // Use the prototype's demo models, not a live provider endpoint.
+  testWidgets(
+    'model picker respects the reasoning levels in the HTML fixture',
+    (t) async {
+      final f = Fixture();
+      const r1 = ModelDescriptor(
+        'aidea',
+        'ds-r1',
+        name: 'DeepSeek R1',
+        supportReasoning: true,
+      );
+      const gpt = ModelDescriptor(
+        'openai',
+        'gpt-5',
+        name: 'GPT-5',
+        supportReasoning: true,
+      );
+      const kimi = ModelDescriptor('aidea', 'kimi-k2', name: 'Kimi K2');
+      await io(t, () async {
+        await f.start(login: false);
+        await f.app.settings.save(
+          workspace: f.work.path,
+          catalog: [r1, kimi],
+          model: r1,
+          providers: [ModelProviderConfig('openai', f.url)],
+          customModels: [gpt],
+        );
+      });
+      await ui.mount(t, f);
+      final picker = t.widget<AideaModelPicker>(find.byType(AideaModelPicker));
+      final levels = {
+        for (final item in picker.models)
+          item.name: item.levels.map((e) => e.label).toList(),
+      };
+
+      final trigger = find.descendant(
+        of: find.byType(AideaComposer),
+        matching: find.byIcon(Icons.speed_rounded),
+      );
+      expect(trigger, findsOneWidget);
+      expect(find.text('始终思考'), findsOneWidget);
+      expect(t.widget<AideaComposer>(find.byType(AideaComposer)).toolCount, 0);
+      await t.tap(trigger);
+      await t.pumpAndSettle();
+      final buttons = t.widgetList<AideaButtonListItem>(
+        find.descendant(
+          of: find.byType(AideaMenu<ThinkingLevel>),
+          matching: find.byType(AideaButtonListItem),
+        ),
+      );
+      expect(buttons.single.title, '始终开启');
+      expect(buttons.single.disabled, isTrue);
+      expect(buttons.single.checked, isTrue);
+      await t.tapAt(const Offset(4, 4));
+      await t.pumpAndSettle();
+      await io(t, () => f.app.settings.save(model: kimi));
+      await t.pumpAndSettle();
+      expect(trigger, findsNothing);
+      await t.tap(find.byType(AideaModelPickerPill));
+      await t.pumpAndSettle();
+      await io(t, () => t.tap(find.text('GPT-5')));
+      await ui.flush(t, () => f.app.settings.model?.id == 'gpt-5');
+      await t.pumpAndSettle();
+      expect(find.text('思考 · 最少'), findsOneWidget);
+      expect(find.text('思考 最少'), findsOneWidget);
+      await t.tap(trigger);
+      await t.pumpAndSettle();
+      expect(find.text('关闭'), findsNothing);
+      await io(t, () => t.tap(find.text('高')));
+      await ui.flush(t, () => f.app.settings.thinking == ThinkingLevel.high);
+      await t.pumpAndSettle();
+      await t.tap(find.byTooltip('设置'));
+      await t.pumpAndSettle();
+      expect(find.text('最少'), findsOneWidget);
+      await io(t, () => t.tap(find.text('最少')));
+      await ui.flush(t, () => find.text('思考 · 最少').evaluate().isNotEmpty);
+      await t.pumpWidget(const SizedBox());
+      expect(levels, {
+        'DeepSeek R1': ['始终开启'],
+        'GPT-5': ['最少', '低', '中', '高'],
+        'Kimi K2': <String>[],
+      });
+    },
+  );
+
+  test(
+    'model capabilities normalize settings, restored sessions and wire effort',
+    () async {
+      final f = Fixture();
+      await f.start();
+      const r1 = ModelDescriptor('aidea', 'ds-r1');
+      const kimi = ModelDescriptor('aidea', 'kimi-k2', supportReasoning: true);
+      const gpt = ModelDescriptor('openai', 'gpt-5');
+      final p = ModelProviderConfig('openai', f.url);
+      final responses = ModelProviderConfig(
+        'responses',
+        f.url,
+        protocol: Protocol.responses,
+      );
+      const mini = ModelDescriptor('responses', 'gpt-5-mini');
+      await f.app.settings.save(
+        workspace: f.work.path,
+        catalog: [r1, kimi],
+        providers: [p, responses],
+        customModels: [gpt, mini],
+        model: gpt,
+        thinking: ThinkingLevel.off,
+      );
+      await f.app.models.credentials(p, key: 'test');
+      await f.app.models.credentials(responses, key: 'test');
+      final id = await f.app.agent.create('test');
+      await f.app.dispose();
+      await f.boot();
+      final restored = f.app.agent.info(id);
+      final client = await f.app.models.client(
+        restored.model,
+        restored.thinking,
+      );
+      expect(client.request([], {})['reasoning_effort'], 'minimal');
+      final responseClient = await f.app.models.client(mini, ThinkingLevel.off);
+      expect(responseClient.request([], {})['reasoning']['effort'], 'minimal');
+      await f.app.agent.edit(id, model: r1, thinking: ThinkingLevel.off);
+      expect(f.app.agent.info(id).thinking, isNot(ThinkingLevel.off));
+      final fixed = await f.app.models.client(r1, ThinkingLevel.off);
+      final body = fixed.request([], {
+        'read_file': {'type': 'object'},
+      });
+      expect(body['reasoning_effort'], 'medium');
+      expect(body.containsKey('tools'), isFalse);
+      await f.app.settings.save(model: kimi, thinking: ThinkingLevel.high);
+      expect(f.app.settings.thinking, ThinkingLevel.off);
+      final unsupported = await f.app.models.client(kimi, ThinkingLevel.high);
+      expect(
+        unsupported.request([], {}).containsKey('reasoning_effort'),
+        isFalse,
+      );
+      expect(
+        const ModelDescriptor('local', 'unknown').reasoning.levels,
+        isEmpty,
+      );
+    },
+  );
+}

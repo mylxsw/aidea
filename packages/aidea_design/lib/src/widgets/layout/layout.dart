@@ -254,6 +254,7 @@ class AideaAppShell extends StatefulWidget {
     this.inspector,
     this.initialSidebarWidth = 236,
     this.sidebarHasToggle = false,
+    this.onNewConversation,
     this.inspectorFraction,
     this.sidebarVisible = true,
     this.inspectorVisible = true,
@@ -270,6 +271,7 @@ class AideaAppShell extends StatefulWidget {
   final bool extendBody;
   final double initialSidebarWidth;
   final bool sidebarHasToggle;
+  final VoidCallback? onNewConversation;
   final double? inspectorFraction;
   final bool sidebarVisible, inspectorVisible;
 
@@ -541,10 +543,22 @@ class AideaAppShellState extends State<AideaAppShell> {
                                 TextFieldTapRegion(
                                   enabled: !wide,
                                   child: AideaFloatingToolbar(
-                                    child: AideaIconButton(
-                                      Icons.view_sidebar_outlined,
-                                      tooltip: sidebarOpen ? '收起侧栏' : '打开侧栏',
-                                      onPressed: toggleSidebar,
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      spacing: 2,
+                                      children: [
+                                        AideaIconButton(
+                                          Icons.view_sidebar_outlined,
+                                          tooltip: sidebarOpen ? '收起侧栏' : '打开侧栏',
+                                          onPressed: toggleSidebar,
+                                        ),
+                                        if (widget.onNewConversation case final start?)
+                                          AideaIconButton(
+                                            Icons.edit_square,
+                                            tooltip: '新对话',
+                                            onPressed: start,
+                                          ),
+                                      ],
                                     ),
                                   ),
                                 ),

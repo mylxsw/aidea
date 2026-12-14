@@ -441,9 +441,7 @@ class AgentSession extends ChangeNotifier {
         }
       }
       if (token.cancelled) return null;
-      final effectiveLevel = router.settings.canThink(model)
-          ? thinking
-          : ThinkingLevel.off;
+      final effectiveLevel = router.settings.profile(model).resolve(thinking);
       void receive(Json event) => conversation.accept(
         event,
         official: model.official,

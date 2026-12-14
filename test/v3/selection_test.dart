@@ -28,6 +28,9 @@ class _DelayedFailure implements File {
   }
 
   @override
+  Future<bool> exists() async => false; // No file was created.
+
+  @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 

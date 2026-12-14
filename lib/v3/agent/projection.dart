@@ -1,3 +1,4 @@
+import 'package:aidea_design/reasoning.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_agent_harness/harness.dart';
 import '../models/router.dart';
@@ -53,7 +54,7 @@ typedef Thought = ({
   String runId,
   String text,
   Duration elapsed,
-  ThinkingLevel level,
+  AideaReasoning level,
 });
 
 class Conversation extends ChangeNotifier {
@@ -106,7 +107,7 @@ class Conversation extends ChangeNotifier {
   void accept(
     Json event, {
     required bool official,
-    ThinkingLevel level = ThinkingLevel.off,
+    AideaReasoning level = AideaReasoning.off,
   }) {
     _apply(event, official, level: level);
     notifyListeners();
@@ -116,7 +117,7 @@ class Conversation extends ChangeNotifier {
     Json e,
     bool official, {
     bool restoring = false,
-    ThinkingLevel level = ThinkingLevel.off,
+    AideaReasoning level = AideaReasoning.off,
   }) {
     final id = e['attemptId'] as String?;
     final type = e['type'];

@@ -15,6 +15,7 @@ import '../capabilities/config.dart';
 import '../capabilities/service.dart';
 import '../models/config.dart';
 import '../models/router.dart';
+import '../models/reasoning.dart';
 import '../security/secret_store.dart';
 import '../settings/store.dart';
 part 'thread.dart';
@@ -236,27 +237,24 @@ class _DesktopState extends State<Desktop> {
   }
 
   Future<void> select(String id) => guard(context, () async {
-    // Opening can wait for the session lock. Save the latest edits only once
-    // that wait succeeds, before committing the navigation and restart target.
     if (!_canLeaveEditor()) return;
     final ticket = ++selection;
-    final next = await agent.open(id);
-    if (!mounted || selection != ticket || !_canLeaveEditor()) return;
-    // Keep the original editor live until the index rename succeeds. A failed
-    // write needs no draft replay, even when the user typed during the write.
     try {
-      await agent.select(id);
+      await agent.select(
+        id,
+        canCommit: () => mounted && selection == ticket && _canLeaveEditor(),
+        onSelected: (next) => setState(() {
+          // No await since canCommit. Include edits made during the flush.
+          _saveEditor();
+          opened[id] = next;
+          current = id;
+          final queue = _drafts[_scope];
+          _load(queue == null || queue.isEmpty ? null : queue.removeAt(0));
+        }),
+      );
     } catch (_) {
-      if (!mounted || selection != ticket) return;
-      rethrow;
+      if (mounted && selection == ticket) rethrow;
     }
-    if (!mounted || selection != ticket || !_saveEditor()) return;
-    setState(() {
-      opened[id] = next;
-      current = id;
-      final queue = _drafts[_scope];
-      _load(queue == null || queue.isEmpty ? null : queue.removeAt(0));
-    });
   });
   void preferences([int tab = 0]) => modal<void>(
     context,
@@ -496,6 +494,56 @@ class _DesktopState extends State<Desktop> {
         await agent.edit(s.id, archived: !s.archived);
     }
   });
+  // This view only lists live tasks owned by this desktop instance.
+  Future<void> tasks() async {
+    final id = await modal<String>(
+      context,
+      ListenableBuilder(
+        listenable: agent,
+        builder: (context, _) {
+          final active = agent.sessions
+              .where(
+                (s) =>
+                    opened[s.id]?.busy == true ||
+                    opened[s.id]?.conversation.status == 'paused',
+              )
+              .toList();
+          return SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  children: [
+                    Expanded(child: Text('任务', style: context.type.heading)),
+                    AideaIconButton(
+                      Icons.close_rounded,
+                      tooltip: '关闭',
+                      onPressed: () => Navigator.pop(context),
+                    ),
+                  ],
+                ),
+                if (active.isEmpty)
+                  const Padding(padding: inset, child: Text('暂无进行中的任务')),
+                for (final s in active)
+                  AideaButtonListItem(
+                    s.title,
+                    subtitle: opened[s.id]!.approvals.isNotEmpty
+                        ? '等你确认'
+                        : opened[s.id]!.busy
+                        ? '进行中'
+                        : '已暂停',
+                    chevron: true,
+                    onPressed: () => Navigator.pop(context, s.id),
+                  ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+    if (mounted && id != null) await select(id);
+  }
+
   AideaSidebar sidebar() {
     final user = app.account.user?.user;
     final rows = agent.sessions.reversed.where(
@@ -503,6 +551,32 @@ class _DesktopState extends State<Desktop> {
           s.archived == archived &&
           s.title.toLowerCase().contains(search.text.toLowerCase()),
     );
+    final pending = opened.values.fold<int>(
+      0,
+      (n, s) => n + s.approvals.length,
+    );
+    final running = opened.values.where((s) => s.busy).length;
+    final now = DateTime.now();
+    final today = DateTime.utc(now.year, now.month, now.day);
+    String group(SessionInfo s) {
+      if (s.pinned) return '置顶';
+      final date = s.createdAt;
+      if (date == null) return '更早';
+      final days = today
+          .difference(DateTime.utc(date.year, date.month, date.day))
+          .inDays;
+      return switch (days) {
+        <= 0 => '今天',
+        1 => '昨天',
+        <= 7 => '前 7 天',
+        _ => '更早',
+      };
+    }
+
+    final groups = <String, List<SessionInfo>>{};
+    for (final s in rows) {
+      (groups[group(s)] ??= []).add(s);
+    }
     return AideaSidebar(
       header: Column(
         children: [
@@ -574,10 +648,14 @@ class _DesktopState extends State<Desktop> {
             trailing: const AideaKeycap('⌘N'),
           ),
           AideaNavItem(
-            '已归档',
-            icon: Icons.archive_outlined,
-            selected: archived,
-            onPressed: () => setState(() => archived = !archived),
+            '任务',
+            icon: Icons.checklist_rounded,
+            trailing: pending > 0
+                ? AideaBadge('$pending')
+                : running > 0
+                ? Text('$running 进行中', style: context.type.caption)
+                : null,
+            onPressed: tasks,
           ),
         ],
       ),
@@ -607,39 +685,30 @@ class _DesktopState extends State<Desktop> {
       ),
       child: Column(
         children: [
-          for (final pinned in [true, false])
-            if (rows.any((s) => s.pinned == pinned))
+          for (final title in ['置顶', '今天', '昨天', '前 7 天', '更早'])
+            if (groups[title] case final items?)
               AideaSection(
-                title: pinned ? '置顶' : '最近',
+                title: title,
                 child: Column(
                   children: [
-                    for (final s in rows.where((s) => s.pinned == pinned))
-                      Tooltip(
-                        message: '${s.title}\n${displayPath(s.workspace)}',
-                        child: AideaButtonListItem(
-                          s.title,
-                          selected: s.id == current,
-                          onPressed: () => select(s.id),
-                          trailing: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              if (opened[s.id]?.approvals.isNotEmpty == true)
-                                const AideaBadge('审批')
-                              else if (opened[s.id]?.busy == true)
-                                const AideaProgressRing(),
-                              AideaIconButton(
-                                Icons.more_horiz,
-                                tooltip: '对话操作',
-                                size: AideaSize.small,
-                                onPressed: () => menu(s),
-                              ),
-                            ],
-                          ),
-                        ),
+                    for (final s in items)
+                      _SessionRow(
+                        key: ValueKey(s.id),
+                        info: s,
+                        session: opened[s.id],
+                        selected: s.id == current,
+                        onSelect: () => select(s.id),
+                        onMenu: () => menu(s),
                       ),
                   ],
                 ),
               ),
+          AideaNavItem(
+            '已归档',
+            icon: Icons.archive_outlined,
+            selected: archived,
+            onPressed: () => setState(() => archived = !archived),
+          ),
         ],
       ),
     );
@@ -657,8 +726,14 @@ class _DesktopState extends State<Desktop> {
     builder: (context, _) {
       final s = session, meta = info;
       final busy = creating || s?.busy == true;
-      final canThink = settings.canThink(meta?.model ?? settings.model);
-      final thinking = meta?.thinking ?? settings.thinking;
+      final profile = settings.profile(meta?.model ?? settings.model);
+      final thinking = profile.resolve(meta?.thinking ?? settings.thinking);
+      final tools = settings.approval == ApprovalMode.deny
+          ? readTools
+          : builtInTools;
+      final count = !profile.supportsTools
+          ? 0
+          : tools.difference(settings.disabledTools).length;
       final saved = _drafts.isEmpty ? null : _drafts[_scope]?.firstOrNull;
       return CallbackShortcuts(
         bindings: {
@@ -672,6 +747,7 @@ class _DesktopState extends State<Desktop> {
           body: AideaAppShell(
             sidebar: sidebar(),
             sidebarHasToggle: true,
+            onNewConversation: start,
             inspectorFraction: s == null ? .26 : .46,
             wrapToolbar: false,
             extendBody: s == null || meta == null,
@@ -756,13 +832,13 @@ class _DesktopState extends State<Desktop> {
                     attachments.remove(f);
                     _trackEditor();
                   }),
-                  tools: settings.approval != ApprovalMode.deny,
+                  tools: count > 0,
+                  toolCount: count,
                   onTools: (_) => preferences(2),
-                  thinking: canThink && thinking != ThinkingLevel.off,
-                  thinkingLevel: AideaReasoning.values
-                      .byName(thinking.name)
-                      .label,
-                  onThinkingMenu: canThink
+                  thinking: thinking != AideaReasoning.off,
+                  thinkingLevel: thinking.label,
+                  fixedThinking: profile.fixedOn,
+                  onThinkingMenu: profile.levels.isNotEmpty
                       ? (anchor) => level(anchor, meta)
                       : null,
                 ),
@@ -807,17 +883,19 @@ class _DesktopState extends State<Desktop> {
   );
   Future<void> level(BuildContext anchor, SessionInfo? meta) async {
     final model = meta?.model ?? settings.model;
+    final profile = settings.profile(model);
     final value = await showAideaMenu<ThinkingLevel>(
       anchor,
       width: 200,
       items: [
         AideaMenuEntry.header('思考级别 · ${model?.name ?? model?.id ?? '默认'}'),
-        for (final v in ThinkingLevel.values)
+        for (final v in profile.levels)
           AideaMenuEntry(
-            AideaReasoning.values.byName(v.name).label,
-            value: v,
+            v.label,
+            value: v.slot,
+            disabled: profile.fixedOn,
             icon: Icons.speed_rounded,
-            checked: v == (meta?.thinking ?? settings.thinking),
+            checked: v == profile.resolve(meta?.thinking ?? settings.thinking),
           ),
       ],
     );
@@ -883,6 +961,78 @@ class _DesktopState extends State<Desktop> {
               ),
             ],
             onPrompt: (v) => input.text = v,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SessionRow extends StatefulWidget {
+  const _SessionRow({
+    super.key,
+    required this.info,
+    required this.session,
+    required this.selected,
+    required this.onSelect,
+    required this.onMenu,
+  });
+  final SessionInfo info;
+  final AgentSession? session;
+  final bool selected;
+  final VoidCallback onSelect;
+  final Future<void> Function() onMenu;
+  @override
+  State<_SessionRow> createState() => _SessionRowState();
+}
+
+class _SessionRowState extends State<_SessionRow> {
+  bool hover = false, focused = false, menuOpen = false;
+  @override
+  Widget build(BuildContext context) {
+    final s = widget.info;
+    final show = hover || focused || menuOpen || context.aidea.touch;
+    return MouseRegion(
+      onEnter: (_) => setState(() => hover = true),
+      onExit: (_) => setState(() => hover = false),
+      child: Focus(
+        canRequestFocus: false,
+        onFocusChange: (v) => setState(() => focused = v),
+        child: Tooltip(
+          message: '${s.title}\n${displayPath(s.workspace)}',
+          child: AideaButtonListItem(
+            s.title,
+            selected: widget.selected,
+            onPressed: widget.onSelect,
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (widget.session?.approvals.isNotEmpty == true)
+                  const AideaBadge('审批')
+                else if (widget.session?.busy == true)
+                  const AideaProgressRing()
+                else if (widget.session?.conversation.status == 'paused')
+                  const Icon(Icons.pause_rounded, size: 14),
+                ClipRect(
+                  child: Align(
+                    widthFactor: show ? 1 : 0,
+                    child: AideaIconButton(
+                      Icons.more_horiz,
+                      tooltip: '对话操作',
+                      size: AideaSize.small,
+                      onPressed: () async {
+                        setState(() => menuOpen = true);
+                        try {
+                          await widget.onMenu();
+                        } finally {
+                          if (mounted) setState(() => menuOpen = false);
+                        }
+                      },
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),

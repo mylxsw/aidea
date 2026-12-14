@@ -1,6 +1,8 @@
 import 'package:aidea_design/aidea_design.dart';
 import 'package:askaide/v3/models/config.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/gestures.dart';
+import 'package:askaide/v3/capabilities/config.dart';
 import 'package:flutter_agent_harness/harness.dart' show ThinkingLevel;
 import 'package:flutter_test/flutter_test.dart';
 
@@ -117,6 +119,54 @@ void main() {
         sheet.topLeft + const Offset(12, 12),
       );
       expect(t.getTopLeft(find.text('通用与外观').last).dx, sheet.left + 200 + 24);
+      await t.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'sidebar hover, archive, task list, collapsed new chat and enabled tool counts',
+    (t) async {
+      final f = Fixture();
+      await io(t, () async {
+        await ui.start(f, signedIn: false);
+        await f.app.agent.create('Updated');
+      });
+      await ui.mount(t, f);
+      expect(find.text('今天'), findsOneWidget);
+      expect(find.text('已归档'), findsOneWidget);
+      final more = find.byTooltip('对话操作');
+      expect(more.hitTestable(), findsNothing);
+      final mouse = await t.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer();
+      await mouse.moveTo(t.getCenter(find.text('Updated')));
+      await t.pumpAndSettle();
+      expect(more.hitTestable(), findsOneWidget);
+      await mouse.removePointer();
+      await t.tap(find.text('任务'));
+      await t.pumpAndSettle();
+      expect(find.text('暂无进行中的任务'), findsOneWidget);
+      await t.tap(find.byTooltip('关闭'));
+      await t.pumpAndSettle();
+      await t.tap(find.byTooltip('收起侧栏'));
+      await t.pumpAndSettle();
+      final create = find.byTooltip('新对话');
+      expect(t.getCenter(create).dy, 28);
+      expect(t.getCenter(find.byTooltip('打开侧栏')).dy, 28);
+      await t.tap(create);
+      await t.pumpAndSettle();
+      expect(find.byType(AideaEmptyState), findsOneWidget);
+      int? count() =>
+          t.widget<AideaComposer>(find.byType(AideaComposer)).toolCount;
+      expect(count(), 10);
+      await io(
+        t,
+        () => f.app.settings.save(disabledTools: {'read_file', 'run_shell'}),
+      );
+      await t.pumpAndSettle();
+      expect(count(), 8);
+      await io(t, () => f.app.settings.save(approval: ApprovalMode.deny));
+      await t.pumpAndSettle();
+      expect(count(), 4);
       await t.pumpWidget(const SizedBox());
     },
   );
