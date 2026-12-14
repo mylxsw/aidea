@@ -10,6 +10,7 @@ part 'catalog.dart';
 part 'foundations.dart';
 part 'layout.dart';
 part 'agent.dart';
+part 'personal.dart';
 part 'overlays.dart';
 part 'workbench.dart';
 

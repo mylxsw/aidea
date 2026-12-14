@@ -100,10 +100,6 @@ install(FILES "${AOT_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}"
   CONFIGURATIONS Profile;Release
   COMPONENT Runtime)
 
-# Install sqlite3.dll
-install(FILES "sqlite3.dll" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
-  CONFIGURATIONS Profile;Release
-  COMPONENT Runtime)
 
 install(FILES "msvcp140.dll" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
   CONFIGURATIONS Profile;Release

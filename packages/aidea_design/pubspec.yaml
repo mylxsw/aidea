@@ -6,6 +6,7 @@ environment:
   sdk: ^3.13.0
   flutter: '>=3.47.0'
 dependencies:
+  markdown: ^7.3.1
   flutter:
     sdk: flutter
 dev_dependencies:

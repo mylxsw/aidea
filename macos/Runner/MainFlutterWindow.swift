@@ -1,24 +1,17 @@
 import Cocoa
 import FlutterMacOS
-import bitsdojo_window_macos
 
-class MainFlutterWindow: BitsdojoWindow {
-  override func bitsdojo_window_configure() -> UInt {
-     return BDW_CUSTOM_FRAME | BDW_HIDE_ON_STARTUP
-  }
-  
+class MainFlutterWindow: NSWindow {
+
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController.init()
     let windowFrame = self.frame
     self.contentViewController = flutterViewController
     self.setFrame(windowFrame, display: true)
 
-    // 设置窗口大小
-    self.setContentSize(NSSize(width: 850, height: 750))
-
-    // 设置窗口禁止缩放
-    // let window: NSWindow! = self.contentView?.window
-    // window.styleMask.remove(.resizable)
+    let available = screen?.visibleFrame.size ?? NSSize(width: 1240, height: 850)
+    setContentSize(NSSize(width: min(1240, available.width), height: min(820, available.height - 30)))
+    center()
 
     RegisterGeneratedPlugins(registry: flutterViewController)
 
