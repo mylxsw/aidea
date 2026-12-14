@@ -342,6 +342,7 @@ class _Stage extends StatelessWidget {
           'AideaIconButton',
           'AideaSegmentedControl',
           'AideaModelPickerPill',
+          'AideaModelPicker',
           'AideaComposer',
           'AideaButton',
         }.contains(demo.api) ||
@@ -368,6 +369,41 @@ class _Stage extends StatelessWidget {
       child: Stack(
         alignment: Alignment.center,
         children: [
+          if (demo.api == 'AideaAuthCard')
+            Positioned.fill(
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(t.radii.card),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    for (final (center, color) in [
+                      (
+                        const Alignment(-.64, -.76),
+                        t.colors.isDark ? const Color(0x38ff8c3c) : const Color(0x6bffb05c),
+                      ),
+                      (
+                        const Alignment(.76, -.56),
+                        t.colors.isDark ? const Color(0x24ff468c) : const Color(0x38ff5ea0),
+                      ),
+                      (
+                        const Alignment(.4, .84),
+                        t.colors.isDark ? const Color(0x293c8cff) : const Color(0x385cb6ff),
+                      ),
+                      if (!t.colors.isDark) (const Alignment(-.84, .76), const Color(0x4dffd65a)),
+                    ])
+                      DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: RadialGradient(
+                            center: center,
+                            radius: .62,
+                            colors: [color, color.withAlpha(0)],
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
           if (floating)
             Positioned.fill(
               child: ExcludeSemantics(

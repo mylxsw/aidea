@@ -18,3 +18,8 @@ export 'src/widgets/layout/layout.dart';
 export 'src/widgets/overlays/hud.dart';
 export 'src/widgets/overlays/presentation.dart';
 export 'src/widgets/surface/materials.dart';
+export 'src/widgets/agent/message_parts.dart';
+export 'src/widgets/agent/markdown_body.dart';
+export 'src/widgets/agent/model_picker.dart';
+export 'src/widgets/agent/settings_cards.dart';
+export 'src/widgets/agent/auth_card.dart';

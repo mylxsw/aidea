@@ -122,6 +122,7 @@ final _catalog = <String, List<_Demo>>{
   '基础控件': _controls,
   '弹层与反馈': _overlays,
   'Personal Agent': _agent,
+  '对话与设置': _personal,
 };
 
 final _controls = [
