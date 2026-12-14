@@ -80,11 +80,14 @@ class V3AppServices {
   Future<void> dispose() => _closing ??= _dispose();
   Future<void> _dispose() async {
     try {
-      await Future.wait([agent.close(), capabilities.dispose()]);
+      await Future.wait([
+        agent.close(),
+        capabilities.dispose(),
+        settings.close(),
+      ]);
     } finally {
       account.dispose();
       _http.close();
-      await settings.close();
     }
   }
 }

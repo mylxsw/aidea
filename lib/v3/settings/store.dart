@@ -16,7 +16,9 @@ class AtomicJson extends ChangeNotifier {
   Json _data = {};
   Json get data => Map.unmodifiable(_data);
   Future<void> _tail = Future.value();
+  Future<void>? _closing;
   Future<void> update(void Function(Json) change) {
+    if (_closing != null) return Future.error(StateError('存储已关闭'));
     final write = _tail.then((_) async {
       final next = Json.of(_data);
       change(next);
@@ -36,10 +38,7 @@ class AtomicJson extends ChangeNotifier {
     return write;
   }
 
-  Future<void> close() async {
-    await _tail;
-    dispose();
-  }
+  Future<void> close() => _closing ??= _tail.then((_) => dispose());
 }
 
 class V3SettingsStore extends ChangeNotifier {
@@ -48,10 +47,8 @@ class V3SettingsStore extends ChangeNotifier {
   }
   final AtomicJson _file;
   Json get _data => _file.data;
-  Future<void> close() async {
-    await _file.close();
-    dispose();
-  }
+  Future<void>? _closing;
+  Future<void> close() => _closing ??= _file.close().then((_) => dispose());
 
   Future<void> enableSkill(String name, bool enabled) => _file.update((j) {
     final disabled = disabledSkills;

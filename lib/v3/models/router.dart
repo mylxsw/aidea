@@ -31,13 +31,21 @@ class ModelRouter {
   Future<List<ModelDescriptor>> refreshCatalog() async {
     try {
       final list = await account.api.models();
-      await settings.save(
-        catalog: [
-          for (final m in list)
-            if (m.isChat && !m.disabled)
-              ModelDescriptor('aidea', m.id, name: m.name),
-        ],
-      );
+      final catalog = <(String, String), ModelDescriptor>{};
+      for (final m in list) {
+        if (!m.isChat || m.disabled) continue;
+        final key = ('aidea', m.id);
+        final previous = catalog[key];
+        catalog[key] = ModelDescriptor(
+          key.$1,
+          key.$2,
+          name: previous?.name ?? m.name,
+          recommended: m.recommend || previous?.recommended == true,
+          supportReasoning:
+              m.supportReasoning || previous?.supportReasoning == true,
+        );
+      }
+      await settings.save(catalog: catalog.values.toList());
     } catch (_) {
       /* Keep last known catalog for offline use. */
     }
@@ -67,12 +75,19 @@ class ModelRouter {
         token,
         (path, headers, body, stream, cancel) {
           if (body.containsKey('tools')) body['tool_choice'] = 'auto';
-          return transport(path, headers, body, stream, cancel);
+          // Harness treats extraHeaders as secrets. This public routing tag
+          // must never redact user text or the openai-chat continuation ID.
+          return transport(
+            path,
+            {...headers, 'X-AIdea-Protocol': 'openai'},
+            body,
+            stream,
+            cancel,
+          );
         },
         true,
         null,
         thinkingLevel: level,
-        extraHeaders: const {'X-AIdea-Protocol': 'openai'},
         endpointPath: '/v1/chat/completions',
       );
     }
@@ -80,7 +95,7 @@ class ModelRouter {
         .where((p) => p.id == model.provider)
         .firstOrNull;
     if (p == null) throw StateError('请先配置模型供应商');
-    final transport = ioTransport(p.baseUrl);
+    final transport = p.transport();
     final saved = await _store.read(_slot(p));
     if (saved == null) throw StateError('请先配置供应商密钥');
     final auth = jsonDecode(saved) as Json;

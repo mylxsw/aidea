@@ -31,6 +31,7 @@ class AccountController extends ChangeNotifier {
   late final AideaAccountApi api;
   String? _token;
   int _epoch = 0;
+  int _refreshSequence = 0;
   UserInfo? user;
   QuotaResp? quota;
   String? error;
@@ -53,14 +54,16 @@ class AccountController extends ChangeNotifier {
   Future<void> refresh() async {
     if (!signedIn) return;
     final epoch = _epoch;
+    final sequence = ++_refreshSequence;
+    bool stale() => epoch != _epoch || sequence != _refreshSequence;
     try {
       final (info, balance) = await (api.userInfo(), api.quotaDetails()).wait;
-      if (epoch != _epoch) return;
+      if (stale()) return;
       user = info;
       quota = balance;
       error = null;
     } catch (_) {
-      if (epoch != _epoch) return;
+      if (stale()) return;
       error = '账户信息刷新失败，请检查网络或重新登录';
     }
     notifyListeners();

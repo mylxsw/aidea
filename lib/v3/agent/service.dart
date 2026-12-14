@@ -34,7 +34,7 @@ class AgentService extends ChangeNotifier {
   final ModelRouter router;
   final CapabilityService capabilities;
   final _sessions = <String, Future<AgentSession>>{};
-  final _deleting = <String>{};
+  final _deleting = <String, Future<void>>{};
   bool _closed = false;
   String? get selected => _index.data['selected'];
   List<SessionInfo> get sessions {
@@ -87,18 +87,22 @@ class AgentService extends ChangeNotifier {
     bool? archived,
     ModelDescriptor? model,
     ThinkingLevel? thinking,
-  }) => _index.update((j) {
-    j[id] = {
-      ...j[id] as Json,
-      'title': ?title,
-      'pinned': ?pinned,
-      'archived': ?archived,
-      'model': ?model,
-      'thinking': ?thinking?.name,
-    };
-  });
+  }) async {
+    if (_closed || _deleting.containsKey(id)) throw StateError('会话已关闭');
+    await _index.update((j) {
+      j[id] = {
+        ...j[id] as Json,
+        'title': ?title,
+        'pinned': ?pinned,
+        'archived': ?archived,
+        'model': ?model,
+        'thinking': ?thinking?.name,
+      };
+    });
+  }
+
   Future<AgentSession> open(String id) async {
-    if (_closed || _deleting.contains(id)) throw StateError('会话已关闭');
+    if (_closed || _deleting.containsKey(id)) throw StateError('会话已关闭');
     final meta = info(id);
     return _sessions.putIfAbsent(id, () async {
       final session = AgentSession(
@@ -121,6 +125,7 @@ class AgentService extends ChangeNotifier {
 
   Future<AgentSession> select(String id) async {
     final session = await open(id);
+    if (_closed || _deleting.containsKey(id)) throw StateError('会话已关闭');
     await _index.update((j) {
       if (j.containsKey(id)) j['selected'] = id;
     });
@@ -139,33 +144,60 @@ class AgentService extends ChangeNotifier {
 
   Future<TurnOutcome?> retry(String id) async {
     final session = await open(id);
-    return send(
-      id,
-      session.conversation.messages.lastWhere((m) => m.role == 'user').text,
-    );
+    final meta = info(id);
+    return session.retry(meta.model, meta.thinking);
   }
 
   Future<TurnOutcome?> resume(String id, [String answer = '']) =>
       send(id, answer, resume: true);
-  Future<void> delete(String id) async {
-    if (!_deleting.add(id)) return;
-    try {
-      final dir = _store.resolveId(id);
-      await (await _sessions.remove(id))?.close();
-      await _index.update((j) {
-        j.remove(id);
-        if (j['selected'] == id) j.remove('selected');
-      });
-      await dir.delete(recursive: true);
-    } finally {
-      _deleting.remove(id);
-    }
+
+  Future<TurnOutcome?> resumeWithAnswer(
+    String id,
+    QuestionAnswer answer,
+  ) async {
+    final session = await open(id);
+    final meta = info(id);
+    return session.send(
+      meta.model,
+      meta.thinking,
+      '',
+      resume: true,
+      answer: answer,
+    );
   }
 
-  Future<void> close() async {
+  Future<void> delete(String id) {
+    if (_closed) return Future.error(StateError('服务已关闭'));
+    return _deleting.putIfAbsent(
+      id,
+      () => _delete(id).whenComplete(() {
+        _deleting.remove(id);
+      }),
+    );
+  }
+
+  Future<void> _delete(String id) async {
+    final dir = _store.resolveId(id);
+    await (await _sessions.remove(id))?.close();
+    await _index.update((j) {
+      j.remove(id);
+      if (j['selected'] == id) j.remove('selected');
+    });
+    await dir.delete(recursive: true);
+  }
+
+  Future<void>? _closing;
+  Future<void> close() => _closing ??= _close();
+  Future<void> _close() async {
     _closed = true;
-    await Future.wait(_sessions.values.map((s) async => (await s).close()));
-    await _index.close();
-    dispose();
+    try {
+      await Future.wait([
+        ..._deleting.values,
+        for (final session in _sessions.values) session.then((s) => s.close()),
+      ]);
+    } finally {
+      await _index.close();
+      dispose();
+    }
   }
 }

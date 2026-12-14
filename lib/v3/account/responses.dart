@@ -107,6 +107,7 @@ class Model {
   bool disabled;
   String? avatarUrl;
   bool supportVision;
+  bool recommend;
   bool supportReasoning;
   bool supportSearch;
 
@@ -136,6 +137,7 @@ class Model {
     this.tag,
     this.avatarUrl,
     this.supportVision = false,
+    this.recommend = false,
     this.supportReasoning = false,
     this.supportSearch = false,
     this.tagBgColor,
@@ -158,6 +160,7 @@ class Model {
     'tag': tag,
     'avatar_url': avatarUrl,
     'support_vision': supportVision,
+    'recommend': recommend,
     'support_reasoning': supportReasoning,
     'support_search': supportSearch,
     'tag_bg_color': tagBgColor,
@@ -181,6 +184,7 @@ class Model {
       tag: json['tag'],
       avatarUrl: json['avatar_url'],
       supportVision: json['support_vision'] ?? false,
+      recommend: json['recommend'] ?? false,
       supportReasoning: json['support_reasoning'] ?? false,
       supportSearch: json['support_search'] ?? false,
       tagBgColor: json['tag_bg_color'],
