@@ -66,7 +66,10 @@ class ModelRouter {
   }) => _store.write(_slot(p), jsonEncode({'key': key, 'headers': headers}));
   Future<void> forget(ModelProviderConfig p) => _store.delete(_slot(p));
 
-  ModelProviderConfig? requireAvailable(ModelDescriptor model) {
+  ModelProviderConfig? requireAvailable(
+    ModelDescriptor model, {
+    ModelProviderConfig? expected,
+  }) {
     if (model.official) return null;
     try {
       settings.refresh();
@@ -74,6 +77,7 @@ class ModelRouter {
           .where((p) => p.id == model.provider)
           .firstOrNull;
       if (provider != null &&
+          (expected == null || jsonEncode(provider) == jsonEncode(expected)) &&
           settings.customModels.any(
             (m) => m.provider == provider.id && m.id == model.id,
           )) {
@@ -117,15 +121,8 @@ class ModelRouter {
     }
     final p = requireAvailable(model)!;
     final send = p.transport();
-    final binding = jsonEncode(p);
-    void checkBinding() {
-      if (jsonEncode(requireAvailable(model)) != binding) {
-        throw ModelUnavailable();
-      }
-    }
-
     final saved = await _store.read(_slot(p));
-    checkBinding();
+    requireAvailable(model, expected: p);
     // A client may outlive the configuration across retries or tool calls.
     Stream<Json> transport(
       String path,
@@ -134,7 +131,7 @@ class ModelRouter {
       bool stream,
       Cancellation cancel,
     ) {
-      checkBinding();
+      requireAvailable(model, expected: p);
       return send(path, headers, body, stream, cancel);
     }
 

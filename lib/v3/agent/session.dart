@@ -337,12 +337,7 @@ class AgentSession extends ChangeNotifier {
           text = previous.text;
         }
         // Preserve the checkpoint and retry marker when the bound model is gone.
-        router.requireAvailable(model);
-        // Credential lookup may yield to a peer edit. A retry must keep its
-        // original ID until the bound client has passed that second check.
-        final prepared = retryTarget != null && !model.official
-            ? await router.client(model, thinking)
-            : null;
+        final provider = router.requireAvailable(model);
         if (waiting.cancelled) return null;
         _queued = null;
         return _submit(
@@ -352,7 +347,7 @@ class AgentSession extends ChangeNotifier {
           history,
           marker,
           answer,
-          prepared,
+          provider,
         );
       }, waiting: waiting);
     } on StateError {
@@ -361,6 +356,11 @@ class AgentSession extends ChangeNotifier {
     }
   }
 
+  String _configurationError(ModelDescriptor model) =>
+      model.official && !router.account.signedIn
+      ? '请先登录 AIdea 或选择自配模型'
+      : '请检查工作区、密钥和模型配置后重试';
+
   Future<TurnOutcome?> _submit(
     ModelDescriptor model,
     ThinkingLevel thinking,
@@ -368,7 +368,7 @@ class AgentSession extends ChangeNotifier {
     Transcript history,
     AtomicJson marker,
     QuestionAnswer? answer,
-    WireClient? prepared,
+    ModelProviderConfig? provider,
   ) async {
     final pause = history.pause;
     final resume = pause != null;
@@ -376,24 +376,41 @@ class AgentSession extends ChangeNotifier {
     final done = _done = Completer<void>();
     final token = _cancel = Cancellation();
     final request = _request = newId();
-    error = null;
     notifyListeners();
     LocalCapabilities? local;
-    String? targetRequest = resume ? null : request;
+    String? targetRequest;
     try {
-      // Retire the old failure before any operation that may reject the new
-      // request. Only the ID survives a restart, never the user's draft.
+      // Both credential stores can yield to a peer editing settings. Even if
+      // preparation fails, distinguish a removed binding from a retryable draft.
+      WireClient? client;
+      try {
+        client = await router.client(model, thinking);
+        if (token.cancelled) return null;
+        local = await capabilities.open(workspace);
+      } on ModelUnavailable {
+        rethrow;
+      } catch (_) {
+        // A missing key still supersedes the old failure if the binding is valid.
+        client = null;
+      }
+      if (token.cancelled) return null;
+      router.requireAvailable(model, expected: provider);
+
       if (previous != null && previous.stage == FailureStage.failedTurn) {
         try {
-          await marker.update(
-            (j) => j['supersededRequestId'] = previous.requestId,
-          );
+          await marker.update((j) {
+            // Acquiring the marker lock may itself have yielded to a peer.
+            router.requireAvailable(model, expected: provider);
+            j['supersededRequestId'] = previous.requestId;
+          });
         } on FileSystemException {
           error = '无法保存重试状态，未发送新请求，请检查存储空间和权限';
           return null;
         }
       }
+      error = null;
       _failure = null;
+      targetRequest = resume ? null : request;
       if (token.cancelled) return null;
       final question = _pendingQuestion(history);
       if (resume && question == null && (answer != null || text.isNotEmpty)) {
@@ -403,9 +420,10 @@ class AgentSession extends ChangeNotifier {
       if (pause != null) {
         targetRequest = history.starts[pause['runId']]?['requestId'];
       }
-      final client = prepared ?? await router.client(model, thinking);
-      local = await capabilities.open(workspace);
-      if (token.cancelled) return null;
+      if (client == null || local == null) {
+        error = _configurationError(model);
+        return null;
+      }
       _private = {
         client.key,
         ...client.credentialValues,
@@ -416,7 +434,6 @@ class AgentSession extends ChangeNotifier {
       // request ID, binds a new resume operation to the paused run.
       if (question != null) {
         try {
-          router.requireAvailable(model);
           await _answer(question, text, answer);
         } on FormatException {
           error = '回答格式无效，请检查选项、可选数量或自由文本要求';
@@ -459,9 +476,7 @@ class AgentSession extends ChangeNotifier {
       error = '会话正被占用，请稍后重试';
       return null;
     } catch (_) {
-      error = model.official && !router.account.signedIn
-          ? '请先登录 AIdea 或选择自配模型'
-          : '请检查工作区、密钥和模型配置后重试';
+      error = _configurationError(model);
       return null;
     } finally {
       _reject();
@@ -474,7 +489,7 @@ class AgentSession extends ChangeNotifier {
         if (failure != null && failure.requestId == targetRequest) {
           _failure = failure;
         } else if (_failure == null &&
-            !resume &&
+            targetRequest == request &&
             error != null &&
             !token.cancelled &&
             !history.requests.containsKey(request)) {
