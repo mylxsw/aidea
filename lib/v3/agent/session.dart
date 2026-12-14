@@ -46,36 +46,81 @@ class AgentSession extends ChangeNotifier {
     this.workspace,
     this.router,
     this.capabilities,
-  ) : _retryState = AtomicJson(File('${dir.path}/retry.json')) {
+  ) : _directory = dir.resolveSymbolicLinksSync() {
     _session = DurableSession(dir, store: store, redactJournal: _redact);
   }
   late final DurableSession _session;
-  final AtomicJson _retryState;
+  final String _directory;
+
+  // POSIX file locks alone do not serialize two owners in the same process.
+  // Queue by canonical directory here and lock a stable file across processes:
+  // retry.json itself is replaced on each atomic write.
+  static final _tails = <String, Future<void>>{};
+  Future<T> _exclusive<T>(Future<T> Function(AtomicJson) action) async {
+    if (_closed) throw StateError('会话已关闭');
+    final previous = _tails[_directory];
+    final done = Completer<void>();
+    _tails[_directory] = done.future;
+    try {
+      await previous;
+      if (_closed) throw StateError('会话已关闭');
+      return await _withFileLock(action);
+    } finally {
+      if (identical(_tails[_directory], done.future)) _tails.remove(_directory);
+      done.complete();
+    }
+  }
+
+  Future<T> _withFileLock<T>(Future<T> Function(AtomicJson) action) async {
+    final file = await File(
+      '$_directory/retry.lock',
+    ).open(mode: FileMode.append);
+    try {
+      try {
+        await file.lock(FileLock.exclusive);
+      } on FileSystemException {
+        throw StateError('会话正被占用，请稍后重试');
+      }
+      if (_closed) throw StateError('会话已关闭');
+      // Construct a fresh view under the lock, including after an atomic rename.
+      final marker = AtomicJson(File('$_directory/retry.json'));
+      try {
+        return await action(marker);
+      } finally {
+        await marker.close();
+      }
+    } finally {
+      await file.close();
+    }
+  }
+
   final Directory workspace;
   final ModelRouter router;
   final CapabilityService capabilities;
   final conversation = Conversation();
   final _pending = <Approval>[];
   List<Approval> get approvals => List.unmodifiable(_pending);
+  Cancellation? _queued;
   Cancellation? _cancel;
   Completer<void>? _done;
   bool _closed = false;
   String? _request;
   String? get requestId => _request;
-  bool get busy => _done != null;
+  bool get busy => _queued != null || _done != null;
   String? error;
   FailedRequest? _failure;
+  String? _draftHead;
   String? get failedRequestId => _failure?.requestId;
   FailureStage? get failureStage => _failure?.stage;
 
   // Only the latest failed run can be replayed. Never search backwards
   // through successful messages for a candidate.
-  FailedRequest? _committedFailure(Transcript history) {
+  FailedRequest? _committedFailure(Transcript history, AtomicJson marker) {
     final start = history.starts.values.lastOrNull;
     if (start == null ||
         history.finishes[start['runId']]?['status'] != 'failed' ||
         start['requestId'] is! String ||
-        start['requestId'] == _retryState.data['supersededRequestId'] ||
+        start['requestId'] == marker.data['supersededRequestId'] ||
         start['message'] is! String) {
       return null;
     }
@@ -86,20 +131,26 @@ class AgentSession extends ChangeNotifier {
     );
   }
 
+  Future<Transcript> _refresh(AtomicJson marker, bool official) async {
+    final history = await _session.read();
+    if (_closed) throw StateError('会话已关闭');
+    final head = history.starts.keys.lastOrNull;
+    if (_failure?.stage != FailureStage.beforeSubmit || _draftHead != head) {
+      _failure = _committedFailure(history, marker);
+    }
+    conversation.restore(history, official: official);
+    return history;
+  }
+
   Future<TurnOutcome?> retry(
     ModelDescriptor model,
     ThinkingLevel thinking, {
     String? expectedRequestId,
   }) async {
-    if (conversation.status == 'paused') {
-      throw StateError('回合已暂停，请使用 resume 恢复');
-    }
-    final failure = _failure;
-    if (failure == null) throw StateError('没有可重试的失败请求');
-    if (expectedRequestId != null && failure.requestId != expectedRequestId) {
-      throw StateError('重试目标已变更，请重新选择失败请求');
-    }
-    return send(model, thinking, failure.text);
+    // Pin even an implicit retry to the selection visible before queuing.
+    final target = expectedRequestId ?? failedRequestId;
+    if (target == null) throw StateError('没有可重试的失败请求');
+    return _dispatch(model, thinking, '', retryTarget: target);
   }
 
   bool _official = false;
@@ -111,16 +162,10 @@ class AgentSession extends ChangeNotifier {
     return text;
   }
 
-  Future<void> restore(bool official) async {
+  Future<void> restore(bool official) => _exclusive((marker) async {
     _official = official;
-    final history = await _session.read();
-    if (!busy && !_closed) {
-      if (_failure?.stage != FailureStage.beforeSubmit) {
-        _failure = _committedFailure(history);
-      }
-      conversation.restore(history, official: official);
-    }
-  }
+    await _refresh(marker, official);
+  });
 
   Future<String> _ask(Json proposal) async {
     if (_cancel?.cancelled != false) return 'deny';
@@ -145,11 +190,18 @@ class AgentSession extends ChangeNotifier {
   }
 
   Future<void> cancelAsync() async {
+    // A queued operation does not own the live Harness turn.
+    if (_queued case final waiting?) {
+      waiting.cancel();
+      return;
+    }
     final token = _cancel;
     if (token == null) {
       if (conversation.status == 'paused') {
-        await _session.cancelPaused(newId());
-        await restore(_official);
+        await _exclusive((marker) async {
+          await _session.cancelPaused(newId());
+          await _refresh(marker, _official);
+        });
       }
       return;
     }
@@ -204,14 +256,57 @@ class AgentSession extends ChangeNotifier {
     String text, {
     bool resume = false,
     QuestionAnswer? answer,
+  }) => _dispatch(model, thinking, text, resume: resume, answer: answer);
+
+  Future<TurnOutcome?> _dispatch(
+    ModelDescriptor model,
+    ThinkingLevel thinking,
+    String text, {
+    String? retryTarget,
+    bool resume = false,
+    QuestionAnswer? answer,
   }) async {
     if (_closed || busy) throw StateError('会话正忙或已关闭');
-    if (resume != (conversation.status == 'paused')) {
-      throw StateError(resume ? '没有待恢复的回合' : '回合已暂停，请使用 resume 恢复');
+    final waiting = _queued = Cancellation();
+    try {
+      return await _exclusive((marker) async {
+        if (waiting.cancelled) return null;
+        _official = model.official;
+        final history = await _refresh(marker, model.official);
+        if (waiting.cancelled) return null;
+        if (resume != (history.pause != null)) {
+          throw StateError(resume ? '没有待恢复的回合' : '回合已暂停，请使用 resume 恢复');
+        }
+        if (!resume && answer != null) throw StateError('当前没有待回答的问题');
+        final previous = _failure;
+        if (retryTarget != null) {
+          if (previous == null || previous.requestId != retryTarget) {
+            throw StateError('重试目标已变更，请重新选择失败请求');
+          }
+          text = previous.text;
+        }
+        _queued = null;
+        return _submit(model, thinking, text, history, marker, answer);
+      });
+    } finally {
+      if (identical(_queued, waiting)) {
+        _queued = null;
+        if (!_closed) notifyListeners();
+      }
     }
-    if (!resume && answer != null) throw StateError('当前没有待回答的问题');
+  }
+
+  Future<TurnOutcome?> _submit(
+    ModelDescriptor model,
+    ThinkingLevel thinking,
+    String text,
+    Transcript history,
+    AtomicJson marker,
+    QuestionAnswer? answer,
+  ) async {
+    final pause = history.pause;
+    final resume = pause != null;
     final previous = _failure;
-    _official = model.official;
     final done = _done = Completer<void>();
     final token = _cancel = Cancellation();
     final request = _request = newId();
@@ -224,7 +319,7 @@ class AgentSession extends ChangeNotifier {
       // request. Only the ID survives a restart, never the user's draft.
       if (previous != null && previous.stage == FailureStage.failedTurn) {
         try {
-          await _retryState.update(
+          await marker.update(
             (j) => j['supersededRequestId'] = previous.requestId,
           );
         } on FileSystemException {
@@ -234,19 +329,13 @@ class AgentSession extends ChangeNotifier {
       }
       _failure = null;
       if (token.cancelled) return null;
-      final history = resume ? await _session.read() : null;
-      final pause = history?.pause;
-      if (resume && pause == null) {
-        error = '没有待恢复的回合';
-        return null;
-      }
-      final question = history == null ? null : _pendingQuestion(history);
+      final question = _pendingQuestion(history);
       if (resume && question == null && (answer != null || text.isNotEmpty)) {
         error = '当前没有待回答的问题，请直接恢复回合';
         return null;
       }
       if (pause != null) {
-        targetRequest = history!.starts[pause['runId']]?['requestId'];
+        targetRequest = history.starts[pause['runId']]?['requestId'];
       }
       final client = await router.client(model, thinking);
       local = await capabilities.open(workspace);
@@ -306,7 +395,7 @@ class AgentSession extends ChangeNotifier {
         final history = await _session.read();
         // Calling submit does not guarantee that the journal accepted it.
         // A writer lock, for example, can fail before runStarted.
-        final failure = _committedFailure(history);
+        final failure = _committedFailure(history, marker);
         if (failure != null && failure.requestId == targetRequest) {
           _failure = failure;
         } else if (_failure == null &&
@@ -314,6 +403,7 @@ class AgentSession extends ChangeNotifier {
             error != null &&
             !token.cancelled &&
             !history.requests.containsKey(request)) {
+          _draftHead = history.starts.keys.lastOrNull;
           _failure = (
             requestId: request,
             text: text,
@@ -336,7 +426,7 @@ class AgentSession extends ChangeNotifier {
     _closed = true;
     if (busy) await cancelAsync();
     _failure = null;
-    await Future.wait([_session.close(), _retryState.close()]);
+    await _session.close();
     conversation.dispose();
     dispose();
   }
