@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:intl/intl.dart';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -38,6 +39,7 @@ Future<T?> modal<T>(
   BuildContext context,
   Widget content, {
   double width = 440,
+  EdgeInsets padding = inset,
 }) => showDialog<T>(
   context: context,
   barrierColor: context.colors.scrim,
@@ -48,7 +50,7 @@ Future<T?> modal<T>(
       width: width,
       child: AideaGlassSurface(
         tier: AideaGlassTier.thick,
-        padding: inset,
+        padding: padding,
         child: content,
       ),
     ),
@@ -63,8 +65,14 @@ String displayPath(String path) {
   return path;
 }
 
-Future<String?> choose([String kind = 'directory']) =>
-    MacSecretStore.channel.invokeMethod<String>(kind);
+Future<String?> choose([String kind = 'directory']) async {
+  try {
+    return await MacSecretStore.channel.invokeMethod<String>(kind);
+  } on PlatformException catch (e) {
+    if (e.code == 'bookmark') throw StateError('目录授权失败，请重新授权');
+    rethrow;
+  }
+}
 
 class Desktop extends StatefulWidget {
   const Desktop(this.app, {super.key});
@@ -81,6 +89,13 @@ class _DesktopState extends State<Desktop> {
   final focus = FocusNode();
   final opened = <String, AgentSession>{};
   final attachments = <String>[];
+  String? attachmentRoot;
+  void syncWorkspace() {
+    if (attachments.isNotEmpty && workspace != attachmentRoot) {
+      setState(attachments.clear);
+    }
+  }
+
   String? current;
   AgentSession? get session => opened[current];
   SessionInfo? get info =>
@@ -91,6 +106,7 @@ class _DesktopState extends State<Desktop> {
   @override
   void initState() {
     super.initState();
+    settings.addListener(syncWorkspace);
     final id = agent.selected;
     if (id != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -102,6 +118,7 @@ class _DesktopState extends State<Desktop> {
 
   @override
   void dispose() {
+    settings.removeListener(syncWorkspace);
     input.dispose();
     search.dispose();
     focus.dispose();
@@ -130,9 +147,13 @@ class _DesktopState extends State<Desktop> {
       attachments.clear();
     });
   });
-  void preferences([int tab = 0]) =>
-      modal<void>(context, _Preferences(app, tab, workspace), width: 820);
-  void account() => modal<void>(context, _Account(app, () => preferences(1)));
+  void preferences([int tab = 0]) => modal<void>(
+    context,
+    _Preferences(app, tab, info?.workspace),
+    width: 800,
+    padding: EdgeInsets.zero,
+  );
+  void account() => showAccount(context, app, () => preferences(1));
   Future<void> directory() => guard(context, () async {
     final dir = await choose();
     if (dir != null && mounted) {
@@ -143,18 +164,46 @@ class _DesktopState extends State<Desktop> {
   Future<void> attach() => guard(context, () async {
     final root = workspace;
     if (root == null) return directory();
+    final ticket = selection;
     final file = await choose('file');
-    if (file == null || !mounted || root != workspace) return;
+    if (file == null || !mounted || ticket != selection || root != workspace) {
+      return;
+    }
     final path = File(file).resolveSymbolicLinksSync(),
         base = Directory(root).resolveSymbolicLinksSync();
     if (!p.isWithin(base, path)) throw StateError('请选择工作区内的文件');
     final relative = p.relative(path, from: base);
     if (!attachments.contains(relative)) {
+      attachmentRoot = base;
       setState(() => attachments.add(relative));
     }
   });
   Future<void> send(String text) => guard(context, () async {
     if (creating) return;
+    if (session?.acceptsText == false) {
+      input.text = text;
+      return;
+    }
+    if (attachments.isNotEmpty) {
+      final root = workspace;
+      try {
+        if (root == null ||
+            Directory(root).resolveSymbolicLinksSync() != attachmentRoot) {
+          throw StateError('工作区已更改');
+        }
+        for (final name in attachments) {
+          final file = File(p.join(attachmentRoot!, name));
+          if (!file.existsSync() ||
+              !p.isWithin(attachmentRoot!, file.resolveSymbolicLinksSync())) {
+            throw StateError('附件已更改');
+          }
+        }
+      } catch (_) {
+        input.text = text;
+        setState(attachments.clear);
+        throw StateError('工作区或附件已更改，请重新选择文件');
+      }
+    }
     if (current != null && info == null) {
       start();
       input.text = text;
@@ -178,7 +227,12 @@ class _DesktopState extends State<Desktop> {
       final ticket = ++selection;
       setState(() => creating = true);
       try {
-        id = await agent.create(message.characters.take(24).toString());
+        id = await agent.create(
+          message.characters.take(24).toString(),
+          workspace: Directory(
+            attachments.isEmpty ? workspace! : attachmentRoot!,
+          ),
+        );
         final next = await agent.open(id);
         if (!mounted || ticket != selection) return;
         setState(() {
@@ -289,7 +343,7 @@ class _DesktopState extends State<Desktop> {
                 width: 32,
               ),
               const SizedBox(width: gap),
-              Flexible(
+              Expanded(
                 child: Text(
                   'AIdea',
                   style: context.type.title,
@@ -299,7 +353,14 @@ class _DesktopState extends State<Desktop> {
               ),
               const SizedBox(width: gap),
               const AideaBadge('V3'),
-              const Spacer(),
+              if (MediaQuery.sizeOf(context).width >= 1024)
+                Builder(
+                  builder: (c) => AideaIconButton(
+                    Icons.view_sidebar_outlined,
+                    tooltip: '收起侧栏',
+                    onPressed: AideaAppShell.of(c).toggleSidebar,
+                  ),
+                ),
               AideaIconButton(
                 Icons.edit_square,
                 tooltip: '新建任务',
@@ -412,6 +473,8 @@ class _DesktopState extends State<Desktop> {
         child: Scaffold(
           body: AideaAppShell(
             sidebar: sidebar(),
+            sidebarHasToggle: true,
+            inspectorFraction: s == null ? .26 : .46,
             wrapToolbar: false,
             toolbar: Align(
               alignment: Alignment.centerLeft,
@@ -441,19 +504,23 @@ class _DesktopState extends State<Desktop> {
                 AideaComposer(
                   controller: input,
                   onSend: send,
+                  enabled: s?.acceptsText ?? true,
                   busy: creating || s?.busy == true,
                   onStop: s == null
                       ? null
                       : () => guard(context, s.cancelAsync),
                   attachments: attachments.toList(),
-                  onAttach: attach,
+                  onAttach: s?.acceptsText == false ? null : attach,
                   onRemove: (f) => setState(() => attachments.remove(f)),
                   tools: settings.approval != ApprovalMode.deny,
                   onTools: (_) => preferences(2),
                   thinking:
+                      settings.canThink(meta?.model ?? settings.model) &&
                       (meta?.thinking ?? settings.thinking) !=
-                      ThinkingLevel.off,
-                  onThinking: (_) => level(meta),
+                          ThinkingLevel.off,
+                  onThinking: settings.canThink(meta?.model ?? settings.model)
+                      ? (_) => level(meta)
+                      : null,
                 ),
                 Text('AIdea 也会出错，重要信息请核对', style: context.type.caption),
               ],
@@ -466,7 +533,18 @@ class _DesktopState extends State<Desktop> {
                     agent: agent,
                     id: meta.id,
                     account: account,
-                    models: () => preferences(1),
+                    reauthenticate: () => showAccount(
+                      context,
+                      app,
+                      () => preferences(1),
+                      reauth: true,
+                    ),
+                    models: _Models(
+                      app,
+                      meta,
+                      () => preferences(1),
+                      switching: true,
+                    ),
                     start: start,
                   ),
           ),

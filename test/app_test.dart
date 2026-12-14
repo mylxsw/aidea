@@ -30,14 +30,14 @@ void main() {
       services = Future.value(f.app);
       await tester.pumpWidget(const AideaApp());
       await tester.pumpAndSettle();
-      for (final type in [
-        AideaSidebar,
-        AideaComposer,
-        AideaEmptyState,
-        AideaSplitPane,
-      ]) {
+      for (final type in [AideaSidebar, AideaComposer, AideaEmptyState]) {
         expect(find.byType(type), findsOneWidget);
       }
+      expect(find.byType(AideaSplitPane), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.byType(AideaModelPickerPill)).dx,
+        closeTo(252, 1),
+      );
       await tester.tap(find.text('整理本周周报'));
       await tester.pumpAndSettle();
       expect(

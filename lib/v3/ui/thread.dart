@@ -7,13 +7,15 @@ class _Thread extends StatelessWidget {
     required this.agent,
     required this.id,
     required this.account,
+    required this.reauthenticate,
     required this.models,
     required this.start,
   });
   final AgentSession session;
   final AgentService agent;
   final String id;
-  final VoidCallback account, models, start;
+  final VoidCallback account, reauthenticate, start;
+  final Widget models;
   @override
   Widget build(BuildContext context) {
     final c = session.conversation;
@@ -33,7 +35,16 @@ class _Thread extends StatelessWidget {
         final children = <Widget>[
           for (final m in c.messages)
             if (m.role == 'user') ...[
-              AideaMessageBubble(m.text, user: true),
+              if (c.runTime(m.runId) case final at?)
+                Center(
+                  child: Text(
+                    DateFormat('MM/dd HH:mm').format(at.toLocal()),
+                    style: context.type.caption,
+                  ),
+                ),
+              ...userMessage(m.text),
+              for (final thought in c.thoughts(m.runId))
+                AideaThinkingBlock(thought.text, elapsed: thought.elapsed),
               if (events[m.runId] case final list?) tasks(list, c.status),
             ] else
               AideaMessageActions(
@@ -45,20 +56,19 @@ class _Thread extends StatelessWidget {
               ),
           for (final a in c.attempts.entries) ...[
             if (a.value.thinking.isNotEmpty)
-              AideaThinkingBlock(
-                a.value.thinking,
+              StreamBuilder<int>(
                 key: ValueKey(a.key),
-                live: true,
-                elapsed: DateTime.now().difference(
-                  timeline.where((e) => e.attemptId == a.key).firstOrNull?.at ??
-                      DateTime.now(),
+                stream: Stream.periodic(const Duration(seconds: 1), (i) => i),
+                builder: (_, _) => AideaThinkingBlock(
+                  a.value.thinking,
+                  live: true,
+                  elapsed: c.elapsed(a.key),
                 ),
               ),
             if (a.value.text.isNotEmpty) AideaMarkdownBody(a.value.text),
           ],
           for (final item in session.approvals) approval(context, item),
-          if (!session.busy && c.status == 'paused')
-            question(context, timeline),
+          if (!session.busy && c.status == 'paused') question(context),
           if (!session.busy && (error != null || failed != null))
             AideaCard(
               child: Column(
@@ -82,12 +92,12 @@ class _Thread extends StatelessWidget {
                           }),
                         ),
                       if (error?.contains('登录') == true)
-                        AideaButton('登录', onPressed: account),
+                        AideaButton('登录', onPressed: reauthenticate),
                       if (error?.contains('智慧果') == true)
                         AideaButton('去充值', onPressed: account),
                       if (error?.contains('30 分钟') == true)
                         AideaButton('新对话', onPressed: start),
-                      AideaButton('切换模型', onPressed: models),
+                      models,
                     ],
                   ),
                 ],
@@ -96,15 +106,32 @@ class _Thread extends StatelessWidget {
           if (!session.busy && ['interrupted', 'cancelled'].contains(c.status))
             const Text('已中断'),
         ];
-        return ListView.separated(
-          reverse: true,
-          padding: inset,
-          itemCount: children.length,
-          separatorBuilder: (_, _) => const SizedBox(height: AideaSpacing.s5),
-          itemBuilder: (_, i) => children[children.length - 1 - i],
-        );
+        return _MessageList(children);
       },
     );
+  }
+
+  Iterable<Widget> userMessage(String message) sync* {
+    final match = RegExp(r'(?:^|\n)工作区附件：(\[.*\])$').firstMatch(message);
+    if (match != null) {
+      try {
+        final files = jsonDecode(match.group(1)!);
+        if (files is List &&
+            files.isNotEmpty &&
+            files.every((name) => name is String && name.isNotEmpty)) {
+          yield Align(
+            alignment: Alignment.centerRight,
+            child: AideaAttachmentBar([
+              for (final path in files) AideaAttachmentChip(path),
+            ]),
+          );
+          message = message.substring(0, match.start);
+        }
+      } on FormatException {
+        // A user can also type the marker literally.
+      }
+    }
+    if (message.isNotEmpty) yield AideaMessageBubble(message, user: true);
   }
 
   Widget tasks(List<TimelineEntry> entries, String? status) {
@@ -209,20 +236,8 @@ class _Thread extends StatelessWidget {
     );
   }
 
-  Widget question(BuildContext context, List<TimelineEntry> timeline) {
-    final pause = timeline
-        .where((e) => e.kind == TimelineKind.runPaused)
-        .lastOrNull
-        ?.data;
-    final q = timeline
-        .where(
-          (e) =>
-              e.kind == TimelineKind.questionAsked &&
-              e.data['questionId'] ==
-                  pause?['checkpoint']?['next']?['questionId'],
-        )
-        .lastOrNull
-        ?.data;
+  Widget question(BuildContext context) {
+    final q = session.pendingQuestion;
     if (q == null) {
       return AideaButton(
         '继续任务',
@@ -288,6 +303,15 @@ class _Inspector extends StatefulWidget {
 class _InspectorState extends State<_Inspector> {
   String? get root => widget.root;
   V3AppServices get app => widget.app;
+  String? selected;
+  String shortVersion(String value) =>
+      value.length > 14 ? '${value.substring(0, 10)}…' : value;
+  @override
+  void didUpdateWidget(_Inspector old) {
+    super.didUpdateWidget(old);
+    if (old.session != widget.session) selected = null;
+  }
+
   String? lastScan;
   Future<List<SkillInfo>>? scan;
   @override
@@ -301,6 +325,15 @@ class _InspectorState extends State<_Inspector> {
     if (lastScan != signature) {
       lastScan = signature;
       scan = root == null ? null : app.capabilities.scan(Directory(root!));
+    }
+    final artifact = c?.artifacts[selected];
+    if (artifact != null && root != null) {
+      return _ArtifactPreview(
+        root!,
+        artifact,
+        () => setState(() => selected = null),
+        key: ValueKey((root, artifact)),
+      );
     }
     final servers = app.settings.servers.where((s) => s.enabled);
     return ColoredBox(
@@ -355,12 +388,6 @@ class _InspectorState extends State<_Inspector> {
                   listenable: c,
                   builder: (context, _) {
                     final events = c.timeline;
-                    // modelResponded repeats the usage already reported for the attempt.
-                    final usage = events.where(
-                      (e) => e.kind == TimelineKind.modelUsageReported,
-                    );
-                    int total(int? Function(TimelineEntry) count) =>
-                        usage.fold(0, (sum, e) => sum + (count(e) ?? 0));
                     return Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       spacing: gap,
@@ -369,7 +396,7 @@ class _InspectorState extends State<_Inspector> {
                           title: 'Token 用量',
                           child: AideaCard(
                             child: Text(
-                              '输入  ${total((e) => e.inputTokens)}     输出  ${total((e) => e.outputTokens)}',
+                              '输入  ${c.inputTokens}     输出  ${c.outputTokens}',
                             ),
                           ),
                         ),
@@ -382,21 +409,14 @@ class _InspectorState extends State<_Inspector> {
                               for (final a in c.artifacts.values)
                                 AideaButtonListItem(
                                   a.path,
-                                  subtitle: '${a.operation} · ${a.summary}',
+                                  subtitle:
+                                      '${a.operation} · ${shortVersion(a.summary)}',
                                   leading: const Icon(
                                     Icons.description_outlined,
                                   ),
                                   chevron: true,
-                                  onPressed: () => guard(context, () async {
-                                    final path = File(
-                                      p.join(root!, a.path),
-                                    ).resolveSymbolicLinksSync();
-                                    if (!p.isWithin(root!, path)) {
-                                      throw StateError('文件不在工作区内');
-                                    }
-                                    await MacSecretStore.channel
-                                        .invokeMethod<void>('reveal', path);
-                                  }),
+                                  onPressed: () =>
+                                      setState(() => selected = a.path),
                                 ),
                             ],
                           ),
@@ -467,4 +487,165 @@ class _InspectorState extends State<_Inspector> {
     TimelineKind.questionAsked: '等待回答',
     TimelineKind.questionAnswered: '已回答',
   };
+}
+
+class _MessageList extends StatefulWidget {
+  const _MessageList(this.items);
+  final List<Widget> items;
+  @override
+  State<_MessageList> createState() => _MessageListState();
+}
+
+class _MessageListState extends State<_MessageList> {
+  final scroll = ScrollController();
+  bool follow = true;
+  @override
+  void dispose() {
+    scroll.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return NotificationListener<ScrollMetricsNotification>(
+      onNotification: (event) {
+        if (event.depth == 0 && follow) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted &&
+                follow &&
+                scroll.hasClients &&
+                scroll.position.extentAfter > 0) {
+              scroll.jumpTo(scroll.position.maxScrollExtent);
+            }
+          });
+        }
+        return false;
+      },
+      child: NotificationListener<ScrollUpdateNotification>(
+        onNotification: (event) {
+          if (event.depth == 0) {
+            follow = event.metrics.extentAfter < AideaSpacing.s6;
+          }
+          return false;
+        },
+        child: ListView.separated(
+          controller: scroll,
+          padding: inset,
+          itemCount: widget.items.length,
+          separatorBuilder: (_, _) => const SizedBox(height: AideaSpacing.s5),
+          itemBuilder: (_, i) => widget.items[i],
+        ),
+      ),
+    );
+  }
+}
+
+class _ArtifactPreview extends StatefulWidget {
+  const _ArtifactPreview(this.root, this.artifact, this.close, {super.key});
+  final String root;
+  final Artifact artifact;
+  final VoidCallback close;
+  @override
+  State<_ArtifactPreview> createState() => _ArtifactPreviewState();
+}
+
+class _ArtifactPreviewState extends State<_ArtifactPreview> {
+  String resolve() {
+    final file = File(
+      p.join(widget.root, widget.artifact.path),
+    ).resolveSymbolicLinksSync();
+    if (!p.isWithin(widget.root, file) ||
+        FileSystemEntity.typeSync(file) != FileSystemEntityType.file) {
+      throw StateError('文件不存在或不在工作区内');
+    }
+    return file;
+  }
+
+  late final preview = read();
+  Future<String?> read() async {
+    final bytes = await File(
+      resolve(),
+    ).openRead(0, 256 * 1024 + 1).expand((chunk) => chunk).toList();
+    if (bytes.length > 256 * 1024 || bytes.contains(0)) return null;
+    try {
+      return utf8.decode(bytes);
+    } on FormatException {
+      return null;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final a = widget.artifact;
+    return ColoredBox(
+      color: context.colors.bgSecondary,
+      child: SafeArea(
+        child: Padding(
+          padding: inset,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: gap,
+            children: [
+              Row(
+                children: [
+                  AideaIconButton(
+                    Icons.chevron_left,
+                    tooltip: '返回任务详情',
+                    onPressed: widget.close,
+                  ),
+                  Expanded(
+                    child: Text(
+                      p.basename(a.path),
+                      style: context.type.heading,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  AideaIconButton(
+                    Icons.folder_open,
+                    tooltip: '在访达中显示',
+                    onPressed: () => guard(
+                      context,
+                      () => MacSecretStore.channel.invokeMethod<void>(
+                        'reveal',
+                        resolve(),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              SelectableText(
+                '${a.path} · ${a.operation}\n${a.summary}',
+                style: context.type.caption,
+              ),
+              Expanded(
+                child: AideaCard(
+                  child: SingleChildScrollView(
+                    child: FutureBuilder<String?>(
+                      future: preview,
+                      builder: (context, snapshot) {
+                        if (snapshot.hasError) {
+                          return const Text('无法打开文件，请检查路径与权限');
+                        }
+                        if (snapshot.connectionState != ConnectionState.done) {
+                          return const Center(child: AideaProgressRing());
+                        }
+                        final body = snapshot.data;
+                        if (body == null) {
+                          return const Text('仅预览 256 KB 以内的 UTF-8 文本');
+                        }
+                        if (body.isEmpty) return const Text('空文件');
+                        return p.extension(a.path) == '.md'
+                            ? AideaMarkdownBody(body)
+                            : SelectableText(body, style: context.type.mono);
+                      },
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }

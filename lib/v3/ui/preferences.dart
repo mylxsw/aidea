@@ -1,7 +1,8 @@
 part of 'desktop.dart';
 
 class _Models extends StatelessWidget {
-  const _Models(this.app, this.session, this.manage);
+  const _Models(this.app, this.session, this.manage, {this.switching = false});
+  final bool switching;
   final V3AppServices app;
   final SessionInfo? session;
   final VoidCallback manage;
@@ -34,24 +35,30 @@ class _Models extends StatelessWidget {
           byok: !m.official,
           vendor: m.official ? 'AIdea' : m.provider,
           isDefault: s.model != null && key(s.model!) == key(m),
-          levels: [
-            for (final v in ThinkingLevel.values)
-              AideaReasoning.values.byName(v.name),
-          ],
+          levels: !s.canThink(m)
+              ? const []
+              : [
+                  for (final v in ThinkingLevel.values)
+                    AideaReasoning.values.byName(v.name),
+                ],
         ),
     ];
     final selected = options
         .where((o) => current != null && o.id == key(current))
         .firstOrNull;
     if (all.isEmpty) {
+      if (switching) return AideaButton('切换模型', onPressed: manage);
       return AideaModelPickerPill(
         provider: AideaProvider.custom,
-        model: current?.name ?? current?.id ?? '选择模型',
+        model: current != null && !current.official
+            ? '请重新选择模型'
+            : current?.name ?? current?.id ?? '选择模型',
         onPressed: manage,
       );
     }
     return AideaModelPicker(
       models: options,
+      triggerLabel: switching ? '切换模型' : null,
       model:
           selected ?? const AideaModelOption('', '选择模型', AideaProvider.custom),
       level: AideaReasoning.values.byName(
@@ -87,7 +94,7 @@ class _PreferencesState extends State<_Preferences> {
   late int tab = widget.tab;
   V3AppServices get app => widget.app;
   V3SettingsStore get s => app.settings;
-  String? get workspace => s.workspace ?? widget.workspace;
+  String? get workspace => widget.workspace ?? s.workspace;
   static const tabs = {
     '通用与外观': Icons.tune,
     '模型供应商': Icons.hub_outlined,
@@ -109,7 +116,7 @@ class _PreferencesState extends State<_Preferences> {
     final dir = workspace;
     if (dir == null) return;
     final list = await app.capabilities.scan(Directory(dir));
-    if (mounted) setState(() => skills = list);
+    if (mounted && workspace == dir) setState(() => skills = list);
   });
   void change(int i) {
     setState(() => tab = i);
@@ -123,50 +130,83 @@ class _PreferencesState extends State<_Preferences> {
       final content = pages;
       return SizedBox(
         height: 560,
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          spacing: gap,
+        child: Column(
           children: [
-            SizedBox(
-              width: 180,
-              child: ListView(
+            Padding(
+              padding: inset,
+              child: Stack(
+                alignment: Alignment.center,
                 children: [
-                  for (final (i, t) in tabs.entries.indexed)
-                    AideaNavItem(
-                      t.key,
-                      icon: t.value,
-                      selected: tab == i,
-                      onPressed: () => change(i),
+                  Text('设置', style: context.type.heading),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: AideaIconButton.close(
+                      onPressed: () => Navigator.pop(context),
                     ),
-                  const Divider(),
-                  AideaNavItem(
-                    '账号与智慧果',
-                    icon: Icons.person_outline,
-                    onPressed: () =>
-                        modal<void>(context, _Account(app, () => change(1))),
                   ),
                 ],
               ),
             ),
             Expanded(
-              child: Column(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
-                    children: [
-                      Text(tabs.keys.elementAt(tab), style: context.type.title),
-                      const Spacer(),
-                      AideaIconButton.close(
-                        onPressed: () => Navigator.pop(context),
+                  SizedBox(
+                    width: 200,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        border: Border(
+                          right: BorderSide(
+                            color: context.colors.separator,
+                            width: context.aidea.metrics.hairline,
+                          ),
+                        ),
                       ),
-                    ],
+                      child: ListView(
+                        padding: const EdgeInsets.symmetric(horizontal: gap),
+                        children: [
+                          for (final (i, t) in tabs.entries.indexed)
+                            AideaNavItem(
+                              t.key,
+                              icon: t.value,
+                              selected: tab == i,
+                              onPressed: () => change(i),
+                            ),
+                          const Divider(),
+                          AideaNavItem(
+                            '账号与智慧果',
+                            icon: Icons.person_outline,
+                            onPressed: () =>
+                                showAccount(context, app, () => change(1)),
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
-                  const SizedBox(height: gap),
                   Expanded(
-                    child: ListView.separated(
-                      key: ValueKey(tab),
-                      itemCount: content.length,
-                      itemBuilder: (_, i) => content[i],
-                      separatorBuilder: (_, _) => const SizedBox(height: gap),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AideaSpacing.s6,
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            tabs.keys.elementAt(tab),
+                            style: context.type.title,
+                          ),
+                          const SizedBox(height: gap),
+                          Expanded(
+                            child: ListView.separated(
+                              key: ValueKey(tab),
+                              itemCount: content.length,
+                              itemBuilder: (_, i) => content[i],
+                              separatorBuilder: (_, _) =>
+                                  const SizedBox(height: gap),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ],
@@ -192,7 +232,10 @@ class _PreferencesState extends State<_Preferences> {
       final path = await choose();
       if (path != null) {
         await s.save(workspace: path);
-        if (mounted) scan();
+        if (mounted) {
+          results.clear();
+          scan();
+        }
       }
     }),
   );
@@ -230,17 +273,18 @@ class _PreferencesState extends State<_Preferences> {
             '默认模型',
             trailing: _Models(app, null, () => change(1)),
           ),
-          AideaButtonListItem(
-            '思考级别',
-            trailing: AideaSegmentedControl(
-              items: {
-                for (final v in ThinkingLevel.values)
-                  v: AideaReasoning.values.byName(v.name).label,
-              },
-              value: s.thinking,
-              onChanged: (v) => guard(context, () => s.save(thinking: v)),
+          if (s.canThink(s.model))
+            AideaButtonListItem(
+              '思考级别',
+              trailing: AideaSegmentedControl(
+                items: {
+                  for (final v in ThinkingLevel.values)
+                    v: AideaReasoning.values.byName(v.name).label,
+                },
+                value: s.thinking,
+                onChanged: (v) => guard(context, () => s.save(thinking: v)),
+              ),
             ),
-          ),
         ],
       ),
     ),
@@ -263,8 +307,7 @@ class _PreferencesState extends State<_Preferences> {
             AideaButtonListItem(
               '登录 AIdea',
               chevron: true,
-              onPressed: () =>
-                  modal<void>(context, _Account(app, () => change(1))),
+              onPressed: () => showAccount(context, app, () => change(1)),
             ),
           for (final m in s.catalog) modelRow(m),
         ],
@@ -296,7 +339,11 @@ class _PreferencesState extends State<_Preferences> {
   Widget modelRow(ModelDescriptor m) => AideaButtonListItem(
     m.name ?? m.id,
     checked: s.model?.id == m.id && s.model?.provider == m.provider,
-    onPressed: () => guard(context, () => s.save(model: m)),
+    onPressed: () => guard(
+      context,
+      () =>
+          s.save(model: m, thinking: s.canThink(m) ? null : ThinkingLevel.off),
+    ),
   );
   void editProvider([ModelProviderConfig? provider]) =>
       modal<void>(context, _Editor(app, provider: provider), width: 520);
@@ -363,8 +410,23 @@ class _PreferencesState extends State<_Preferences> {
       ),
     ),
   ];
+  Widget workspaceContext() => AideaGroupedSurface(
+    children: [
+      directory(),
+      AideaButtonListItem(
+        '当前会话工作区',
+        subtitle: widget.workspace == null
+            ? '无'
+            : displayPath(widget.workspace!),
+      ),
+      AideaButtonListItem(
+        tab == 3 ? '扫描工作区' : '探测工作区',
+        subtitle: workspace == null ? '未选择' : displayPath(workspace!),
+      ),
+    ],
+  );
   List<Widget> skillPage() => [
-    if (workspace == null) directory(),
+    workspaceContext(),
     AideaSection(
       title: 'Skill 目录',
       trailing: AideaButton(
@@ -441,7 +503,7 @@ class _PreferencesState extends State<_Preferences> {
   }
 
   List<Widget> mcp() => [
-    if (workspace == null) directory(),
+    workspaceContext(),
     Align(
       alignment: Alignment.centerRight,
       child: AideaButton('添加服务器', onPressed: editServer),

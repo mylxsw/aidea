@@ -107,6 +107,13 @@ class _EditorState extends State<_Editor> {
     if (!editing && s.providers.any((e) => e.id == id)) {
       throw StateError('供应商已存在，请编辑原配置');
     }
+    final providers = s.providers..removeWhere((e) => e.id == id);
+    final models = s.customModels..removeWhere((e) => e.provider == id);
+    if (remove) {
+      await s.save(providers: providers, customModels: models);
+      await app.models.forget(old!);
+      return;
+    }
     final ids = list('Model ID');
     final next = ModelProviderConfig(
       id,
@@ -118,37 +125,34 @@ class _EditorState extends State<_Editor> {
           : int.parse(read('Thinking Budget')),
       includeStreamUsage: usage,
     );
-    final providers = s.providers..removeWhere((e) => e.id == id);
-    final models = s.customModels..removeWhere((e) => e.provider == id);
     final originChanged =
         old != null &&
         Uri.parse(old!.baseUrl).origin != Uri.parse(next.baseUrl).origin;
-    if (!remove) {
-      if (ids.isEmpty ||
-          !RegExp(r'^[a-z0-9][a-z0-9_-]{0,47}$').hasMatch(id) ||
-          (next.thinkingBudget ?? 1) < 1) {
-        throw StateError('请检查供应商 ID、模型和思考预算');
-      }
-      next.transport();
-      final key = read('API Key');
-      if (key.isEmpty &&
-          (old == null || originChanged || read('Extra Headers').isNotEmpty)) {
-        throw StateError('请填写 API Key 和所需请求头');
-      }
-      if (key.isNotEmpty) {
-        await app.models.credentials(
-          next,
-          key: key,
-          headers: map('Extra Headers'),
-        );
-      }
-      providers.add(next);
-      models.addAll(
-        ids.map((m) => ModelDescriptor(id, m, supportReasoning: true)),
+
+    if (ids.isEmpty ||
+        !RegExp(r'^[a-z0-9][a-z0-9_-]{0,47}$').hasMatch(id) ||
+        (next.thinkingBudget ?? 1) < 1) {
+      throw StateError('请检查供应商 ID、模型和思考预算');
+    }
+    next.transport();
+    final key = read('API Key');
+    if (key.isEmpty &&
+        (old == null || originChanged || read('Extra Headers').isNotEmpty)) {
+      throw StateError('请填写 API Key 和所需请求头');
+    }
+    if (key.isNotEmpty) {
+      await app.models.credentials(
+        next,
+        key: key,
+        headers: map('Extra Headers'),
       );
     }
+    providers.add(next);
+    models.addAll(
+      ids.map((m) => ModelDescriptor(id, m, supportReasoning: true)),
+    );
     await s.save(providers: providers, customModels: models);
-    if (old != null && (remove || originChanged)) await app.models.forget(old!);
+    if (old != null && originChanged) await app.models.forget(old!);
   }
 
   Future<void> commit([bool remove = false]) async {
@@ -157,7 +161,7 @@ class _EditorState extends State<_Editor> {
         await showAideaDialog(
               context,
               title: '确认删除？',
-              message: read('ID'),
+              message: old?.id ?? server?.id ?? read('ID'),
               danger: true,
               confirm: '删除',
             ) !=
@@ -170,7 +174,7 @@ class _EditorState extends State<_Editor> {
       error = null;
     });
     try {
-      final id = read('ID');
+      final id = old?.id ?? server?.id ?? read('ID');
       if (widget.mcp) {
         if (remove) {
           await app.capabilities.remove(id);

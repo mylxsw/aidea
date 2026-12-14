@@ -1,7 +1,20 @@
 part of 'desktop.dart';
 
+void showAccount(
+  BuildContext context,
+  V3AppServices app,
+  VoidCallback byok, {
+  bool reauth = false,
+}) {
+  showDialog<void>(
+    context: context,
+    builder: (_) => _Account(app, byok, reauth: reauth),
+  );
+}
+
 class _Account extends StatefulWidget {
-  const _Account(this.app, this.byok);
+  const _Account(this.app, this.byok, {required this.reauth});
+  final bool reauth;
   final V3AppServices app;
   final VoidCallback byok;
   @override
@@ -78,6 +91,7 @@ class _AccountState extends State<_Account> {
       await account.login(name, value.password);
     }
     await widget.app.models.refreshCatalog();
+    if (mounted && widget.reauth) Navigator.pop(context);
   });
   void usage() => run(() async {
     rows = [
@@ -174,91 +188,135 @@ class _AccountState extends State<_Account> {
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: account,
-    builder: (context, _) => SingleChildScrollView(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        spacing: gap,
-        children: [
-          Row(
-            children: [
-              if (account.signedIn)
-                Text(
-                  account.user?.user.displayName() ?? 'AIdea',
-                  style: context.type.title,
+    builder: (context, _) {
+      if (!account.signedIn || widget.reauth) {
+        return Material(
+          color: Colors.transparent,
+          child: AideaAuthBackground(
+            child: Stack(
+              children: [
+                Positioned.fill(
+                  child: Center(
+                    child: SingleChildScrollView(
+                      padding: inset,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        spacing: gap,
+                        children: [
+                          AideaAuthCard(
+                            mode: mode,
+                            newAccount: newAccount,
+                            busy: busy,
+                            error: error ?? account.error,
+                            onSubmit: submit,
+                            onSendCode: sendCode,
+                            onModeChanged: (v) => setState(() {
+                              mode = v;
+                              codeId = null;
+                              error = null;
+                              newAccount = false;
+                            }),
+                            onTerms: () => legal('terms-user'),
+                            onPrivacy: () => legal('privacy-policy'),
+                          ),
+                          AideaButton(
+                            '使用自配模型',
+                            onPressed: () {
+                              Navigator.pop(context);
+                              widget.byok();
+                            },
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
                 ),
-              const Spacer(),
-              AideaIconButton.close(onPressed: () => Navigator.pop(context)),
-            ],
+                Positioned(
+                  top: gap,
+                  left: gap,
+                  child: AideaIconButton.close(
+                    onPressed: () => Navigator.pop(context),
+                  ),
+                ),
+              ],
+            ),
           ),
-          if (!account.signedIn) ...[
-            AideaAuthCard(
-              mode: mode,
-              newAccount: newAccount,
-              busy: busy,
-              error: error ?? account.error,
-              onSubmit: submit,
-              onSendCode: sendCode,
-              onModeChanged: (v) => setState(() {
-                mode = v;
-                codeId = null;
-                error = null;
-                newAccount = false;
-              }),
-              onTerms: () => legal('terms-user'),
-              onPrivacy: () => legal('privacy-policy'),
-            ),
-            AideaButton(
-              '使用自配模型',
-              onPressed: () {
-                Navigator.pop(context);
-                widget.byok();
-              },
-            ),
-          ] else ...[
-            AideaCard(
+        );
+      }
+      return Dialog(
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        child: SizedBox(
+          width: 480,
+          child: AideaGlassSurface(
+            tier: AideaGlassTier.thick,
+            padding: inset,
+            child: SingleChildScrollView(
               child: Column(
+                mainAxisSize: MainAxisSize.min,
+                spacing: gap,
                 children: [
-                  Text(
-                    '${account.quota?.total ?? "—"} 智慧果',
-                    style: context.type.display,
+                  Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      Text('智慧果', style: context.type.heading),
+                      Row(
+                        children: [
+                          AideaIconButton.close(
+                            onPressed: () => Navigator.pop(context),
+                          ),
+                          const Spacer(),
+                          AideaIconButton(
+                            Icons.refresh,
+                            tooltip: '刷新',
+                            onPressed: () => run(account.refresh),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                  AideaBalanceCard(
+                    balance: account.quota?.total,
+                    name: account.user?.user.displayName() ?? 'AIdea',
+                    onBuy: products,
+                    onHistory: usage,
                   ),
                   for (final item in account.quota?.details ?? [])
                     AideaButtonListItem(
                       item.note ?? '配额',
                       value: '${item.rest} / ${item.quota}',
                     ),
+                  AideaButtonListItem(
+                    '系统通知',
+                    leading: const Icon(Icons.notifications_outlined),
+                    chevron: true,
+                    onPressed: notifications,
+                  ),
+                  AideaTextField(
+                    placeholder: '输入订单号，回车查询支付状态',
+                    onSubmitted: payment,
+                  ),
+                  if (busy) const AideaProgressRing(),
+                  if (error != null || account.error != null)
+                    Text(error ?? account.error!),
+                  ...rows,
+                  AideaButton(
+                    '退出登录',
+                    role: AideaButtonRole.danger,
+                    onPressed: () => run(() async {
+                      await account.logout();
+                      mode = AideaAuthMode.account;
+                      rows = [];
+                      newAccount = false;
+                      codeId = null;
+                    }),
+                  ),
                 ],
               ),
             ),
-            Wrap(
-              spacing: gap,
-              runSpacing: gap,
-              children: [
-                AideaButton('消耗明细', onPressed: usage),
-                AideaButton('充值套餐', onPressed: products),
-                AideaButton('系统通知', onPressed: notifications),
-                AideaButton('刷新', onPressed: () => run(account.refresh)),
-              ],
-            ),
-            AideaTextField(placeholder: '输入订单号，回车查询支付状态', onSubmitted: payment),
-            if (busy) const AideaProgressRing(),
-            if (error != null || account.error != null)
-              Text(error ?? account.error!),
-            ...rows,
-            AideaButton(
-              '退出登录',
-              role: AideaButtonRole.danger,
-              onPressed: () => run(() async {
-                await account.logout();
-                mode = AideaAuthMode.account;
-                rows = [];
-                newAccount = false;
-                codeId = null;
-              }),
-            ),
-          ],
-        ],
-      ),
-    ),
+          ),
+        ),
+      );
+    },
   );
 }

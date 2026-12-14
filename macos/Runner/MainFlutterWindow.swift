@@ -30,37 +30,55 @@ private let storageQueue = DispatchQueue(label: "cc.aicode.aidea.storage")
 
 // Paths alone do not restore sandbox access after a relaunch.
 private let directoryKey = "v3.directoryBookmarks"
-private var activeDirectories: [URL] = []
+private var activeDirectories: [String: URL] = [:]
+private var picking = false
 
-private func restoreDirectories() {
-  guard activeDirectories.isEmpty else { return }
+private func syncDirectories(_ paths: Set<String>) {
+  for path in Set(activeDirectories.keys).subtracting(paths) {
+    activeDirectories.removeValue(forKey: path)?.stopAccessingSecurityScopedResource()
+  }
   let bookmarks = UserDefaults.standard.dictionary(forKey: directoryKey) as? [String: Data] ?? [:]
-  for (path, data) in bookmarks {
+  for path in paths where activeDirectories[path] == nil {
     var stale = false
-    guard let url = try? URL(resolvingBookmarkData: data, options: [.withSecurityScope, .withoutUI],
+    guard let data = bookmarks[path],
+          let url = try? URL(resolvingBookmarkData: data, options: [.withSecurityScope, .withoutUI],
                              relativeTo: nil, bookmarkDataIsStale: &stale),
           url.path == path, url.startAccessingSecurityScopedResource() else { continue }
-    activeDirectories.append(url)
-    if stale { rememberDirectory(url) }
+    activeDirectories[path] = url
+    if stale { try? rememberDirectory(url) }
   }
 }
 
-private func rememberDirectory(_ url: URL) {
-  guard let data = try? url.bookmarkData(options: .withSecurityScope,
-                                         includingResourceValuesForKeys: nil, relativeTo: nil) else { return }
+private func rememberDirectory(_ url: URL) throws {
+  let data = try url.bookmarkData(options: .withSecurityScope,
+                                  includingResourceValuesForKeys: nil, relativeTo: nil)
   var bookmarks = UserDefaults.standard.dictionary(forKey: directoryKey) as? [String: Data] ?? [:]
   bookmarks[url.path] = data
   UserDefaults.standard.set(bookmarks, forKey: directoryKey)
 }
 
 private func handleStorage(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+  if call.method == "directories", let paths = call.arguments as? [String] {
+    syncDirectories(Set(paths))
+    result(nil)
+    return
+  }
   if call.method == "directory" || call.method == "file" {
+    guard !picking else { result(nil); return }
+    picking = true
     let picker = NSOpenPanel()
     picker.canChooseDirectories = call.method == "directory"
     picker.canChooseFiles = !picker.canChooseDirectories
     picker.begin { response in
+      defer { picking = false }
       guard response == .OK, let url = picker.url else { result(nil); return }
-      if picker.canChooseDirectories { rememberDirectory(url) }
+      if picker.canChooseDirectories {
+        do { try rememberDirectory(url.resolvingSymlinksInPath()) }
+        catch {
+          result(FlutterError(code: "bookmark", message: "目录授权失败，请重新授权", details: nil))
+          return
+        }
+      }
       result(url.path)
     }
     return
@@ -77,7 +95,6 @@ private func handleStorage(_ call: FlutterMethodCall, result: @escaping FlutterR
     return
   }
   if call.method == "support" {
-    restoreDirectories()
     result(FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?.path)
     return
   }

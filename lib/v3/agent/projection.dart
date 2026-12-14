@@ -49,11 +49,27 @@ class TimelineEntry {
   DateTime? get at => DateTime.tryParse(data['at'] ?? '');
 }
 
+typedef Thought = ({String runId, String text, Duration elapsed});
+
 class Conversation extends ChangeNotifier {
   final _messages = <Message>[];
   final _timeline = <TimelineEntry>[];
   final _artifacts = <String, Artifact>{};
   final _attempts = <String, Attempt>{};
+  // Deltas never enter the journal. Retain completed thinking in this session only.
+  final _started = <String, DateTime>{};
+  final _thoughts = <String, Thought>{};
+  final _runTimes = <String, DateTime>{};
+  DateTime? runTime(String run) => _runTimes[run];
+  Duration elapsed(String id) =>
+      DateTime.now().difference(_started[id] ?? DateTime.now());
+  Iterable<Thought> thoughts(String run) =>
+      _thoughts.values.where((t) => t.runId == run);
+
+  // Usage events are cumulative snapshots. A partial update can omit either field.
+  final _usage = <(String?, String), ({int input, int output})>{};
+  int get inputTokens => _usage.values.fold(0, (n, u) => n + u.input);
+  int get outputTokens => _usage.values.fold(0, (n, u) => n + u.output);
   String? _status, _error;
   List<Message> get messages => List.unmodifiable(_messages);
   List<TimelineEntry> get timeline => List.unmodifiable(_timeline);
@@ -65,13 +81,20 @@ class Conversation extends ChangeNotifier {
   void restore(Transcript history, {required bool official}) {
     _messages.clear();
     _timeline.clear();
+    _started.clear();
+    _usage.clear();
     _artifacts.clear();
     _attempts.clear();
     _status = null;
     _error = null;
     for (final event in history.events) {
-      _apply(event, official);
+      _apply(event, official, restoring: true);
     }
+    _thoughts.removeWhere(
+      (id, _) => !_timeline.any(
+        (e) => e.kind == TimelineKind.modelResponded && e.attemptId == id,
+      ),
+    );
     if (_status == 'running') _status = 'interrupted';
     notifyListeners();
   }
@@ -81,11 +104,17 @@ class Conversation extends ChangeNotifier {
     notifyListeners();
   }
 
-  void _apply(Json e, bool official) {
+  void _apply(Json e, bool official, {bool restoring = false}) {
     final id = e['attemptId'] as String?;
     final type = e['type'];
     if (type == 'thinkingDelta' || type == 'textDelta') {
       if (id == null) return;
+      if (type == 'thinkingDelta') {
+        _started.putIfAbsent(
+          id,
+          () => DateTime.tryParse(e['at'] ?? '') ?? DateTime.now(),
+        );
+      }
       final old = _attempts[id] ?? (thinking: '', text: '');
       final String text = e['text'];
       _attempts[id] = (
@@ -94,9 +123,36 @@ class Conversation extends ChangeNotifier {
       );
       return;
     }
-    _timeline.add(TimelineEntry(e));
+    final entry = TimelineEntry(e);
+    _timeline.add(entry);
+    if (entry.kind == TimelineKind.modelUsageReported) {
+      final key = (entry.runId, id ?? 'event-${_timeline.length}');
+      final prior = _usage[key];
+      _usage[key] = (
+        input: entry.inputTokens ?? prior?.input ?? 0,
+        output: entry.outputTokens ?? prior?.output ?? 0,
+      );
+    }
+    if (type == 'modelResponded' && id != null && entry.runId != null) {
+      final text = _attempts[id]?.thinking;
+      if (text != null && text.isNotEmpty) {
+        _thoughts[id] = (runId: entry.runId!, text: text, elapsed: elapsed(id));
+      }
+    }
+    if ([
+      'modelResponded',
+      'modelAttemptAborted',
+      'modelAttemptFailed',
+    ].contains(type)) {
+      _started.remove(id);
+    }
     switch (type) {
       case 'runStarted':
+        if (entry.at != null) {
+          _runTimes[e['runId']] = entry.at!;
+        } else if (!restoring) {
+          _runTimes.putIfAbsent(e['runId'], DateTime.now);
+        }
         _messages.add((runId: e['runId'], role: 'user', text: e['message']));
         _status = 'running';
         _error = null;

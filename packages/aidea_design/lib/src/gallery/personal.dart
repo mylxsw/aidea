@@ -160,6 +160,21 @@ final _personal = [
           "AideaCapabilityCard('$title', enabled: $v, tags: ['${tags.join("', '")}'], onChanged: toggle${mcp ? ", status: AideaConnection.${s.name}, onTest: test, tools: ['list_events', 'create_event']" : ''})",
     );
   }),
+  _Demo(
+    '智慧果',
+    'AideaBalanceCard',
+    Icons.savings_outlined,
+    [],
+    (context, a) => (
+      view: AideaBalanceCard(
+        name: 'Sam',
+        balance: 1280,
+        onBuy: () => _notice(context, '购买智慧果'),
+        onHistory: () => _notice(context, '使用明细'),
+      ),
+      code: "AideaBalanceCard(name:'Sam',balance:1280,onBuy:buy,onHistory:history)",
+    ),
+  ),
   _Demo('登录与注册', 'AideaAuthCard', Icons.person_outline, [_auth, _error], (context, a) {
     final mode = a.get(_auth), error = a.get(_error) ? "'验证码不正确'" : 'null';
     return (

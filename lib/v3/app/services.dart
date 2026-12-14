@@ -11,6 +11,7 @@ import '../settings/store.dart';
 
 class V3AppServices {
   V3AppServices._(
+    this._native,
     this._http,
     this.settings,
     this.account,
@@ -18,6 +19,7 @@ class V3AppServices {
     this.capabilities,
     this.agent,
   );
+  final bool _native;
   final http.Client _http;
   final V3SettingsStore settings;
   final AccountController account;
@@ -65,8 +67,24 @@ class V3AppServices {
       root,
     );
     final agent = AgentService(root, models, capabilities);
+    if (directory == null) {
+      // Keep background runs authorized until their last operation finishes.
+      Future<void> sync() => MacSecretStore.channel.invokeMethod<void>(
+        'directories',
+        {
+          ?settings.workspace,
+          ...settings.skillDirectories,
+          if (agent.selected case final String id) agent.info(id).workspace,
+          ...agent.busyWorkspaces,
+        }.toList(),
+      );
+      await sync();
+      settings.addListener(sync);
+      agent.addListener(sync);
+    }
     await account.restore();
     return V3AppServices._(
+      directory == null,
       transport,
       settings,
       account,
@@ -88,6 +106,12 @@ class V3AppServices {
     } finally {
       account.dispose();
       _http.close();
+      if (_native) {
+        await MacSecretStore.channel.invokeMethod<void>(
+          'directories',
+          <String>[],
+        );
+      }
     }
   }
 }

@@ -76,6 +76,7 @@ class AideaComposer extends StatefulWidget {
     this.sendMode = AideaSendMode.enter,
     this.onStop,
     this.busy = false,
+    this.enabled = true,
     this.dragging = false,
     this.onDrop,
     this.onAttach,
@@ -94,6 +95,7 @@ class AideaComposer extends StatefulWidget {
   final AideaSendMode sendMode;
   final ValueChanged<String>? onDrop, onRemove;
   final VoidCallback? onAttach, onStop, onClearQuote;
+  final bool enabled;
   final bool busy, dragging, tools, thinking;
   final ValueChanged<bool>? onTools, onThinking;
   final String? quote;
@@ -115,7 +117,10 @@ class _ComposerState extends State<AideaComposer> {
   bool _composing(TextEditingValue value) => value.composing.isValid && !value.composing.isCollapsed;
 
   bool _canSend(TextEditingValue value) =>
-      !widget.busy && !_composing(value) && (value.text.trim().isNotEmpty || widget.attachments.isNotEmpty);
+      widget.enabled &&
+      !widget.busy &&
+      !_composing(value) &&
+      (value.text.trim().isNotEmpty || widget.attachments.isNotEmpty);
 
   void _send() {
     if (!_canSend(controller.value)) return;
@@ -247,6 +252,7 @@ class _ComposerState extends State<AideaComposer> {
                 child: ConstrainedBox(
                   constraints: BoxConstraints(minHeight: minInputHeight, maxHeight: 168),
                   child: TextField(
+                    enabled: widget.enabled,
                     controller: controller,
                     minLines: 1,
                     maxLines: 6,

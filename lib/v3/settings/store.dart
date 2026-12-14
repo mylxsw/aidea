@@ -132,6 +132,12 @@ class V3SettingsStore extends ChangeNotifier {
   String? get workspace => _data['workspace'];
   ModelDescriptor? get model =>
       _data['model'] == null ? null : ModelDescriptor.fromJson(_data['model']);
+  bool canThink(ModelDescriptor? m) {
+    if (m == null || !m.official) return true;
+    return (catalog.where((x) => x.id == m.id).firstOrNull ?? m)
+        .supportReasoning;
+  }
+
   ThinkingLevel get thinking =>
       ThinkingLevel.values.byName(_data['thinking'] ?? 'off');
   ApprovalMode get approval =>
@@ -167,6 +173,15 @@ class V3SettingsStore extends ChangeNotifier {
     List<ModelDescriptor>? catalog,
     List<ModelDescriptor>? customModels,
   }) => _file.update((j) {
+    if (customModels != null && j['model'] != null) {
+      final current = ModelDescriptor.fromJson(j['model']);
+      if (!current.official &&
+          !customModels.any(
+            (m) => m.provider == current.provider && m.id == current.id,
+          )) {
+        j.remove('model');
+      }
+    }
     j.addAll({
       'reducedTransparency': ?reducedTransparency,
       if (appearance != null) 'appearance': appearance.name,

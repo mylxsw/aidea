@@ -50,7 +50,7 @@ void main() {
     await f.start();
     await f.app.settings.save(
       workspace: f.work.path,
-      model: const ModelDescriptor('aidea', 'demo'),
+      model: const ModelDescriptor('aidea', 'demo', supportReasoning: true),
       thinking: ThinkingLevel.high,
     );
     id = await f.app.agent.create('First');

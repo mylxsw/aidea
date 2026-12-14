@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_agent_harness/harness.dart';
-import 'package:flutter_agent_harness/questions.dart' show questions;
+import 'package:flutter_agent_harness/questions.dart' show questions, wallClock;
 import '../capabilities/service.dart';
 import '../models/config.dart';
 import '../models/router.dart';
@@ -83,6 +83,21 @@ class AgentSession extends ChangeNotifier {
   // Snapshot the visible checkpoint before enqueueing. A run may pause
   // repeatedly, even for successive questions with identical text.
   ({String runId, int sequence, String? questionId})? _pause;
+  Timer? _expiry;
+  Json? _question;
+  Json? get pendingQuestion {
+    final q = _question;
+    final until = DateTime.tryParse(q?['expiresAt'] ?? '');
+    return until != null && !until.isAfter(wallClock()) ? null : q;
+  }
+
+  bool get acceptsText {
+    if (_pause == null) return true;
+    final q = pendingQuestion;
+    return q != null &&
+        (q['allowFreeText'] ?? (q['options'] as List? ?? []).isEmpty);
+  }
+
   void _project(Transcript history, bool official) {
     final pause = history.pause;
     _pause = pause == null
@@ -90,8 +105,19 @@ class AgentSession extends ChangeNotifier {
         : (
             runId: pause['runId'] as String,
             sequence: pause['sequence'] as int,
-            questionId: _pendingQuestion(history)?['questionId'] as String?,
+            // Expiry changes what can be submitted, not the checkpoint identity.
+            questionId: pause['checkpoint']?['next']?['questionId'] as String?,
           );
+    _expiry?.cancel();
+    final question = _pendingQuestion(history);
+    _question = question == null ? null : freezeEvent(question);
+    final until = DateTime.tryParse(_question?['expiresAt'] ?? '');
+    if (!_closed && until != null) {
+      _expiry = Timer(until.difference(wallClock()), () {
+        _question = null;
+        if (!_closed) notifyListeners();
+      });
+    }
     conversation.restore(history, official: official);
   }
 
@@ -436,6 +462,7 @@ class AgentSession extends ChangeNotifier {
   Future<void> close() => _closing ??= _close();
   Future<void> _close() async {
     _closed = true;
+    _expiry?.cancel();
     for (final token in _operations.keys) {
       token.cancel();
     }

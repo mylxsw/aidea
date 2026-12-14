@@ -87,7 +87,7 @@ class ModelRouter {
         },
         true,
         null,
-        thinkingLevel: level,
+        thinkingLevel: settings.canThink(model) ? level : ThinkingLevel.off,
         endpointPath: '/v1/chat/completions',
       );
     }
