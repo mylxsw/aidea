@@ -7,6 +7,7 @@ import '../models/config.dart';
 import '../models/router.dart';
 import '../settings/store.dart';
 import 'session.dart';
+import 'session_lock.dart';
 
 class SessionInfo {
   SessionInfo(Json j)
@@ -33,7 +34,7 @@ class AgentService extends ChangeNotifier {
   final AtomicJson _index;
   final ModelRouter router;
   final CapabilityService capabilities;
-  final _sessions = <String, Future<AgentSession>>{};
+  final _sessions = <String, ({AgentSession session, Future<void> ready})>{};
   final _deleting = <String, Future<void>>{};
   bool _closed = false;
   String? get selected => _index.data['selected'];
@@ -104,7 +105,7 @@ class AgentService extends ChangeNotifier {
   Future<AgentSession> open(String id) async {
     if (_closed || _deleting.containsKey(id)) throw StateError('会话已关闭');
     final meta = info(id);
-    return _sessions.putIfAbsent(id, () async {
+    final entry = _sessions.putIfAbsent(id, () {
       final session = AgentSession(
         _store.resolveId(id),
         _store,
@@ -112,15 +113,17 @@ class AgentService extends ChangeNotifier {
         router,
         capabilities,
       );
-      try {
-        await session.restore(meta.model.official);
-        return session;
-      } catch (_) {
-        _sessions.remove(id);
-        await session.close();
-        rethrow;
-      }
+      return (session: session, ready: session.restore(meta.model.official));
     });
+    try {
+      await entry.ready;
+      if (_closed || _sessions[id] != entry) throw StateError('会话已关闭');
+      return entry.session;
+    } catch (_) {
+      if (_sessions[id] == entry) _sessions.remove(id);
+      await entry.session.close();
+      rethrow;
+    }
   }
 
   Future<AgentSession> select(String id) async {
@@ -183,12 +186,14 @@ class AgentService extends ChangeNotifier {
 
   Future<void> _delete(String id) async {
     final dir = _store.resolveId(id);
-    await (await _sessions.remove(id))?.close();
-    await _index.update((j) {
-      j.remove(id);
-      if (j['selected'] == id) j.remove('selected');
+    await _sessions.remove(id)?.session.close();
+    await SessionLock.run(dir.resolveSymbolicLinksSync(), () async {
+      await _index.update((j) {
+        j.remove(id);
+        if (j['selected'] == id) j.remove('selected');
+      });
+      await dir.delete(recursive: true);
     });
-    await dir.delete(recursive: true);
   }
 
   Future<void>? _closing;
@@ -198,7 +203,7 @@ class AgentService extends ChangeNotifier {
     try {
       await Future.wait([
         ..._deleting.values,
-        for (final session in _sessions.values) session.then((s) => s.close()),
+        for (final entry in _sessions.values) entry.session.close(),
       ]);
     } finally {
       await _index.close();
