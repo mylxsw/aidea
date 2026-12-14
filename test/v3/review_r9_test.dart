@@ -76,7 +76,7 @@ void main() {
           find
               .descendant(
                 of: find.byType(AideaComposer),
-                matching: find.byIcon(Icons.add_rounded),
+                matching: find.byIcon(LucideIcons.plus),
               )
               .hitTestable(),
         );

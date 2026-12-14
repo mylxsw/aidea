@@ -73,7 +73,7 @@ void main() {
 
       final trigger = find.descendant(
         of: find.byType(AideaComposer),
-        matching: find.byIcon(Icons.speed_rounded),
+        matching: find.byIcon(LucideIcons.gauge),
       );
       expect(trigger, findsOneWidget);
       expect(find.text('始终思考'), findsOneWidget);

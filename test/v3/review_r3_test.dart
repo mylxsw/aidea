@@ -340,6 +340,8 @@ void main() {
       expect((await f.app.agent.send(id, 'report'))?.status, 'completed');
     });
     await r.mount(t, f);
+    await t.tap(find.byTooltip('检视面板'));
+    await t.pumpAndSettle();
     expect(t.getRect(find.byType(AideaMessageBubble)).left, closeTo(280, .1));
     final title = t.widget<Text>(find.text('AIdea'));
     expect(title.style?.fontSize, 15);
@@ -430,6 +432,8 @@ void main() {
       file.writeAsBytesSync([0xff, 0xfe]);
     });
     await r.mount(t, f);
+    await t.tap(find.byTooltip('检视面板'));
+    await t.pumpAndSettle();
     await io(t, () async {
       await t.tap(find.text('weekly.md'));
       await t.pump();

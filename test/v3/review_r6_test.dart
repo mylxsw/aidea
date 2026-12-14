@@ -99,7 +99,7 @@ void main() {
             late AgentSession session;
             final agent = f.app.agent;
             await io(t, () async {
-              await t.tap(find.byIcon(Icons.arrow_upward_rounded));
+              await t.tap(find.byIcon(LucideIcons.arrowUp));
               await reached.future.timeout(const Duration(seconds: 10));
               session = await agent.open(agent.selected!);
             });

@@ -136,7 +136,7 @@ void main() {
           await t.enterText(field, 'original-draft');
           await t.pumpAndSettle();
           await io(t, () async {
-            await t.tap(find.byIcon(Icons.arrow_upward_rounded));
+            await t.tap(find.byIcon(LucideIcons.arrowUp));
             await reached.future.timeout(const Duration(seconds: 6));
           });
           await t.pump();
@@ -203,7 +203,7 @@ void main() {
             checkEditor(isOriginal);
             final before = models.length;
             await io(t, () async {
-              await t.tap(find.byIcon(Icons.arrow_upward_rounded));
+              await t.tap(find.byIcon(LucideIcons.arrowUp));
               for (
                 int i = 0;
                 i < 500 && (s.busy || models.length == before);
