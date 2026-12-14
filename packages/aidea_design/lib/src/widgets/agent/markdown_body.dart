@@ -320,10 +320,11 @@ class _QuoteSelectionState extends State<AideaQuoteSelection> {
       context: context,
       contextMenuBuilder: (context) {
         final t = context.aidea;
+        final actionHeight = t.touch ? 40.0 : 32.0;
         Widget action(String label, VoidCallback onPressed, {IconData? icon}) => AideaAction(
           onPressed: () => finish(onPressed),
           child: Container(
-            height: t.touch ? 40 : 32,
+            height: actionHeight,
             padding: const EdgeInsets.symmetric(horizontal: 11),
             child: Row(
               mainAxisSize: MainAxisSize.min,
@@ -345,11 +346,17 @@ class _QuoteSelectionState extends State<AideaQuoteSelection> {
           anchorBelow: anchors.secondaryAnchor ?? event.position,
           children: [
             action('引用追问', () => widget.onQuote?.call(text), icon: LucideIcons.quote),
-            Container(
-              width: .5,
-              height: 18,
-              margin: const EdgeInsets.symmetric(horizontal: 4),
-              color: t.colors.separator,
+            SizedBox(
+              height: actionHeight,
+              child: Center(
+                widthFactor: 1,
+                child: Container(
+                  width: .5,
+                  height: 18,
+                  margin: const EdgeInsets.symmetric(horizontal: 4),
+                  color: t.colors.separator,
+                ),
+              ),
             ),
             action('复制', () => Clipboard.setData(ClipboardData(text: text))),
           ],
