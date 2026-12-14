@@ -14,7 +14,8 @@ enum AideaTaskStatus {
   paused('已暂停'),
   done('已完成'),
   denied('已拒绝'),
-  failed('失败');
+  failed('失败'),
+  queued('排队中');
 
   const AideaTaskStatus(this.label);
   final String label;
@@ -32,6 +33,7 @@ class AideaTaskStatusGlyph extends StatelessWidget {
       child: SizedBox.square(
         dimension: 18,
         child: switch (status) {
+          AideaTaskStatus.queued => Icon(LucideIcons.circleDashed, color: c.labelTertiary, size: 16),
           AideaTaskStatus.running => AideaProgressRing(value: progress == 0 ? null : progress),
           AideaTaskStatus.waitingConfirm => DecoratedBox(
             decoration: BoxDecoration(shape: BoxShape.circle, color: c.accentFill),
@@ -60,11 +62,34 @@ class AideaTaskStatusGlyph extends StatelessWidget {
 }
 
 class AideaTaskStep {
-  const AideaTaskStep(this.title, this.status, {this.detail, this.tool, this.elapsed, this.description});
+  const AideaTaskStep(
+    this.title,
+    this.status, {
+    this.detail,
+    this.tool,
+    this.elapsed,
+    this.description,
+    this.progress,
+  });
   final String title;
   final AideaTaskStatus status;
   final String? detail, tool, description;
   final Duration? elapsed;
+
+  /// Fraction of this step alone. The card tracks overall progress separately.
+  final double? progress;
+
+  /// Denied steps count as processed (skipped), without reporting a successful write.
+  static double overallProgress(List<AideaTaskStep> steps) {
+    if (steps.isEmpty) return 0;
+    final completed = steps
+        .where((s) => s.status == AideaTaskStatus.done || s.status == AideaTaskStatus.denied)
+        .length;
+    final active = steps
+        .where((s) => s.status == AideaTaskStatus.running || s.status == AideaTaskStatus.paused)
+        .firstOrNull;
+    return (completed + (active?.progress ?? 0).clamp(0, 1)) / steps.length;
+  }
 }
 
 class AideaTaskCard extends StatefulWidget {
@@ -106,12 +131,21 @@ class _TaskState extends State<AideaTaskCard> {
     final t = context.aidea, c = t.colors;
     final status = widget.status;
     final complete = widget.steps.where((s) => s.status == AideaTaskStatus.done).length;
+    final current = widget.steps.indexWhere((step) => step.status == status);
+    final position = '第 ${current + 1}/${widget.steps.length} 步';
+    final summary = switch (status) {
+      AideaTaskStatus.running when current >= 0 => '$position · ${widget.steps[current].title}',
+      AideaTaskStatus.paused when current >= 0 => '${status.label} · $position',
+      AideaTaskStatus.waitingConfirm ||
+      AideaTaskStatus.denied when current >= 0 => '${status.label} · ${widget.steps[current].title}',
+      _ => '${status.label} · $complete / ${widget.steps.length} 步',
+    };
     final details = !expanded
         ? const SizedBox.shrink()
         : Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (status != AideaTaskStatus.done)
+              if (status != AideaTaskStatus.done && status != AideaTaskStatus.denied)
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 14),
                   child: AideaProgressBar(value: widget.progress),
@@ -125,7 +159,6 @@ class _TaskState extends State<AideaTaskCard> {
                         key: ValueKey((i, step.title)),
                         step: step,
                         last: i + 1 == widget.steps.length,
-                        progress: widget.progress,
                       ),
                   ],
                 ),
@@ -160,7 +193,7 @@ class _TaskState extends State<AideaTaskCard> {
                           overflow: TextOverflow.ellipsis,
                         ),
                         Text(
-                          '${status.label} · $complete / ${widget.steps.length} 步',
+                          summary,
                           style: t.typography.caption.copyWith(
                             color: status == AideaTaskStatus.waitingConfirm ? c.accent : null,
                           ),
@@ -202,10 +235,9 @@ class _TaskState extends State<AideaTaskCard> {
 }
 
 class _StepRow extends StatefulWidget {
-  const _StepRow({super.key, required this.step, required this.last, required this.progress});
+  const _StepRow({super.key, required this.step, required this.last});
   final AideaTaskStep step;
   final bool last;
-  final double progress;
   @override
   State<_StepRow> createState() => _StepRowState();
 }
@@ -248,7 +280,7 @@ class _StepRowState extends State<_StepRow> {
                     children: [
                       ColoredBox(
                         color: c.card,
-                        child: AideaTaskStatusGlyph(step.status, progress: widget.progress),
+                        child: AideaTaskStatusGlyph(step.status, progress: step.progress),
                       ),
                       Expanded(
                         child: Column(
@@ -397,7 +429,7 @@ class AideaConfirmCard extends StatelessWidget {
                             child: Text(
                               e.key,
                               style: t.typography.caption.copyWith(
-                                color: c.labelTertiary,
+                                color: c.isDark ? c.labelTertiary : c.labelSecondary,
                                 fontFeatures: AideaTypography.tabularFigures,
                               ),
                             ),
@@ -432,7 +464,7 @@ class AideaConfirmCard extends StatelessWidget {
                 );
                 final note = Text(
                   safetyNote ?? '',
-                  style: t.typography.caption.copyWith(color: c.labelTertiary),
+                  style: t.typography.caption.copyWith(color: c.isDark ? c.labelTertiary : c.labelSecondary),
                 );
                 if (safetyNote == null) return Align(alignment: Alignment.centerRight, child: actions);
                 if (box.maxWidth < (t.touch ? 340 : 260) || MediaQuery.textScalerOf(context).scale(14) > 17) {

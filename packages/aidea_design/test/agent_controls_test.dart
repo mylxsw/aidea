@@ -144,8 +144,8 @@ void main() {
                 status: AideaTaskStatus.running,
                 progress: .5,
                 steps: [
-                  AideaTaskStep('同步', AideaTaskStatus.running, description: '日历详情'),
-                  AideaTaskStep('审核', AideaTaskStatus.waitingConfirm),
+                  AideaTaskStep('同步', AideaTaskStatus.running, progress: .5, description: '日历详情'),
+                  AideaTaskStep('审核', AideaTaskStatus.queued),
                 ],
               ),
             ],

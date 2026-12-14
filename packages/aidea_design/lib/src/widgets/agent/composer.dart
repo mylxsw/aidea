@@ -85,6 +85,7 @@ class AideaComposer extends StatefulWidget {
   const AideaComposer({
     super.key,
     this.controller,
+    this.focusNode,
     required this.onSend,
     this.sendMode = AideaSendMode.enter,
     this.onStop,
@@ -112,6 +113,7 @@ class AideaComposer extends StatefulWidget {
     this.placeholder = '给 AIdea 发消息',
   });
   final TextEditingController? controller;
+  final FocusNode? focusNode;
   final ValueChanged<String> onSend;
   final AideaSendMode sendMode;
   final ValueChanged<String>? onDrop, onRemove;
@@ -288,6 +290,7 @@ class _ComposerState extends State<AideaComposer> {
                   child: TextField(
                     enabled: widget.enabled,
                     controller: controller,
+                    focusNode: widget.focusNode,
                     minLines: 1,
                     maxLines: 6,
                     style: inputStyle,

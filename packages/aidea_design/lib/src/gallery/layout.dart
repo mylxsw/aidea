@@ -20,7 +20,7 @@ final _layout = [
             """AideaAppShell(
   sidebar: ${side ? "const AideaSidebar(child: Text('对话'))" : 'null'},
   toolbar: const Center(child: Text('京都之旅')),
-  onTasks: () {}, taskCount: 2, taskProgress: .56,
+  onTasks: () {}, taskCount: 2,
   onMore: () {}, inspectorVisible: $panel,
   inspector: ${panel ? "const AideaPageContainer(child: Text('京都五日行程'))" : 'null'},
   dock: ${dock ? 'AideaComposer(onSend: (text) {})' : 'null'},
@@ -185,7 +185,49 @@ class _SandboxState extends State<_Sandbox> {
   final messages = List.generate(titles.length, (_) => <String>[]);
   String level = '中';
   bool tools = true, paused = false, listening = false;
-  String version = 'v2';
+  // The approval and running examples are independent conversations.
+  AideaDecision adjustmentDecision = AideaDecision.pending;
+  static const scheduled = _Trip.v2;
+  _Trip preview = _Trip.v2;
+  final _draft = TextEditingController();
+  final _draftFocus = FocusNode();
+  final _attachmentsByThread = List<String?>.filled(titles.length, null);
+  bool adjustmentStarted = false;
+  static const weeklyReply = (provider: AideaProvider.claude, level: '中', cost: 4, byok: false);
+  int updatePercent = 56;
+  Timer? _timer;
+  bool get ready => updatePercent == 100;
+  bool get running => thread == 3 && !ready && !paused;
+
+  void _syncTimer() {
+    _timer?.cancel();
+    if (!running) return;
+    // Four ticks cover the remaining 44% of the prototype's seven-second update.
+    _timer = Timer.periodic(const Duration(milliseconds: 770), (timer) {
+      setState(() {
+        updatePercent += 11;
+        if (ready) {
+          timer.cancel();
+          preview = _Trip.v2;
+        }
+      });
+    });
+  }
+
+  void _pause(bool value) {
+    setState(() => paused = value);
+    _syncTimer();
+  }
+
+  void _starter(String value) {
+    _draft.value = TextEditingValue(
+      text: value,
+      selection: TextSelection.collapsed(offset: value.length),
+    );
+    if (value == _contractPrompt) setState(() => attachment = '服务合同.pdf');
+    _draftFocus.requestFocus();
+  }
+
   static const report = '周报写好了。本周最重要的结果是支付页改版全量上线，转化率提升 3.1%，崩溃率从 0.21% 降至 0.12%。';
   void _settings() => showAideaSheet<void>(context, title: '设置', builder: (_) => const _SettingsSample());
 
@@ -198,7 +240,7 @@ class _SandboxState extends State<_Sandbox> {
       ],
     );
     if (!mounted || !anchor.mounted) return;
-    if (selection == 'file') setState(() => attached = true);
+    if (selection == 'file') setState(() => attachment = '京都行程.pdf');
     if (selection == 'folder') _notice(context, '示例工作区 · 京都行程');
   }
 
@@ -223,19 +265,27 @@ class _SandboxState extends State<_Sandbox> {
     shell.currentState!.closeDrawer();
     if (_scroll.hasClients) _scroll.jumpTo(0);
     setState(() {
+      if (thread != page) {
+        preview = page == 3 && !ready ? _Trip.v1 : _Trip.v2;
+      }
+      if (page == 3) adjustmentStarted = true;
       thread = page;
       listening = false;
-      attached = false;
     });
+    _syncTimer();
   }
 
   int thread = 0;
   AideaProvider provider = AideaProvider.claude;
-  bool attached = false;
+  String? get attachment => _attachmentsByThread[thread];
+  set attachment(String? value) => _attachmentsByThread[thread] = value;
   String filter = "";
   final _scroll = ScrollController();
   @override
   void dispose() {
+    _timer?.cancel();
+    _draft.dispose();
+    _draftFocus.dispose();
     _scroll.dispose();
     super.dispose();
   }
@@ -243,19 +293,32 @@ class _SandboxState extends State<_Sandbox> {
   Widget _artifact({
     required String title,
     required String subtitle,
-    required Widget preview,
-    bool updated = false,
+    required Widget thumbnail,
+    _Trip? attachedTrip,
   }) => Builder(
     builder: (context) => AideaArtifactCard(
       title: title,
       subtitle: subtitle,
-      preview: preview,
+      preview: thumbnail,
       icon: thread == 1 ? LucideIcons.fileText : LucideIcons.mapPin,
-      kind: thread == 1 ? '文档' : '行程单 · $version',
-      updated: updated,
-      selected: AideaAppShell.inspectorOpenOf(context),
-      onPressed: AideaAppShell.of(context).toggleInspector,
+      kind: attachedTrip == null ? '文档' : '行程单 · ${attachedTrip.name}',
+      updated: attachedTrip == _Trip.v2,
+      selected: AideaAppShell.inspectorOpenOf(context) && (attachedTrip == null || preview == attachedTrip),
+      onPressed: () {
+        if (attachedTrip != null && attachedTrip != preview) {
+          setState(() => preview = attachedTrip);
+          if (AideaAppShell.inspectorOpenOf(context)) return;
+        }
+        AideaAppShell.of(context).toggleInspector();
+      },
     ),
+  );
+
+  Widget _tripCard(_Trip version) => _artifact(
+    title: '京都 5 日 · 带爸妈看红叶',
+    subtitle: version.subtitle,
+    attachedTrip: version,
+    thumbnail: _MapPreview(trip: version),
   );
 
   static const titles = ['京都五日行程', '本周工作周报', '整理发票', '调整京都行程', '新对话'];
@@ -269,23 +332,75 @@ class _SandboxState extends State<_Sandbox> {
       onPressed: () => Navigator.pop(context),
     );
     final trip = thread == 0 || thread == 3;
-    final days = [
-      for (final (i, d) in _days.indexed)
-        (
-          date: '${d.date} 周${"五六日一二"[i]}',
-          title: i == 2 && version == 'v1' ? '岚山步行游览' : d.title,
-          color: d.color,
-        ),
-    ];
-    final markdown = trip
-        ? '# 京都 5 日行程 · $version\n${days.map((d) => '- ${d.date} · ${d.title}').join('\n')}'
+    final version = preview.name;
+    String markdown() => trip
+        ? preview.markdown
         : '# 第 46 周工作周报\n$report\n\n## 崩溃率\n${_crashes.map((p) => '- ${p.$1} · ${_percent(p.$2)}').join('\n')}';
-    final running = thread == 3 && !paused;
-    final calendar = switch (decision) {
-      AideaDecision.pending => _steps.last,
-      AideaDecision.approved => const AideaTaskStep('写入日历', AideaTaskStatus.done),
-      AideaDecision.rejected => const AideaTaskStep('未写入日历', AideaTaskStatus.paused, detail: '已拒绝授权'),
-    };
+    final adjusting = thread == 3;
+    final approval = adjusting ? adjustmentDecision : decision;
+    final canApprove = !adjusting || ready;
+    final calendar = AideaTaskStep(
+      '写入日历',
+      !canApprove
+          ? AideaTaskStatus.queued
+          : switch (approval) {
+              AideaDecision.pending => AideaTaskStatus.waitingConfirm,
+              AideaDecision.approved => AideaTaskStatus.done,
+              AideaDecision.rejected => AideaTaskStatus.denied,
+            },
+      detail: !canApprove
+          ? null
+          : switch (approval) {
+              AideaDecision.pending => '等你确认',
+              AideaDecision.approved => '5 个全天日程 · 「家庭」日历',
+              AideaDecision.rejected => '已跳过 · 你拒绝了这一步',
+            },
+      tool: '日历',
+      description: 'calendar.create_events(calendar="家庭", count=5)',
+    );
+    final update = AideaTaskStep(
+      '更新行程单',
+      ready
+          ? AideaTaskStatus.done
+          : paused
+          ? AideaTaskStatus.paused
+          : AideaTaskStatus.running,
+      progress: updatePercent / 100,
+      detail: ready
+          ? '行程单 v2 · 第 3 天已替换'
+          : paused
+          ? '已暂停'
+          : '正在重算步行量与预算 · $updatePercent%',
+      tool: '成果物',
+      description: ready ? 'artifact.update("京都 5 日行程") → v2' : 'artifact.update("京都 5 日行程")',
+    );
+    final steps = [
+      if (adjusting) ...[
+        const AideaTaskStep(
+          '检查锦市场与高台寺路线',
+          AideaTaskStatus.done,
+          detail: '锦市场全程平路 · 高台寺可坐车到山门',
+          tool: '地图',
+          description: 'maps.route("京都站→锦市场→高台寺", avoid="坡道")',
+        ),
+        const AideaTaskStep(
+          '重排第 3 天',
+          AideaTaskStatus.done,
+          detail: '上午锦市场 · 下午高台寺 · 傍晚夜间点灯',
+          tool: '规划',
+          description: 'plan.day(3, walk<=6000) → 4,100 步',
+        ),
+        update,
+      ] else
+        ..._calendarChecks,
+      calendar,
+    ];
+    final progress = AideaTaskStep.overallProgress(steps);
+    // The invoice task is always active in the sandbox.
+    final taskCount =
+        1 +
+        (decision == AideaDecision.pending ? 1 : 0) +
+        (adjustmentStarted && adjustmentDecision == AideaDecision.pending ? 1 : 0);
     return AideaAppShell(
       key: shell,
       // The gallery opens on the calendar approval reference with a preview.
@@ -293,8 +408,8 @@ class _SandboxState extends State<_Sandbox> {
       inspectorFraction: wide ? .46 : null,
       initialSidebarWidth: widget.fullscreen ? 236 : 208,
       sidebarHasToggle: wide && widget.side,
-      taskCount: decision == AideaDecision.pending ? 2 : 1,
-      taskProgress: !paused && (running || thread == 0) ? .56 : null,
+      taskCount: taskCount,
+      taskProgress: running ? progress : null,
       onTasks: wide ? () => _open(3) : null,
       onMore: wide
           ? () => showAideaSheet<void>(
@@ -400,7 +515,7 @@ class _SandboxState extends State<_Sandbox> {
                       '任务',
                       icon: LucideIcons.listChecks,
                       selected: thread == 3,
-                      trailing: AideaBadge(decision == AideaDecision.pending ? '2' : '1'),
+                      trailing: AideaBadge('$taskCount'),
                       onPressed: () => _open(3),
                     ),
                     const SizedBox(height: 12),
@@ -492,12 +607,14 @@ class _SandboxState extends State<_Sandbox> {
                 AideaComposer(
                   key: ValueKey(thread),
                   onAttachMenu: _attachments,
-                  attachments: attached ? const ['京都行程.pdf'] : const [],
-                  onRemove: (_) => setState(() => attached = false),
+                  controller: thread == 4 ? _draft : null,
+                  focusNode: thread == 4 ? _draftFocus : null,
+                  attachments: [?attachment],
+                  onRemove: (_) => setState(() => attachment = null),
                   onSend: (v) {
                     setState(() {
-                      messages[thread].add(v.isEmpty ? '京都行程.pdf' : v);
-                      attached = false;
+                      messages[thread].add(v.isEmpty ? attachment! : v);
+                      attachment = null;
                     });
                     WidgetsBinding.instance.addPostFrameCallback((_) {
                       if (mounted && _scroll.hasClients) {
@@ -517,7 +634,7 @@ class _SandboxState extends State<_Sandbox> {
                   busy: running,
                   thinkingLevel: level,
                   placeholder: running ? '任务进行中，可以先写下一条' : '给 AIdea 发消息',
-                  onStop: () => setState(() => paused = true),
+                  onStop: () => _pause(true),
                   onThinking: (v) => setState(() => level = v ? '中' : '关闭'),
                   onTools: (v) => setState(() => tools = v),
                 ),
@@ -541,14 +658,14 @@ class _SandboxState extends State<_Sandbox> {
                     subtitle: trip
                         ? (version == 'v2' ? 'v2 · 第 3 天已调整' : 'v1 · 由「规划京都行程」生成')
                         : '文档 · 由「${titles[thread]}」生成',
-                    versions: trip ? const ['v1', 'v2'] : const [],
+                    versions: trip ? (canApprove ? const ['v1', 'v2'] : const ['v1']) : const [],
                     version: version,
-                    onVersionChanged: (v) => setState(() => version = v),
-                    onCopyMarkdown: () => Clipboard.setData(ClipboardData(text: markdown)),
+                    onVersionChanged: (v) => setState(() => preview = _Trip.values.byName(v)),
+                    onCopyMarkdown: () => Clipboard.setData(ClipboardData(text: markdown())),
                     onExport: () => showAideaSheet<void>(
                       context,
                       title: '导出 Markdown',
-                      builder: (sheet) => SelectableText(markdown, style: t.typography.mono),
+                      builder: (sheet) => SelectableText(markdown(), style: t.typography.mono),
                     ),
                     onClose: () => shell.currentState!.toggleInspector(),
                   ),
@@ -591,14 +708,14 @@ class _SandboxState extends State<_Sandbox> {
                         if (trip) ...[
                           _ReportNumbers(
                             values: {
-                              '平均每日步行': version == 'v2' ? '4,320' : '5,120',
-                              '最多一天': version == 'v2' ? '5,600' : '7,200',
+                              '平均每日步行': preview.average,
+                              '最多一天': preview.maximum,
                               '红叶点': '4 处',
-                              '预算余额': '¥1,880',
+                              '预算余额': '¥${_number(20000 - preview.budget)}',
                             },
                           ),
                           const SizedBox(height: 14),
-                          if (version == 'v2') const _Itinerary() else const Text('第 3 天 · 岚山步行游览'),
+                          _Itinerary(preview),
                         ] else if (thread == 1) ...[
                           const _ReportNumbers(
                             values: {'版本发布': '2', '修复崩溃': '14', '崩溃率': '0.12%', '支付转化': '+3.1%'},
@@ -636,36 +753,47 @@ class _SandboxState extends State<_Sandbox> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           spacing: 16,
           children: [
-            if (thread == 0) ...[
-              const AideaMessageBubble('把这次旅行安排到日历里。', user: true),
-              const AideaMessageBubble('行程已经整理好，现有日程没有冲突。'),
+            if (trip) ...[
+              if (adjusting) ...[
+                if (widget.panel) _tripCard(_Trip.v1),
+                const AideaMessageBubble('第 3 天岚山走得有点多，妈妈想去锦市场，换一下吧。改完把行程写进家里的日历。', user: true),
+                const AideaMessageBubble('好，第 3 天改成锦市场，下午去高台寺看红叶，写入日历前我会先问你。', thinking: '已检查当天营业时间和步行距离。'),
+              ] else ...[
+                const AideaMessageBubble('把这次旅行安排到日历里。', user: true),
+                const AideaMessageBubble('行程已经整理好，现有日程没有冲突。'),
+              ],
               AideaTaskCard(
-                title: '同步京都行程',
-                status: calendar.status,
-                progress: decision == AideaDecision.approved ? 1 : .67,
-                steps: [..._steps.take(2), calendar],
-                initiallyExpanded: false,
+                title: adjusting ? '调整第 3 天并写入日历' : '同步京都行程',
+                status: canApprove ? calendar.status : update.status,
+                progress: progress,
+                steps: steps,
+                initiallyExpanded: adjusting ? null : false,
+                onPause: () => _pause(true),
+                onResume: () => _pause(false),
               ),
-              if (widget.fullscreen && widget.panel && !t.touch)
-                _artifact(
-                  title: '京都 5 日 · 带爸妈看红叶',
-                  subtitle: '5 天 · 平均 4,320 步 · 预算 ¥18,120',
-                  updated: true,
-                  preview: _art,
+              if (canApprove && widget.fullscreen && widget.panel && !t.touch) _tripCard(_Trip.v2),
+              if (canApprove)
+                AideaConfirmCard(
+                  tool: '日历',
+                  safetyNote: '可在日历中随时删除',
+                  title: !widget.fullscreen
+                      ? '将 5 个事项写入日历？'
+                      : MediaQuery.sizeOf(context).width < 360
+                      ? '将 5 个日程写入家庭日历？'
+                      : '写入 5 个全天日程到「家庭」日历',
+                  details: widget.fullscreen
+                      ? {for (final d in scheduled.days) d.when: '京都 · ${d.title}'}
+                      : const {'日历': '家庭', '时间': '11 月 20 日至 24 日', '地点': '日本 · 京都'},
+                  detailColors: {for (final d in scheduled.days) d.when: d.color},
+                  decision: approval,
+                  onDecision: (v) => setState(() {
+                    if (adjusting) {
+                      adjustmentDecision = v;
+                    } else {
+                      decision = v;
+                    }
+                  }),
                 ),
-              AideaConfirmCard(
-                tool: '日历',
-                safetyNote: '可在日历中随时删除',
-                title: !widget.fullscreen
-                    ? '将 5 个事项写入日历？'
-                    : MediaQuery.sizeOf(context).width < 360
-                    ? '将 5 个日程写入家庭日历？'
-                    : '写入 5 个全天日程到「家庭」日历',
-                details: widget.fullscreen ? {for (final d in days) d.date: '京都 · ${d.title}'} : _details,
-                detailColors: {for (final d in days) d.date: d.color},
-                decision: decision,
-                onDecision: (v) => setState(() => decision = v),
-              ),
             ] else if (thread == 1) ...[
               Center(
                 child: Text('今天 14:32', style: t.typography.caption.copyWith(color: t.colors.labelTertiary)),
@@ -674,7 +802,11 @@ class _SandboxState extends State<_Sandbox> {
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  AideaThinkingBlock('梳理版本发布和缺陷修复记录。', elapsed: const Duration(seconds: 2), summary: level),
+                  AideaThinkingBlock(
+                    '梳理版本发布和缺陷修复记录。',
+                    elapsed: const Duration(seconds: 2),
+                    summary: weeklyReply.level,
+                  ),
                   const AideaMessageBubble('好，先读本周日历和提交记录。'),
                 ],
               ),
@@ -691,7 +823,7 @@ class _SandboxState extends State<_Sandbox> {
                 _artifact(
                   title: '第 46 周工作周报',
                   subtitle: '11/09 – 11/13 · 4 部分 · 1 张图表',
-                  preview: _chart(mini: true),
+                  thumbnail: _chart(mini: true),
                 ),
               AideaMessageActions(
                 alwaysVisible: true,
@@ -700,10 +832,11 @@ class _SandboxState extends State<_Sandbox> {
                   AideaMessageAction.more: () => _copyMenu(report),
                 },
                 meta: AideaMessageMeta(
-                  provider: provider,
-                  model: _modelName(provider),
-                  thinking: level,
-                  cost: 4,
+                  provider: weeklyReply.provider,
+                  model: _modelName(weeklyReply.provider),
+                  thinking: weeklyReply.level,
+                  cost: weeklyReply.cost,
+                  byok: weeklyReply.byok,
                 ),
                 suggestions: {
                   for (final prompt in ['改成更正式的语气', '压缩到 200 字'])
@@ -713,46 +846,15 @@ class _SandboxState extends State<_Sandbox> {
                   '周报写好了。本周最重要的结果是**支付页改版全量上线，转化率提升 3.1%**，崩溃率从 0.21% 降至 0.12%。',
                 ),
               ),
-            ] else if (thread == 3) ...[
-              const AideaMessageBubble('第 3 天岚山走得有点多，妈妈想去锦市场，换一下吧。改完把行程写进家里的日历。', user: true),
-              const AideaMessageBubble('好，第 3 天改成锦市场，下午去高台寺看红叶，写入日历前我会先问你。', thinking: '已检查当天营业时间和步行距离。'),
-              AideaTaskCard(
-                title: '调整第 3 天并写入日历',
-                status: paused ? AideaTaskStatus.paused : AideaTaskStatus.running,
-                progress: .56,
-                onPause: () => setState(() => paused = true),
-                onResume: () => setState(() => paused = false),
-                steps: [
-                  const AideaTaskStep(
-                    '检查锦市场与高台寺路线',
-                    AideaTaskStatus.done,
-                    detail: '锦市场全程平路 · 高台寺可坐车到门口',
-                    description: '上午逛锦市场，下午乘车至高台寺，步行约 4,320 步。',
-                    tool: '地图',
-                  ),
-                  const AideaTaskStep(
-                    '重排第 3 天',
-                    AideaTaskStatus.done,
-                    detail: '上午锦市场 · 下午高台寺 · 傍晚夜间点灯',
-                    tool: '规划',
-                  ),
-                  AideaTaskStep(
-                    '更新行程单',
-                    paused ? AideaTaskStatus.paused : AideaTaskStatus.running,
-                    detail: paused ? '等待继续' : '正在重算步行与预算 · 56%',
-                    tool: '成果物',
-                  ),
-                  const AideaTaskStep('写入日历', AideaTaskStatus.waitingConfirm, tool: '日历'),
-                ],
-              ),
             ] else if (messages[thread].isEmpty)
               Padding(
                 padding: EdgeInsets.only(top: wide ? MediaQuery.sizeOf(context).height * .14 : 0),
                 child: AideaEmptyState(
-                  title: thread == 4 ? '今天想做点什么？' : titles[thread],
+                  title: thread == 4 ? '下午好，林夏' : titles[thread],
+                  subtitle: thread == 4 ? '今天想让我帮你做点什么？' : null,
                   prompts: thread == 4 ? const [] : const ['开始整理'],
                   starters: thread == 4 ? _suggestions : const [],
-                  onPrompt: (v) => setState(() => messages[thread].add(v)),
+                  onPrompt: thread == 4 ? _starter : (v) => setState(() => messages[thread].add(v)),
                 ),
               ),
             for (final message in messages[thread]) AideaMessageBubble(message, user: true),
@@ -764,7 +866,8 @@ class _SandboxState extends State<_Sandbox> {
 }
 
 class _Itinerary extends StatefulWidget {
-  const _Itinerary();
+  const _Itinerary(this.trip);
+  final _Trip trip;
   @override
   State<_Itinerary> createState() => _ItineraryState();
 }
@@ -780,7 +883,7 @@ class _ItineraryState extends State<_Itinerary> {
         children: [
           AspectRatio(
             aspectRatio: 520 / 330,
-            child: _MapPreview(labels: true, day: selected),
+            child: _MapPreview(labels: true, day: selected, trip: widget.trip),
           ),
           Positioned(
             left: 10,
@@ -811,9 +914,9 @@ class _ItineraryState extends State<_Itinerary> {
                   mainAxisSize: MainAxisSize.min,
                   spacing: 5,
                   children: [
-                    if (i != null) CircleAvatar(radius: 3, backgroundColor: _days[i].color),
+                    if (i != null) CircleAvatar(radius: 3, backgroundColor: widget.trip.days[i].color),
                     Text(
-                      i == null ? '全部' : _days[i].date,
+                      i == null ? '全部' : widget.trip.days[i].date,
                       style: context.type.caption.copyWith(
                         color: selected == i ? context.colors.bg : context.colors.label,
                       ),
@@ -824,7 +927,7 @@ class _ItineraryState extends State<_Itinerary> {
             ),
         ],
       ),
-      for (final (i, d) in _days.indexed)
+      for (final (i, d) in widget.trip.days.indexed)
         if (selected == null || selected == i) ...[
           Divider(height: .5, thickness: .5, color: context.colors.separator),
           Row(
@@ -832,15 +935,28 @@ class _ItineraryState extends State<_Itinerary> {
             spacing: 10,
             children: [
               CircleAvatar(radius: 4, backgroundColor: d.color),
-              Text('第 ${i + 1} 天', style: context.type.control),
+              Column(
+                children: [
+                  Text('第 ${i + 1} 天', style: context.type.control),
+                  Text(d.when, style: context.type.caption),
+                ],
+              ),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   spacing: 5,
                   children: [
                     Text(d.title, style: context.type.control),
-                    Text(d.detail, style: context.type.caption),
-                    Text('${d.steps} 步', style: context.type.caption),
+                    for (final (time, item) in d.items)
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        spacing: 8,
+                        children: [
+                          Text(time, style: context.type.caption),
+                          Expanded(child: Text(item, style: context.type.caption)),
+                        ],
+                      ),
+                    Text('${_number(d.steps)} 步', style: context.type.caption),
                   ],
                 ),
               ),

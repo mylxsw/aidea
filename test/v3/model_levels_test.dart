@@ -97,9 +97,13 @@ void main() {
       await t.tap(find.byType(AideaModelPickerPill));
       await t.pumpAndSettle();
       await io(t, () => t.tap(find.text('GPT-5')));
-      await ui.flush(t, () => f.app.settings.model?.id == 'gpt-5');
-      await t.pumpAndSettle();
-      expect(find.text('已切换到 GPT-5'), findsOneWidget);
+      // The settings change precedes the async save and the subsequent HUD.
+      final hint = find.text('已切换到 GPT-5');
+      await ui.flush(
+        t,
+        () => f.app.settings.model?.id == 'gpt-5' && hint.evaluate().isNotEmpty,
+      );
+      expect(hint, findsOneWidget);
       expect(find.text('思考 · 中'), findsOneWidget);
       expect(find.text('思考 中'), findsOneWidget);
       await t.tap(trigger);

@@ -13,8 +13,15 @@ const _user = _Param('user', '用户消息', [false, true]);
 const _decision = _Param('decision', '处理状态', AideaDecision.values);
 const _updated = _Param('updated', '新更新', [true, false]);
 const _prompts = _Param('starters', '提示卡', [4, 2, 1]);
-const _steps = [
-  AideaTaskStep('整理行程', AideaTaskStatus.done, detail: '京都 · 5 天', tool: '地图', elapsed: Duration(seconds: 6)),
+const _calendarChecks = [
+  AideaTaskStep(
+    '整理行程',
+    AideaTaskStatus.done,
+    detail: '京都 · 5 天',
+    description: '11 月 20 日至 24 日 · 京都站八条口酒店',
+    tool: '地图',
+    elapsed: Duration(seconds: 6),
+  ),
   AideaTaskStep(
     '检查日程冲突',
     AideaTaskStatus.done,
@@ -23,69 +30,40 @@ const _steps = [
     tool: '日历',
     elapsed: Duration(seconds: 2),
   ),
-  AideaTaskStep('写入日历', AideaTaskStatus.waitingConfirm, detail: '5 个全天事项', tool: '日历'),
 ];
 const _details = {'日历': '个人', '时间': '12 月 18 日至 22 日', '地点': '日本 · 京都'};
+const _contractPrompt = '总结这份合同里的付款和违约条款';
 const _suggestions = [
   AideaStarter(
     '整理本周周报',
     icon: LucideIcons.trendingUp,
     subtitle: '根据日历和提交记录生成',
+    prompt: '根据这周的日历和提交记录，帮我写周报',
     color: AideaColors.starterReport,
   ),
   AideaStarter(
     '规划一次短途旅行',
     icon: LucideIcons.mapPin,
-    subtitle: '周末两日游及花费估算',
+    subtitle: '周末带爸妈去杭州',
+    prompt: '周末带爸妈去杭州，两天一夜，少走路，帮我排个行程',
     color: AideaColors.starterTravel,
   ),
-  AideaStarter('读文件并总结', icon: LucideIcons.fileText, subtitle: '找出合同里的付款时间', color: AideaColors.starterFile),
+  AideaStarter(
+    '读文件并总结',
+    icon: LucideIcons.fileText,
+    subtitle: '找出合同里的付款与违约条款',
+    prompt: _contractPrompt,
+    color: AideaColors.starterFile,
+  ),
   AideaStarter(
     '比较后给建议',
     icon: LucideIcons.sparkles,
     subtitle: '换一台适合出差的笔记本',
+    prompt: '经常出差，预算 8000，笔记本怎么选？',
     color: AideaColors.starterCompare,
   ),
 ];
 const _art = _MapPreview();
-const _days = [
-  (
-    date: '11/20',
-    title: '抵达 · 京都站',
-    color: Color(0xffd4572c),
-    steps: '3,800',
-    detail: '13:40   抵达关西机场 · HARUKA 特急到京都站',
-  ),
-  (
-    date: '11/21',
-    title: '东福寺 · 泉涌寺',
-    color: Color(0xffc9962b),
-    steps: '5,200',
-    detail: '08:00   通天桥看红叶 · 午餐后回酒店休息',
-  ),
-  (
-    date: '11/22',
-    title: '锦市场 · 高台寺',
-    color: Color(0xff3e8e6e),
-    steps: '4,100',
-    detail: '09:45   逛锦市场 · 傍晚看高台寺夜间点灯',
-  ),
-  (
-    date: '11/23',
-    title: '永观堂 · 南禅寺',
-    color: Color(0xff4c7bb5),
-    steps: '5,600',
-    detail: '09:20   永观堂放生池 · 南禅寺水路阁',
-  ),
-  (
-    date: '11/24',
-    title: '伴手礼 · 返程',
-    color: Color(0xff8a64b0),
-    steps: '2,900',
-    detail: '09:30   伊势丹买伴手礼 · 下午去关西机场',
-  ),
-];
-
 const _version = _Param('version', '版本', ['v2', 'v1']);
 const _mini = _Param('mini', '缩略图', [false, true]);
 const _crashes = [('周一', .21), ('周二', .19), ('周三', .16), ('周四', .14), ('周五', .12)];
@@ -235,32 +213,35 @@ final _agent = [
   }),
   _Demo('任务卡片', 'AideaTaskCard', LucideIcons.listChecks, [_status, _progress], (context, a) {
     final s = a.get(_status), p = a.get(_progress);
+    final steps = [
+      ..._calendarChecks,
+      AideaTaskStep(
+        '写入日历',
+        s,
+        tool: '日历',
+        progress: p,
+        detail: s == AideaTaskStatus.running ? '正在同步日程 · ${(p * 100).round()}%' : s.label,
+      ),
+    ];
+    final overall = AideaTaskStep.overallProgress(steps);
     return (
       view: AideaTaskCard(
         title: '同步京都行程',
         status: s,
-        progress: p,
-        steps: [
-          ..._steps.take(2),
-          AideaTaskStep(
-            '写入日历',
-            s,
-            tool: '日历',
-            detail: s == AideaTaskStatus.running ? '正在同步日程 · ${(p * 100).round()}%' : s.label,
-          ),
-        ],
+        progress: overall,
+        steps: steps,
         onPause: () => a.set(_status, AideaTaskStatus.paused),
         onResume: () => a.set(_status, AideaTaskStatus.running),
       ),
       code:
           """AideaTaskCard(
   title: '同步京都行程',
-  status: AideaTaskStatus.${s.name}, progress: $p,
+  status: AideaTaskStatus.${s.name}, progress: $overall,
   onPause: () {}, onResume: () {},
   steps: const [
     AideaTaskStep('整理行程', AideaTaskStatus.done),
     AideaTaskStep('检查日程冲突', AideaTaskStatus.done, description: '没有冲突'),
-    AideaTaskStep('写入日历', AideaTaskStatus.${s.name}, tool: '日历'),
+    AideaTaskStep('写入日历', AideaTaskStatus.${s.name}, tool: '日历', progress: $p),
   ],
 )""",
     );
@@ -317,7 +298,7 @@ final _agent = [
         'AideaEmptyState(',
         '  starters: const [',
         for (final (i, item) in prompts.indexed)
-          "    AideaStarter('${item.title}', icon: LucideIcons.${['trendingUp', 'mapPin', 'fileText', 'sparkles'][i]}, subtitle: '${item.subtitle}'),",
+          "    AideaStarter('${item.title}', icon: LucideIcons.${['trendingUp', 'mapPin', 'fileText', 'sparkles'][i]}, subtitle: '${item.subtitle}', prompt: '${item.prompt}'),",
         '  ],',
         '  onPrompt: (text) {},',
         ')',
@@ -327,16 +308,18 @@ final _agent = [
 ];
 
 class _MapPreview extends StatelessWidget {
-  const _MapPreview({this.labels = false, this.day});
+  const _MapPreview({this.labels = false, this.day, this.trip = _Trip.v2});
+  final _Trip trip;
   final int? day;
   final bool labels;
   @override
   Widget build(BuildContext context) => Semantics(
     image: true,
-    label: '京都行程示意图',
+    label:
+        '京都行程示意图 · ${trip.name} · ${day == null ? trip.days.map((d) => d.title).join('、') : trip.days[day!].title}',
     child: ClipRRect(
       borderRadius: BorderRadius.circular(context.aidea.radii.menu),
-      child: CustomPaint(painter: _TripMap(context.colors.isDark, labels, day)),
+      child: CustomPaint(painter: _TripMap(context.colors.isDark, labels, day, trip)),
     ),
   );
 }
@@ -344,7 +327,8 @@ class _MapPreview extends StatelessWidget {
 // Miniature of the itinerary in the HTML prototype. Coordinates are local
 // illustration data, never a geographic or routing source.
 class _TripMap extends CustomPainter {
-  const _TripMap(this.dark, this.labels, this.day);
+  const _TripMap(this.dark, this.labels, this.day, this.trip);
+  final _Trip trip;
   final int? day;
   final bool labels;
   final bool dark;
@@ -391,17 +375,9 @@ class _TripMap extends CustomPainter {
         ..cubicTo(68, 124, 116, 268, 236, 330),
       paint,
     );
-    const origin = Offset(318, 268);
-    const airport = Offset(300, 352);
-    const routes = [
-      [airport, origin],
-      [origin, Offset(364, 300), Offset(400, 288)],
-      [origin, Offset(300, 168), Offset(402, 180)],
-      [origin, Offset(440, 106), Offset(428, 128)],
-      [origin, airport],
-    ];
-    for (final (index, points) in routes.indexed) {
-      final color = _days[index].color;
+    for (final (index, d) in trip.days.indexed) {
+      final points = d.route;
+      final color = d.color;
       final selected = day == null || index == day;
       paint
         ..color = color.withValues(alpha: selected ? .95 : .12)
@@ -449,19 +425,18 @@ class _TripMap extends CustomPainter {
       }
     }
     canvas.drawCircle(
-      origin,
+      _station,
       11,
       paint
         ..style = PaintingStyle.fill
         ..color = const Color(0xff1d1d1f),
     );
-    canvas.drawCircle(origin, 4, paint..color = Colors.white);
+    canvas.drawCircle(_station, 4, paint..color = Colors.white);
     if (labels) {
       for (final (text, offset) in [
         ('京都站 · 酒店', Offset(214, 261)),
-        if (day == null || day == 1) ...[('东福寺', Offset(356, 309)), ('泉涌寺', Offset(411, 282))],
-        if (day == null || day == 2) ...[('锦市场', Offset(247, 160)), ('高台寺', Offset(413, 173))],
-        if (day == null || day == 3) ...[('永观堂', Offset(451, 96)), ('南禅寺', Offset(439, 127))],
+        for (final (i, d) in trip.days.indexed)
+          if (day == null || day == i) ...d.labels,
       ]) {
         final label = TextPainter(
           textDirection: TextDirection.ltr,
@@ -482,7 +457,8 @@ class _TripMap extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_TripMap old) => old.dark != dark || old.labels != labels || old.day != day;
+  bool shouldRepaint(_TripMap old) =>
+      old.dark != dark || old.labels != labels || old.day != day || old.trip != trip;
 }
 
 String _modelName(AideaProvider p) => switch (p) {

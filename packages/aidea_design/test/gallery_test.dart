@@ -106,19 +106,19 @@ void main() {
     expect(task.progress, 1);
     expect(task.steps.last.status, AideaTaskStatus.done);
   });
-  testWidgets('declined calendar access pauses the sandbox without reporting a write', (tester) async {
+  testWidgets('declined calendar access ends the task without reporting a write', (tester) async {
     await gallery(tester, page: 'AideaAppShell');
     await tester.tap(find.text('拒绝'));
     await tester.pumpAndSettle();
     expect(find.text('已拒绝'), findsOneWidget);
-    expect(find.text('已暂停 · 2 / 3 步'), findsOneWidget);
+    expect(find.text('已拒绝 · 写入日历'), findsOneWidget);
     final task = tester.widget<AideaTaskCard>(find.byType(AideaTaskCard));
-    expect(task.status, AideaTaskStatus.paused);
-    expect(task.progress, lessThan(1));
-    expect(task.steps.last.status, AideaTaskStatus.paused);
+    expect(task.status, AideaTaskStatus.denied);
+    expect(task.progress, 1);
+    expect(task.steps.last.status, AideaTaskStatus.denied);
     await tester.tap(find.text('同步京都行程'));
     await tester.pumpAndSettle();
-    expect(find.text('未写入日历'), findsOneWidget);
+    expect(find.text('已跳过 · 你拒绝了这一步'), findsOneWidget);
     expect(find.text('确认结果'), findsNothing);
   });
   testWidgets('composer shortcut updates the playground, snippet and API', (tester) async {

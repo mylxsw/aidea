@@ -113,7 +113,9 @@ class AideaButtonListItem extends StatelessWidget implements AideaGroupedRow {
                               message: subtitle!,
                               child: Text(
                                 subtitle!,
-                                style: t.typography.caption.copyWith(color: grouped ? c.labelTertiary : null),
+                                style: t.typography.caption.copyWith(
+                                  color: grouped && c.isDark ? c.labelTertiary : c.labelSecondary,
+                                ),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                               ),
@@ -129,7 +131,7 @@ class AideaButtonListItem extends StatelessWidget implements AideaGroupedRow {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: t.typography.body.copyWith(
-                            color: grouped ? c.labelTertiary : c.labelSecondary,
+                            color: grouped && c.isDark ? c.labelTertiary : c.labelSecondary,
                             fontFeatures: const [FontFeature.tabularFigures()],
                           ),
                         ),
