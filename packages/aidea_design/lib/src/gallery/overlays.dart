@@ -7,7 +7,7 @@ const _action = _Param('action', '操作按钮', [false, true]);
 const _header = _Param('title', '标题', ['模型', '设置']);
 
 final _overlays = [
-  _Demo('表单弹层', 'AideaSheet', Icons.vertical_align_bottom, [_header], (context, a) {
+  _Demo('表单弹层', 'AideaSheet', LucideIcons.arrowDownToLine, [_header], (context, a) {
     final title = a.get(_header);
     return (
       view: AideaButton(
@@ -33,7 +33,7 @@ final _overlays = [
           "showAideaSheet<void>(context,\n  title: '$title',\n  builder: (context) => const Text('$title'),\n)",
     );
   }, aliases: '抽屉 模态 sheet'),
-  _Demo('确认弹窗', 'AideaDialog', Icons.chat_bubble_outline, [_danger], (context, a) {
+  _Demo('确认弹窗', 'AideaDialog', LucideIcons.messageSquare, [_danger], (context, a) {
     final danger = a.get(_danger), action = danger ? '删除' : '归档';
     final title = '$action这段对话？', message = danger ? '删除后无法恢复。' : '稍后可以在归档中找到。';
     return (
@@ -59,22 +59,22 @@ final _overlays = [
 )""",
     );
   }),
-  _Demo('菜单', 'AideaMenu', Icons.more_horiz_rounded, [_checked, _delete], (context, a) {
+  _Demo('菜单', 'AideaMenu', LucideIcons.ellipsis, [_checked, _delete], (context, a) {
     final checked = a.get(_checked), danger = a.get(_delete);
     return (
       view: Builder(
         builder: (anchor) => AideaButton(
           '操作',
-          trailing: const Icon(Icons.expand_more),
+          trailing: const Icon(LucideIcons.chevronDown),
           onPressed: () async {
             final v = await showAideaMenu<String>(
               anchor,
               items: [
                 const AideaMenuEntry.header('对话'),
-                AideaMenuEntry('置顶', value: 'pin', icon: Icons.push_pin_outlined, checked: checked),
-                const AideaMenuEntry('复制', value: 'copy', icon: Icons.copy_rounded, shortcut: '⌘C'),
+                AideaMenuEntry('置顶', value: 'pin', icon: LucideIcons.pin, checked: checked),
+                const AideaMenuEntry('复制', value: 'copy', icon: LucideIcons.copy, shortcut: '⌘C'),
                 const AideaMenuEntry.divider(),
-                AideaMenuEntry('删除', value: 'delete', icon: Icons.delete_outline, danger: danger),
+                AideaMenuEntry('删除', value: 'delete', icon: LucideIcons.trash2, danger: danger),
               ],
             );
             if (!anchor.mounted || v == null) return;
@@ -96,7 +96,7 @@ final _overlays = [
 ])""",
     );
   }),
-  _Demo('浮层', 'AideaPopover', Icons.picture_in_picture_outlined, [_provider], (context, a) {
+  _Demo('浮层', 'AideaPopover', LucideIcons.pictureInPicture, [_provider], (context, a) {
     final p = a.get(_provider);
     return (
       view: Builder(
@@ -115,7 +115,7 @@ final _overlays = [
 )""",
     );
   }),
-  _Demo('浮动提示', 'AideaHud', Icons.notifications_none_rounded, [_warning, _action], (context, a) {
+  _Demo('浮动提示', 'AideaHud', LucideIcons.bell, [_warning, _action], (context, a) {
     final warn = a.get(_warning), action = a.get(_action), label = warn ? '网络不可用' : '已保存';
     return (
       view: AideaButton(
@@ -160,6 +160,11 @@ class _SettingsSampleState extends State<_SettingsSample> {
         AideaButtonListItem(
           title,
           subtitle: subtitle,
+          leading: switch (title) {
+            '显示思考过程' => AideaSettingIcon(LucideIcons.gauge, color: context.colors.purple),
+            '任务完成时通知' => AideaSettingIcon(LucideIcons.bell, color: context.colors.critical),
+            _ => AideaSettingIcon(LucideIcons.shieldAlert, color: context.colors.positive),
+          },
           trailing: AideaSwitch(label: title, value: value, onChanged: (v) => setState(() => set(v))),
         );
     return AideaSection(

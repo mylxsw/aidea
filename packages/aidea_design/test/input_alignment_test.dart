@@ -48,7 +48,7 @@ void main() {
           density,
           const AideaTextField(
             placeholder: hint,
-            leading: Icon(Icons.search_rounded),
+            leading: Icon(LucideIcons.search),
             trailing: AideaKeycap('⌘K'),
             clearable: true,
           ),
@@ -56,7 +56,7 @@ void main() {
       );
       final capsule = tester.getRect(find.byType(AideaTextField));
       expect(capsule.height, touch ? 44 : 30);
-      expect(tester.getCenter(find.byIcon(Icons.search_rounded)).dy, capsule.center.dy);
+      expect(tester.getCenter(find.byIcon(LucideIcons.search)).dy, capsule.center.dy);
       expect(tester.getCenter(find.byType(AideaKeycap)).dy, capsule.center.dy);
       _expectCentered(tester, capsule, hint: hint);
       for (final text in ['中文', 'Search', '搜 AIdea']) {

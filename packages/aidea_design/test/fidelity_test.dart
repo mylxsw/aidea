@@ -30,7 +30,7 @@ Future<void> _gallery(WidgetTester tester, String page, double width) async {
 Future<void> _sendWithKeyboard(WidgetTester tester) async {
   final composer = find.byType(AideaComposer);
   final field = find.descendant(of: composer, matching: find.byType(TextField));
-  final send = find.descendant(of: composer, matching: find.byIcon(Icons.arrow_upward_rounded));
+  final send = find.descendant(of: composer, matching: find.byIcon(LucideIcons.arrowUp));
   final initial = tester.getRect(composer);
   await tester.tap(field);
   await tester.pumpAndSettle();
@@ -67,7 +67,7 @@ void main() {
                   children: [
                     AideaButton('编辑', role: AideaButtonRole.glass, onPressed: () {}),
                     AideaIconButton(
-                      Icons.share,
+                      LucideIcons.share,
                       style: AideaIconButtonStyle.glass,
                       tooltip: '分享',
                       onPressed: () {},
@@ -98,7 +98,7 @@ void main() {
             child: AideaButtonList(
               items: [
                 AideaButtonListItem('one'),
-                AideaButtonListItem(title, leading: Icon(Icons.person), value: '9'),
+                AideaButtonListItem(title, leading: Icon(LucideIcons.user), value: '9'),
                 AideaButtonListItem('two', value: long),
               ],
             ),

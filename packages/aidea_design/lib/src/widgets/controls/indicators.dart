@@ -142,7 +142,7 @@ class AideaProgressRing extends StatelessWidget {
         color: color ?? context.colors.accent,
         backgroundColor: context.colors.fill,
         strokeCap: StrokeCap.round,
-        strokeWidth: 2,
+        strokeWidth: size < 16 ? 1.5 : 2,
         strokeAlign: -1,
         padding: EdgeInsets.zero,
       ),

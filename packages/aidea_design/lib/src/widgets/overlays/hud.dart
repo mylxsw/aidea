@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../theme/aidea_theme.dart';
 import '../surface/materials.dart';
@@ -23,7 +24,7 @@ class AideaHud extends StatelessWidget {
         spacing: 8,
         children: [
           Icon(
-            warning ? Icons.info_outline_rounded : Icons.check_rounded,
+            warning ? LucideIcons.info : LucideIcons.check,
             size: context.aidea.metrics.smallIcon,
             color: warning ? context.colors.caution : context.colors.positive,
           ),

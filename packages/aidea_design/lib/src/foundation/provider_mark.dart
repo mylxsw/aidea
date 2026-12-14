@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../theme/aidea_theme.dart';
 
@@ -60,7 +61,7 @@ class AideaProviderMark extends StatelessWidget {
         ),
         clipBehavior: Clip.antiAlias,
         child: file == null
-            ? Icon(Icons.dns_outlined, size: side * .62, color: context.colors.labelSecondary)
+            ? Icon(LucideIcons.server, size: side * .62, color: context.colors.labelSecondary)
             : Padding(
                 padding: EdgeInsets.all(provider.padded ? side * .13 : 0),
                 child: Image.asset(

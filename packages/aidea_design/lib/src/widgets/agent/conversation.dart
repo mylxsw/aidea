@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../theme/aidea_theme.dart';
 
@@ -39,6 +40,16 @@ class _MessageState extends State<AideaMessageBubble> {
         ),
       );
     }
+    final thought = open && widget.thinking != null
+        ? Container(
+            padding: const EdgeInsets.only(left: 12),
+            margin: const EdgeInsets.only(bottom: 10),
+            decoration: BoxDecoration(
+              border: Border(left: BorderSide(width: 2, color: c.separator)),
+            ),
+            child: SelectableText(widget.thinking!, style: t.typography.caption.copyWith(height: 1.62)),
+          )
+        : const SizedBox.shrink();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       spacing: 0,
@@ -58,12 +69,12 @@ class _MessageState extends State<AideaMessageBubble> {
                     mainAxisSize: MainAxisSize.min,
                     spacing: 6,
                     children: [
-                      const Icon(Icons.speed_rounded),
+                      const Icon(LucideIcons.gauge),
                       Text('思考过程', style: t.typography.caption.copyWith(fontSize: t.touch ? 13.5 : 12.5)),
                       AnimatedRotation(
                         turns: open ? .5 : 0,
                         duration: t.motion.toggle,
-                        child: const Icon(Icons.expand_more),
+                        child: const Icon(LucideIcons.chevronDown),
                       ),
                     ],
                   ),
@@ -73,21 +84,15 @@ class _MessageState extends State<AideaMessageBubble> {
           ),
         ],
         if (widget.thinking != null) const SizedBox(height: 10),
-        AnimatedSize(
-          alignment: Alignment.topLeft,
-          duration: t.motion.toggle,
-          curve: Curves.easeOutCubic,
-          child: open && widget.thinking != null
-              ? Container(
-                  padding: const EdgeInsets.only(left: 12),
-                  margin: const EdgeInsets.only(bottom: 10),
-                  decoration: BoxDecoration(
-                    border: Border(left: BorderSide(width: 2, color: c.separator)),
-                  ),
-                  child: SelectableText(widget.thinking!, style: t.typography.caption.copyWith(height: 1.62)),
-                )
-              : const SizedBox.shrink(),
-        ),
+        if (t.reducedMotion)
+          thought
+        else
+          AnimatedSize(
+            alignment: Alignment.topLeft,
+            duration: t.motion.toggle,
+            curve: Curves.easeOutCubic,
+            child: thought,
+          ),
         SelectableText(widget.text, style: t.typography.body.copyWith(height: 1.72)),
       ],
     );
@@ -101,12 +106,16 @@ class AideaArtifactCard extends StatelessWidget {
     required this.preview,
     this.subtitle,
     this.updated = false,
+    this.kind = '成果物',
+    this.icon = LucideIcons.fileText,
     this.selected = false,
     required this.onPressed,
   });
   final String title;
   final String? subtitle;
   final Widget preview;
+  final String kind;
+  final IconData icon;
   final bool updated, selected;
   final VoidCallback onPressed;
   @override
@@ -119,7 +128,7 @@ class AideaArtifactCard extends StatelessWidget {
         final small = box.maxWidth < 330;
         final image = ClipRRect(
           borderRadius: BorderRadius.circular(10),
-          child: SizedBox(width: small ? double.infinity : 128, height: small ? 124 : 86, child: preview),
+          child: SizedBox(width: small ? double.infinity : 128, height: small ? 124 : 84, child: preview),
         );
         final info = Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -128,8 +137,19 @@ class AideaArtifactCard extends StatelessWidget {
             Row(
               spacing: 6,
               children: [
-                Icon(Icons.article_outlined, size: 13, color: context.colors.labelSecondary),
-                Text('成果物', style: context.type.caption),
+                Icon(icon, size: 12, color: context.colors.labelTertiary),
+                Flexible(
+                  child: Text(
+                    kind,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: context.type.caption.copyWith(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      color: context.colors.labelTertiary,
+                    ),
+                  ),
+                ),
                 if (updated) const AideaBadge('新'),
               ],
             ),
@@ -144,7 +164,7 @@ class AideaArtifactCard extends StatelessWidget {
                 children: [
                   image,
                   Expanded(child: info),
-                  Icon(Icons.chevron_right_rounded, size: 16, color: context.colors.labelTertiary),
+                  Icon(LucideIcons.chevronRight, size: 16, color: context.colors.labelTertiary),
                 ],
               );
       },
@@ -217,10 +237,10 @@ class AideaEmptyState extends StatelessWidget {
                     AideaStarter(
                       prompt,
                       icon: const [
-                        Icons.trending_up,
-                        Icons.place_outlined,
-                        Icons.description_outlined,
-                        Icons.auto_awesome_outlined,
+                        LucideIcons.trendingUp,
+                        LucideIcons.mapPin,
+                        LucideIcons.fileText,
+                        LucideIcons.sparkles,
                       ][i % 4],
                     ),
                 ])

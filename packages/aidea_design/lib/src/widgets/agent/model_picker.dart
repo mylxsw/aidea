@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../controls/buttons.dart';
 
@@ -246,7 +247,7 @@ class _MenuState extends State<_PickerMenu> {
                   ],
                 ),
               ),
-              if (selected) Icon(Icons.check, color: t.colors.accentInk),
+              if (selected) Icon(LucideIcons.check, color: t.colors.accentInk),
             ],
           ),
         ),
@@ -306,7 +307,7 @@ class _MenuState extends State<_PickerMenu> {
           controller: search,
           focusNode: focus,
           placeholder: '搜索模型或服务商',
-          leading: const Icon(Icons.search),
+          leading: const Icon(LucideIcons.search),
           clearable: true,
           onChanged: (s) {
             final empty = s.trim().isEmpty;
@@ -354,7 +355,7 @@ class _MenuState extends State<_PickerMenu> {
             Flexible(
               child: AideaButton(
                 '管理模型与服务商',
-                leading: const Icon(Icons.settings_outlined),
+                leading: const Icon(LucideIcons.settings),
                 role: AideaButtonRole.text,
                 onPressed: widget.picker.onManage == null
                     ? null

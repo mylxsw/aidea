@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../foundation/action.dart';
 import '../../theme/aidea_theme.dart';
@@ -109,15 +110,21 @@ class AideaIconButton extends StatelessWidget {
     required this.onPressed,
     required this.tooltip,
     this.style = AideaIconButtonStyle.ghost,
+    this.iconSize,
+    this.color,
     this.active = false,
     this.size = AideaSize.regular,
   });
   const AideaIconButton.close({super.key, required this.onPressed, this.tooltip = '关闭'})
-    : style = AideaIconButtonStyle.close,
-      icon = Icons.close_rounded,
+    : iconSize = null,
+      color = null,
+      style = AideaIconButtonStyle.close,
+      icon = LucideIcons.x,
       size = AideaSize.regular,
       active = false;
   final IconData icon;
+  final double? iconSize;
+  final Color? color;
   final AideaIconButtonStyle style;
   final AideaSize size;
   final bool active;
@@ -151,12 +158,12 @@ class AideaIconButton extends StatelessWidget {
         ),
         child: Icon(
           icon,
-          size: size == AideaSize.small ? t.metrics.smallIcon : t.metrics.icon,
+          size: iconSize ?? (size == AideaSize.small ? t.metrics.smallIcon : t.metrics.icon),
           color: active
               ? c.accent
               : close
               ? c.labelSecondary
-              : c.icon,
+              : color ?? c.icon,
         ),
       ),
     );

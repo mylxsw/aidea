@@ -57,7 +57,7 @@ class AideaColors {
   Color get glassLens =>
       isDark ? const Color.fromRGBO(255, 255, 255, .13) : const Color.fromRGBO(120, 120, 128, .15);
   Color get glassSolidEdge => isDark ? const Color(0x40FFFFFF) : const Color(0x30000000);
-  Color get lensRim => Colors.white.withValues(alpha: isDark ? .16 : .58);
+  Color get lensRim => const Color.fromRGBO(255, 255, 255, .4);
   Color get sheen => Colors.white.withValues(alpha: isDark ? .045 : .13);
   Color get accentInk => isDark ? accent : accentFill;
   BoxShadow get focusHalo => BoxShadow(color: accentTint, spreadRadius: 3, blurRadius: 2);

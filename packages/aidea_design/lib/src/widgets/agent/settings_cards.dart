@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../theme/aidea_theme.dart';
 import '../../tokens/metrics.dart';
@@ -35,7 +36,7 @@ class _Connection extends StatelessWidget {
           spacing: 5,
           children: [
             Icon(
-              Icons.circle,
+              LucideIcons.circle,
               size: 7,
               color: switch (status) {
                 AideaConnection.missing => c.labelTertiary,
@@ -115,7 +116,7 @@ class AideaCapabilityCard extends StatefulWidget {
     this.status,
     this.onTest,
     this.tools,
-    this.icon = Icons.build_outlined,
+    this.icon = LucideIcons.wrench,
   });
   final String title;
   final IconData icon;
@@ -164,7 +165,7 @@ class _CapabilityState extends State<AideaCapabilityCard> {
                 AideaButton(
                   '${widget.tools!.length} 个工具',
                   size: AideaSize.small,
-                  trailing: Icon(open ? Icons.expand_less : Icons.expand_more),
+                  trailing: Icon(open ? LucideIcons.chevronUp : LucideIcons.chevronDown),
                   onPressed: () => setState(() => open = !open),
                 ),
             ],

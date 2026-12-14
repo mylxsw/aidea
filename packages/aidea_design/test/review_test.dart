@@ -68,7 +68,7 @@ void main() {
       await tester.tap(find.byType(AideaModelPickerPill));
       await tester.pumpAndSettle();
       expect(
-        tester.getCenter(find.byIcon(Icons.check)).dy,
+        tester.getCenter(find.byIcon(LucideIcons.check)).dy,
         greaterThan(tester.getCenter(find.text('自有 Key · BYOK')).dy),
       );
       if (key == null) {
@@ -106,7 +106,7 @@ void main() {
     final pill = find.byType(AideaModelPickerPill);
     await tester.tap(pill);
     await tester.pumpAndSettle();
-    expect(find.byIcon(Icons.check), findsOneWidget);
+    expect(find.byIcon(LucideIcons.check), findsOneWidget);
     await tester.enterText(find.byType(EditableText), 'next');
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(EditableText), '');
@@ -261,7 +261,7 @@ void main() {
       ),
     );
     final chip = tester.getRect(find.byType(AideaAttachmentChip));
-    final icon = tester.getCenter(find.byIcon(Icons.close));
+    final icon = tester.getCenter(find.byIcon(LucideIcons.x));
     expect(icon.dx, chip.right - 12);
     expect(icon.dy, chip.top + 12);
     await tester.sendKeyEvent(LogicalKeyboardKey.tab);

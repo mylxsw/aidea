@@ -39,6 +39,7 @@ class _Demo {
   // the actual Dart argument rather than treating each toggle as a bool.
   String argument(_Param p) => switch ((api, p.name)) {
     ('AideaModelPickerPill', 'level') => 'thinking',
+    ('AideaKpiCard', 'selected') => 'highlighted',
     ('AideaIconButton', 'selected') => 'active',
     ('AideaTextField', 'disabled') => 'enabled',
     ('AideaTextField', 'verification') => 'trailing',
@@ -129,7 +130,7 @@ final _controls = [
   _Demo(
     '按钮',
     'AideaButton',
-    Icons.smart_button_outlined,
+    LucideIcons.mousePointerClick,
     [_role, _size, _icon, _trailing, _loading, _disabled, _expanded],
     (context, a) {
       final role = a.get(_role),
@@ -140,7 +141,7 @@ final _controls = [
           icon = a.get(_icon),
           trailing = a.get(_trailing);
       final label = role == AideaButtonRole.danger ? '删除对话' : '新建对话';
-      final symbol = role == AideaButtonRole.danger ? Icons.delete_outline : Icons.add_rounded;
+      final symbol = role == AideaButtonRole.danger ? LucideIcons.trash2 : LucideIcons.plus;
       return (
         view: AideaButton(
           label,
@@ -148,7 +149,7 @@ final _controls = [
           role: role,
           size: size,
           leading: icon ? Icon(symbol) : null,
-          trailing: trailing ? const Icon(Icons.arrow_forward_rounded) : null,
+          trailing: trailing ? const Icon(LucideIcons.arrowRight) : null,
           disabled: disabled,
           loading: loading,
           expanded: expanded,
@@ -159,8 +160,8 @@ final _controls = [
           '  role: AideaButtonRole.${role.name},',
           '  size: AideaSize.${size.name},',
           if (icon)
-            "  leading: const Icon(Icons.${role == AideaButtonRole.danger ? 'delete_outline' : 'add_rounded'}),",
-          if (trailing) '  trailing: const Icon(Icons.arrow_forward_rounded),',
+            "  leading: const Icon(LucideIcons.${role == AideaButtonRole.danger ? 'trash2' : 'plus'}),",
+          if (trailing) '  trailing: const Icon(LucideIcons.arrowRight),',
           '  loading: $loading,',
           '  disabled: $disabled,',
           '  expanded: $expanded,',
@@ -171,7 +172,7 @@ final _controls = [
     },
     aliases: 'button primary danger',
   ),
-  _Demo('图标按钮', 'AideaIconButton', Icons.add_circle_outline, [_iconStyle, _size, _selected, _disabled], (
+  _Demo('图标按钮', 'AideaIconButton', LucideIcons.circlePlus, [_iconStyle, _size, _selected, _disabled], (
     context,
     a,
   ) {
@@ -183,7 +184,7 @@ final _controls = [
     final title = close ? '关闭' : '收藏';
     return (
       view: AideaIconButton(
-        close ? Icons.close_rounded : Icons.star_outline_rounded,
+        close ? LucideIcons.x : LucideIcons.star,
         tooltip: title,
         onPressed: disabled ? null : () => a.set(_selected, !active),
         style: style,
@@ -192,7 +193,7 @@ final _controls = [
       ),
       code:
           """AideaIconButton(
-  Icons.${close ? 'close_rounded' : 'star_outline_rounded'},
+  LucideIcons.${close ? 'x' : 'star'},
   tooltip: '$title',
   style: AideaIconButtonStyle.${style.name},
   active: $active,
@@ -201,7 +202,7 @@ final _controls = [
 )""",
     );
   }),
-  _Demo('按钮组', 'AideaButtonGroup', Icons.view_week_outlined, [_groupStyle, _vertical, _equal], (context, a) {
+  _Demo('按钮组', 'AideaButtonGroup', LucideIcons.columns3, [_groupStyle, _vertical, _equal], (context, a) {
     final style = a.get(_groupStyle), axis = a.get(_vertical), equal = a.get(_equal);
     return (
       view: AideaButtonGroup(
@@ -224,61 +225,57 @@ final _controls = [
 )""",
     );
   }),
-  _Demo(
-    '按钮列表',
-    'AideaButtonList',
-    Icons.format_list_bulleted_rounded,
-    [_grouped, _selected, _danger, _checkValue],
-    (context, a) {
-      final grouped = a.get(_grouped),
-          selected = a.get(_selected),
-          danger = a.get(_danger),
-          value = a.get(_checkValue);
-      return (
-        view: AideaButtonList(
-          grouped: grouped,
-          items: [
-            AideaButtonListItem(
-              'Claude',
-              leading: const AideaProviderMark(AideaProvider.claude),
-              subtitle: '默认模型',
-              value: 'Sonnet 5.5',
-              checked: selected,
-              selected: selected,
-              onPressed: () => a.set(_selected, !selected),
-            ),
-            AideaButtonListItem(
-              '消息提醒',
-              leading: const Icon(Icons.notifications_none),
-              trailing: AideaSwitch(value: value, onChanged: (v) => a.set(_checkValue, v)),
-            ),
-            AideaButtonListItem(
-              '清空记录',
-              danger: danger,
-              leading: const Icon(Icons.delete_outline),
-              chevron: true,
-              onPressed: () => _notice(context, '清空记录'),
-            ),
-          ],
-        ),
-        code:
-            """AideaButtonList(
+  _Demo('按钮列表', 'AideaButtonList', LucideIcons.list, [_grouped, _selected, _danger, _checkValue], (
+    context,
+    a,
+  ) {
+    final grouped = a.get(_grouped),
+        selected = a.get(_selected),
+        danger = a.get(_danger),
+        value = a.get(_checkValue);
+    return (
+      view: AideaButtonList(
+        grouped: grouped,
+        items: [
+          AideaButtonListItem(
+            'Claude',
+            leading: const AideaProviderMark(AideaProvider.claude),
+            subtitle: '默认模型',
+            value: 'Sonnet 5.5',
+            checked: selected,
+            selected: selected,
+            onPressed: () => a.set(_selected, !selected),
+          ),
+          AideaButtonListItem(
+            '消息提醒',
+            leading: const Icon(LucideIcons.bell),
+            trailing: AideaSwitch(value: value, onChanged: (v) => a.set(_checkValue, v)),
+          ),
+          AideaButtonListItem(
+            '清空记录',
+            danger: danger,
+            leading: const Icon(LucideIcons.trash2),
+            chevron: true,
+            onPressed: () => _notice(context, '清空记录'),
+          ),
+        ],
+      ),
+      code:
+          """AideaButtonList(
   grouped: $grouped,
   items: [
     AideaButtonListItem('Claude', subtitle: '默认模型', value:'Sonnet 5.5',
       leading: const AideaProviderMark(AideaProvider.claude),
       checked: $selected, selected: $selected, onPressed: () {}),
-    AideaButtonListItem('消息提醒', leading: const Icon(Icons.notifications_none),
+    AideaButtonListItem('消息提醒', leading: const Icon(LucideIcons.bell),
       trailing: AideaSwitch(value: $value, onChanged: (v) {})),
     AideaButtonListItem('清空记录', danger: $danger,
-      leading: const Icon(Icons.delete_outline), chevron: true, onPressed: () {}),
+      leading: const Icon(LucideIcons.trash2), chevron: true, onPressed: () {}),
   ],
 )""",
-      );
-    },
-    aliases: 'AideaButtonListItem 设置',
-  ),
-  _Demo('分段控制', 'AideaSegmentedControl', Icons.view_carousel_outlined, [_style, _size, _index, _disabled], (
+    );
+  }, aliases: 'AideaButtonListItem 设置'),
+  _Demo('分段控制', 'AideaSegmentedControl', LucideIcons.galleryHorizontal, [_style, _size, _index, _disabled], (
     context,
     a,
   ) {
@@ -301,7 +298,7 @@ final _controls = [
 )''',
     );
   }),
-  _Demo('输入框', 'AideaTextField', Icons.text_fields_rounded, [_error, _disabled, _icon, _secret, _codeField], (
+  _Demo('输入框', 'AideaTextField', LucideIcons.type, [_error, _disabled, _icon, _secret, _codeField], (
     context,
     a,
   ) {
@@ -316,10 +313,10 @@ final _controls = [
         ? '输入密码'
         : '搜索对话';
     final glyph = verification
-        ? 'sms_outlined'
+        ? 'messageSquareText'
         : secret
-        ? 'key_rounded'
-        : 'search_rounded';
+        ? 'key'
+        : 'search';
     return (
       view: AideaTextField(
         key: ValueKey(hint),
@@ -332,10 +329,10 @@ final _controls = [
         leading: icon
             ? Icon(
                 verification
-                    ? Icons.sms_outlined
+                    ? LucideIcons.messageSquareText
                     : secret
-                    ? Icons.key_rounded
-                    : Icons.search_rounded,
+                    ? LucideIcons.key
+                    : LucideIcons.search,
               )
             : null,
         trailing: verification
@@ -348,7 +345,7 @@ final _controls = [
           """AideaTextField(
   placeholder: '$hint', enabled: $enabled,
   obscureText: $secret, revealable: $secret, clearable: ${!secret && !verification},
-  leading: ${icon ? 'const Icon(Icons.$glyph)' : 'null'},
+  leading: ${icon ? 'const Icon(LucideIcons.$glyph)' : 'null'},
   trailing: ${verification
               ? "AideaButton('获取验证码', size: AideaSize.small, onPressed: () {})"
               : secret
@@ -359,10 +356,10 @@ final _controls = [
     );
   }, aliases: '搜索 密码'),
   for (final (title, api, icon) in [
-    ('开关', 'AideaSwitch', Icons.toggle_on_outlined),
-    ('复选框', 'AideaCheckbox', Icons.check_circle_outline),
-    ('单选框', 'AideaRadio', Icons.radio_button_checked),
-    ('标签', 'AideaChip', Icons.sell_outlined),
+    ('开关', 'AideaSwitch', LucideIcons.toggleRight),
+    ('复选框', 'AideaCheckbox', LucideIcons.circleCheck),
+    ('单选框', 'AideaRadio', LucideIcons.circleDot),
+    ('标签', 'AideaChip', LucideIcons.tag),
   ])
     _Demo(title, api, icon, [_checkValue, _disabled], (context, a) {
       final v = a.get(_checkValue), disabled = a.get(_disabled);
@@ -405,7 +402,7 @@ final _controls = [
       };
       return (view: example, code: code);
     }),
-  _Demo('选项组', 'AideaChoiceGroup', Icons.grid_view_outlined, [_index, _disabled], (context, a) {
+  _Demo('选项组', 'AideaChoiceGroup', LucideIcons.layoutGrid, [_index, _disabled], (context, a) {
     final index = a.get(_index), disabled = a.get(_disabled);
     return (
       view: AideaChoiceGroup<int>(
@@ -421,14 +418,18 @@ final _controls = [
 )''',
     );
   }),
-  _Demo('徽章与计数', 'AideaBadge', Icons.looks_3_outlined, [_count, _keycap], (context, a) {
+  _Demo('徽章与计数', 'AideaBadge', LucideIcons.squaresIntersect, [_count, _keycap], (context, a) {
     final n = a.get(_count), key = a.get(_keycap);
     return (
       view: AideaGroupedSurface(
         children: [
-          AideaButtonListItem('任务', leading: const Icon(Icons.checklist_rounded), trailing: AideaBadge('$n')),
-          AideaButtonListItem('最近对话', leading: const Icon(Icons.forum_outlined), trailing: AideaCountPill(n)),
-          AideaButtonListItem('搜索', leading: const Icon(Icons.search), trailing: AideaKeycap(key)),
+          AideaButtonListItem('任务', leading: const Icon(LucideIcons.listChecks), trailing: AideaBadge('$n')),
+          AideaButtonListItem(
+            '最近对话',
+            leading: const Icon(LucideIcons.messagesSquare),
+            trailing: AideaCountPill(n),
+          ),
+          AideaButtonListItem('搜索', leading: const Icon(LucideIcons.search), trailing: AideaKeycap(key)),
         ],
       ),
       code:
@@ -438,7 +439,7 @@ final _controls = [
 )""",
     );
   }, aliases: 'AideaCountPill AideaKeycap 快捷键'),
-  _Demo('状态标记', 'AideaStatusBadge', Icons.circle_outlined, [_result], (context, a) {
+  _Demo('状态标记', 'AideaStatusBadge', LucideIcons.circle, [_result], (context, a) {
     final s = a.get(_result), label = ['已连接', '失败', '等待中', '未启用'][s.index];
     return (
       view: AideaGroupedSurface(
@@ -447,7 +448,7 @@ final _controls = [
       code: "AideaStatusBadge('$label', status: AideaStatus.${s.name})",
     );
   }),
-  _Demo('进度', 'AideaProgressBar', Icons.donut_large, [_progress], (context, a) {
+  _Demo('进度', 'AideaProgressBar', LucideIcons.chartPie, [_progress], (context, a) {
     final p = a.get(_progress);
     return (
       view: Row(

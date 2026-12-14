@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:markdown/markdown.dart' as md;
 
 import '../../theme/aidea_theme.dart';
@@ -67,16 +68,20 @@ class _MarkdownState extends State<AideaMarkdownBody> {
           scrollDirection: Axis.horizontal,
           child: Table(
             defaultColumnWidth: const IntrinsicColumnWidth(),
-            border: TableBorder.all(color: c.separator, width: .5),
+            border: TableBorder(horizontalInside: BorderSide(color: c.separator, width: .5)),
             children: [
               for (final row in rows)
                 TableRow(
                   children: [
                     for (final cell in row.children!.whereType<md.Element>())
                       Container(
-                        color: cell.tag == 'th' ? c.fillSecondary : null,
                         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-                        child: Text.rich(_span(cell), style: cell.tag == 'th' ? t.typography.control : body),
+                        child: Text.rich(
+                          _span(cell),
+                          style: cell.tag == 'th'
+                              ? t.typography.caption.copyWith(fontWeight: FontWeight.w600)
+                              : body,
+                        ),
                       ),
                   ],
                 ),
@@ -245,7 +250,7 @@ class _CodeState extends State<_CodeCard> {
                 ),
                 AideaButton(
                   label,
-                  leading: Icon(label == '已复制' ? Icons.check : Icons.copy),
+                  leading: Icon(label == '已复制' ? LucideIcons.check : LucideIcons.copy),
                   role: AideaButtonRole.text,
                   size: AideaSize.small,
                   onPressed: copy,

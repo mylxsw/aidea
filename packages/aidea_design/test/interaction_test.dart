@@ -138,7 +138,7 @@ void main() {
       );
       expect(tester.takeException(), isNull);
       final bounds = tester.getRect(find.byType(AideaModelPickerPill));
-      final arrow = tester.getRect(find.byIcon(Icons.keyboard_arrow_down_rounded));
+      final arrow = tester.getRect(find.byIcon(LucideIcons.chevronDown));
       expect(arrow.width, 14);
       expect(arrow.right, lessThan(bounds.right));
       for (final text in [model, thinking]) {
@@ -353,10 +353,10 @@ void main() {
     expect(find.text('拒绝'), findsNothing);
     await tester.enterText(find.byType(TextField), '  你好  ');
     await tester.pump();
-    await tester.tap(find.byIcon(Icons.arrow_upward_rounded));
+    await tester.tap(find.byIcon(LucideIcons.arrowUp));
     await tester.pumpAndSettle();
     expect(message, '你好');
-    await tester.tap(find.byIcon(Icons.stop_rounded));
+    await tester.tap(find.byIcon(LucideIcons.square));
     await tester.pumpAndSettle();
     expect(busy, isFalse);
   });

@@ -47,7 +47,7 @@ const _trip =
 const _snippet = '```dart\nfinal days = 5;\nprint(days);\n```';
 
 final _personal = [
-  _Demo('思考过程', 'AideaThinkingBlock', Icons.speed, [_live], (context, a) {
+  _Demo('思考过程', 'AideaThinkingBlock', LucideIcons.gauge, [_live], (context, a) {
     final live = a.get(_live);
     const text = '先核对往返时间，再按地理位置分组，尽量减少每天的换乘。';
     return (
@@ -55,27 +55,35 @@ final _personal = [
       code: "AideaThinkingBlock('$text', elapsed: const Duration(seconds: 8), summary: '整理行程', live: $live)",
     );
   }),
-  _Demo('富文本', 'AideaMarkdownBody', Icons.article_outlined, [_markdown], (context, a) {
+  _Demo('富文本', 'AideaMarkdownBody', LucideIcons.fileText, [_markdown], (context, a) {
     final source = a.get(_markdown) == '代码' ? _snippet : _trip;
     return (view: AideaMarkdownBody(source), code: "AideaMarkdownBody('''$source''')");
   }),
-  _Demo('消息操作', 'AideaMessageActions', Icons.copy, [_visible], (context, a) {
+  _Demo('消息操作', 'AideaMessageActions', LucideIcons.copy, [_visible], (context, a) {
     final v = a.get(_visible);
     return (
       view: AideaMessageActions(
         alwaysVisible: v,
+        meta: const AideaMessageMeta(
+          provider: AideaProvider.claude,
+          model: 'Claude Sonnet 5.5',
+          thinking: '中',
+          byok: true,
+        ),
+        suggestions: {'查看行程': () => _notice(context, '查看行程')},
         actions: {
           AideaMessageAction.copy: () => Clipboard.setData(const ClipboardData(text: '京都 · 5 天')),
           AideaMessageAction.retry: () => _notice(context, '已请求重新生成'),
+          AideaMessageAction.more: () => _notice(context, '更多操作'),
         },
         child: const Text('京都 · 5 天'),
       ),
       code:
-          "AideaMessageActions(alwaysVisible: $v, actions: {AideaMessageAction.copy: copy, AideaMessageAction.retry: retry}, child: const Text('京都 · 5 天'))",
+          "AideaMessageActions(alwaysVisible: $v, meta: const AideaMessageMeta(provider:AideaProvider.claude,model:'Claude Sonnet 5.5',thinking:'中',byok:true), suggestions:{'查看行程': open}, actions: {AideaMessageAction.copy: copy, AideaMessageAction.retry: retry, AideaMessageAction.more: more}, child: const Text('京都 · 5 天'))",
     );
   }),
   for (final bar in [false, true])
-    _Demo(bar ? '附件预览条' : '附件', 'AideaAttachment${bar ? 'Bar' : 'Chip'}', Icons.attach_file, [_remove], (
+    _Demo(bar ? '附件预览条' : '附件', 'AideaAttachment${bar ? 'Bar' : 'Chip'}', LucideIcons.paperclip, [_remove], (
       context,
       a,
     ) {
@@ -107,7 +115,7 @@ final _personal = [
             : code,
       );
     }),
-  _Demo('模型与思考级别', 'AideaModelPicker', Icons.tune, [_model], (context, a) {
+  _Demo('模型与思考级别', 'AideaModelPicker', LucideIcons.slidersHorizontal, [_model], (context, a) {
     final i = _model.options.indexOf(a.get(_model));
     final l = a.values['effort'] as AideaReasoning? ?? AideaReasoning.medium;
     return (
@@ -125,7 +133,7 @@ final _personal = [
           'AideaModelPicker(models: models, model: models[$i], level: AideaReasoning.${l.name}, onChanged: select, onManage: manage)',
     );
   }),
-  _Demo('厂商与密钥', 'AideaProviderCard', Icons.key, [_provider, _state], (context, a) {
+  _Demo('厂商与密钥', 'AideaProviderCard', LucideIcons.key, [_provider, _state], (context, a) {
     final p = a.get(_provider), s = a.get(_state);
     return (
       view: AideaProviderCard(
@@ -138,7 +146,7 @@ final _personal = [
           'AideaProviderCard(provider: AideaProvider.${p.name}, status: AideaConnection.${s.name}, onChanged: edit, onTest: test)',
     );
   }),
-  _Demo('能力与权限', 'AideaCapabilityCard', Icons.extension_outlined, [_kind, _checkValue, _state], (context, a) {
+  _Demo('能力与权限', 'AideaCapabilityCard', LucideIcons.puzzle, [_kind, _checkValue, _state], (context, a) {
     final v = a.get(_checkValue), s = a.get(_state);
     final (title, tags) = switch (a.get(_kind)) {
       'Tools' => ('写入日历', ['每次确认']),
@@ -163,7 +171,7 @@ final _personal = [
   _Demo(
     '智慧果',
     'AideaBalanceCard',
-    Icons.savings_outlined,
+    LucideIcons.piggyBank,
     [],
     (context, a) => (
       view: AideaBalanceCard(
@@ -175,7 +183,7 @@ final _personal = [
       code: "AideaBalanceCard(name:'Sam',balance:1280,onBuy:buy,onHistory:history)",
     ),
   ),
-  _Demo('登录与注册', 'AideaAuthCard', Icons.person_outline, [_auth, _error], (context, a) {
+  _Demo('登录与注册', 'AideaAuthCard', LucideIcons.user, [_auth, _error], (context, a) {
     final mode = a.get(_auth), error = a.get(_error) ? "'验证码不正确'" : 'null';
     return (
       view: AideaAuthCard(

@@ -1,6 +1,5 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../foundation/action.dart';
 import '../../theme/aidea_theme.dart';
@@ -35,89 +34,90 @@ class AideaSegmentedControl<T> extends StatelessWidget {
     final index = items.keys.toList().indexOf(value);
     final text = t.typography.control.copyWith(fontSize: small ? (t.touch ? 13 : 12) : (t.touch ? 14 : 13));
     final scale = MediaQuery.textScalerOf(context);
-    double width = 0;
+    final widths = <double>[];
     for (final label in items.values) {
       final painter = TextPainter(
         text: TextSpan(text: label, style: text),
         textDirection: Directionality.of(context),
         textScaler: scale,
       )..layout();
-      width = math.max(width, painter.width);
+      widths.add(
+        painter.width +
+            (small
+                ? 18
+                : t.touch
+                ? 32
+                : 26),
+      );
       painter.dispose();
     }
-    final unit =
-        width +
-        (small
-            ? 18
-            : t.touch
-            ? 32
-            : 26);
+    final total = widths.reduce((a, b) => a + b);
+    final fractions = [for (final w in widths) expanded ? 1 / items.length : w / total];
     final body = SizedBox(
-      width: expanded ? double.infinity : unit * items.length,
-      child: Stack(
-        children: [
-          if (index >= 0)
-            Positioned.fill(
-              child: AnimatedAlign(
-                duration: t.motion.lens,
-                curve: AideaMotion.lensCurve,
-                alignment: AlignmentDirectional(
-                  items.length == 1 ? 0 : index * 2 / (items.length - 1) - 1,
-                  0,
-                ),
-                child: FractionallySizedBox(
-                  widthFactor: 1 / items.length,
-                  heightFactor: 1,
+      width: expanded ? double.infinity : total,
+      child: LayoutBuilder(
+        builder: (context, box) {
+          final width = box.hasBoundedWidth ? box.maxWidth : total;
+          return Stack(
+            children: [
+              if (index >= 0)
+                AnimatedPositionedDirectional(
+                  duration: t.motion.lens,
+                  curve: AideaMotion.lensCurve,
+                  start: width * fractions.take(index).fold<double>(0, (a, b) => a + b),
+                  width: width * fractions[index],
+                  top: 0,
+                  bottom: 0,
                   child: DecoratedBox(
                     decoration: BoxDecoration(
                       borderRadius: r,
-                      color: flat ? (c.isDark ? Colors.white.withValues(alpha: .16) : c.card) : null,
-                      gradient: flat
-                          ? null
-                          : LinearGradient(
-                              begin: Alignment.topCenter,
-                              end: Alignment.bottomCenter,
-                              colors: [Color.alphaBlend(c.sheen, c.glassLens), c.glassLens],
-                            ),
+                      color: flat ? (c.isDark ? Colors.white.withValues(alpha: .16) : c.card) : c.glassLens,
                       border: Border.all(color: flat ? c.hairline : c.lensRim, width: .5),
-                      boxShadow: const [
-                        BoxShadow(offset: Offset(0, 1), blurRadius: 3, color: Color.fromRGBO(0, 0, 0, .12)),
-                      ],
+                      boxShadow: flat
+                          ? const [
+                              BoxShadow(
+                                offset: Offset(0, 1),
+                                blurRadius: 3,
+                                color: Color.fromRGBO(0, 0, 0, .12),
+                              ),
+                            ]
+                          : null,
                     ),
                   ),
                 ),
-              ),
-            ),
-          Row(
-            children: [
-              for (final entry in items.entries)
-                Expanded(
-                  child: AideaAction(
-                    selected: entry.key == value,
-                    disabled: onChanged == null || disabled.contains(entry.key),
-                    onPressed: () => onChanged?.call(entry.key),
-                    child: Container(
-                      constraints: BoxConstraints(
-                        minHeight: small ? (t.touch ? 28 : 22) : (t.touch ? 34 : 26),
-                      ),
-                      child: Center(
-                        heightFactor: 1,
-                        child: Text(
-                          entry.value,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: text.copyWith(
-                            color: entry.key == value ? c.label : c.labelSecondary,
-                            fontWeight: entry.key == value ? FontWeight.w600 : FontWeight.w500,
+              Row(
+                children: [
+                  for (final (i, entry) in items.entries.indexed)
+                    SizedBox(
+                      width: width * fractions[i],
+                      child: AideaAction(
+                        selected: entry.key == value,
+                        disabled: onChanged == null || disabled.contains(entry.key),
+                        onPressed: () => onChanged?.call(entry.key),
+                        child: Container(
+                          constraints: BoxConstraints(
+                            minHeight: small ? (t.touch ? 28 : 22) : (t.touch ? 34 : 26),
+                          ),
+                          child: Center(
+                            heightFactor: 1,
+                            child: Text(
+                              entry.value,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: text.copyWith(
+                                color: entry.key == value ? c.label : c.labelSecondary,
+                                fontWeight: entry.key == value ? FontWeight.w600 : FontWeight.w500,
+                              ),
+                            ),
                           ),
                         ),
                       ),
                     ),
-                  ),
-                ),
+                ],
+              ),
             ],
-          ),
-        ],
+          );
+        },
       ),
     );
     const inset = EdgeInsets.all(3);
@@ -242,7 +242,7 @@ class _Check extends StatelessWidget {
                   duration: t.motion.toggle,
                   curve: AideaMotion.toggleCurve,
                   scale: value ? 1 : 0,
-                  child: Icon(Icons.check_rounded, size: 13, color: c.onAccent),
+                  child: Icon(LucideIcons.check, size: 13, color: c.onAccent),
                 ),
         ),
       ),
@@ -272,14 +272,22 @@ class _Check extends StatelessWidget {
 }
 
 class AideaChip extends StatelessWidget {
-  const AideaChip(this.label, {super.key, this.leading, this.selected = false, required this.onPressed});
+  const AideaChip(
+    this.label, {
+    super.key,
+    this.labelColor,
+    this.leading,
+    this.selected = false,
+    required this.onPressed,
+  });
   final String label;
+  final Color? labelColor;
   final Widget? leading;
   final bool selected;
   final VoidCallback? onPressed;
   @override
   Widget build(BuildContext context) {
-    final t = context.aidea, c = t.colors, fg = selected ? c.accentInk : c.label;
+    final t = context.aidea, c = t.colors, fg = selected ? c.accentInk : labelColor ?? c.label;
     return AideaAction(
       onPressed: onPressed,
       disabled: onPressed == null,

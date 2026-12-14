@@ -15,10 +15,10 @@ part 'overlays.dart';
 part 'workbench.dart';
 
 enum _Viewport {
-  full('Full', Icons.fit_screen_outlined, null),
-  desktop('Desktop', Icons.desktop_mac_outlined, Size(1400, 900)),
-  tablet('Tablet', Icons.tablet_mac_outlined, Size(820, 1100)),
-  mobile('Mobile', Icons.phone_iphone_rounded, Size(393, 852));
+  full('Full', LucideIcons.scan, null),
+  desktop('Desktop', LucideIcons.monitor, Size(1400, 900)),
+  tablet('Tablet', LucideIcons.tablet, Size(820, 1100)),
+  mobile('Mobile', LucideIcons.smartphone, Size(393, 852));
 
   const _Viewport(this.label, this.icon, this.size);
   final String label;
@@ -186,11 +186,11 @@ class _GalleryState extends State<AideaDesignGallery> {
               controller: _search,
               focusNode: _focus,
               placeholder: '搜索组件',
-              leading: const Icon(Icons.search_rounded),
+              leading: const Icon(LucideIcons.search),
               trailing: _search.text.isEmpty
                   ? AideaKeycap(Theme.of(context).platform == TargetPlatform.macOS ? '⌘K' : 'Ctrl K')
                   : AideaIconButton(
-                      Icons.close_rounded,
+                      LucideIcons.x,
                       tooltip: '清除搜索',
                       size: AideaSize.small,
                       onPressed: () => setState(_search.clear),
@@ -258,11 +258,11 @@ class _GalleryState extends State<AideaDesignGallery> {
       child: Row(mainAxisSize: MainAxisSize.min, spacing: 2, children: items),
     );
     final mode = AideaIconButton(
-      dark ? Icons.light_mode_outlined : Icons.dark_mode_outlined,
+      dark ? LucideIcons.sun : LucideIcons.moon,
       tooltip: dark ? 'Light' : 'Dark',
       onPressed: appearance,
     );
-    final input = _selector<AideaDensity>(wide, '输入密度', Icons.touch_app_outlined, density, {
+    final input = _selector<AideaDensity>(wide, '输入密度', LucideIcons.hand, density, {
       AideaDensity.auto: 'Auto',
       AideaDensity.pointer: 'Pointer',
       AideaDensity.touch: 'Touch',
@@ -295,12 +295,7 @@ class _GalleryState extends State<AideaDesignGallery> {
             AideaSwitch(label: '降低透明度', value: reduced, onChanged: (_) => transparency()),
             const SizedBox(width: 6),
           ] else
-            AideaIconButton(
-              Icons.blur_off_rounded,
-              tooltip: '降低透明度',
-              active: reduced,
-              onPressed: transparency,
-            ),
+            AideaIconButton(LucideIcons.contrast, tooltip: '降低透明度', active: reduced, onPressed: transparency),
         ]),
         capsule([input, if (wide) _toolbarDivider(context), viewport]),
       ],
@@ -346,7 +341,7 @@ class _GalleryState extends State<AideaDesignGallery> {
                   children: [
                     Icon(icon, size: context.aidea.metrics.smallIcon),
                     Text(options[value]!, style: context.type.control),
-                    Icon(Icons.keyboard_arrow_down_rounded, size: 14, color: context.colors.labelSecondary),
+                    Icon(LucideIcons.chevronDown, size: 14, color: context.colors.labelSecondary),
                   ],
                 ),
               ),

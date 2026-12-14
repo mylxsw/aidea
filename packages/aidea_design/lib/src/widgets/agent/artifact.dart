@@ -1,0 +1,281 @@
+import 'dart:math' as math;
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
+
+import '../../theme/aidea_theme.dart';
+import '../../tokens/colors.dart';
+import '../../tokens/metrics.dart';
+import '../controls/buttons.dart';
+import '../controls/selection.dart';
+
+/// Version, clipboard and export actions belong to the host of the preview.
+class AideaArtifactHeader extends StatelessWidget {
+  const AideaArtifactHeader({
+    super.key,
+    required this.title,
+    required this.subtitle,
+    required this.onCopyMarkdown,
+    required this.onExport,
+    required this.onClose,
+    this.versions = const [],
+    this.version,
+    this.onVersionChanged,
+  });
+  final String title, subtitle;
+  final VoidCallback onCopyMarkdown, onExport, onClose;
+  final List<String> versions;
+  final String? version;
+  final ValueChanged<String>? onVersionChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.aidea;
+    final label = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: t.typography.body.copyWith(fontWeight: FontWeight.w700, fontSize: 14),
+        ),
+        Text(
+          subtitle,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: t.typography.caption.copyWith(fontSize: 11.5, color: t.colors.labelTertiary),
+        ),
+      ],
+    );
+    final actions = Wrap(
+      spacing: 8,
+      runSpacing: 6,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        if (versions.length > 1)
+          AideaSegmentedControl<String>(
+            items: {for (final v in versions) v: v},
+            value: version ?? versions.last,
+            onChanged: onVersionChanged,
+            style: AideaSegmentStyle.flat,
+          ),
+        AideaIconButton(LucideIcons.copy, tooltip: '复制为 Markdown', iconSize: 15, onPressed: onCopyMarkdown),
+        AideaIconButton(LucideIcons.download, tooltip: '导出', iconSize: 15, onPressed: onExport),
+        AideaIconButton.close(onPressed: onClose),
+      ],
+    );
+    return LayoutBuilder(
+      builder: (context, box) {
+        final stacked =
+            box.maxWidth < (t.touch ? 440 : 360) ||
+            versions.length > 2 ||
+            versions.any((v) => v.length > 4) ||
+            MediaQuery.textScalerOf(context).scale(14) > 17;
+        return stacked
+            ? Column(crossAxisAlignment: CrossAxisAlignment.start, spacing: 8, children: [label, actions])
+            : Row(
+                spacing: 8,
+                children: [
+                  Expanded(child: label),
+                  actions,
+                ],
+              );
+      },
+    );
+  }
+}
+
+class AideaKpiCard extends StatelessWidget {
+  const AideaKpiCard({super.key, required this.value, required this.label, this.highlighted = false});
+  final String value, label;
+  final bool highlighted;
+  @override
+  Widget build(BuildContext context) => Container(
+    decoration: BoxDecoration(color: context.colors.bgSecondary, borderRadius: BorderRadius.circular(12)),
+    padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          value,
+          style: context.type.body.copyWith(
+            fontSize: 18,
+            fontWeight: FontWeight.w700,
+            letterSpacing: -.18,
+            fontFeatures: AideaTypography.tabularFigures,
+            color: highlighted ? context.colors.accent : null,
+          ),
+        ),
+        Text(label, style: context.type.caption.copyWith(fontSize: 11, color: context.colors.labelTertiary)),
+      ],
+    ),
+  );
+}
+
+/// Labels and values are ordered. Optional ticks specify the labelled horizontal guides.
+/// The mini variant takes its aspect ratio from the thumbnail's constraints.
+class AideaLineChart extends StatelessWidget {
+  const AideaLineChart({
+    super.key,
+    required this.points,
+    required this.label,
+    this.mini = false,
+    this.ticks = const [],
+    this.formatValue,
+    this.minimum,
+    this.maximum,
+  });
+  final List<(String, double)> points;
+  final List<double> ticks;
+  final String label;
+  final bool mini;
+  final String Function(double)? formatValue;
+  final double? minimum, maximum;
+
+  @override
+  Widget build(BuildContext context) {
+    final data = points.where((p) => p.$2.isFinite).toList();
+    if (data.isEmpty) return const SizedBox.shrink();
+    final guides = ticks.where((v) => v.isFinite).toList();
+    final values = [...data.map((p) => p.$2), ...guides];
+    final min = values.reduce(math.min), max = values.reduce(math.max);
+    final pad = max == min ? 1.0 : (max - min) * .1;
+    final low = minimum != null && minimum! <= min && minimum!.isFinite ? minimum! : min - pad;
+    final high = maximum != null && maximum! >= max && maximum!.isFinite ? maximum! : max + pad;
+    String format(double n) => formatValue?.call(n) ?? n.toString();
+    return Semantics(
+      image: true,
+      label: label,
+      value: data.map((p) => '${p.$1} ${format(p.$2)}').join('，'),
+      child: Container(
+        decoration: BoxDecoration(
+          color: mini ? context.colors.page : context.colors.bgSecondary,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        padding: mini ? EdgeInsets.zero : const EdgeInsets.fromLTRB(12, 12, 12, 8),
+        child: AspectRatio(
+          aspectRatio: 420 / (mini ? 120 : 160),
+          child: CustomPaint(
+            painter: _LinePainter(
+              context.colors,
+              data,
+              guides,
+              low,
+              high == low ? high + pad : high,
+              mini,
+              formatValue,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _LinePainter extends CustomPainter {
+  _LinePainter(this.c, this.points, this.guides, this.low, this.high, this.mini, this.formatValue);
+  final AideaColors c;
+  final List<(String, double)> points;
+  final List<double> guides;
+  final double low, high;
+  final bool mini;
+  final String Function(double)? formatValue;
+  String format(double n) => formatValue?.call(n) ?? n.toString();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    // Use the same viewBox and plot insets as crashChart in the prototype.
+    final h = mini ? 120.0 : 160.0;
+    final plot = mini ? const Rect.fromLTRB(6, 10, 414, 110) : const Rect.fromLTRB(38, 16, 402, 132);
+    canvas.save();
+    canvas.clipRect(Offset.zero & size);
+    canvas.scale(size.width / 420, size.height / h);
+    double y(double n) => plot.top + (high - n) / (high - low) * plot.height;
+    final pts = [
+      for (final (i, p) in points.indexed)
+        Offset(
+          points.length == 1 ? plot.center.dx : plot.left + i * plot.width / (points.length - 1),
+          y(p.$2),
+        ),
+    ];
+    void text(String value, Offset at, {bool bold = false, bool right = false}) {
+      final painter = TextPainter(
+        textDirection: TextDirection.ltr,
+        maxLines: 1,
+        ellipsis: '…',
+        text: TextSpan(
+          text: value,
+          style: TextStyle(
+            fontFamily: 'PingFang SC',
+            fontSize: bold ? 11 : 10.5,
+            color: bold ? c.label : c.labelTertiary,
+            fontWeight: bold ? FontWeight.w700 : FontWeight.normal,
+          ),
+        ),
+      )..layout(maxWidth: right ? 32 : math.min(90, plot.width / points.length));
+      final x = (at.dx - painter.width * (right ? 1 : .5)).clamp(0.0, 420 - painter.width);
+      painter.paint(canvas, Offset(x, math.max(0, at.dy - painter.height / 2)));
+      painter.dispose();
+    }
+
+    if (!mini) {
+      for (final v in guides) {
+        canvas.drawLine(
+          Offset(plot.left, y(v)),
+          Offset(plot.right, y(v)),
+          Paint()
+            ..color = c.separator
+            ..strokeWidth = 1,
+        );
+        text(format(v), Offset(plot.left - 6, y(v)), right: true);
+      }
+    }
+    final line = Path()..addPolygon(pts, false);
+    final fill = Path.from(line)
+      ..lineTo(pts.last.dx, plot.bottom)
+      ..lineTo(pts.first.dx, plot.bottom)
+      ..close();
+    if (!fill.getBounds().isEmpty) {
+      canvas.drawPath(
+        fill,
+        Paint()
+          ..shader = LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [c.accent.withValues(alpha: .22), c.accent.withValues(alpha: 0)],
+          ).createShader(fill.getBounds()),
+      );
+    }
+    final stroke = Paint()
+      ..color = c.accent
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
+      ..strokeWidth = mini ? 3 : 2.4;
+    canvas.drawPath(line, stroke);
+    stroke.strokeWidth = 2;
+    for (final (i, p) in pts.indexed) {
+      canvas.drawCircle(p, mini ? 3.5 : 3.2, Paint()..color = c.page);
+      canvas.drawCircle(p, mini ? 3.5 : 3.2, stroke);
+      if (!mini) {
+        text(points[i].$1, Offset(p.dx, h - 11));
+        if (i == 0 || i == pts.length - 1) text(format(points[i].$2), p - const Offset(0, 12), bold: true);
+      }
+    }
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_LinePainter oldDelegate) =>
+      oldDelegate.c.brightness != c.brightness ||
+      oldDelegate.mini != mini ||
+      oldDelegate.low != low ||
+      oldDelegate.high != high ||
+      !listEquals(oldDelegate.points, points) ||
+      !listEquals(oldDelegate.guides, guides) ||
+      oldDelegate.formatValue != formatValue;
+}

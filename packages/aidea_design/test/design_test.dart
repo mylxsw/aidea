@@ -165,6 +165,7 @@ void main() {
                 key: shell,
                 sidebar: const AideaSidebar(child: Text('导航')),
                 inspector: const Text('检视'),
+                inspectorVisible: true,
                 toolbar: const Center(child: Text('标题')),
                 child: const Text('主舞台'),
               );

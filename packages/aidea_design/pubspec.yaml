@@ -6,6 +6,7 @@ environment:
   sdk: ^3.13.0
   flutter: '>=3.47.0'
 dependencies:
+  lucide_icons_flutter: ^4.0.5
   markdown: ^7.3.1
   flutter:
     sdk: flutter

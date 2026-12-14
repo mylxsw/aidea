@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../theme/aidea_theme.dart';
 import '../../tokens/metrics.dart';
@@ -32,39 +33,44 @@ class AideaModelPickerPill extends StatelessWidget {
           constraints: BoxConstraints(maxWidth: 280, minHeight: t.metrics.control),
           padding: const EdgeInsets.fromLTRB(6, 0, 10, 0),
           child: LayoutBuilder(
-            builder: (context, box) => Row(
-              mainAxisSize: MainAxisSize.min,
-              spacing: 7,
-              children: [
-                AideaProviderMark(provider),
-                Flexible(
-                  child: Text(
-                    model,
-                    style: t.typography.control,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-                if (thinking != null)
-                  ConstrainedBox(
-                    constraints: BoxConstraints(maxWidth: box.maxWidth * .26),
+            builder: (context, box) {
+              // Keep the picker usable when both tool groups occupy a phone toolbar.
+              if (box.maxWidth < 84) {
+                return Tooltip(
+                  message: model,
+                  child: Center(widthFactor: 1, child: AideaProviderMark(provider)),
+                );
+              }
+              return Row(
+                mainAxisSize: MainAxisSize.min,
+                spacing: 7,
+                children: [
+                  AideaProviderMark(provider),
+                  Flexible(
                     child: Text(
-                      thinking!,
-                      style: t.typography.body.copyWith(
-                        fontWeight: FontWeight.w500,
-                        color: t.colors.labelTertiary,
-                      ),
+                      model,
+                      style: t.typography.control,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
-                Icon(
-                  Icons.keyboard_arrow_down_rounded,
-                  color: t.colors.labelTertiary,
-                  size: t.touch ? 14 : 12,
-                ),
-              ],
-            ),
+                  if (thinking != null)
+                    ConstrainedBox(
+                      constraints: BoxConstraints(maxWidth: box.maxWidth * .26),
+                      child: Text(
+                        thinking!,
+                        style: t.typography.body.copyWith(
+                          fontWeight: FontWeight.w500,
+                          color: t.colors.labelTertiary,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  Icon(LucideIcons.chevronDown, color: t.colors.labelTertiary, size: t.touch ? 14 : 12),
+                ],
+              );
+            },
           ),
         ),
       ),
@@ -88,6 +94,9 @@ class AideaComposer extends StatefulWidget {
     this.dragging = false,
     this.onDrop,
     this.onAttach,
+    this.onAttachMenu,
+    this.onVoice,
+    this.listening = false,
     this.attachments = const [],
     this.onRemove,
     this.quote,
@@ -106,7 +115,8 @@ class AideaComposer extends StatefulWidget {
   final ValueChanged<String> onSend;
   final AideaSendMode sendMode;
   final ValueChanged<String>? onDrop, onRemove;
-  final VoidCallback? onAttach, onStop, onClearQuote;
+  final bool listening;
+  final VoidCallback? onVoice, onAttach, onStop, onClearQuote;
   final bool enabled;
 
   /// Disable when the owner validates a draft before clearing its controller.
@@ -117,6 +127,9 @@ class AideaComposer extends StatefulWidget {
 
   /// Anchor the level picker to the same control in compact and labelled layouts.
   final ValueChanged<BuildContext>? onThinkingMenu;
+
+  /// Anchor file and workspace actions to the plus button. Overrides [onAttach].
+  final ValueChanged<BuildContext>? onAttachMenu;
   final String? thinkingLevel;
   final bool fixedThinking;
   final String? quote;
@@ -218,7 +231,7 @@ class _ComposerState extends State<AideaComposer> {
                               mainAxisSize: MainAxisSize.min,
                               spacing: 6,
                               children: [
-                                Icon(Icons.description_rounded, color: c.blue),
+                                Icon(LucideIcons.fileText, color: c.blue),
                                 Flexible(
                                   child: Text(
                                     file,
@@ -229,7 +242,7 @@ class _ComposerState extends State<AideaComposer> {
                                 ),
                                 if (widget.onRemove != null)
                                   AideaIconButton(
-                                    Icons.close,
+                                    LucideIcons.x,
                                     tooltip: '移除 $file',
                                     size: AideaSize.small,
                                     onPressed: () => widget.onRemove!(file),
@@ -248,7 +261,7 @@ class _ComposerState extends State<AideaComposer> {
                   child: Row(
                     spacing: 8,
                     children: [
-                      const Icon(Icons.format_quote_rounded),
+                      const Icon(LucideIcons.quote),
                       Expanded(
                         child: Text(
                           widget.quote!,
@@ -259,7 +272,7 @@ class _ComposerState extends State<AideaComposer> {
                       ),
                       if (widget.onClearQuote != null)
                         AideaIconButton(
-                          Icons.close_rounded,
+                          LucideIcons.x,
                           tooltip: '取消引用',
                           size: AideaSize.small,
                           onPressed: widget.onClearQuote,
@@ -293,16 +306,28 @@ class _ComposerState extends State<AideaComposer> {
               LayoutBuilder(
                 builder: (context, box) {
                   final labels =
-                      box.maxWidth >= (t.touch ? 350 : 316) &&
+                      box.maxWidth >= (t.touch ? 350 : 316) + (widget.onVoice == null ? 0 : 42) &&
                       MediaQuery.textScalerOf(context).scale(14) <= 16;
                   return Row(
                     spacing: 2,
                     children: [
-                      if (widget.onAttach != null)
-                        AideaIconButton(Icons.add_rounded, tooltip: '添加附件', onPressed: widget.onAttach),
+                      if (widget.onAttach != null || widget.onAttachMenu != null)
+                        Builder(
+                          builder: (anchor) => SizedBox.square(
+                            dimension: t.touch ? 40 : 32,
+                            child: AideaIconButton(
+                              LucideIcons.plus,
+                              tooltip: '添加附件',
+                              color: c.labelSecondary,
+                              onPressed: widget.onAttachMenu == null
+                                  ? widget.onAttach
+                                  : () => widget.onAttachMenu!(anchor),
+                            ),
+                          ),
+                        ),
                       if (widget.onTools != null)
                         _ComposerTool(
-                          icon: Icons.build_outlined,
+                          icon: LucideIcons.wrench,
                           title: '工具',
                           count: widget.toolCount,
                           showArrow: widget.toolCount == null,
@@ -313,7 +338,7 @@ class _ComposerState extends State<AideaComposer> {
                       if (widget.onThinking != null || widget.onThinkingMenu != null)
                         Builder(
                           builder: (anchor) => _ComposerTool(
-                            icon: Icons.speed_rounded,
+                            icon: LucideIcons.gauge,
                             showArrow: !widget.fixedThinking,
                             title: widget.fixedThinking
                                 ? '始终思考'
@@ -331,19 +356,48 @@ class _ComposerState extends State<AideaComposer> {
                             },
                           ),
                         ),
-                      const Spacer(),
-                      if (!t.touch && box.maxWidth >= 460 && !widget.busy)
-                        Padding(
-                          padding: const EdgeInsets.only(right: 10),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            spacing: 4,
-                            children: [
-                              if (widget.sendMode != AideaSendMode.enter)
-                                Text('⌘/Ctrl +', style: t.typography.caption),
-                              Icon(Icons.keyboard_return_rounded, size: 13, color: c.labelSecondary),
-                              Text('发送', style: t.typography.caption),
-                            ],
+                      if (!t.touch &&
+                          labels &&
+                          box.maxWidth >= (widget.sendMode == AideaSendMode.enter ? 370 : 500))
+                        Expanded(
+                          child: Align(
+                            alignment: Alignment.centerRight,
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Padding(
+                                padding: const EdgeInsets.only(right: 4),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  spacing: 4,
+                                  children: [
+                                    if (widget.sendMode != AideaSendMode.enter)
+                                      Text('⌘/Ctrl +', style: t.typography.caption),
+                                    Icon(LucideIcons.cornerDownLeft, size: 11, color: c.labelTertiary),
+                                    Text(
+                                      '发送',
+                                      style: t.typography.caption.copyWith(
+                                        color: c.labelTertiary,
+                                        fontSize: 11,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        )
+                      else
+                        const Spacer(),
+                      if (widget.onVoice != null)
+                        SizedBox.square(
+                          dimension: t.touch ? 40 : 32,
+                          child: AideaIconButton(
+                            LucideIcons.mic,
+                            iconSize: t.metrics.smallIcon,
+                            color: c.labelSecondary,
+                            tooltip: widget.listening ? '停止语音输入' : '语音输入',
+                            active: widget.listening,
+                            onPressed: widget.onVoice,
                           ),
                         ),
                       ValueListenableBuilder(
@@ -366,7 +420,7 @@ class _ComposerState extends State<AideaComposer> {
                                     : c.accentFill,
                               ),
                               child: Icon(
-                                busy ? Icons.stop_rounded : Icons.arrow_upward_rounded,
+                                busy ? LucideIcons.square : LucideIcons.arrowUp,
                                 size: 17,
                                 color: !enabled
                                     ? c.labelTertiary
@@ -409,12 +463,30 @@ class _ComposerTool extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = context.aidea, c = t.colors;
     if (!labels) {
-      return AideaIconButton(
+      final button = AideaIconButton(
         icon,
         tooltip: count == null ? title : "$title · $count",
         active: active,
         onPressed: onPressed,
       );
+      return count == null || count! <= 0
+          ? button
+          : Stack(
+              clipBehavior: Clip.none,
+              children: [
+                button,
+                Positioned(
+                  right: 0,
+                  top: 0,
+                  child: IgnorePointer(
+                    child: MediaQuery.withClampedTextScaling(
+                      maxScaleFactor: 1.1,
+                      child: _count(context, count!),
+                    ),
+                  ),
+                ),
+              ],
+            );
     }
     final color = active ? c.accent : c.labelSecondary;
     return AideaAction(
@@ -436,24 +508,28 @@ class _ComposerTool extends StatelessWidget {
                 fontSize: t.touch ? 14 : 12.5,
               ),
             ),
-            if (count case final n? when n > 0)
-              Container(
-                constraints: const BoxConstraints(minWidth: 16, minHeight: 16),
-                padding: const EdgeInsets.symmetric(horizontal: 4),
-                decoration: BoxDecoration(color: c.accentTint, borderRadius: t.radii.pill),
-                child: Text(
-                  '$n',
-                  textAlign: TextAlign.center,
-                  style: t.typography.caption.copyWith(
-                    color: c.accentInk,
-                    fontSize: 10.5,
-                    height: 1.5,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-            if (showArrow) Icon(Icons.keyboard_arrow_down_rounded, color: color, size: t.touch ? 13 : 12),
+            if (count case final n? when n > 0) _count(context, n),
+            if (showArrow) Icon(LucideIcons.chevronDown, color: color, size: t.touch ? 13 : 12),
           ],
+        ),
+      ),
+    );
+  }
+
+  Widget _count(BuildContext context, int n) {
+    final t = context.aidea, c = t.colors;
+    return Container(
+      constraints: const BoxConstraints(minWidth: 16, minHeight: 16),
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      decoration: BoxDecoration(color: labels ? c.accentTint : c.accentFill, borderRadius: t.radii.pill),
+      child: Text(
+        n > 99 ? '99+' : '$n',
+        textAlign: TextAlign.center,
+        style: t.typography.caption.copyWith(
+          color: labels ? c.accent : c.onAccent,
+          fontSize: 10.5,
+          height: 1.5,
+          fontWeight: FontWeight.w600,
         ),
       ),
     );
