@@ -96,7 +96,7 @@ class AideaGlassSurface extends StatelessWidget {
         oval,
         shape,
         nested ? c.lensRim : c.glassRim,
-        nested ? Colors.transparent : c.glassRimSecondary,
+        nested || tier == AideaGlassTier.clear ? Colors.transparent : c.glassRimSecondary,
         edge,
       ),
       child: clip,
@@ -155,7 +155,7 @@ class _Rim extends CustomPainter {
     final silhouette = Path()..addRRect(r);
     canvas.save();
     canvas.clipPath(silhouette);
-    for (final (offset, color) in [(1.0, top), (-.5, bottom)]) {
+    for (final (offset, color) in [(1.0, top), (-1.0, bottom)]) {
       if (color.a == 0) continue;
       canvas.drawPath(
         Path()

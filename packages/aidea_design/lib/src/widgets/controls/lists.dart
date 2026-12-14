@@ -48,7 +48,11 @@ class AideaButtonListItem extends StatelessWidget implements AideaGroupedRow {
         constraints: BoxConstraints(minHeight: grouped ? (t.touch ? 52 : 44) : t.metrics.control),
         decoration: BoxDecoration(color: selected ? c.glassLens : null, borderRadius: r),
         padding: EdgeInsets.symmetric(
-          horizontal: grouped ? t.metrics.listInset : 10,
+          horizontal: grouped
+              ? t.metrics.listInset
+              : t.touch
+              ? 10
+              : 8,
           vertical: grouped
               ? 10
               : subtitle == null
@@ -80,18 +84,25 @@ class AideaButtonListItem extends StatelessWidget implements AideaGroupedRow {
                           Text(
                             title,
                             style: t.typography.body.copyWith(
-                              fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                              fontWeight: selected
+                                  ? FontWeight.w600
+                                  : grouped
+                                  ? FontWeight.w500
+                                  : FontWeight.w400,
                               color: color,
                             ),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                           ),
                           if (subtitle != null)
-                            Text(
-                              subtitle!,
-                              style: t.typography.caption,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
+                            Tooltip(
+                              message: subtitle!,
+                              child: Text(
+                                subtitle!,
+                                style: t.typography.caption,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
                             ),
                         ],
                       ),

@@ -85,10 +85,13 @@ class AideaModelPicker extends StatelessWidget {
   Widget build(BuildContext context) {
     void show() => showAideaPopover<void>(context, width: 380, builder: (_) => _PickerMenu(this));
     if (triggerLabel != null) return AideaButton(triggerLabel!, onPressed: show);
+    final reasoning = model.nearest(level);
     return AideaModelPickerPill(
       provider: model.provider,
       model: model.name,
-      thinking: model.nearest(level)?.label,
+      thinking: reasoning == null || reasoning == AideaReasoning.off || model.levels.length == 1
+          ? null
+          : '思考 ${reasoning.label}',
       onPressed: show,
     );
   }

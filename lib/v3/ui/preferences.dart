@@ -26,12 +26,21 @@ class _Models extends StatelessWidget {
                 .firstOrNull ??
             AideaProvider.custom,
     };
+    AideaProvider mark(ModelDescriptor model) {
+      if (!model.official) return provider(model.provider);
+      final name = (model.name ?? model.id).toLowerCase();
+      return AideaProvider.values.firstWhere(
+        (p) => name.startsWith(p.label.toLowerCase()),
+        orElse: () => AideaProvider.custom,
+      );
+    }
+
     final options = [
       for (final m in all)
         AideaModelOption(
           key(m),
           m.name ?? m.id,
-          provider(m.provider),
+          mark(m),
           byok: !m.official,
           vendor: m.official ? 'AIdea' : m.provider,
           isDefault: s.model != null && key(s.model!) == key(m),
@@ -158,11 +167,16 @@ class _PreferencesState extends State<_Preferences> {
         child: Column(
           children: [
             Padding(
-              padding: inset,
+              padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
               child: Stack(
                 alignment: Alignment.center,
                 children: [
-                  Text('设置', style: context.type.heading),
+                  Text(
+                    '设置',
+                    style: context.type.heading.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
                   Align(
                     alignment: Alignment.centerLeft,
                     child: AideaIconButton.close(
@@ -188,7 +202,7 @@ class _PreferencesState extends State<_Preferences> {
                         ),
                       ),
                       child: ListView(
-                        padding: const EdgeInsets.symmetric(horizontal: gap),
+                        padding: const EdgeInsets.fromLTRB(10, 4, 10, 12),
                         children: [
                           for (final (i, t) in tabs.entries.indexed)
                             AideaNavItem(
@@ -210,20 +224,22 @@ class _PreferencesState extends State<_Preferences> {
                   ),
                   Expanded(
                     child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: AideaSpacing.s6,
-                      ),
+                      padding: const EdgeInsets.fromLTRB(24, 4, 24, 0),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
                             tabs.keys.elementAt(tab),
-                            style: context.type.title,
+                            style: context.type.caption.copyWith(
+                              fontWeight: FontWeight.w600,
+                              color: context.colors.labelTertiary,
+                            ),
                           ),
-                          const SizedBox(height: gap),
+                          const SizedBox(height: 6),
                           Expanded(
                             child: ListView.separated(
                               key: ValueKey(tab),
+                              padding: const EdgeInsets.only(bottom: 26),
                               itemCount: content.length,
                               itemBuilder: (_, i) => content[i],
                               separatorBuilder: (_, _) =>
@@ -269,6 +285,7 @@ class _PreferencesState extends State<_Preferences> {
         AideaButtonListItem(
           '外观',
           trailing: AideaSegmentedControl(
+            style: AideaSegmentStyle.flat,
             items: const {
               Appearance.system: '跟随系统',
               Appearance.light: '浅色',
@@ -301,6 +318,7 @@ class _PreferencesState extends State<_Preferences> {
             AideaButtonListItem(
               '思考级别',
               trailing: AideaSegmentedControl(
+                style: AideaSegmentStyle.flat,
                 items: {
                   for (final v in ThinkingLevel.values)
                     v: AideaReasoning.values.byName(v.name).label,
@@ -378,6 +396,7 @@ class _PreferencesState extends State<_Preferences> {
         AideaButtonListItem(
           '审批策略',
           trailing: AideaSegmentedControl(
+            style: AideaSegmentStyle.flat,
             items: const {
               ApprovalMode.ask: '询问',
               ApprovalMode.auto: '自动',
@@ -469,7 +488,7 @@ class _PreferencesState extends State<_Preferences> {
         children: [
           for (final path in s.skillDirectories)
             AideaButtonListItem(
-              path,
+              displayPath(path),
               trailing: AideaIconButton(
                 Icons.remove_circle_outline,
                 tooltip: '移除目录',

@@ -136,6 +136,9 @@ void main() {
       () => session.conversation.status == 'completed' && !session.busy,
     );
     expect(requests, 2);
+    final card = t.widget<AideaTaskCard>(find.byType(AideaTaskCard));
+    expect(card.status, AideaTaskStatus.done);
+    expect(card.steps.single.title, 'ask_user');
     await t.pumpWidget(const SizedBox());
   });
 

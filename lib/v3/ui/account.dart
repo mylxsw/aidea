@@ -8,6 +8,7 @@ void showAccount(
 }) {
   showDialog<void>(
     context: context,
+    barrierColor: context.colors.scrim,
     builder: (_) => _Account(app, byok, reauth: reauth),
   );
 }
@@ -233,7 +234,9 @@ class _AccountState extends State<_Account> {
                 ),
                 Positioned(
                   top: gap,
-                  left: gap,
+                  left: Theme.of(context).platform == TargetPlatform.macOS
+                      ? AideaSpacing.macWindowControls
+                      : gap,
                   child: AideaIconButton.close(
                     onPressed: () => Navigator.pop(context),
                   ),
@@ -250,6 +253,7 @@ class _AccountState extends State<_Account> {
           width: 480,
           child: AideaGlassSurface(
             tier: AideaGlassTier.thick,
+            radius: BorderRadius.circular(context.aidea.radii.sheet),
             padding: inset,
             child: SingleChildScrollView(
               child: Column(

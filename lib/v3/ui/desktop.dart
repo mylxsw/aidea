@@ -52,6 +52,7 @@ Future<T?> modal<T>(
       width: width,
       child: AideaGlassSurface(
         tier: AideaGlassTier.thick,
+        radius: BorderRadius.circular(c.aidea.radii.sheet),
         padding: padding,
         child: content,
       ),
@@ -240,6 +241,15 @@ class _DesktopState extends State<Desktop> {
     if (!_canLeaveEditor()) return;
     final ticket = ++selection;
     final next = await agent.open(id);
+    if (!mounted || selection != ticket || !_canLeaveEditor()) return;
+    // Keep the original editor live until the index rename succeeds. A failed
+    // write needs no draft replay, even when the user typed during the write.
+    try {
+      await agent.select(id);
+    } catch (_) {
+      if (!mounted || selection != ticket) return;
+      rethrow;
+    }
     if (!mounted || selection != ticket || !_saveEditor()) return;
     setState(() {
       opened[id] = next;
@@ -247,7 +257,6 @@ class _DesktopState extends State<Desktop> {
       final queue = _drafts[_scope];
       _load(queue == null || queue.isEmpty ? null : queue.removeAt(0));
     });
-    await agent.select(id);
   });
   void preferences([int tab = 0]) => modal<void>(
     context,
@@ -496,7 +505,6 @@ class _DesktopState extends State<Desktop> {
     );
     return AideaSidebar(
       header: Column(
-        spacing: gap,
         children: [
           SizedBox(
             height: AideaSpacing.sidebarToolbar,
@@ -510,6 +518,7 @@ class _DesktopState extends State<Desktop> {
                     onPressed: AideaAppShell.of(c).toggleSidebar,
                   ),
                 ),
+                const SizedBox(width: 2),
                 AideaIconButton(
                   Icons.edit_square,
                   tooltip: '新建任务',
@@ -518,36 +527,48 @@ class _DesktopState extends State<Desktop> {
               ],
             ),
           ),
-          Row(
-            children: [
-              Image.asset(
-                'assets/aidea.webp',
-                package: 'aidea_design',
-                width: AideaSpacing.sidebarIcon,
-                height: AideaSpacing.sidebarIcon,
-              ),
-              const SizedBox(width: gap),
-              Flexible(
-                child: Text(
-                  'AIdea',
-                  style: context.type.sidebarBrand,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+          Padding(
+            padding: const EdgeInsets.fromLTRB(8, 6, 8, 12),
+            child: Row(
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(7),
+                  child: Image.asset(
+                    'assets/aidea.webp',
+                    package: 'aidea_design',
+                    width: AideaSpacing.sidebarIcon,
+                    height: AideaSpacing.sidebarIcon,
+                  ),
                 ),
-              ),
-              const SizedBox(width: gap),
-              const AideaBadge('V3'),
-            ],
+                const SizedBox(width: 9),
+                Flexible(
+                  child: Text(
+                    'AIdea',
+                    style: context.type.sidebarBrand,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                const SizedBox(width: 7),
+                const AideaBadge('V3', subtle: true),
+              ],
+            ),
           ),
-          AideaTextField(
-            controller: search,
-            focusNode: focus,
-            leading: const Icon(Icons.search),
-            placeholder: '搜索对话',
-            onChanged: (_) => setState(() {}),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 0, 4, 6),
+            child: AideaTextField(
+              controller: search,
+              focusNode: focus,
+              leading: const Icon(Icons.search),
+              trailing: const AideaKeycap('⌘K'),
+              clearable: true,
+              placeholder: '搜索对话',
+              onChanged: (_) => setState(() {}),
+            ),
           ),
           AideaNavItem(
             '新对话',
+            selected: current == null && !archived,
             icon: Icons.edit_outlined,
             onPressed: start,
             trailing: const AideaKeycap('⌘N'),
@@ -568,13 +589,11 @@ class _DesktopState extends State<Desktop> {
               subtitle: app.account.signedIn
                   ? '${app.account.quota?.total ?? "—"} 智慧果'
                   : '登录 AIdea',
-              leading: CircleAvatar(
-                radius: context.aidea.metrics.smallIcon,
-                backgroundColor: context.colors.accentFill,
-                foregroundImage: user?.avatar?.startsWith('https://') == true
+              leading: AideaAccountAvatar(
+                name: user?.displayName(),
+                image: user?.avatar?.startsWith('https://') == true
                     ? NetworkImage(user!.avatar!)
                     : null,
-                child: Icon(Icons.person, color: context.colors.onAccent),
               ),
               onPressed: account,
             ),
@@ -595,24 +614,27 @@ class _DesktopState extends State<Desktop> {
                 child: Column(
                   children: [
                     for (final s in rows.where((s) => s.pinned == pinned))
-                      AideaButtonListItem(
-                        s.title,
-                        selected: s.id == current,
-                        subtitle: p.basename(s.workspace),
-                        onPressed: () => select(s.id),
-                        trailing: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            if (opened[s.id]?.approvals.isNotEmpty == true)
-                              const AideaBadge('审批')
-                            else if (opened[s.id]?.busy == true)
-                              const AideaProgressRing(),
-                            AideaIconButton(
-                              Icons.more_horiz,
-                              tooltip: '对话操作',
-                              onPressed: () => menu(s),
-                            ),
-                          ],
+                      Tooltip(
+                        message: '${s.title}\n${displayPath(s.workspace)}',
+                        child: AideaButtonListItem(
+                          s.title,
+                          selected: s.id == current,
+                          onPressed: () => select(s.id),
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (opened[s.id]?.approvals.isNotEmpty == true)
+                                const AideaBadge('审批')
+                              else if (opened[s.id]?.busy == true)
+                                const AideaProgressRing(),
+                              AideaIconButton(
+                                Icons.more_horiz,
+                                tooltip: '对话操作',
+                                size: AideaSize.small,
+                                onPressed: () => menu(s),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                   ],
@@ -635,6 +657,8 @@ class _DesktopState extends State<Desktop> {
     builder: (context, _) {
       final s = session, meta = info;
       final busy = creating || s?.busy == true;
+      final canThink = settings.canThink(meta?.model ?? settings.model);
+      final thinking = meta?.thinking ?? settings.thinking;
       final saved = _drafts.isEmpty ? null : _drafts[_scope]?.firstOrNull;
       return CallbackShortcuts(
         bindings: {
@@ -650,6 +674,7 @@ class _DesktopState extends State<Desktop> {
             sidebarHasToggle: true,
             inspectorFraction: s == null ? .26 : .46,
             wrapToolbar: false,
+            extendBody: s == null || meta == null,
             toolbar: Align(
               alignment: Alignment.centerLeft,
               child: _Models(app, meta, () => preferences(1)),
@@ -721,7 +746,7 @@ class _DesktopState extends State<Desktop> {
                   onSend: send,
                   enabled: s?.acceptsText ?? true,
                   busy: busy,
-                  placeholder: busy ? '任务进行中，可以先写下一条' : '给 AIdea 发送消息',
+                  placeholder: busy ? '任务进行中，可以先写下一条' : '给 AIdea 发消息',
                   onStop: s == null
                       ? null
                       : () => guard(context, s.cancelAsync),
@@ -733,19 +758,28 @@ class _DesktopState extends State<Desktop> {
                   }),
                   tools: settings.approval != ApprovalMode.deny,
                   onTools: (_) => preferences(2),
-                  thinking:
-                      settings.canThink(meta?.model ?? settings.model) &&
-                      (meta?.thinking ?? settings.thinking) !=
-                          ThinkingLevel.off,
-                  onThinking: settings.canThink(meta?.model ?? settings.model)
-                      ? (_) => level(meta)
+                  thinking: canThink && thinking != ThinkingLevel.off,
+                  thinkingLevel: AideaReasoning.values
+                      .byName(thinking.name)
+                      .label,
+                  onThinkingMenu: canThink
+                      ? (anchor) => level(anchor, meta)
                       : null,
                 ),
-                Text('AIdea 也会出错，重要信息请核对', style: context.type.caption),
+                Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: Text(
+                    'AIdea 也会出错，重要信息请核对',
+                    style: context.type.caption.copyWith(
+                      fontSize: 11,
+                      color: context.colors.labelTertiary,
+                    ),
+                  ),
+                ),
               ],
             ),
             child: s == null || meta == null
-                ? welcome()
+                ? Builder(builder: welcome)
                 : _Thread(
                     key: ValueKey(meta.id),
                     session: s,
@@ -771,75 +805,85 @@ class _DesktopState extends State<Desktop> {
       );
     },
   );
-  void level(SessionInfo? meta) {
-    modal<void>(
+  Future<void> level(BuildContext anchor, SessionInfo? meta) async {
+    final model = meta?.model ?? settings.model;
+    final value = await showAideaMenu<ThinkingLevel>(
+      anchor,
+      width: 200,
+      items: [
+        AideaMenuEntry.header('思考级别 · ${model?.name ?? model?.id ?? '默认'}'),
+        for (final v in ThinkingLevel.values)
+          AideaMenuEntry(
+            AideaReasoning.values.byName(v.name).label,
+            value: v,
+            icon: Icons.speed_rounded,
+            checked: v == (meta?.thinking ?? settings.thinking),
+          ),
+      ],
+    );
+    if (!mounted || value == null) return;
+    await guard(
       context,
-      Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          for (final v in ThinkingLevel.values)
-            AideaButtonListItem(
-              AideaReasoning.values.byName(v.name).label,
-              checked: v == (meta?.thinking ?? settings.thinking),
-              onPressed: () {
-                Navigator.pop(context);
-                guard(
-                  context,
-                  () => meta == null
-                      ? settings.save(thinking: v)
-                      : agent.edit(meta.id, thinking: v),
-                );
-              },
-            ),
-        ],
-      ),
+      () => meta == null
+          ? settings.save(thinking: value)
+          : agent.edit(meta.id, thinking: value),
     );
   }
 
-  Widget welcome() {
+  Widget welcome(BuildContext context) {
+    final chrome = MediaQuery.paddingOf(context);
     final hour = DateTime.now().hour;
     final greeting = hour < 12
         ? '早上好'
         : hour < 18
         ? '下午好'
         : '晚上好';
-    return Center(
-      child: SingleChildScrollView(
-        padding: inset,
-        child: AideaEmptyState(
-          title: [greeting, ?app.account.user?.user.displayName()].join('，'),
-          subtitle: '今天想让我帮你做点什么？',
-          starters: [
-            AideaStarter(
-              '整理本周周报',
-              subtitle: '根据日历和提交记录生成',
-              icon: Icons.trending_up,
-              color: context.colors.blue,
-              prompt: '根据这周的日历和提交记录，帮我写周报',
-            ),
-            AideaStarter(
-              '规划一次短途旅行',
-              subtitle: '周末带爸妈去杭州',
-              icon: Icons.place_outlined,
-              color: context.colors.positive,
-              prompt: '周末带爸妈去杭州，两天一夜，少走路，帮我排个行程',
-            ),
-            AideaStarter(
-              '读文件并总结',
-              subtitle: '找出合同里的付款与违约条款',
-              icon: Icons.description_outlined,
-              color: context.colors.caution,
-              prompt: '总结这份合同里的付款和违约条款',
-            ),
-            AideaStarter(
-              '比较后给建议',
-              subtitle: '换一台适合出差的笔记本',
-              icon: Icons.auto_awesome_outlined,
-              color: context.colors.purple,
-              prompt: '经常出差，预算 8000，笔记本怎么选？',
-            ),
-          ],
-          onPrompt: (v) => input.text = v,
+    // The prototype centers the greeting above a 120 pt bottom reserve.
+    // Respect taller docks as well, e.g. when a draft has attachments.
+    return Padding(
+      padding: EdgeInsets.only(
+        top: chrome.top,
+        right: AideaSpacing.s6,
+        bottom: chrome.bottom.clamp(chrome.top + 120, double.infinity),
+      ),
+      child: Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.symmetric(vertical: AideaSpacing.s4),
+          child: AideaEmptyState(
+            title: [greeting, ?app.account.user?.user.displayName()].join('，'),
+            subtitle: '今天想让我帮你做点什么？',
+            starters: const [
+              AideaStarter(
+                '整理本周周报',
+                subtitle: '根据日历和提交记录生成',
+                icon: Icons.trending_up,
+                color: AideaColors.starterReport,
+                prompt: '根据这周的日历和提交记录，帮我写周报',
+              ),
+              AideaStarter(
+                '规划一次短途旅行',
+                subtitle: '周末带爸妈去杭州',
+                icon: Icons.place_outlined,
+                color: AideaColors.starterTravel,
+                prompt: '周末带爸妈去杭州，两天一夜，少走路，帮我排个行程',
+              ),
+              AideaStarter(
+                '读文件并总结',
+                subtitle: '找出合同里的付款与违约条款',
+                icon: Icons.description_outlined,
+                color: AideaColors.starterFile,
+                prompt: '总结这份合同里的付款和违约条款',
+              ),
+              AideaStarter(
+                '比较后给建议',
+                subtitle: '换一台适合出差的笔记本',
+                icon: Icons.auto_awesome_outlined,
+                color: AideaColors.starterCompare,
+                prompt: '经常出差，预算 8000，笔记本怎么选？',
+              ),
+            ],
+            onPrompt: (v) => input.text = v,
+          ),
         ),
       ),
     );

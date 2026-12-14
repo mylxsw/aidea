@@ -28,6 +28,10 @@ class AideaColors {
       isDark ? const Color.fromRGBO(118, 118, 128, .14) : const Color.fromRGBO(120, 120, 128, .07);
   Color get hover => isDark ? const Color.fromRGBO(255, 255, 255, .06) : const Color.fromRGBO(0, 0, 0, .045);
   Color get pressed => isDark ? const Color.fromRGBO(255, 255, 255, .12) : const Color.fromRGBO(0, 0, 0, .08);
+  static const starterReport = Color(0xff4c7bb5);
+  static const starterTravel = Color(0xff3e8e6e);
+  static const starterFile = Color(0xffc9962b);
+  static const starterCompare = Color(0xff8a64b0);
   Color get accent => isDark ? const Color(0xffF0703F) : const Color(0xffD4572C);
   Color get accentFill => const Color(0xffB8461F);
   Color get accentTint =>

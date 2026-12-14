@@ -195,15 +195,19 @@ class _AuthState extends State<AideaAuthCard> {
     final hero = Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Image.asset(
-          'assets/aidea.webp',
-          package: 'aidea_design',
-          width: phone ? 92 : 60,
-          height: phone ? 92 : 60,
+        ClipRRect(
+          borderRadius: BorderRadius.circular(phone ? 21 : 14),
+          child: Image.asset(
+            'assets/aidea.webp',
+            package: 'aidea_design',
+            width: phone ? 92 : 60,
+            height: phone ? 92 : 60,
+          ),
         ),
         const SizedBox(height: 8),
         Text(title, style: phone ? t.typography.display : t.typography.title.copyWith(fontSize: 22)),
-        Text('对话、做任务，都在这里', style: t.typography.caption),
+        const SizedBox(height: 2),
+        Text('对话、做任务，都在这里', style: t.typography.body.copyWith(color: t.colors.labelSecondary)),
       ],
     );
     return Center(
@@ -229,7 +233,7 @@ class _AuthState extends State<AideaAuthCard> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 spacing: 12,
                 children: [
-                  if (first && !phone) hero,
+                  if (first && !phone) Padding(padding: const EdgeInsets.only(bottom: 4), child: hero),
                   if (!first)
                     Row(
                       children: [
@@ -238,7 +242,15 @@ class _AuthState extends State<AideaAuthCard> {
                           tooltip: '返回',
                           onPressed: () => go(AideaAuthMode.account),
                         ),
-                        Expanded(child: Text(title, style: t.typography.heading)),
+                        Expanded(
+                          child: Text(
+                            title,
+                            style: t.typography.heading.copyWith(
+                              fontSize: t.touch ? 19 : 17,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
                       ],
                     ),
                   if (error ?? widget.error case final message?)
@@ -257,11 +269,25 @@ class _AuthState extends State<AideaAuthCard> {
                       onChanged: (_) => code.clear(),
                     )
                   else ...[
-                    Row(
-                      children: [
-                        Expanded(child: Text(account.text, overflow: TextOverflow.ellipsis)),
-                        link('更换', () => go(AideaAuthMode.account)),
-                      ],
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                      decoration: BoxDecoration(
+                        color: t.colors.glassLens,
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: Row(
+                        spacing: 8,
+                        children: [
+                          Expanded(
+                            child: Text(
+                              account.text,
+                              style: t.typography.control,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          link('更换', () => go(AideaAuthMode.account)),
+                        ],
+                      ),
                     ),
                     if (widget.newAccount)
                       Text('这个账号还没注册，验证后自动创建', style: t.typography.caption)
@@ -439,6 +465,40 @@ class AideaAuthBackground extends StatelessWidget {
             child,
           ],
         ),
+      ),
+    );
+  }
+}
+
+class AideaAccountAvatar extends StatelessWidget {
+  const AideaAccountAvatar({super.key, this.name, this.image});
+  final String? name;
+  final ImageProvider? image;
+  @override
+  Widget build(BuildContext context) {
+    final initial = name?.trim().characters.firstOrNull;
+    return DecoratedBox(
+      decoration: const BoxDecoration(
+        shape: BoxShape.circle,
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xfff08a5d), Color(0xffc4512a)],
+        ),
+      ),
+      child: CircleAvatar(
+        radius: context.aidea.touch ? 17 : 14,
+        backgroundColor: Colors.transparent,
+        foregroundImage: image,
+        child: initial == null
+            ? Icon(Icons.person, color: context.colors.onAccent)
+            : Text(
+                initial,
+                style: context.type.caption.copyWith(
+                  fontWeight: FontWeight.w700,
+                  color: context.colors.onAccent,
+                ),
+              ),
       ),
     );
   }

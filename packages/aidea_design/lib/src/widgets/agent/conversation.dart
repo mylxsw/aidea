@@ -180,7 +180,6 @@ class AideaEmptyState extends StatelessWidget {
       constraints: const BoxConstraints(maxWidth: 600),
       child: Column(
         mainAxisSize: MainAxisSize.min,
-        spacing: 8,
         children: [
           DecoratedBox(
             decoration: BoxDecoration(
@@ -189,12 +188,24 @@ class AideaEmptyState extends StatelessWidget {
             ),
             child: ClipRRect(
               borderRadius: BorderRadius.circular(15),
-              child: Image.asset('assets/aidea.webp', package: 'aidea_design', width: 62, height: 62),
+              child: Image.asset('assets/aidea.webp', package: 'aidea_design', width: 56, height: 56),
             ),
           ),
-          Text(title, textAlign: TextAlign.center, style: context.type.display.copyWith(fontSize: 26)),
-          if (subtitle != null) Text(subtitle!, textAlign: TextAlign.center, style: context.type.caption),
-          const SizedBox(height: 8),
+          const SizedBox(height: 12),
+          Text(
+            title,
+            textAlign: TextAlign.center,
+            style: context.type.display.copyWith(fontSize: 26, height: 1.45, letterSpacing: -.52),
+          ),
+          if (subtitle != null) ...[
+            const SizedBox(height: 6),
+            Text(
+              subtitle!,
+              textAlign: TextAlign.center,
+              style: context.type.body.copyWith(color: context.colors.labelSecondary),
+            ),
+          ],
+          const SizedBox(height: 26),
           LayoutBuilder(
             builder: (context, box) => Wrap(
               spacing: 10,
@@ -216,10 +227,13 @@ class AideaEmptyState extends StatelessWidget {
                   SizedBox(
                     width: box.maxWidth < 480 ? box.maxWidth : (box.maxWidth - 10) / 2,
                     child: AideaCard(
-                      elevated: false,
+                      shadows: const [
+                        BoxShadow(color: Color(0x08000000), offset: Offset(0, 1), blurRadius: 2),
+                      ],
                       onPressed: () => onPrompt(item.prompt ?? item.title),
-                      padding: const EdgeInsets.all(14),
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
                       child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         spacing: 12,
                         children: [
                           Container(
@@ -229,15 +243,26 @@ class AideaEmptyState extends StatelessWidget {
                               color: item.color ?? context.colors.accentFill,
                               borderRadius: BorderRadius.circular(10),
                             ),
-                            child: Icon(item.icon, color: Colors.white, size: 18),
+                            child: Icon(
+                              item.icon,
+                              color: Colors.white,
+                              size: context.aidea.metrics.smallIcon,
+                            ),
                           ),
                           Expanded(
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
-                              spacing: 2,
+                              spacing: 1,
                               children: [
-                                Text(item.title, style: context.type.control),
-                                if (item.subtitle != null) Text(item.subtitle!, style: context.type.caption),
+                                Text(
+                                  item.title,
+                                  style: context.type.body.copyWith(fontWeight: FontWeight.w600),
+                                ),
+                                if (item.subtitle != null)
+                                  Text(
+                                    item.subtitle!,
+                                    style: context.type.caption.copyWith(color: context.colors.labelTertiary),
+                                  ),
                               ],
                             ),
                           ),

@@ -106,13 +106,11 @@ class AideaSidebar extends StatelessWidget {
       radius: drawer
           ? const BorderRadius.horizontal(left: Radius.circular(44), right: Radius.circular(28))
           : BorderRadius.circular(t.touch ? 22 : 12),
-      padding: EdgeInsets.all(
-        drawer
-            ? 12
-            : t.touch
-            ? 10
-            : 8,
-      ),
+      padding: drawer
+          ? const EdgeInsets.all(12)
+          : t.touch
+          ? const EdgeInsets.all(10)
+          : const EdgeInsets.fromLTRB(8, 0, 8, 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: 8,
@@ -190,8 +188,12 @@ class AideaSplitPane extends StatefulWidget {
     this.initialWidth = 500,
     this.minWidth = 260,
     this.minContentWidth = 340,
+    this.overlayDivider = false,
   });
   final Widget child, panel;
+
+  /// Retain a full pointer target without reserving its width in the desktop layout.
+  final bool overlayDivider;
   final double initialWidth, minWidth, minContentWidth;
   @override
   State<AideaSplitPane> createState() => _SplitPaneState();
@@ -202,21 +204,36 @@ class _SplitPaneState extends State<AideaSplitPane> {
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, box) {
-      final max = box.maxWidth - widget.minContentWidth - _Handle.width;
+      final divider = widget.overlayDivider ? context.aidea.metrics.hairline : _Handle.width;
+      final max = box.maxWidth - widget.minContentWidth - divider;
       final actual = max >= widget.minWidth
           ? (draggedWidth ?? widget.initialWidth).clamp(widget.minWidth, max)
           : null;
-      return Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+      return Stack(
+        fit: StackFit.expand,
         children: [
-          Expanded(child: widget.child),
-          if (actual != null) ...[
-            _Handle((delta) => setState(() => draggedWidth = (actual - delta).clamp(widget.minWidth, max))),
-            SizedBox(
-              width: actual,
-              child: ColoredBox(color: context.colors.bgSecondary, child: widget.panel),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(child: widget.child),
+              if (actual != null) ...[
+                SizedBox(width: divider),
+                SizedBox(
+                  width: actual,
+                  child: ColoredBox(color: context.colors.bgSecondary, child: widget.panel),
+                ),
+              ],
+            ],
+          ),
+          if (actual != null)
+            Positioned(
+              right: actual + (divider - _Handle.width) / 2,
+              top: 0,
+              bottom: 0,
+              child: _Handle(
+                (delta) => setState(() => draggedWidth = (actual - delta).clamp(widget.minWidth, max)),
+              ),
             ),
-          ],
         ],
       );
     },
@@ -474,6 +491,7 @@ class AideaAppShellState extends State<AideaAppShell> {
     );
     if (inspect && split && _split) {
       content = AideaSplitPane(
+        overlayDivider: widget.inspectorFraction != null,
         initialWidth: widget.inspectorFraction == null
             ? math.min(500, (w - left) * .45)
             : w * widget.inspectorFraction!,
@@ -504,8 +522,13 @@ class AideaAppShellState extends State<AideaAppShell> {
                         _toolsKey,
                         Padding(
                           padding: EdgeInsets.fromLTRB(
-                            widget.sidebarHasToggle && wide && _pinned ? 0 : 12,
-                            8,
+                            widget.sidebarHasToggle && wide && _pinned
+                                ? 0
+                                : widget.sidebarHasToggle &&
+                                      Theme.of(context).platform == TargetPlatform.macOS
+                                ? AideaSpacing.macWindowControls
+                                : 12,
+                            10,
                             12,
                             6,
                           ),
