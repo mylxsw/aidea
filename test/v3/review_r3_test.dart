@@ -337,7 +337,10 @@ void main() {
         await reply(req.response);
       });
       final id = await f.app.agent.create('layout');
-      expect((await f.app.agent.send(id, 'report'))?.status, 'completed');
+      expect(
+        (await f.app.agent.send(id, 'report\n工作区附件：["weekly.md"]'))?.status,
+        'completed',
+      );
     });
     await r.mount(t, f);
     await t.tap(find.byTooltip('检视面板'));

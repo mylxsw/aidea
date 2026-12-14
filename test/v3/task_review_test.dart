@@ -12,6 +12,68 @@ import 'session_test.dart' show reply;
 
 void main() {
   testWidgets(
+    'full tasks include unopened history after restart, quick tasks omit completed runs',
+    (t) async {
+      final f = Fixture();
+      late String old, selected;
+      await io(t, () async {
+        await ui.start(f);
+        f.server.listen((request) async {
+          await request.drain<void>();
+          await reply(request.response);
+        });
+        old = await f.app.agent.create('Earlier');
+        for (final prompt in ['First task', 'Second task']) {
+          expect((await f.app.agent.send(old, prompt))?.status, 'completed');
+        }
+        selected = await f.app.agent.create('Other');
+        await f.app.dispose();
+        await f.boot();
+      });
+      await ui.mount(t, f);
+      expect(f.app.agent.loaded(old), isNull);
+      await t.tap(find.text('新对话'));
+      await t.pumpAndSettle();
+      expect(find.byTooltip('检视面板'), findsNothing);
+      expect(
+        find.descendant(
+          of: find.byType(AideaFloatingToolbar),
+          matching: find.byTooltip('更多'),
+        ),
+        findsNothing,
+      );
+      Future<void> navigate(Finder button) async {
+        await io(t, () async {
+          await t.tap(button);
+          await t.pump();
+        });
+        await ui.flush(t, () => find.text('正在读取任务…').evaluate().isEmpty);
+      }
+
+      await navigate(find.byTooltip('任务'));
+      expect(find.text('暂无进行中的任务'), findsOneWidget);
+      expect(find.text('Second task'), findsNothing);
+      await navigate(find.text('查看全部'));
+      expect(find.byType(AideaComposer), findsNothing);
+      expect(find.text('First task'), findsOneWidget);
+      expect(find.text('Second task'), findsOneWidget);
+      expect(f.app.agent.selected, selected);
+      expect(f.app.agent.loaded(old), isNull);
+      await t.tap(find.text('需确认'));
+      await t.pumpAndSettle();
+      expect(find.text('没有符合条件的任务'), findsOneWidget);
+      await t.tap(find.text('新对话'));
+      await t.pumpAndSettle();
+      await navigate(find.widgetWithText(AideaNavItem, '任务'));
+      expect(find.text('First task'), findsOneWidget);
+      await io(t, () => t.tap(find.text('Second task')));
+      await ui.flush(t, () => f.app.agent.selected == old);
+      expect(find.byType(AideaComposer), findsOneWidget);
+      await t.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
     'Choosing a paused task from the archive reveals its selected conversation',
     (t) async {
       final f = Fixture();
@@ -56,7 +118,7 @@ void main() {
         await io(t, () async {
           final parent = Zone.current;
           await IOOverrides.runZoned(
-            () => t.tap(find.text('任务')),
+            () => t.tap(find.byTooltip('任务')),
             createFile: (path) {
               if (path.contains('/index.json.') && path.endsWith('.tmp')) {
                 if (!supersede) {
@@ -87,7 +149,7 @@ void main() {
         expect(find.text('Select one'), findsNothing);
       }
 
-      await io(t, () => t.tap(find.text('任务')));
+      await io(t, () => t.tap(find.byTooltip('任务')));
       await t.pumpAndSettle();
       expect(find.text('Pending'), findsOneWidget);
       await io(t, () => t.tap(find.text('Pending')));

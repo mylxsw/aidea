@@ -116,17 +116,44 @@ class ReportSeries {
   }
 
   static final _number = NumberFormat('0.####');
-  String format(double value) => '${_number.format(value)}$unit';
+  static final _percent = NumberFormat('0.00##');
+  String format(double value) {
+    final number = value != 0 && value.abs() < .0001
+        ? value.toStringAsExponential(2)
+        : (unit == '%' ? _percent : _number).format(value);
+    return '$number$unit';
+  }
+
   Widget chart({bool mini = false}) {
     final values = points.map((p) => p.$2).toList()..sort();
+    final min = values.first, max = values.last;
+    // Align guides to decimal steps without rounding the actual samples.
+    final span = max - min;
+    if (span < double.minPositive * 100) {
+      return AideaLineChart(
+        points: points,
+        label: name,
+        mini: mini,
+        formatValue: format,
+        ticks: [min],
+      );
+    }
+    final magnitude = math
+        .pow(10, (math.log(span / 2) / math.ln10).floor())
+        .toDouble();
+    final step = [5, 4, 2, 1]
+        .map((n) => n * magnitude)
+        .firstWhere((v) => v <= span / 2 * (1 + 1e-9), orElse: () => span / 2);
+    final first = (min / step).round();
+    final last = (max / step).round();
     return AideaLineChart(
       points: points,
       label: name,
       mini: mini,
       formatValue: format,
-      ticks: values.first == values.last
-          ? [values.first]
-          : [values.first, (values.first + values.last) / 2, values.last],
+      ticks: [for (var i = first; i <= last; i++) i * step],
+      minimum: (first - .5) * step,
+      maximum: (last + .5) * step,
     );
   }
 
@@ -161,6 +188,7 @@ class _ArtifactPreview extends StatefulWidget {
     this.target,
     this.conversation,
     this.select,
+    this.onQuote,
     this.close, {
     super.key,
   });
@@ -168,6 +196,7 @@ class _ArtifactPreview extends StatefulWidget {
   final _Preview target;
   final Conversation conversation;
   final ValueChanged<_Preview?> select;
+  final ValueChanged<String> onQuote;
   final VoidCallback close;
   @override
   State<_ArtifactPreview> createState() => _ArtifactPreviewState();
@@ -185,7 +214,17 @@ class _ArtifactPreviewState extends State<_ArtifactPreview> {
     return file;
   }
 
-  late final disk = read();
+  late Future<_Disk> disk = read();
+
+  @override
+  void didUpdateWidget(_ArtifactPreview oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // History is immutable. Revalidate the live file on every return to 当前.
+    if (oldWidget.target.version != null && widget.target.version == null) {
+      disk = read();
+    }
+  }
+
   Future<_Disk> read() async {
     if (widget.target.answer case final body?) return (body: body, hash: null);
     final bytes = await File(
@@ -226,11 +265,15 @@ class _ArtifactPreviewState extends State<_ArtifactPreview> {
           final diskLabel = match ? versions.keys.last : '当前';
           final target = widget.target.version;
           final initial = versions.entries
-              .where((e) => e.value == target)
+              .where(
+                (e) =>
+                    e.value.sequence == target?.sequence &&
+                    e.value.runId == target?.runId,
+              )
               .firstOrNull
               ?.key;
           final label = initial ?? diskLabel;
-          final version = versions[label];
+          final version = initial == null ? null : versions[initial];
           final body = version?.body ?? data?.body;
           final hash = version?.hash ?? artifact?.summary;
           final changed =
@@ -311,9 +354,13 @@ class _ArtifactPreviewState extends State<_ArtifactPreview> {
                               heading == null
                                   ? body
                                   : body.substring(heading.end).trimLeft(),
+                              onQuote: widget.onQuote,
                             )
                           else
-                            SelectableText(body, style: context.type.mono),
+                            AideaQuoteSelection(
+                              onQuote: widget.onQuote,
+                              child: Text(body, style: context.type.mono),
+                            ),
                         ],
                       ),
                     ),

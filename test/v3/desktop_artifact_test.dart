@@ -43,6 +43,16 @@ void main() {
       final series = ReportSeries.parse(report)!;
       expect(series.points, [('周一', 0.21), ('周五', 0.13)]);
       expect(series.format(.12), '0.12%');
+      for (final data in [report, revised]) {
+        final weekly = ReportSeries.parse(data)!.chart() as AideaLineChart;
+        expect(weekly.ticks.map(weekly.formatValue!), [
+          '0.12%',
+          '0.16%',
+          '0.20%',
+        ]);
+        expect(weekly.minimum, closeTo(.10, 1e-9));
+        expect(weekly.maximum, closeTo(.22, 1e-9));
+      }
       for (final text in [
         'plain',
         '```\n$report\n```',

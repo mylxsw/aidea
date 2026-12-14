@@ -142,8 +142,9 @@ void main() {
       await t.pumpAndSettle();
       expect(more.hitTestable(), findsOneWidget);
       await mouse.removePointer();
-      await t.tap(find.text('任务'));
+      await t.tap(find.byTooltip('任务'));
       await t.pumpAndSettle();
+      expect(find.text('查看全部'), findsOneWidget);
       expect(find.text('暂无进行中的任务'), findsOneWidget);
       await t.tap(find.byTooltip('关闭'));
       await t.pumpAndSettle();

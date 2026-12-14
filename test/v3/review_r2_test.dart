@@ -139,6 +139,7 @@ void main() {
     final card = t.widget<AideaTaskCard>(find.byType(AideaTaskCard));
     expect(card.status, AideaTaskStatus.done);
     expect(card.steps.single.tool, 'ask_user');
+    expect(card.steps.single.title, '询问用户');
     await t.pumpWidget(const SizedBox());
   });
 

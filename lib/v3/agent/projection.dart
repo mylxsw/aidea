@@ -7,7 +7,12 @@ import '../models/router.dart';
 
 typedef Message = ({String runId, String role, String text});
 typedef Artifact = ({String path, String operation, String summary});
-typedef ArtifactVersion = ({String hash, String body, String? runId});
+typedef ArtifactVersion = ({
+  String hash,
+  String body,
+  String? runId,
+  int sequence,
+});
 const previewLimit = 256 * 1024;
 typedef Attempt = ({String text, String thinking});
 
@@ -40,7 +45,8 @@ enum TimelineKind {
 
 /// Keep unknown events available as immutable evidence across Harness upgrades.
 class TimelineEntry {
-  TimelineEntry(Json row) : data = freezeEvent(row);
+  TimelineEntry(Json row, {this.sequence = 0}) : data = freezeEvent(row);
+  final int sequence;
   final Json data;
   String get type => data['type'];
   TimelineKind get kind =>
@@ -104,7 +110,12 @@ class Conversation extends ChangeNotifier {
       return;
     }
     if (entry.tool == 'read_file' && prior?.hash == hash) return;
-    history.add((hash: hash, body: body, runId: entry.runId));
+    history.add((
+      hash: hash,
+      body: body,
+      runId: entry.runId,
+      sequence: entry.sequence,
+    ));
   }
 
   final _attempts = <String, Attempt>{};
@@ -187,7 +198,7 @@ class Conversation extends ChangeNotifier {
       );
       return;
     }
-    final entry = TimelineEntry(e);
+    final entry = TimelineEntry(e, sequence: _timeline.length);
     _timeline.add(entry);
     if (entry.kind == TimelineKind.modelUsageReported) {
       final key = (entry.runId, id ?? 'event-${_timeline.length}');

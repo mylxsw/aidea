@@ -1,5 +1,29 @@
 part of 'desktop.dart';
 
+({String text, List<String> files})? _attachmentMessage(String message) {
+  final match = RegExp(r'(?:^|\n)工作区附件：(\[.*\])$').firstMatch(message);
+  if (match == null) return null;
+  try {
+    final files = jsonDecode(match.group(1)!);
+    if (files is List &&
+        files.isNotEmpty &&
+        files.every((name) => name is String && name.isNotEmpty)) {
+      return (
+        text: message.substring(0, match.start),
+        files: files.cast<String>(),
+      );
+    }
+  } on FormatException {
+    // A user can also type the marker literally.
+  }
+  return null;
+}
+
+Set<String> _attachmentPaths(Conversation c) => {
+  for (final m in c.messages)
+    if (m.role == 'user') ...?_attachmentMessage(m.text)?.files,
+};
+
 class _Thread extends StatelessWidget {
   const _Thread({
     super.key,
@@ -8,6 +32,7 @@ class _Thread extends StatelessWidget {
     required this.model,
     required this.preview,
     required this.suggest,
+    required this.onQuote,
     required this.agent,
     required this.id,
     required this.account,
@@ -19,7 +44,7 @@ class _Thread extends StatelessWidget {
   final ModelDescriptor model;
   final ValueChanged<_Preview?> onPreview;
   final _Preview? preview;
-  final ValueChanged<String> suggest;
+  final ValueChanged<String> suggest, onQuote;
   final AgentService agent;
   final String id;
   final VoidCallback account, reauthenticate, start;
@@ -181,38 +206,33 @@ class _Thread extends StatelessWidget {
             }
             await agent.send(id, prompt);
           }),
-        AideaMessageAction.more: () async {
-          final action = await modal<String>(
-            context,
-            Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                AideaButtonListItem(
-                  '预览回复',
-                  leading: const Icon(LucideIcons.panelRight),
-                  onPressed: () => Navigator.pop(context, 'preview'),
-                ),
-                AideaButtonListItem(
-                  '导出 Markdown',
-                  leading: const Icon(LucideIcons.download),
-                  onPressed: () => Navigator.pop(context, 'export'),
-                ),
-                if (idle)
-                  AideaButtonListItem(
-                    '引用回复',
-                    leading: const Icon(LucideIcons.quote),
-                    onPressed: () => Navigator.pop(context, 'quote'),
-                  ),
-              ],
+      },
+      onMoreMenu: (anchor) async {
+        final action = await showAideaMenu<String>(
+          anchor,
+          items: [
+            const AideaMenuEntry(
+              '预览回复',
+              icon: LucideIcons.panelRight,
+              value: 'preview',
             ),
-          );
-          if (!context.mounted) return;
-          if (action == 'preview') previewAnswer();
-          if (action == 'export') exportMarkdown(context, 'AIdea.md', m.text);
-          if (action == 'quote') {
-            suggest('> ${m.text.replaceAll('\n', '\n> ')}\n');
-          }
-        },
+            const AideaMenuEntry(
+              '导出 Markdown',
+              icon: LucideIcons.download,
+              value: 'export',
+            ),
+            if (idle)
+              const AideaMenuEntry(
+                '引用回复',
+                icon: LucideIcons.quote,
+                value: 'quote',
+              ),
+          ],
+        );
+        if (!context.mounted) return;
+        if (action == 'preview') previewAnswer();
+        if (action == 'export') exportMarkdown(context, 'AIdea.md', m.text);
+        if (action == 'quote') onQuote(m.text);
       },
       suggestions: {
         if (canPrompt)
@@ -222,7 +242,7 @@ class _Thread extends StatelessWidget {
                   : ['提炼关键要点', '列出下一步行动'])
             label: () => suggest(label),
       },
-      child: AideaMarkdownBody(m.text),
+      child: AideaMarkdownBody(m.text, onQuote: onQuote),
     );
   }
 
@@ -255,33 +275,24 @@ class _Thread extends StatelessWidget {
   }
 
   Iterable<Widget> userMessage(String message) sync* {
-    final match = RegExp(r'(?:^|\n)工作区附件：(\[.*\])$').firstMatch(message);
-    if (match != null) {
-      try {
-        final files = jsonDecode(match.group(1)!);
-        if (files is List &&
-            files.isNotEmpty &&
-            files.every((name) => name is String && name.isNotEmpty)) {
-          final text = message.substring(0, match.start);
-          yield Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            spacing: AideaSpacing.attachmentGap,
-            children: [
-              AideaAttachmentBar([
-                for (final path in files)
-                  AideaAttachmentChip(
-                    path,
-                    onPreview: () => onPreview(_Preview.file(path)),
-                  ),
-              ]),
-              if (text.isNotEmpty) AideaMessageBubble(text, user: true),
-            ],
-          );
-          return;
-        }
-      } on FormatException {
-        // A user can also type the marker literally.
-      }
+    final parsed = _attachmentMessage(message);
+    if (parsed != null) {
+      yield Column(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        spacing: AideaSpacing.attachmentGap,
+        children: [
+          AideaAttachmentBar([
+            for (final path in parsed.files)
+              AideaAttachmentChip(
+                path,
+                onPreview: () => onPreview(_Preview.file(path)),
+              ),
+          ]),
+          if (parsed.text.isNotEmpty)
+            AideaMessageBubble(parsed.text, user: true),
+        ],
+      );
+      return;
     }
     if (message.isNotEmpty) yield AideaMessageBubble(message, user: true);
   }
@@ -332,14 +343,16 @@ class _Thread extends StatelessWidget {
       if (path is! String) continue;
       final versions = c.versions(path);
       final index = versions.indexWhere(
-        (v) => v.hash == e.data['result']['version'] && v.runId == e.runId,
+        (v) => v.sequence == e.sequence && v.runId == e.runId,
       );
       final version = index < 0 ? null : versions[index];
       final target = _Preview.file(path, version);
       yield _FileCard(
         target,
         index: index,
-        selected: preview?.path == path && preview?.version == version,
+        selected:
+            preview?.path == path &&
+            preview?.version?.sequence == version?.sequence,
         onPressed: () => onPreview(target),
       );
     }
@@ -461,11 +474,13 @@ class _Inspector extends StatefulWidget {
     this.root,
     this.preview,
     this.select,
+    this.onQuote,
     this.close, {
     super.key,
   });
   final _Preview? preview;
   final ValueChanged<_Preview?> select;
+  final ValueChanged<String> onQuote;
   final VoidCallback close;
   final V3AppServices app;
   final AgentSession? session;
@@ -491,6 +506,7 @@ class _InspectorState extends State<_Inspector> {
         target,
         c,
         widget.select,
+        widget.onQuote,
         widget.close,
         key: ValueKey((
           root,
@@ -518,7 +534,12 @@ class _InspectorState extends State<_Inspector> {
           child: ListView(
             padding: inset,
             children: [
-              Text('任务详情', style: context.type.title),
+              Row(
+                children: [
+                  Expanded(child: Text('任务详情', style: context.type.title)),
+                  AideaIconButton.close(onPressed: widget.close),
+                ],
+              ),
               AideaSection(
                 title: '工作区',
                 child: AideaGroupedSurface(
@@ -572,6 +593,9 @@ class _InspectorState extends State<_Inspector> {
                   listenable: c,
                   builder: (context, _) {
                     final events = c.timeline;
+                    final attached = _attachmentPaths(
+                      c,
+                    ).difference(c.artifacts.keys.toSet());
                     return Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       spacing: gap,
@@ -588,7 +612,15 @@ class _InspectorState extends State<_Inspector> {
                           title: '文件与产物',
                           child: AideaGroupedSurface(
                             children: [
-                              if (c.artifacts.isEmpty)
+                              for (final path in attached)
+                                AideaButtonListItem(
+                                  path,
+                                  leading: const Icon(LucideIcons.paperclip),
+                                  chevron: true,
+                                  onPressed: () =>
+                                      widget.select(_Preview.file(path)),
+                                ),
+                              if (c.artifacts.isEmpty && attached.isEmpty)
                                 const AideaButtonListItem('暂无文件'),
                               for (final a in c.artifacts.values)
                                 AideaButtonListItem(

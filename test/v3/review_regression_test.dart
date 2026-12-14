@@ -171,7 +171,15 @@ void main() {
     expect(events.map((e) => e.attemptId).toSet(), hasLength(1));
     expect(events.map((e) => e.outputTokens), [1, 3]);
     await mount(t, f);
-    await t.tap(find.byTooltip('检视面板'));
+    expect(find.byTooltip('检视面板'), findsNothing);
+    await t.tap(
+      find.descendant(
+        of: find.byType(AideaFloatingToolbar),
+        matching: find.byTooltip('更多'),
+      ),
+    );
+    await t.pumpAndSettle();
+    await t.tap(find.text('任务详情'));
     await t.pumpAndSettle();
     final counter = t.widget<Text>(find.textContaining('输入  ')).data;
     expect(counter, '输入  11     输出  3');

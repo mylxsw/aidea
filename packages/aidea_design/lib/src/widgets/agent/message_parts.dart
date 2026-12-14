@@ -181,12 +181,14 @@ class AideaMessageActions extends StatefulWidget {
     required this.child,
     required this.actions,
     this.alwaysVisible = false,
+    this.onMoreMenu,
     this.meta,
     this.suggestions = const {},
   });
   final Widget child;
   final Map<AideaMessageAction, VoidCallback> actions;
   final bool alwaysVisible;
+  final ValueChanged<BuildContext>? onMoreMenu;
   final AideaMessageMeta? meta;
   final Map<String, VoidCallback> suggestions;
   @override
@@ -229,6 +231,19 @@ class _ActionsState extends State<AideaMessageActions> {
                           tooltip: e.key.label,
                           iconSize: t.touch ? 17 : 15,
                           color: t.colors.labelTertiary,
+                        ),
+                      ),
+                    if (widget.onMoreMenu case final open?)
+                      SizedBox.square(
+                        dimension: t.touch ? 36 : 28,
+                        child: Builder(
+                          builder: (anchor) => AideaIconButton(
+                            AideaMessageAction.more.icon,
+                            onPressed: () => open(anchor),
+                            tooltip: AideaMessageAction.more.label,
+                            iconSize: t.touch ? 17 : 15,
+                            color: t.colors.labelTertiary,
+                          ),
                         ),
                       ),
                     if (widget.meta != null)

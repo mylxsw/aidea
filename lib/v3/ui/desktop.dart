@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 import 'package:crypto/crypto.dart';
 import 'package:intl/intl.dart';
 import 'dart:io';
@@ -19,6 +20,7 @@ import '../models/reasoning.dart';
 import '../security/secret_store.dart';
 import '../settings/store.dart';
 part 'thread.dart';
+part 'tasks.dart';
 part 'artifacts.dart';
 part 'preferences.dart';
 part 'account.dart';
@@ -86,7 +88,12 @@ class Desktop extends StatefulWidget {
   State<Desktop> createState() => _DesktopState();
 }
 
-typedef _Draft = ({String text, List<String> files, String root});
+typedef _Draft = ({
+  String text,
+  String? quote,
+  List<String> files,
+  String root,
+});
 typedef _DraftScope = (String?, String);
 
 class _DesktopState extends State<Desktop> {
@@ -111,6 +118,20 @@ class _DesktopState extends State<Desktop> {
     final state = shell.currentState;
     if (state?.inspectorOpen == true) state!.toggleInspector();
     state?.closeDrawer();
+  }
+
+  String? quote;
+  void setQuote(String? source) {
+    final text = source?.trim().replaceAll(RegExp(r'\s+'), ' ');
+    setState(() {
+      quote = text == null || text.isEmpty
+          ? null
+          : text.characters.length > 80
+          ? '${text.characters.take(78)}…'
+          : text;
+      _trackEditor();
+    });
+    editorFocus.requestFocus();
   }
 
   void suggest(String text) {
@@ -198,13 +219,18 @@ class _DesktopState extends State<Desktop> {
     return root == null ? null : (current, root);
   }
 
-  _Draft _snapshot(String text, String root) =>
-      (text: text, files: List<String>.unmodifiable(attachments), root: root);
+  _Draft _snapshot(String text, String root) => (
+    text: text,
+    quote: quote,
+    files: List<String>.unmodifiable(attachments),
+    root: root,
+  );
 
   int _editorRevision = 0;
   void _load(_Draft? draft) {
     _editorRevision++;
     _editorRoot = draft?.root;
+    quote = draft?.quote;
     attachments
       ..clear()
       ..addAll(draft?.files ?? const []);
@@ -214,7 +240,8 @@ class _DesktopState extends State<Desktop> {
     );
   }
 
-  bool get _hasDraft => input.text.isNotEmpty || attachments.isNotEmpty;
+  bool get _hasDraft =>
+      quote != null || input.text.isNotEmpty || attachments.isNotEmpty;
 
   bool _canLeaveEditor() {
     if (!_hasDraft) return true;
@@ -271,7 +298,7 @@ class _DesktopState extends State<Desktop> {
   SessionInfo? get info =>
       agent.sessions.where((s) => s.id == current).firstOrNull;
   String? get workspace => info?.workspace ?? settings.workspace;
-  bool archived = false, creating = false;
+  bool archived = false, creating = false, allTasks = false;
   int selection = 0, accessRevision = 0;
   @override
   void initState() {
@@ -303,6 +330,7 @@ class _DesktopState extends State<Desktop> {
     setState(() {
       if (!_saveEditor()) return;
       resetPanel();
+      allTasks = false;
       current = null;
       _load(null);
       archived = false;
@@ -324,6 +352,7 @@ class _DesktopState extends State<Desktop> {
               _saveEditor();
               opened[id] = next;
               if (current != id) resetPanel();
+              allTasks = false;
               current = id;
               if (reveal) {
                 final target = agent.info(id);
@@ -451,6 +480,7 @@ class _DesktopState extends State<Desktop> {
       rethrow;
     }
     final message = [
+      if (draft.quote case final excerpt?) '> $excerpt\n',
       text,
       if (files.isNotEmpty) '工作区附件：${jsonEncode(files)}',
     ].join('\n').trim();
@@ -520,6 +550,7 @@ class _DesktopState extends State<Desktop> {
           ),
           Text(s.workspace, style: context.type.caption),
           for (final item in [
+            if (s.id == current && !allTasks) '任务详情',
             '重命名',
             s.pinned ? '取消置顶' : '置顶',
             s.archived ? '取消归档' : '归档',
@@ -535,6 +566,24 @@ class _DesktopState extends State<Desktop> {
     );
     if (!mounted || action == null) return;
     switch (action) {
+      case '任务详情':
+        final target = await modal<_Preview>(
+          context,
+          Builder(
+            builder: (c) => _Inspector(
+              app,
+              session,
+              workspace,
+              null,
+              (value) => Navigator.pop(c, value),
+              setQuote,
+              () => Navigator.pop(c),
+            ),
+          ),
+          width: 560,
+          padding: EdgeInsets.zero,
+        );
+        if (mounted && target != null && current == s.id) showPreview(target);
       case '重命名':
         var title = s.title;
         final result = await modal<String>(
@@ -577,67 +626,28 @@ class _DesktopState extends State<Desktop> {
         await agent.edit(s.id, archived: !s.archived);
     }
   });
-  // This view only lists live tasks owned by this desktop instance.
+  void showTasks() {
+    selection++;
+    setState(() {
+      resetPanel();
+      allTasks = true;
+    });
+  }
+
   Future<void> tasks() async {
-    final id = await showAideaPopover<String>(
+    final result = await showAideaPopover<({String? id})>(
       tasksKey.currentContext!,
-      builder: (_) => ListenableBuilder(
-        listenable: agent,
-        builder: (context, _) {
-          final active = agent.sessions
-              .where((s) => taskStatus(opened[s.id]) != null)
-              .toList();
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Row(
-                children: [
-                  Expanded(child: Text('任务', style: context.type.heading)),
-                  AideaIconButton(
-                    LucideIcons.x,
-                    tooltip: '关闭',
-                    onPressed: () => Navigator.pop(context),
-                  ),
-                ],
-              ),
-              if (active.isEmpty)
-                const Padding(padding: inset, child: Text('暂无进行中的任务')),
-              for (final status in [
-                AideaTaskStatus.waitingConfirm,
-                AideaTaskStatus.running,
-                AideaTaskStatus.paused,
-              ])
-                if (active.any((s) => taskStatus(opened[s.id]) == status))
-                  AideaSection(
-                    title: status.label,
-                    child: AideaGroupedSurface(
-                      children: [
-                        for (final s in active)
-                          if (taskStatus(opened[s.id]) == status)
-                            AideaButtonListItem(
-                              s.title,
-                              leading: AideaTaskStatusGlyph(
-                                status,
-                                progress: taskProgress(opened[s.id]!),
-                              ),
-                              subtitle:
-                                  opened[s.id]!
-                                      .approvals
-                                      .firstOrNull
-                                      ?.proposal['name'] ??
-                                  p.basename(s.workspace),
-                              chevron: true,
-                              onPressed: () => Navigator.pop(context, s.id),
-                            ),
-                      ],
-                    ),
-                  ),
-            ],
-          );
-        },
+      width: 380,
+      builder: (c) => _Tasks(
+        agent,
+        (id) => Navigator.pop(c, (id: id)),
+        onViewAll: () => Navigator.pop(c, (id: null)),
       ),
     );
-    if (mounted && id != null) await select(id, reveal: true);
+    if (!mounted || result == null) return;
+    final id = result.id;
+    if (id == null) return showTasks();
+    await select(id, reveal: true);
   }
 
   bool _matchesSearch(SessionInfo s) =>
@@ -742,7 +752,7 @@ class _DesktopState extends State<Desktop> {
           ),
           AideaNavItem(
             '新对话',
-            selected: current == null && !archived,
+            selected: !allTasks && current == null && !archived,
             icon: LucideIcons.squarePen,
             onPressed: start,
             trailing: const AideaKeycap('⌘N'),
@@ -757,7 +767,8 @@ class _DesktopState extends State<Desktop> {
                 : paused > 0
                 ? Text('$paused 已暂停', style: context.type.caption)
                 : null,
-            onPressed: tasks,
+            selected: allTasks,
+            onPressed: showTasks,
           ),
         ],
       ),
@@ -799,7 +810,7 @@ class _DesktopState extends State<Desktop> {
                         key: ValueKey(s.id),
                         info: s,
                         session: opened[s.id],
-                        selected: s.id == current,
+                        selected: !allTasks && s.id == current,
                         onSelect: () => select(s.id),
                         onMenu: () => menu(s),
                       ),
@@ -827,9 +838,19 @@ class _DesktopState extends State<Desktop> {
       app.failedDirectories,
       settings,
       ...opened.values,
+      if (session != null) session!.conversation,
     ]),
     builder: (context, _) {
       final s = session, meta = info;
+      final canInspect =
+          !allTasks &&
+          s != null &&
+          meta != null &&
+          (preview != null ||
+              s.conversation.artifacts.values.any(
+                (a) => a.operation != 'delete_file',
+              ) ||
+              _attachmentPaths(s.conversation).isNotEmpty);
       final running = opened.values.where(
         (v) => taskStatus(v) == AideaTaskStatus.running,
       );
@@ -866,150 +887,165 @@ class _DesktopState extends State<Desktop> {
                 ? null
                 : running.map(taskProgress).reduce((a, b) => a + b) /
                       running.length,
-            onMore: meta == null ? preferences : () => menu(meta),
+            onMore: meta == null || allTasks ? null : () => menu(meta),
             sidebar: sidebar(),
             sidebarHasToggle: true,
             onNewConversation: start,
             inspectorFraction: s == null ? .26 : .46,
             wrapToolbar: false,
-            extendBody: s == null || meta == null,
-            toolbar: Row(
-              spacing: gap,
-              children: [
-                Flexible(child: _Models(app, meta, () => preferences(1))),
-                Flexible(
-                  child: Tooltip(
-                    message: workspace == null
-                        ? '选择工作区'
-                        : displayPath(workspace!),
-                    child: AideaChip(
-                      workspace == null ? '选择工作区' : p.basename(workspace!),
-                      leading: const Icon(LucideIcons.folder),
-                      onPressed: workspaceAction,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            inspector: _Inspector(
-              app,
-              s,
-              workspace,
-              preview,
-              showPreview,
-              () => setState(resetPanel),
-              key: ValueKey(accessRevision),
-            ),
-            dock: Column(
-              mainAxisSize: MainAxisSize.min,
-              spacing: AideaSpacing.s1,
-              children: [
-                if (app.failedDirectories.value.isNotEmpty)
-                  ConstrainedBox(
-                    constraints: BoxConstraints(
-                      maxHeight: MediaQuery.sizeOf(context).height * .24,
-                    ),
-                    child: SingleChildScrollView(
-                      primary: false,
-                      child: Column(
-                        children: [
-                          for (final path in app.failedDirectories.value)
-                            AideaButtonListItem(
-                              '目录授权失效，请重新授权',
-                              key: ValueKey(path),
-                              subtitle: displayPath(path),
-                              leading: const Icon(LucideIcons.folderX),
-                              chevron: true,
-                              onPressed: () => reauthorize(path),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ),
-                if (saved != null)
-                  AideaButtonListItem(
-                    '切换草稿',
-                    subtitle: saved.text.isEmpty
-                        ? saved.files.join('、')
-                        : saved.text,
-                    leading: const Icon(LucideIcons.arrowUpDown),
-                    value: saved.files.isEmpty
-                        ? null
-                        : '${saved.files.length} 个附件',
-                    disabled: busy,
-                    onPressed: _switchDraft,
-                  ),
-                AideaComposer(
-                  controller: input,
-                  focusNode: editorFocus,
-                  onAttachMenu: s?.acceptsText == false ? null : attachmentMenu,
-                  onVoice: s?.acceptsText == false ? null : voice,
-                  clearOnSend: false,
-                  onSend: send,
-                  enabled: s?.acceptsText ?? true,
-                  busy: busy,
-                  placeholder: busy ? '任务进行中，可以先写下一条' : '给 AIdea 发消息',
-                  onStop: s == null
-                      ? null
-                      : () => guard(context, s.cancelAsync),
-                  attachments: attachments.toList(),
-                  onAttach: s?.acceptsText == false ? null : attach,
-                  onRemove: (f) => setState(() {
-                    attachments.remove(f);
-                    _trackEditor();
-                  }),
-                  tools: count > 0,
-                  toolCount: count,
-                  onToolsMenu: (anchor) async {
-                    final manage = await showAideaPopover<bool>(
-                      anchor,
-                      builder: (c) => ListenableBuilder(
-                        listenable: settings,
-                        builder: (c, _) => Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            AideaButtonListItem(
-                              '本地工具',
-                              value: '管理',
-                              chevron: true,
-                              onPressed: () => Navigator.of(c).pop(true),
-                            ),
-                            if (!profile.supportsTools)
-                              const Text('当前模型不支持工具')
-                            else
-                              toolRows(
-                                c,
-                                settings,
-                                settings.approval == ApprovalMode.deny
-                                    ? readTools
-                                    : builtInTools,
-                              ),
-                          ],
+            extendBody: !allTasks && (s == null || meta == null),
+            toolbar: allTasks
+                ? null
+                : Row(
+                    spacing: gap,
+                    children: [
+                      Flexible(child: _Models(app, meta, () => preferences(1))),
+                      Flexible(
+                        child: Tooltip(
+                          message: workspace == null
+                              ? '选择工作区'
+                              : displayPath(workspace!),
+                          child: AideaChip(
+                            workspace == null
+                                ? '选择工作区'
+                                : p.basename(workspace!),
+                            leading: const Icon(LucideIcons.folder),
+                            onPressed: workspaceAction,
+                          ),
                         ),
                       ),
-                    );
-                    if (mounted && manage == true) preferences(2);
-                  },
-                  thinking: thinking != AideaReasoning.off,
-                  thinkingLevel: thinking.label,
-                  fixedThinking: profile.fixedOn,
-                  onThinkingMenu: profile.levels.isNotEmpty
-                      ? (anchor) => level(anchor, meta)
-                      : null,
-                ),
-                Padding(
-                  padding: const EdgeInsets.only(top: 2),
-                  child: Text(
-                    'AIdea 也会出错，重要信息请核对',
-                    style: context.type.caption.copyWith(
-                      fontSize: 11,
-                      color: context.colors.labelTertiary,
-                    ),
+                    ],
                   ),
-                ),
-              ],
-            ),
-            child: s == null || meta == null
+            inspector: !canInspect
+                ? null
+                : _Inspector(
+                    app,
+                    s,
+                    workspace,
+                    preview,
+                    showPreview,
+                    setQuote,
+                    () => setState(resetPanel),
+                    key: ValueKey(accessRevision),
+                  ),
+            dock: allTasks
+                ? null
+                : Column(
+                    mainAxisSize: MainAxisSize.min,
+                    spacing: AideaSpacing.s1,
+                    children: [
+                      if (app.failedDirectories.value.isNotEmpty)
+                        ConstrainedBox(
+                          constraints: BoxConstraints(
+                            maxHeight: MediaQuery.sizeOf(context).height * .24,
+                          ),
+                          child: SingleChildScrollView(
+                            primary: false,
+                            child: Column(
+                              children: [
+                                for (final path in app.failedDirectories.value)
+                                  AideaButtonListItem(
+                                    '目录授权失效，请重新授权',
+                                    key: ValueKey(path),
+                                    subtitle: displayPath(path),
+                                    leading: const Icon(LucideIcons.folderX),
+                                    chevron: true,
+                                    onPressed: () => reauthorize(path),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      if (saved != null)
+                        AideaButtonListItem(
+                          '切换草稿',
+                          subtitle: saved.text.isEmpty
+                              ? saved.quote ?? saved.files.join('、')
+                              : saved.text,
+                          leading: const Icon(LucideIcons.arrowUpDown),
+                          value: saved.files.isEmpty
+                              ? null
+                              : '${saved.files.length} 个附件',
+                          disabled: busy,
+                          onPressed: _switchDraft,
+                        ),
+                      AideaComposer(
+                        controller: input,
+                        quote: quote,
+                        onClearQuote: () => setQuote(null),
+                        focusNode: editorFocus,
+                        onAttachMenu: s?.acceptsText == false
+                            ? null
+                            : attachmentMenu,
+                        onVoice: s?.acceptsText == false ? null : voice,
+                        clearOnSend: false,
+                        onSend: send,
+                        enabled: s?.acceptsText ?? true,
+                        busy: busy,
+                        placeholder: busy ? '任务进行中，可以先写下一条' : '给 AIdea 发消息',
+                        onStop: s == null
+                            ? null
+                            : () => guard(context, s.cancelAsync),
+                        attachments: attachments.toList(),
+                        onAttach: s?.acceptsText == false ? null : attach,
+                        onRemove: (f) => setState(() {
+                          attachments.remove(f);
+                          _trackEditor();
+                        }),
+                        tools: count > 0,
+                        toolCount: count,
+                        onToolsMenu: (anchor) async {
+                          final manage = await showAideaPopover<bool>(
+                            anchor,
+                            builder: (c) => ListenableBuilder(
+                              listenable: settings,
+                              builder: (c, _) => Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  AideaButtonListItem(
+                                    '本地工具',
+                                    value: '管理',
+                                    chevron: true,
+                                    onPressed: () => Navigator.of(c).pop(true),
+                                  ),
+                                  if (!profile.supportsTools)
+                                    const Text('当前模型不支持工具')
+                                  else
+                                    toolRows(
+                                      c,
+                                      settings,
+                                      settings.approval == ApprovalMode.deny
+                                          ? readTools
+                                          : builtInTools,
+                                    ),
+                                ],
+                              ),
+                            ),
+                          );
+                          if (mounted && manage == true) preferences(2);
+                        },
+                        thinking: thinking != AideaReasoning.off,
+                        thinkingLevel: thinking.label,
+                        fixedThinking: profile.fixedOn,
+                        onThinkingMenu: profile.levels.isNotEmpty
+                            ? (anchor) => level(anchor, meta)
+                            : null,
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.only(top: 2),
+                        child: Text(
+                          'AIdea 也会出错，重要信息请核对',
+                          style: context.type.caption.copyWith(
+                            fontSize: 11,
+                            color: context.colors.labelTertiary,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+            child: allTasks
+                ? _Tasks(agent, (id) => select(id, reveal: true))
+                : s == null || meta == null
                 ? Builder(builder: welcome)
                 : _Thread(
                     key: ValueKey(meta.id),
@@ -1018,6 +1054,7 @@ class _DesktopState extends State<Desktop> {
                     onPreview: showPreview,
                     preview: preview,
                     suggest: suggest,
+                    onQuote: setQuote,
                     agent: agent,
                     id: meta.id,
                     account: account,

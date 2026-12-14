@@ -65,9 +65,7 @@ void main() {
     await waitFor(() => find.byType(AideaEmptyState).evaluate().isEmpty);
     await tester.pumpAndSettle();
     expect(find.byType(AideaSplitPane), findsNothing);
-    await tester.tap(find.byTooltip('检视面板'));
-    await tester.pumpAndSettle();
-    expect(find.byType(AideaSplitPane), findsOneWidget);
+    expect(find.byTooltip('检视面板'), findsNothing);
     expect(find.text('文件任务'), findsOneWidget);
     await tester.tap(find.byType(AideaModelPickerPill));
     await tester.pumpAndSettle();
@@ -167,6 +165,9 @@ void main() {
     await waitFor(() => done.isCompleted);
     await tester.pumpAndSettle();
     expect(session.conversation.artifacts, contains('report.txt'));
+    await tester.tap(find.byTooltip('检视面板'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AideaSplitPane), findsOneWidget);
     // Each of the two model responses repeats its usage in modelResponded.
     expect(find.text('输入  22     输出  6'), findsOneWidget);
     expect(find.textContaining('已思考'), findsWidgets);

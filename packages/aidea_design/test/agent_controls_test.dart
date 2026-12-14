@@ -13,6 +13,26 @@ Widget host(Widget child, {bool reduced = true, Brightness brightness = Brightne
 );
 
 void main() {
+  testWidgets('mouse selection quotes the highlighted range only', (t) async {
+    String? quote;
+    await t.pumpWidget(
+      host(Center(child: AideaMarkdownBody('first second third', onQuote: (v) => quote = v))),
+    );
+    final text = find.descendant(of: find.byType(AideaMarkdownBody), matching: find.byType(RichText)).first;
+    final rect = t.getRect(text);
+    final start = rect.centerLeft + const Offset(1, 0);
+    final drag = await t.startGesture(start, kind: PointerDeviceKind.mouse);
+    await drag.moveTo(start + Offset(rect.width * 5 / 18, 0));
+    await t.pump();
+    await drag.up();
+    await t.pumpAndSettle();
+    expect(find.text('引用追问'), findsOneWidget);
+    await t.tap(find.text('引用追问'));
+    await t.pumpAndSettle();
+    expect(quote, 'first');
+    expect(find.text('引用追问'), findsNothing);
+  });
+
   testWidgets('preview is opt-in and toolbar actions preserve the draft', (t) async {
     final calls = <String>[];
     await t.pumpWidget(

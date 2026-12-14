@@ -46,6 +46,25 @@ class AgentService extends ChangeNotifier {
       if (entry.value.session.busy && _index.data.containsKey(entry.key))
         info(entry.key).workspace,
   ];
+  AgentSession? loaded(String id) => _sessions[id]?.session;
+
+  // The task list only needs journal summaries. Opening every session would
+  // acquire locks, register listeners and start expiry timers for old chats.
+  Future<List<Json>> taskEvents(String id) async {
+    _requireSession(_index.data, id);
+    final rows = await FileSessionRepository(_store.resolveId(id)).history();
+    return rows
+        .where(
+          (row) => const {
+            'runStarted',
+            'runPaused',
+            'runResumed',
+            'runFinished',
+          }.contains(row['type']),
+        )
+        .toList();
+  }
+
   String? get selected => _index.data['selected'];
   List<SessionInfo> get sessions {
     final items = _index.data.values
