@@ -98,7 +98,7 @@ class _DesktopState extends State<Desktop> {
   // picker path may disappear or point elsewhere while a draft is open.
   String? _editorRoot;
   void _trackEditor() {
-    if (input.text.isEmpty && attachments.isEmpty) {
+    if (!_hasDraft) {
       _editorRoot = null;
     } else {
       _editorRoot ??= _scope?.$2;
@@ -141,15 +141,24 @@ class _DesktopState extends State<Desktop> {
     );
   }
 
-  bool _saveEditor({bool first = true}) {
-    if (input.text.isEmpty && attachments.isEmpty) return true;
-    final root = _editorRoot ?? _scope?.$2;
-    if (root == null) {
+  bool get _hasDraft => input.text.isNotEmpty || attachments.isNotEmpty;
+
+  bool _canLeaveEditor() {
+    if (!_hasDraft) return true;
+    _trackEditor();
+    if (_editorRoot == null) {
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(const SnackBar(content: Text('无法暂存草稿，请先选择可用的工作区')));
       return false;
     }
+    return true;
+  }
+
+  bool _saveEditor({bool first = true}) {
+    if (!_canLeaveEditor()) return false;
+    if (!_hasDraft) return true;
+    final root = _editorRoot!;
     final queue = _drafts[(current, root)] ??= [];
     queue.insert(first ? 0 : queue.length, _snapshot(input.text, root));
     return true;
@@ -226,16 +235,19 @@ class _DesktopState extends State<Desktop> {
   }
 
   Future<void> select(String id) => guard(context, () async {
+    // Opening can wait for the session lock. Save the latest edits only once
+    // that wait succeeds, before committing the navigation and restart target.
+    if (!_canLeaveEditor()) return;
     final ticket = ++selection;
-    final next = await agent.select(id);
-    if (!mounted || selection != ticket) return;
+    final next = await agent.open(id);
+    if (!mounted || selection != ticket || !_saveEditor()) return;
     setState(() {
-      if (!_saveEditor()) return;
       opened[id] = next;
       current = id;
       final queue = _drafts[_scope];
       _load(queue == null || queue.isEmpty ? null : queue.removeAt(0));
     });
+    await agent.select(id);
   });
   void preferences([int tab = 0]) => modal<void>(
     context,
@@ -373,7 +385,15 @@ class _DesktopState extends State<Desktop> {
           _restore(recovery, draft);
           return;
         }
+        // Type-ahead belongs to the welcome page until this session opens.
+        // Only a draft from the same workspace may follow it into the session.
+        final park = _hasDraft && _editorRoot != recovery.$2;
+        if (park && !_saveEditor()) {
+          _restore(recovery, draft);
+          return;
+        }
         setState(() {
+          if (park) _load(null);
           current = id;
           opened[id!] = next;
           archived = false;
