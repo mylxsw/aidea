@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:developer' as developer;
 
 import 'package:http/http.dart' as http;
 
@@ -43,16 +44,20 @@ class _Alerts {
       }
     }
     lastId = id;
-    onAlert!((
-      id: id,
-      type: headers['aidea-global-alert-type'] ?? 'info',
-      pages: (headers['aidea-global-alert-pages'] ?? '')
-          .split(',')
-          .map((s) => s.trim())
-          .where((s) => s.isNotEmpty)
-          .toList(),
-      message: message,
-    ));
+    try {
+      onAlert!((
+        id: id,
+        type: headers['aidea-global-alert-type'] ?? 'info',
+        pages: (headers['aidea-global-alert-pages'] ?? '')
+            .split(',')
+            .map((s) => s.trim())
+            .where((s) => s.isNotEmpty)
+            .toList(),
+        message: message,
+      ));
+    } catch (_) {
+      developer.log("Global alert handler failed", name: "aidea.account");
+    }
   }
 }
 
@@ -110,6 +115,23 @@ class AideaAccountApi {
   Future<T> _request<T>(
     String method,
     String path,
+    T Function(Map<String, dynamic>) parse, {
+    Map<String, dynamic>? queryParameters,
+    Map<String, dynamic>? formData,
+  }) => _decode(
+    method,
+    path,
+    (decoded) {
+      if (decoded is! Map<String, dynamic>) throw const FormatException();
+      return parse(decoded);
+    },
+    queryParameters: queryParameters,
+    formData: formData,
+  );
+
+  Future<T> _decode<T>(
+    String method,
+    String path,
     T Function(dynamic) parse, {
     Map<String, dynamic>? queryParameters,
     Map<String, dynamic>? formData,
@@ -163,7 +185,14 @@ class AideaAccountApi {
       String message = 'HTTP ${response.statusCode}';
       try {
         final data = jsonDecode(body);
-        if (data is Map && data['error'] is String) message = data['error'];
+        if (data is Map && data['error'] is String) {
+          message = data['error'];
+          for (final secret in [token, ..._fields(formData).values]) {
+            if (secret != null && secret.isNotEmpty) {
+              message = message.replaceAll(secret, '[redacted]');
+            }
+          }
+        }
       } on FormatException {
         /* Non-JSON gateway response. */
       }
@@ -171,7 +200,8 @@ class AideaAccountApi {
     }
     _alerts.accept(response.headers);
     try {
-      return parse(body.isEmpty ? null : jsonDecode(body));
+      final decoded = body.isEmpty ? null : jsonDecode(body);
+      return parse(decoded);
     } on FormatException {
       throw AideaApiException(response.statusCode, '服务端响应格式错误');
     } on TypeError {
@@ -307,7 +337,7 @@ class AideaAccountApi {
 
   /// 绑定微信账号
   Future<void> bindWechat({required String code}) async {
-    return _request(
+    return _decode(
       'POST',
       '/v1/auth/bind-wechat/',
       (resp) {},
@@ -316,7 +346,8 @@ class AideaAccountApi {
   }
 
   Future<List<Model>> models() async {
-    return _request('GET', '/v2/models', (resp) {
+    return _decode('GET', '/v2/models', (resp) {
+      if (resp is! List) throw const FormatException();
       var models = <Model>[];
       for (var model in resp) {
         models.add(Model.fromJson(model));
@@ -340,7 +371,7 @@ class AideaAccountApi {
     required String verifyCodeId,
     required String verifyCode,
   }) async {
-    return _request(
+    return _decode(
       'POST',
       '/v1/users/reset-password',
       (resp) {},
@@ -359,7 +390,7 @@ class AideaAccountApi {
     required String verifyCodeId,
     required String verifyCode,
   }) async {
-    return _request(
+    return _decode(
       'POST',
       '/v1/auth/reset-password',
       (resp) {},
@@ -486,7 +517,7 @@ class AideaAccountApi {
     required String verifyCodeId,
     required String verifyCode,
   }) async {
-    return _request(
+    return _decode(
       'DELETE',
       '/v1/users/destroy',
       (resp) {},
@@ -633,7 +664,7 @@ class AideaAccountApi {
       data = data.substring(data.length - 5000);
     }
 
-    return _request(
+    return _decode(
       'POST',
       '/v1/diagnosis/upload',
       formData: {'data': data},
@@ -642,7 +673,7 @@ class AideaAccountApi {
   }
 
   Future<void> updateUserAvatar({required String avatarURL}) async {
-    return _request(
+    return _decode(
       'POST',
       '/v1/users/current/avatar',
       (resp) {},
@@ -652,7 +683,7 @@ class AideaAccountApi {
 
   /// 更新用户昵称
   Future<void> updateUserRealname({required String realname}) async {
-    return _request(
+    return _decode(
       'POST',
       '/v1/users/current/realname',
       (resp) {},
@@ -708,7 +739,7 @@ class AideaAccountApi {
 
   /// 删除 API Key
   Future<void> deleteAPIKey({required int id}) async {
-    return _request('DELETE', '/v1/api-keys/$id', (data) {});
+    return _decode('DELETE', '/v1/api-keys/$id', (data) {});
   }
 
   /// 消息通知列表

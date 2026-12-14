@@ -1,0 +1,111 @@
+import 'package:flutter_agent_harness/harness.dart';
+import 'package:flutter_agent_harness/http_io.dart';
+import 'package:flutter_agent_harness/http_transport.dart'
+    show endpointReference;
+
+enum Protocol { chat, responses, anthropic, gemini }
+
+class ModelDescriptor {
+  const ModelDescriptor(
+    this.provider,
+    this.id, {
+    this.name,
+    this.recommended = false,
+    this.supportReasoning = false,
+  });
+  final String provider, id;
+  final String? name;
+  final bool recommended, supportReasoning;
+  bool get official => provider == 'aidea';
+  Json toJson() => {
+    'provider': provider,
+    'id': id,
+    'name': name,
+    'recommended': recommended,
+    'supportReasoning': supportReasoning,
+  };
+  factory ModelDescriptor.fromJson(Json j) => ModelDescriptor(
+    j['provider'],
+    j['id'],
+    name: j['name'],
+    recommended: j['recommended'] ?? false,
+    supportReasoning: j['supportReasoning'] ?? false,
+  );
+}
+
+/// Private header values and keys are never part of this serializable type.
+class ModelProviderConfig {
+  const ModelProviderConfig(
+    this.id,
+    this.baseUrl, {
+    this.protocol = Protocol.chat,
+    this.endpointPath,
+    this.thinkingBudget,
+    this.includeStreamUsage = true,
+  });
+  final String id, baseUrl;
+  final Protocol protocol;
+  final String? endpointPath;
+  final int? thinkingBudget;
+  final bool includeStreamUsage;
+  // Use the same checks at save time and when opening legacy settings.
+  Transport transport() {
+    final path = endpointPath;
+    if (id == 'aidea' ||
+        id.trim().isEmpty ||
+        (path != null && endpointReference(path).hasQuery)) {
+      throw const FormatException('请填写有效的服务地址，密钥请使用独立的凭据配置');
+    }
+    return ioTransport(baseUrl);
+  }
+
+  Json toJson() {
+    transport();
+    return {
+      'id': id,
+      'baseUrl': baseUrl,
+      'protocol': protocol.name,
+      'endpointPath': endpointPath,
+      'thinkingBudget': thinkingBudget,
+      'includeStreamUsage': includeStreamUsage,
+    };
+  }
+
+  factory ModelProviderConfig.fromJson(Json j) => ModelProviderConfig(
+    j['id'],
+    j['baseUrl'],
+    protocol: Protocol.values.byName(j['protocol']),
+    endpointPath: j['endpointPath'],
+    thinkingBudget: j['thinkingBudget'],
+    includeStreamUsage: j['includeStreamUsage'],
+  );
+  static const presets = [
+    ModelProviderConfig('openai', 'https://api.openai.com/v1'),
+    ModelProviderConfig(
+      'openai-responses',
+      'https://api.openai.com/v1',
+      protocol: Protocol.responses,
+    ),
+    ModelProviderConfig(
+      'anthropic',
+      'https://api.anthropic.com',
+      protocol: Protocol.anthropic,
+    ),
+    ModelProviderConfig(
+      'gemini',
+      'https://generativelanguage.googleapis.com/v1beta',
+      protocol: Protocol.gemini,
+    ),
+    ModelProviderConfig('openrouter', 'https://openrouter.ai/api/v1'),
+    ModelProviderConfig('deepseek', 'https://api.deepseek.com'),
+    ModelProviderConfig(
+      'qwen',
+      'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    ),
+    ModelProviderConfig('kimi', 'https://api.moonshot.cn/v1'),
+    ModelProviderConfig('glm', 'https://open.bigmodel.cn/api/paas/v4'),
+    ModelProviderConfig('doubao', 'https://ark.cn-beijing.volces.com/api/v3'),
+    ModelProviderConfig('minimax', 'https://api.minimaxi.com/v1'),
+    ModelProviderConfig('custom', ''),
+  ];
+}
