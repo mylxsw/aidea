@@ -83,6 +83,9 @@ class Desktop extends StatefulWidget {
   State<Desktop> createState() => _DesktopState();
 }
 
+typedef _Draft = ({String text, List<String> files, String? attachmentRoot});
+typedef _DraftScope = (String?, String);
+
 class _DesktopState extends State<Desktop> {
   V3AppServices get app => widget.app;
   AgentService get agent => app.agent;
@@ -92,6 +95,57 @@ class _DesktopState extends State<Desktop> {
   final opened = <String, AgentSession>{};
   final attachments = <String>[];
   String? attachmentRoot;
+
+  // In memory only. Never combine the editor's attachments with a pending send.
+  final _drafts = <_DraftScope, List<_Draft>>{};
+  _DraftScope? get _scope => workspace == null ? null : (current, workspace!);
+  _Draft _snapshot(String text) => (
+    text: text,
+    files: List<String>.unmodifiable(attachments),
+    attachmentRoot: attachmentRoot,
+  );
+
+  int _editorRevision = 0;
+  void _load(_Draft? draft) {
+    _editorRevision++;
+    input.value = TextEditingValue(
+      text: draft?.text ?? '',
+      selection: TextSelection.collapsed(offset: draft?.text.length ?? 0),
+    );
+    attachments
+      ..clear()
+      ..addAll(draft?.files ?? const []);
+    attachmentRoot = draft?.attachmentRoot;
+  }
+
+  void _saveEditor({bool first = true}) {
+    final scope = _scope;
+    if (scope == null || (input.text.isEmpty && attachments.isEmpty)) return;
+    final queue = _drafts[scope] ??= [];
+    queue.insert(first ? 0 : queue.length, _snapshot(input.text));
+  }
+
+  void _restore(_DraftScope scope, _Draft draft) {
+    if (!mounted) return;
+    setState(() {
+      if (scope != _scope) {
+        (_drafts[scope] ??= []).insert(0, draft);
+        return;
+      }
+      // Keep the next message accessible while the blocked original is retried.
+      _saveEditor();
+      _load(draft);
+    });
+  }
+
+  void _switchDraft() => setState(() {
+    final queue = _drafts[_scope];
+    if (queue == null || queue.isEmpty) return;
+    final draft = queue.removeAt(0);
+    _saveEditor(first: false);
+    _load(draft);
+  });
+
   void syncWorkspace() {
     if (attachments.isNotEmpty && workspace != attachmentRoot) {
       setState(attachments.clear);
@@ -130,9 +184,9 @@ class _DesktopState extends State<Desktop> {
   void start() {
     selection++;
     setState(() {
+      _saveEditor();
       current = null;
-      input.clear();
-      attachments.clear();
+      _load(null);
       archived = false;
       search.clear();
     });
@@ -143,10 +197,11 @@ class _DesktopState extends State<Desktop> {
     final next = await agent.select(id);
     if (!mounted || selection != ticket) return;
     setState(() {
+      _saveEditor();
       opened[id] = next;
       current = id;
-      input.clear();
-      attachments.clear();
+      final queue = _drafts[_scope];
+      _load(queue == null || queue.isEmpty ? null : queue.removeAt(0));
     });
   });
   void preferences([int tab = 0]) => modal<void>(
@@ -181,8 +236,14 @@ class _DesktopState extends State<Desktop> {
     final root = workspace;
     if (root == null) return directory();
     final ticket = selection;
+    // A picker opened for the next draft may return after a blocked send.
+    final revision = _editorRevision;
     final file = await choose('file');
-    if (file == null || !mounted || ticket != selection || root != workspace) {
+    if (file == null ||
+        !mounted ||
+        ticket != selection ||
+        revision != _editorRevision ||
+        root != workspace) {
       return;
     }
     final path = File(file).resolveSymbolicLinksSync(),
@@ -195,7 +256,7 @@ class _DesktopState extends State<Desktop> {
     }
   });
   Future<void> send(String text) => guard(context, () async {
-    if (creating) return;
+    if (creating || session?.busy == true) return;
     if (session?.acceptsText == false) {
       input.text = text;
       return;
@@ -236,7 +297,8 @@ class _DesktopState extends State<Desktop> {
     }
     final model = (info?.model ?? settings.model)!;
     final root = workspace!;
-    final files = attachments.toList();
+    final draft = _snapshot(input.text.trim() == text ? input.text : text);
+    final files = draft.files;
     try {
       app.models.requireAvailable(model);
       if (root != workspace || (files.isNotEmpty && attachments.isEmpty)) {
@@ -248,9 +310,9 @@ class _DesktopState extends State<Desktop> {
     }
     final message = [
       text,
-      if (attachments.isNotEmpty) '工作区附件：${jsonEncode(attachments)}',
+      if (files.isNotEmpty) '工作区附件：${jsonEncode(files)}',
     ].join('\n').trim();
-    input.clear();
+    setState(() => _load(null));
     var id = current;
     if (id == null) {
       final ticket = ++selection;
@@ -258,25 +320,26 @@ class _DesktopState extends State<Desktop> {
       try {
         id = await agent.create(
           message.characters.take(24).toString(),
-          workspace: Directory(files.isEmpty ? root : attachmentRoot!),
+          workspace: Directory(files.isEmpty ? root : draft.attachmentRoot!),
           model: model,
         );
         final next = await agent.open(id);
-        if (!mounted || ticket != selection) return;
+        if (!mounted || ticket != selection) {
+          _restore((id, root), draft);
+          return;
+        }
         setState(() {
           current = id;
           opened[id!] = next;
           archived = false;
         });
       } catch (_) {
-        if (mounted && selection == ticket) input.text = text;
+        _restore((id, root), draft);
         rethrow;
       } finally {
         if (mounted) setState(() => creating = false);
       }
     }
-    setState(attachments.clear);
-    final ticket = selection;
     try {
       if (session!.conversation.status == 'paused') {
         await agent.resumeWithAnswer(id, QuestionAnswer.text(message));
@@ -284,13 +347,7 @@ class _DesktopState extends State<Desktop> {
         await agent.send(id, message);
       }
     } on ModelUnavailable {
-      // The binding may have disappeared while waiting for the session lock.
-      if (mounted && ticket == selection) {
-        if (input.text.isEmpty) input.text = text;
-        if (workspace == root && attachments.isEmpty) {
-          setState(() => attachments.addAll(files));
-        }
-      }
+      _restore((id, root), draft);
       rethrow;
     }
   });
@@ -356,6 +413,7 @@ class _DesktopState extends State<Desktop> {
           // Detach listeners before the service disposes the session.
           setState(() => opened.remove(s.id));
           if (current == s.id) start();
+          _drafts.removeWhere((key, _) => key.$1 == s.id);
           await agent.delete(s.id);
         }
       case '置顶' || '取消置顶':
@@ -511,6 +569,8 @@ class _DesktopState extends State<Desktop> {
     ]),
     builder: (context, _) {
       final s = session, meta = info;
+      final busy = creating || s?.busy == true;
+      final saved = _drafts[_scope]?.firstOrNull;
       return CallbackShortcuts(
         bindings: {
           const SingleActivator(LogicalKeyboardKey.keyN, meta: true): start,
@@ -577,12 +637,26 @@ class _DesktopState extends State<Desktop> {
                           ),
                   ),
                 ),
+                if (saved != null)
+                  AideaButtonListItem(
+                    '切换草稿',
+                    subtitle: saved.text.isEmpty
+                        ? saved.files.join('、')
+                        : saved.text,
+                    leading: const Icon(Icons.swap_vert_rounded),
+                    value: saved.files.isEmpty
+                        ? null
+                        : '${saved.files.length} 个附件',
+                    disabled: busy,
+                    onPressed: _switchDraft,
+                  ),
                 AideaComposer(
                   controller: input,
                   clearOnSend: false,
                   onSend: send,
                   enabled: s?.acceptsText ?? true,
-                  busy: creating || s?.busy == true,
+                  busy: busy,
+                  placeholder: busy ? '任务进行中，可以先写下一条' : '给 AIdea 发送消息',
                   onStop: s == null
                       ? null
                       : () => guard(context, s.cancelAsync),
