@@ -10,7 +10,7 @@ final _foundations = [
   _Demo(
     '玻璃材质',
     'AideaGlassSurface',
-    Icons.layers_outlined,
+    LucideIcons.layers,
     [_tier, _nested],
     (context, a) {
       final tier = a.get(_tier), nested = a.get(_nested), t = context.aidea;
@@ -23,7 +23,7 @@ final _foundations = [
           Row(
             spacing: 8,
             children: [
-              const Icon(Icons.layers_outlined),
+              const Icon(LucideIcons.layers),
               Expanded(child: Text(label, style: t.typography.heading)),
             ],
           ),
@@ -55,7 +55,7 @@ final _foundations = [
   _Demo(
     '语义色',
     'AideaColors',
-    Icons.palette_outlined,
+    LucideIcons.palette,
     [_swatch],
     (context, a) {
       final filter = a.get(_swatch);
@@ -132,7 +132,7 @@ final _foundations = [
     aliases: 'AideaTheme AideaThemeData tokens 颜色',
     full: true,
   ),
-  _Demo('排版', 'AideaTypography', Icons.title_rounded, [_font], (context, a) {
+  _Demo('排版', 'AideaTypography', LucideIcons.heading, [_font], (context, a) {
     final t = context.type, v = a.get(_font);
     return (
       view: Column(
@@ -163,7 +163,7 @@ final _foundations = [
 )""",
     );
   }, aliases: '字体 typography'),
-  _Demo('间距与尺寸', 'AideaSpacing', Icons.straighten_outlined, [_measure], (context, a) {
+  _Demo('间距与尺寸', 'AideaSpacing', LucideIcons.ruler, [_measure], (context, a) {
     final v = a.get(_measure), t = context.aidea, r = t.radii, m = t.metrics;
     final values = switch (v) {
       'radii' => {
@@ -202,7 +202,7 @@ final _foundations = [
           : 'AideaTheme.of(context).$v.${values.keys.first}',
     );
   }, aliases: 'AideaRadii AideaControlMetrics AideaDensity 圆角 密度'),
-  _Demo('动效', 'AideaMotion', Icons.animation_rounded, [_motion, _index], (context, a) {
+  _Demo('动效', 'AideaMotion', LucideIcons.blend, [_motion, _index], (context, a) {
     final reduced = a.get(_motion), i = a.get(_index);
     return (
       view: AideaTheme(
@@ -223,7 +223,7 @@ final _foundations = [
 )''',
     );
   }),
-  _Demo('厂商标识', 'AideaProviderMark', Icons.hub_outlined, [_provider], (context, a) {
+  _Demo('厂商标识', 'AideaProviderMark', LucideIcons.network, [_provider], (context, a) {
     final provider = a.get(_provider);
     return (
       view: Row(
@@ -238,7 +238,7 @@ final _foundations = [
       code: 'AideaProviderMark(AideaProvider.${provider.name})',
     );
   }, aliases: AideaProvider.values.map((p) => p.label).join(' ')),
-  _Demo('内容卡片', 'AideaCard', Icons.crop_16_9_rounded, [_selected, _shadow], (context, a) {
+  _Demo('内容卡片', 'AideaCard', LucideIcons.rectangleHorizontal, [_selected, _shadow], (context, a) {
     final selected = a.get(_selected), shadow = a.get(_shadow);
     return (
       view: AideaCard(
@@ -249,7 +249,7 @@ final _foundations = [
           spacing: 12,
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(Icons.calendar_today_outlined),
+            const Icon(LucideIcons.calendar),
             Flexible(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -260,7 +260,7 @@ final _foundations = [
                 ],
               ),
             ),
-            if (selected) Icon(Icons.check_rounded, color: context.colors.accent),
+            if (selected) Icon(LucideIcons.check, color: context.colors.accent),
           ],
         ),
       ),
@@ -273,7 +273,7 @@ final _foundations = [
 )""",
     );
   }),
-  _Demo('分区与分组', 'AideaSection', Icons.table_rows_outlined, [_checkValue], (context, a) {
+  _Demo('分区与分组', 'AideaSection', LucideIcons.rows3, [_checkValue], (context, a) {
     final v = a.get(_checkValue);
     return (
       view: AideaSection(
@@ -282,9 +282,15 @@ final _foundations = [
           children: [
             AideaButtonListItem(
               '任务完成',
+              leading: AideaSettingIcon(LucideIcons.bell, color: context.colors.critical),
               trailing: AideaSwitch(value: v, onChanged: (next) => a.set(_checkValue, next)),
             ),
-            const AideaButtonListItem('声音', value: '默认', chevron: true),
+            const AideaButtonListItem(
+              '声音',
+              leading: AideaSettingIcon(LucideIcons.volume2, color: Color(0xff007aff)),
+              value: '默认',
+              chevron: true,
+            ),
           ],
         ),
       ),
@@ -292,12 +298,12 @@ final _foundations = [
           """AideaSection(
   title: '通知',
   child: AideaGroupedSurface(children: [
-    AideaButtonListItem('任务完成', trailing: AideaSwitch(value: $v, onChanged: (v) {})),
-    const AideaButtonListItem('声音', value: '默认', chevron: true),
+    AideaButtonListItem('任务完成',leading:AideaSettingIcon(LucideIcons.bell,color:context.colors.critical), trailing: AideaSwitch(value: $v, onChanged: (v) {})),
+    const AideaButtonListItem('声音',leading:AideaSettingIcon(LucideIcons.volume2,color:Color(0xff007aff)), value: '默认', chevron: true),
   ]),
 )""",
     );
-  }, aliases: 'AideaGroupedSurface 分割线'),
+  }, aliases: 'AideaGroupedSurface AideaSettingIcon 分割线'),
 ];
 
 class _GlassComparison extends StatelessWidget {
@@ -334,8 +340,7 @@ class _GlassComparison extends StatelessWidget {
                         children: [
                           Text(['透明', '常规', '厚'][tier.index], style: t.typography.heading),
                           const Spacer(),
-                          if (tier == args.get(_tier))
-                            const Icon(Icons.check_circle_outline_rounded, size: 16),
+                          if (tier == args.get(_tier)) const Icon(LucideIcons.circleCheck, size: 16),
                         ],
                       ),
                       Text(
@@ -369,17 +374,17 @@ class _GlassMetrics extends StatelessWidget {
       children: [
         AideaButtonListItem(
           '模糊半径',
-          leading: const Icon(Icons.blur_on),
+          leading: const Icon(LucideIcons.blend),
           value: t.reducedTransparency ? '0 pt' : '${spec.blur.round()} pt',
         ),
         AideaButtonListItem(
           '饱和度',
-          leading: const Icon(Icons.tonality_outlined),
+          leading: const Icon(LucideIcons.contrast),
           value: t.reducedTransparency ? '100%' : '${(AideaGlassSpec.saturation * 100).round()}%',
         ),
         AideaButtonListItem(
           '表面不透明度',
-          leading: const Icon(Icons.opacity_rounded),
+          leading: const Icon(LucideIcons.droplet),
           value: t.reducedTransparency ? '100%' : '${(spec.tint.a * 100).round()}%',
         ),
       ],

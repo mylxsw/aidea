@@ -73,8 +73,8 @@ void main() {
       ),
     );
     await tester.tap(find.text('route.dart'));
-    await tester.tap(find.byIcon(Icons.close));
-    await tester.tap(find.byIcon(Icons.edit_outlined));
+    await tester.tap(find.byIcon(LucideIcons.x));
+    await tester.tap(find.byIcon(LucideIcons.pencil));
     expect(calls, [1, 2, 3]);
   });
   testWidgets('provider key is obscured, MCP tools expand and toggle', (tester) async {
@@ -195,8 +195,8 @@ void main() {
     expect(sent, isNull);
     await tester.tap(find.byType(AideaCheckbox));
     await tester.pump();
-    await tester.tap(find.byIcon(Icons.apple));
-    await tester.tap(find.byIcon(Icons.wechat));
+    await tester.tap(find.byIcon(LucideIcons.apple));
+    await tester.tap(find.byIcon(LucideIcons.messagesSquare));
     expect(social, 2);
     await tester.tap(find.text('继续'));
     await tester.pumpAndSettle();

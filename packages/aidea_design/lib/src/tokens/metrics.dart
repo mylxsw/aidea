@@ -60,7 +60,7 @@ class AideaControlMetrics {
   double get small => touch ? 34 : 24;
   double get fontSize => touch ? 15 : 13;
   double get listInset => touch ? 16 : 14;
-  double get leadingSlot => touch ? 28 : 24;
+  double get leadingSlot => 28;
   double get listGap => 12;
   double get hairline => .5;
   double get icon => touch ? 21 : 18;

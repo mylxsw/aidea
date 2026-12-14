@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../theme/aidea_theme.dart';
 import '../../tokens/metrics.dart';
@@ -56,7 +57,7 @@ class _FieldState extends State<AideaTextField> {
   Widget _suffix() {
     if (widget.obscureText && widget.revealable) {
       return AideaIconButton(
-        revealed ? Icons.visibility_off_outlined : Icons.visibility_outlined,
+        revealed ? LucideIcons.eyeOff : LucideIcons.eye,
         tooltip: revealed ? '隐藏密码' : '显示密码',
         size: AideaSize.small,
         onPressed: () => setState(() => revealed = !revealed),
@@ -68,7 +69,7 @@ class _FieldState extends State<AideaTextField> {
       builder: (context, value, _) => value.text.isEmpty
           ? widget.trailing ?? const SizedBox.shrink()
           : AideaIconButton(
-              Icons.cancel_rounded,
+              LucideIcons.circleX,
               tooltip: '清除',
               size: AideaSize.small,
               onPressed: () {

@@ -1,8 +1,22 @@
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../foundation/action.dart';
 import '../../theme/aidea_theme.dart';
 import '../surface/materials.dart';
+
+class AideaSettingIcon extends StatelessWidget {
+  const AideaSettingIcon(this.icon, {super.key, required this.color});
+  final IconData icon;
+  final Color color;
+  @override
+  Widget build(BuildContext context) => Container(
+    width: 28,
+    height: 28,
+    decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(8)),
+    child: Icon(icon, size: 16, color: Colors.white),
+  );
+}
 
 class AideaButtonListItem extends StatelessWidget implements AideaGroupedRow {
   const AideaButtonListItem(
@@ -99,7 +113,9 @@ class AideaButtonListItem extends StatelessWidget implements AideaGroupedRow {
                               message: subtitle!,
                               child: Text(
                                 subtitle!,
-                                style: t.typography.caption,
+                                style: t.typography.caption.copyWith(
+                                  color: grouped && c.isDark ? c.labelTertiary : c.labelSecondary,
+                                ),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                               ),
@@ -115,7 +131,7 @@ class AideaButtonListItem extends StatelessWidget implements AideaGroupedRow {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: t.typography.body.copyWith(
-                            color: c.labelSecondary,
+                            color: grouped && c.isDark ? c.labelTertiary : c.labelSecondary,
                             fontFeatures: const [FontFeature.tabularFigures()],
                           ),
                         ),
@@ -125,8 +141,8 @@ class AideaButtonListItem extends StatelessWidget implements AideaGroupedRow {
               ),
             ),
             ?trailing,
-            if (checked) Icon(Icons.check_rounded, color: c.accent),
-            if (chevron) Icon(Icons.chevron_right_rounded, size: t.metrics.smallIcon, color: c.labelTertiary),
+            if (checked) Icon(LucideIcons.check, color: c.accent),
+            if (chevron) Icon(LucideIcons.chevronRight, size: t.metrics.smallIcon, color: c.labelTertiary),
           ],
         ),
       ),

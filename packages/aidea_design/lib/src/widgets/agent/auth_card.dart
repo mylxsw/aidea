@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../foundation/action.dart';
 import '../../theme/aidea_theme.dart';
@@ -238,7 +239,7 @@ class _AuthState extends State<AideaAuthCard> {
                     Row(
                       children: [
                         AideaIconButton(
-                          Icons.chevron_left,
+                          LucideIcons.chevronLeft,
                           tooltip: '返回',
                           onPressed: () => go(AideaAuthMode.account),
                         ),
@@ -263,7 +264,7 @@ class _AuthState extends State<AideaAuthCard> {
                       controller: account,
                       enabled: !widget.busy,
                       placeholder: '手机号或邮箱',
-                      leading: const Icon(Icons.person_outline),
+                      leading: const Icon(LucideIcons.user),
                       hint: first ? '未注册的账号验证后将自动注册' : null,
                       onSubmitted: first ? (_) => submit() : null,
                       onChanged: (_) => code.clear(),
@@ -363,10 +364,16 @@ class _AuthState extends State<AideaAuthCard> {
                       spacing: 14,
                       children: [
                         if (widget.onApple != null)
-                          social(Icons.apple, '通过 Apple 登录', widget.onApple!, t.colors.label, t.colors.bg),
+                          social(
+                            LucideIcons.apple,
+                            '通过 Apple 登录',
+                            widget.onApple!,
+                            t.colors.label,
+                            t.colors.bg,
+                          ),
                         if (widget.onWechat != null)
                           social(
-                            Icons.wechat,
+                            LucideIcons.messagesSquare,
                             '微信登录',
                             widget.onWechat!,
                             t.colors.card,
@@ -491,7 +498,7 @@ class AideaAccountAvatar extends StatelessWidget {
         backgroundColor: Colors.transparent,
         foregroundImage: image,
         child: initial == null
-            ? Icon(Icons.person, color: context.colors.onAccent)
+            ? Icon(LucideIcons.user, color: context.colors.onAccent)
             : Text(
                 initial,
                 style: context.type.caption.copyWith(

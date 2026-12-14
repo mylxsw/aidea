@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../theme/aidea_theme.dart';
 import '../../tokens/metrics.dart';
@@ -13,7 +14,8 @@ enum AideaTaskStatus {
   paused('已暂停'),
   done('已完成'),
   denied('已拒绝'),
-  failed('失败');
+  failed('失败'),
+  queued('排队中');
 
   const AideaTaskStatus(this.label);
   final String label;
@@ -31,6 +33,7 @@ class AideaTaskStatusGlyph extends StatelessWidget {
       child: SizedBox.square(
         dimension: 18,
         child: switch (status) {
+          AideaTaskStatus.queued => Icon(LucideIcons.circleDashed, color: c.labelTertiary, size: 16),
           AideaTaskStatus.running => AideaProgressRing(value: progress == 0 ? null : progress),
           AideaTaskStatus.waitingConfirm => DecoratedBox(
             decoration: BoxDecoration(shape: BoxShape.circle, color: c.accentFill),
@@ -45,13 +48,13 @@ class AideaTaskStatusGlyph extends StatelessWidget {
               ),
             ),
           ),
-          AideaTaskStatus.paused => Icon(Icons.pause_circle_outline_rounded, color: c.caution, size: 18),
+          AideaTaskStatus.paused => Icon(LucideIcons.circlePause, color: c.caution, size: 18),
           AideaTaskStatus.done => DecoratedBox(
             decoration: BoxDecoration(shape: BoxShape.circle, color: c.positive.withValues(alpha: .14)),
-            child: Icon(Icons.check_rounded, color: c.positive, size: 14),
+            child: Icon(LucideIcons.check, color: c.positive, size: 14),
           ),
-          AideaTaskStatus.denied => Icon(Icons.block_rounded, color: c.caution, size: 18),
-          AideaTaskStatus.failed => Icon(Icons.error_outline_rounded, color: c.critical, size: 18),
+          AideaTaskStatus.denied => Icon(LucideIcons.ban, color: c.caution, size: 18),
+          AideaTaskStatus.failed => Icon(LucideIcons.circleAlert, color: c.critical, size: 18),
         },
       ),
     );
@@ -59,11 +62,34 @@ class AideaTaskStatusGlyph extends StatelessWidget {
 }
 
 class AideaTaskStep {
-  const AideaTaskStep(this.title, this.status, {this.detail, this.tool, this.elapsed});
+  const AideaTaskStep(
+    this.title,
+    this.status, {
+    this.detail,
+    this.tool,
+    this.elapsed,
+    this.description,
+    this.progress,
+  });
   final String title;
   final AideaTaskStatus status;
-  final String? detail, tool;
+  final String? detail, tool, description;
   final Duration? elapsed;
+
+  /// Fraction of this step alone. The card tracks overall progress separately.
+  final double? progress;
+
+  /// Denied steps count as processed (skipped), without reporting a successful write.
+  static double overallProgress(List<AideaTaskStep> steps) {
+    if (steps.isEmpty) return 0;
+    final completed = steps
+        .where((s) => s.status == AideaTaskStatus.done || s.status == AideaTaskStatus.denied)
+        .length;
+    final active = steps
+        .where((s) => s.status == AideaTaskStatus.running || s.status == AideaTaskStatus.paused)
+        .firstOrNull;
+    return (completed + (active?.progress ?? 0).clamp(0, 1)) / steps.length;
+  }
 }
 
 class AideaTaskCard extends StatefulWidget {
@@ -105,6 +131,41 @@ class _TaskState extends State<AideaTaskCard> {
     final t = context.aidea, c = t.colors;
     final status = widget.status;
     final complete = widget.steps.where((s) => s.status == AideaTaskStatus.done).length;
+    final current = widget.steps.indexWhere((step) => step.status == status);
+    final position = '第 ${current + 1}/${widget.steps.length} 步';
+    final summary = switch (status) {
+      AideaTaskStatus.running when current >= 0 => '$position · ${widget.steps[current].title}',
+      AideaTaskStatus.paused when current >= 0 => '${status.label} · $position',
+      AideaTaskStatus.waitingConfirm ||
+      AideaTaskStatus.denied when current >= 0 => '${status.label} · ${widget.steps[current].title}',
+      _ => '${status.label} · $complete / ${widget.steps.length} 步',
+    };
+    final details = !expanded
+        ? const SizedBox.shrink()
+        : Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (status != AideaTaskStatus.done && status != AideaTaskStatus.denied)
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  child: AideaProgressBar(value: widget.progress),
+                ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 6, 14, 8),
+                child: Column(
+                  children: [
+                    for (final (i, step) in widget.steps.indexed)
+                      _StepRow(
+                        key: ValueKey((i, step.title)),
+                        step: step,
+                        last: i + 1 == widget.steps.length,
+                      ),
+                  ],
+                ),
+              ),
+              ?widget.footer,
+            ],
+          );
     return AideaCard(
       padding: EdgeInsets.zero,
       child: Column(
@@ -132,7 +193,7 @@ class _TaskState extends State<AideaTaskCard> {
                           overflow: TextOverflow.ellipsis,
                         ),
                         Text(
-                          '${status.label} · $complete / ${widget.steps.length} 步',
+                          summary,
                           style: t.typography.caption.copyWith(
                             color: status == AideaTaskStatus.waitingConfirm ? c.accent : null,
                           ),
@@ -146,154 +207,134 @@ class _TaskState extends State<AideaTaskCard> {
                       status == AideaTaskStatus.running ? '暂停' : '继续',
                       role: AideaButtonRole.text,
                       size: AideaSize.small,
-                      leading: Icon(
-                        status == AideaTaskStatus.running ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                      ),
+                      leading: Icon(status == AideaTaskStatus.running ? LucideIcons.pause : LucideIcons.play),
                       onPressed: status == AideaTaskStatus.running ? widget.onPause : widget.onResume,
                     ),
                   AnimatedRotation(
                     turns: expanded ? .5 : 0,
                     duration: t.motion.toggle,
-                    child: Icon(Icons.expand_more, color: c.labelTertiary),
+                    child: Icon(LucideIcons.chevronDown, color: c.labelTertiary),
                   ),
                 ],
               ),
             ),
           ),
-          AnimatedSize(
-            alignment: Alignment.topCenter,
-            curve: Curves.easeOutCubic,
-            duration: t.motion.toggle,
-            child: !expanded
-                ? const SizedBox.shrink()
-                : Column(
-                    mainAxisSize: MainAxisSize.min,
+          if (t.reducedMotion)
+            details
+          else
+            AnimatedSize(
+              alignment: Alignment.topCenter,
+              curve: Curves.easeOutCubic,
+              duration: t.motion.toggle,
+              child: details,
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _StepRow extends StatefulWidget {
+  const _StepRow({super.key, required this.step, required this.last});
+  final AideaTaskStep step;
+  final bool last;
+  @override
+  State<_StepRow> createState() => _StepRowState();
+}
+
+class _StepRowState extends State<_StepRow> {
+  bool open = false;
+  @override
+  Widget build(BuildContext context) {
+    final t = context.aidea, c = t.colors, step = widget.step;
+    final waiting = step.status == AideaTaskStatus.waitingConfirm;
+    final expandable = step.description != null;
+    return Stack(
+      children: [
+        if (!widget.last)
+          Positioned(
+            left: 8.25,
+            top: t.touch ? 31 : 26,
+            bottom: 0,
+            width: 1.5,
+            child: ColoredBox(
+              color: step.status == AideaTaskStatus.done
+                  ? Color.alphaBlend(c.positive.withValues(alpha: .35), c.separator)
+                  : c.separator,
+            ),
+          ),
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Semantics(
+              expanded: expandable ? open : null,
+              child: AideaAction(
+                radius: BorderRadius.circular(10),
+                scale: false,
+                onPressed: expandable ? () => setState(() => open = !open) : null,
+                child: Container(
+                  constraints: BoxConstraints(minHeight: t.touch ? 44 : 34),
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: Row(
+                    spacing: 10,
                     children: [
-                      if (status != AideaTaskStatus.done)
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 14),
-                          child: AideaProgressBar(value: widget.progress),
-                        ),
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(14, 6, 14, 8),
+                      ColoredBox(
+                        color: c.card,
+                        child: AideaTaskStatusGlyph(step.status, progress: step.progress),
+                      ),
+                      Expanded(
                         child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            for (final (i, step) in widget.steps.indexed)
-                              Stack(
-                                children: [
-                                  if (i + 1 < widget.steps.length)
-                                    Positioned(
-                                      top: 0,
-                                      left: 8.25,
-                                      bottom: 0,
-                                      child: Align(
-                                        alignment: Alignment.bottomCenter,
-                                        child: FractionallySizedBox(
-                                          heightFactor: .5,
-                                          child: Container(
-                                            width: 1.5,
-                                            color: step.status == AideaTaskStatus.done
-                                                ? c.positive.withValues(alpha: .38)
-                                                : c.separator,
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  if (i > 0)
-                                    Positioned(
-                                      top: 0,
-                                      left: 8.25,
-                                      bottom: 0,
-                                      child: Align(
-                                        alignment: Alignment.topCenter,
-                                        child: FractionallySizedBox(
-                                          heightFactor: .5,
-                                          child: Container(
-                                            width: 1.5,
-                                            color: widget.steps[i - 1].status == AideaTaskStatus.done
-                                                ? c.positive.withValues(alpha: .38)
-                                                : c.separator,
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  Container(
-                                    constraints: BoxConstraints(minHeight: t.touch ? 44 : 34),
-                                    padding: const EdgeInsets.symmetric(vertical: 6),
-                                    child: Row(
-                                      spacing: 10,
-                                      children: [
-                                        ColoredBox(
-                                          color: c.card,
-                                          child: AideaTaskStatusGlyph(step.status, progress: widget.progress),
-                                        ),
-                                        Expanded(
-                                          child: Column(
-                                            crossAxisAlignment: CrossAxisAlignment.start,
-                                            children: [
-                                              Text(
-                                                step.title,
-                                                style: t.typography.body.copyWith(
-                                                  fontWeight: FontWeight.w500,
-                                                ),
-                                              ),
-                                              if (step.detail != null)
-                                                Text(
-                                                  step.detail!,
-                                                  style: t.typography.caption.copyWith(
-                                                    color: step.status == AideaTaskStatus.running
-                                                        ? c.accentInk
-                                                        : c.labelSecondary,
-                                                  ),
-                                                ),
-                                            ],
-                                          ),
-                                        ),
-                                        if (step.elapsed != null)
-                                          Text(
-                                            '${step.elapsed!.inSeconds} 秒',
-                                            style: t.typography.caption.copyWith(
-                                              fontFeatures: AideaTypography.tabularFigures,
-                                            ),
-                                          ),
-                                        if (step.tool != null)
-                                          ConstrainedBox(
-                                            constraints: const BoxConstraints(maxWidth: 64),
-                                            child: Container(
-                                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                                              decoration: BoxDecoration(
-                                                color: step.status == AideaTaskStatus.waitingConfirm
-                                                    ? c.accentTint
-                                                    : c.fillSecondary,
-                                                borderRadius: BorderRadius.circular(6),
-                                              ),
-                                              child: Text(
-                                                step.tool!,
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: t.typography.caption.copyWith(
-                                                  fontSize: t.touch ? 12 : 11,
-                                                  color: step.status == AideaTaskStatus.waitingConfirm
-                                                      ? c.accentInk
-                                                      : c.labelSecondary,
-                                                ),
-                                              ),
-                                            ),
-                                          ),
-                                      ],
-                                    ),
-                                  ),
-                                ],
+                            Text(step.title, style: t.typography.body.copyWith(fontWeight: FontWeight.w500)),
+                            if (step.detail != null)
+                              Text(
+                                step.detail!,
+                                style: t.typography.caption.copyWith(
+                                  color: step.status == AideaTaskStatus.running ? c.accent : c.labelTertiary,
+                                ),
                               ),
                           ],
                         ),
                       ),
-                      ?widget.footer,
+                      if (step.elapsed != null)
+                        Text(
+                          '${step.elapsed!.inSeconds} 秒',
+                          style: t.typography.caption.copyWith(fontFeatures: AideaTypography.tabularFigures),
+                        ),
+                      if (step.tool != null)
+                        Container(
+                          constraints: const BoxConstraints(maxWidth: 72),
+                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: waiting ? c.accentTint : c.fillSecondary,
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            step.tool!,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: t.typography.caption.copyWith(
+                              fontSize: t.touch ? 12 : 11,
+                              color: waiting ? c.accent : c.labelTertiary,
+                            ),
+                          ),
+                        ),
                     ],
                   ),
-          ),
-        ],
-      ),
+                ),
+              ),
+            ),
+            if (expandable && open)
+              Container(
+                margin: const EdgeInsets.fromLTRB(30, 2, 0, 8),
+                padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
+                decoration: BoxDecoration(color: c.bgSecondary, borderRadius: BorderRadius.circular(10)),
+                child: SelectableText(step.description!, style: t.typography.caption.copyWith(height: 1.6)),
+              ),
+          ],
+        ),
+      ],
     );
   }
 }
@@ -307,9 +348,12 @@ class AideaConfirmCard extends StatelessWidget {
     required this.details,
     required this.onDecision,
     this.detailColors = const {},
+    this.tool,
+    this.safetyNote,
     this.decision = AideaDecision.pending,
   });
   final String title;
+  final String? tool, safetyNote;
   final Map<String, String> details;
   final Map<String, Color> detailColors;
   final ValueChanged<AideaDecision> onDecision;
@@ -318,11 +362,11 @@ class AideaConfirmCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = context.aidea, c = t.colors, pending = decision == AideaDecision.pending;
     return AideaCard(
-      tint: pending ? c.accent.withValues(alpha: .024) : null,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
       shadows: pending
           ? [BoxShadow(color: c.accent.withValues(alpha: .1), offset: const Offset(0, 6), blurRadius: 24)]
           : null,
-      border: pending ? Border.all(color: c.accent.withValues(alpha: .46)) : null,
+      border: pending ? Border.all(color: c.accent.withValues(alpha: .40)) : null,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: 10,
@@ -331,10 +375,12 @@ class AideaConfirmCard extends StatelessWidget {
             Row(
               spacing: 6,
               children: [
-                Icon(Icons.shield_outlined, color: c.accent, size: t.metrics.smallIcon),
-                Text(
-                  '需要你的确认',
-                  style: t.typography.caption.copyWith(color: c.accent, fontWeight: FontWeight.w600),
+                Icon(LucideIcons.shieldAlert, color: c.accent, size: t.metrics.smallIcon),
+                Flexible(
+                  child: Text(
+                    tool == null ? '需要你的确认' : '需要你确认 · $tool',
+                    style: t.typography.caption.copyWith(color: c.accent, fontWeight: FontWeight.w600),
+                  ),
                 ),
               ],
             )
@@ -351,7 +397,7 @@ class AideaConfirmCard extends StatelessWidget {
                 spacing: 8,
                 children: [
                   Icon(
-                    decision == AideaDecision.approved ? Icons.check_rounded : Icons.close_rounded,
+                    decision == AideaDecision.approved ? LucideIcons.check : LucideIcons.x,
                     color: decision == AideaDecision.approved ? c.positive : c.labelSecondary,
                   ),
                   Text(decision == AideaDecision.approved ? '已批准' : '已拒绝', style: t.typography.control),
@@ -379,15 +425,21 @@ class AideaConfirmCard extends StatelessWidget {
                               decoration: BoxDecoration(borderRadius: BorderRadius.circular(2), color: color),
                             ),
                           SizedBox(
-                            width: 52,
+                            width: t.touch ? 84 : 72,
                             child: Text(
                               e.key,
                               style: t.typography.caption.copyWith(
+                                color: c.isDark ? c.labelTertiary : c.labelSecondary,
                                 fontFeatures: AideaTypography.tabularFigures,
                               ),
                             ),
                           ),
-                          Expanded(child: Text(e.value, style: t.typography.body)),
+                          Expanded(
+                            child: Text(
+                              e.value,
+                              style: t.typography.body.copyWith(fontSize: t.touch ? 14 : 12.5),
+                            ),
+                          ),
                         ],
                       ),
                     ),
@@ -395,20 +447,41 @@ class AideaConfirmCard extends StatelessWidget {
                 ],
               ),
             ),
-            Align(
-              alignment: Alignment.centerRight,
-              child: Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  AideaButton('拒绝', onPressed: () => onDecision(AideaDecision.rejected)),
-                  AideaButton(
-                    '批准',
-                    role: AideaButtonRole.primary,
-                    onPressed: () => onDecision(AideaDecision.approved),
-                  ),
-                ],
-              ),
+            LayoutBuilder(
+              builder: (context, box) {
+                final actions = Wrap(
+                  alignment: WrapAlignment.end,
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    AideaButton('拒绝', onPressed: () => onDecision(AideaDecision.rejected)),
+                    AideaButton(
+                      '批准',
+                      role: AideaButtonRole.primary,
+                      onPressed: () => onDecision(AideaDecision.approved),
+                    ),
+                  ],
+                );
+                final note = Text(
+                  safetyNote ?? '',
+                  style: t.typography.caption.copyWith(color: c.isDark ? c.labelTertiary : c.labelSecondary),
+                );
+                if (safetyNote == null) return Align(alignment: Alignment.centerRight, child: actions);
+                if (box.maxWidth < (t.touch ? 340 : 260) || MediaQuery.textScalerOf(context).scale(14) > 17) {
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    spacing: 8,
+                    children: [note, actions],
+                  );
+                }
+                return Row(
+                  spacing: 8,
+                  children: [
+                    Expanded(child: note),
+                    actions,
+                  ],
+                );
+              },
             ),
           ],
         ],

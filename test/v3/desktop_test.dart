@@ -64,6 +64,9 @@ void main() {
 
     await waitFor(() => find.byType(AideaEmptyState).evaluate().isEmpty);
     await tester.pumpAndSettle();
+    expect(find.byType(AideaSplitPane), findsNothing);
+    await tester.tap(find.byTooltip('检视面板'));
+    await tester.pumpAndSettle();
     expect(find.byType(AideaSplitPane), findsOneWidget);
     expect(find.text('文件任务'), findsOneWidget);
     await tester.tap(find.byType(AideaModelPickerPill));

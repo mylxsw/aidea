@@ -66,19 +66,8 @@ class AideaGlassSurface extends StatelessWidget {
           : t.reducedTransparency
           ? spec.solid
           : spec.tint,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          gradient: t.reducedTransparency
-              ? null
-              : RadialGradient(
-                  center: const Alignment(-.38, -1.1),
-                  radius: 1.35,
-                  colors: [c.sheen, c.sheen.withValues(alpha: 0)],
-                ),
-        ),
-        child: AideaGlassScope(
-          child: Padding(padding: padding, child: child),
-        ),
+      child: AideaGlassScope(
+        child: Padding(padding: padding, child: child),
       ),
     );
     if (!nested && !t.reducedTransparency) {
@@ -86,7 +75,7 @@ class AideaGlassSurface extends StatelessWidget {
     }
     final clip = oval ? ClipOval(child: body) : ClipRRect(borderRadius: shape, child: body);
     final edge = nested
-        ? c.hairline
+        ? Colors.transparent
         : t.reducedTransparency
         ? c.glassSolidEdge
         : c.glassEdge;
@@ -149,7 +138,7 @@ class _Rim extends CustomPainter {
       ..style = PaintingStyle.stroke
       ..strokeWidth = .5
       ..color = edge;
-    canvas.drawRRect(r.inflate(.25), stroke);
+    if (edge.a != 0) canvas.drawRRect(r.inflate(.25), stroke);
     // Subtract the shifted silhouette, just like two CSS inset shadows.
     // This follows the top and bottom arcs without lighting vertical edges.
     final silhouette = Path()..addRRect(r);

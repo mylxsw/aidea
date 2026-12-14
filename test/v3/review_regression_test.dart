@@ -171,6 +171,8 @@ void main() {
     expect(events.map((e) => e.attemptId).toSet(), hasLength(1));
     expect(events.map((e) => e.outputTokens), [1, 3]);
     await mount(t, f);
+    await t.tap(find.byTooltip('检视面板'));
+    await t.pumpAndSettle();
     final counter = t.widget<Text>(find.textContaining('输入  ')).data;
     expect(counter, '输入  11     输出  3');
     await t.pumpWidget(const SizedBox());

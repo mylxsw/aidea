@@ -57,7 +57,7 @@ class _Workbench extends StatelessWidget {
               children: [
                 Text('参数', style: t.typography.heading),
                 const Spacer(),
-                AideaIconButton(Icons.restart_alt_rounded, tooltip: '重置参数', onPressed: reset),
+                AideaIconButton(LucideIcons.rotateCcw, tooltip: '重置参数', onPressed: reset),
               ],
             ),
           ),
@@ -111,7 +111,7 @@ class _Workbench extends StatelessWidget {
                             runSpacing: 8,
                             children: [
                               AideaIconButton(
-                                Icons.open_in_full_rounded,
+                                LucideIcons.maximize2,
                                 tooltip: '全屏预览',
                                 onPressed: () {
                                   Navigator.of(context).push(
@@ -134,9 +134,9 @@ class _Workbench extends StatelessWidget {
                                 if (narrow)
                                   AideaIconButton(
                                     switch (p.name) {
-                                      'sidebar' => Icons.view_sidebar_outlined,
-                                      'inspector' => Icons.vertical_split_outlined,
-                                      _ => Icons.keyboard_outlined,
+                                      'sidebar' => LucideIcons.panelLeft,
+                                      'inspector' => LucideIcons.panelRight,
+                                      _ => LucideIcons.keyboard,
                                     },
                                     style: AideaIconButtonStyle.subtle,
                                     tooltip: p.label,
@@ -262,7 +262,7 @@ class _Workbench extends StatelessWidget {
                     AideaButton(
                       '带图标',
                       role: role,
-                      leading: const Icon(Icons.add_rounded),
+                      leading: const Icon(LucideIcons.plus),
                       onPressed: () => _notice(context, role.name),
                     ),
                     AideaButton('禁用', role: role, onPressed: null),
@@ -532,7 +532,7 @@ class _Code extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(16, 6, 8, 6),
             child: Row(
               children: [
-                Icon(Icons.code_rounded, size: 16, color: t.colors.labelSecondary),
+                Icon(LucideIcons.code, size: 16, color: t.colors.labelSecondary),
                 const SizedBox(width: 6),
                 Text('Dart', style: t.typography.control),
                 const Spacer(),
@@ -540,7 +540,7 @@ class _Code extends StatelessWidget {
                   '复制代码',
                   size: AideaSize.small,
                   role: AideaButtonRole.text,
-                  leading: const Icon(Icons.copy_rounded),
+                  leading: const Icon(LucideIcons.copy),
                   onPressed: () => copy(context),
                 ),
               ],

@@ -4,6 +4,7 @@ const _level = _Param('level', '思考级别', ['中', '高', '低', '关闭']);
 const _thinking = _Param('thinking', '思考', [true, false]);
 const _sendMode = _Param('sendMode', '发送快捷键', AideaSendMode.values);
 const _busy = _Param('busy', '生成中', [false, true]);
+const _listening = _Param('listening', '语音输入', [false, true]);
 const _tools = _Param('tools', '工具', [true, false]);
 const _drag = _Param('dragging', '拖拽高亮', [false, true]);
 const _attachment = _Param('attachments', '附件', [true, false]);
@@ -12,74 +13,108 @@ const _user = _Param('user', '用户消息', [false, true]);
 const _decision = _Param('decision', '处理状态', AideaDecision.values);
 const _updated = _Param('updated', '新更新', [true, false]);
 const _prompts = _Param('starters', '提示卡', [4, 2, 1]);
-const _steps = [
-  AideaTaskStep('整理行程', AideaTaskStatus.done, detail: '京都 · 5 天', tool: '地图', elapsed: Duration(seconds: 6)),
-  AideaTaskStep('检查日程冲突', AideaTaskStatus.done, detail: '没有冲突', tool: '日历', elapsed: Duration(seconds: 2)),
-  AideaTaskStep('写入日历', AideaTaskStatus.waitingConfirm, detail: '5 个全天事项', tool: '日历'),
+const _calendarChecks = [
+  AideaTaskStep(
+    '整理行程',
+    AideaTaskStatus.done,
+    detail: '京都 · 5 天',
+    description: '11 月 20 日至 24 日 · 京都站八条口酒店',
+    tool: '地图',
+    elapsed: Duration(seconds: 6),
+  ),
+  AideaTaskStep(
+    '检查日程冲突',
+    AideaTaskStatus.done,
+    detail: '没有冲突',
+    description: '已核对 11 月 20 日至 24 日的全天日程。',
+    tool: '日历',
+    elapsed: Duration(seconds: 2),
+  ),
 ];
 const _details = {'日历': '个人', '时间': '12 月 18 日至 22 日', '地点': '日本 · 京都'};
+const _contractPrompt = '总结这份合同里的付款和违约条款';
 const _suggestions = [
-  AideaStarter('整理本周周报', icon: Icons.trending_up, subtitle: '根据日历和提交记录生成', color: AideaColors.starterReport),
+  AideaStarter(
+    '整理本周周报',
+    icon: LucideIcons.trendingUp,
+    subtitle: '根据日历和提交记录生成',
+    prompt: '根据这周的日历和提交记录，帮我写周报',
+    color: AideaColors.starterReport,
+  ),
   AideaStarter(
     '规划一次短途旅行',
-    icon: Icons.place_outlined,
-    subtitle: '周末两日游及花费估算',
+    icon: LucideIcons.mapPin,
+    subtitle: '周末带爸妈去杭州',
+    prompt: '周末带爸妈去杭州，两天一夜，少走路，帮我排个行程',
     color: AideaColors.starterTravel,
   ),
   AideaStarter(
     '读文件并总结',
-    icon: Icons.description_outlined,
-    subtitle: '找出合同里的付款时间',
+    icon: LucideIcons.fileText,
+    subtitle: '找出合同里的付款与违约条款',
+    prompt: _contractPrompt,
     color: AideaColors.starterFile,
   ),
   AideaStarter(
     '比较后给建议',
-    icon: Icons.auto_awesome_outlined,
+    icon: LucideIcons.sparkles,
     subtitle: '换一台适合出差的笔记本',
+    prompt: '经常出差，预算 8000，笔记本怎么选？',
     color: AideaColors.starterCompare,
   ),
 ];
 const _art = _MapPreview();
-const _days = [
-  (
-    date: '11/20',
-    title: '抵达 · 京都站',
-    color: Color(0xffd4572c),
-    steps: '3,800',
-    detail: '13:40   抵达关西机场 · HARUKA 特急到京都站',
-  ),
-  (
-    date: '11/21',
-    title: '东福寺 · 泉涌寺',
-    color: Color(0xffc9962b),
-    steps: '5,200',
-    detail: '08:00   通天桥看红叶 · 午餐后回酒店休息',
-  ),
-  (
-    date: '11/22',
-    title: '锦市场 · 高台寺',
-    color: Color(0xff3e8e6e),
-    steps: '4,100',
-    detail: '09:45   逛锦市场 · 傍晚看高台寺夜间点灯',
-  ),
-  (
-    date: '11/23',
-    title: '永观堂 · 南禅寺',
-    color: Color(0xff4c7bb5),
-    steps: '5,600',
-    detail: '09:20   永观堂放生池 · 南禅寺水路阁',
-  ),
-  (
-    date: '11/24',
-    title: '伴手礼 · 返程',
-    color: Color(0xff8a64b0),
-    steps: '2,900',
-    detail: '09:30   伊势丹买伴手礼 · 下午去关西机场',
-  ),
-];
-
+const _version = _Param('version', '版本', ['v2', 'v1']);
+const _mini = _Param('mini', '缩略图', [false, true]);
+const _crashes = [('周一', .21), ('周二', .19), ('周三', .16), ('周四', .14), ('周五', .12)];
+String _percent(double v) => '${v.toStringAsFixed(2)}%';
+AideaLineChart _chart({bool mini = false}) => AideaLineChart(
+  label: '本周崩溃率趋势',
+  points: _crashes,
+  mini: mini,
+  ticks: const [.12, .16, .20],
+  minimum: .1,
+  maximum: .22,
+  formatValue: _percent,
+);
 final _agent = [
-  _Demo('模型选择', 'AideaModelPickerPill', Icons.auto_awesome_outlined, [_provider, _level], (context, a) {
+  _Demo('成果物预览', 'AideaArtifactHeader', LucideIcons.fileText, [_version], (context, a) {
+    final version = a.get(_version);
+    return (
+      view: AideaArtifactHeader(
+        title: '京都 5 日行程',
+        subtitle: version == 'v2' ? 'v2 · 第 3 天已调整' : 'v1 · 初始行程',
+        versions: const ['v1', 'v2'],
+        version: version,
+        onVersionChanged: (v) => a.set(_version, v),
+        onCopyMarkdown: () => Clipboard.setData(ClipboardData(text: '# 京都 5 日行程 · $version')),
+        onExport: () => _notice(context, '导出 $version'),
+        onClose: () => _notice(context, '关闭预览'),
+      ),
+      code:
+          "AideaArtifactHeader(title:'京都 5 日行程',subtitle:'$version',versions:const ['v1','v2'], version:'$version',onVersionChanged:(v){},onCopyMarkdown:(){},onExport:(){},onClose:(){})",
+    );
+  }),
+  _Demo('趋势图', 'AideaLineChart', LucideIcons.chartLine, [_mini], (context, a) {
+    final mini = a.get(_mini);
+    return (
+      view: SizedBox(
+        width: mini ? 128 : 480,
+        height: mini ? 84 : null,
+        child: _chart(mini: mini),
+      ),
+      code:
+          "AideaLineChart(label:'崩溃率',points:const [('周一',.21),('周二',.19),('周三',.16),('周四',.14),('周五',.12)],mini:$mini)",
+    );
+  }),
+  _Demo('指标卡', 'AideaKpiCard', LucideIcons.trendingUp, [_selected], (context, a) {
+    final selected = a.get(_selected);
+    return (
+      view: AideaKpiCard(label: '支付转化', value: '+3.1%', highlighted: selected),
+      code: "AideaKpiCard(label:'支付转化',value:'+3.1%',highlighted:$selected)",
+    );
+  }),
+  _Demo('模型选择', 'AideaModelPickerPill', LucideIcons.sparkles, [_provider, _level], (context, a) {
     final p = a.get(_provider), level = a.get(_level);
     return (
       view: Builder(
@@ -108,8 +143,8 @@ final _agent = [
   _Demo(
     '输入栏',
     'AideaComposer',
-    Icons.edit_note_rounded,
-    [_sendMode, _attachment, _quote, _tools, _thinking, _busy, _drag],
+    LucideIcons.notebookPen,
+    [_sendMode, _attachment, _quote, _tools, _thinking, _busy, _drag, _listening],
     (context, a) {
       final sendMode = a.get(_sendMode),
           busy = a.get(_busy),
@@ -123,6 +158,10 @@ final _agent = [
           sendMode: sendMode,
           busy: busy,
           tools: tools,
+          toolCount: tools ? 5 : 0,
+          thinkingLevel: '中',
+          listening: a.get(_listening),
+          onVoice: () => a.set(_listening, !a.get(_listening)),
           thinking: think,
           attachments: files ? const ['京都行程.pdf'] : const [],
           quote: quote ? '第三天去岚山' : null,
@@ -140,7 +179,7 @@ final _agent = [
   sendMode: AideaSendMode.${sendMode.name},
   attachments: ${files ? "const ['京都行程.pdf']" : "const []"},
   quote: ${quote ? "'第三天去岚山'" : "null"},
-  tools: $tools, thinking: $think, busy: $busy, dragging: $drag,
+  tools: $tools, toolCount: ${tools ? 5 : 0}, listening: ${a.get(_listening)}, onVoice: () {}, thinkingLevel: '中', thinking: $think, busy: $busy, dragging: $drag,
   onTools: (value) {}, onThinking: (value) {},
   onAttach: () {}, onRemove: (name) {}, onClearQuote: () {},
   onSend: (text) {}, onStop: () {},
@@ -148,7 +187,7 @@ final _agent = [
       );
     },
   ),
-  _Demo('消息气泡', 'AideaMessageBubble', Icons.forum_outlined, [_user, _thinking], (context, a) {
+  _Demo('消息气泡', 'AideaMessageBubble', LucideIcons.messagesSquare, [_user, _thinking], (context, a) {
     final user = a.get(_user), think = a.get(_thinking) && !user;
     final text = user ? '把京都行程加入我的日历。' : '已整理好 5 天的行程，和现有日程没有冲突。确认后，我会写入你的个人日历。';
     return (
@@ -157,7 +196,7 @@ final _agent = [
           "AideaMessageBubble(\n  '$text',\n  user: $user,\n  thinking: ${think ? "'核对了日期和现有日程。'" : "null"},\n)",
     );
   }),
-  _Demo('任务状态', 'AideaTaskStatusGlyph', Icons.timelapse, [_status, _progress], (context, a) {
+  _Demo('任务状态', 'AideaTaskStatusGlyph', LucideIcons.timer, [_status, _progress], (context, a) {
     final status = a.get(_status), p = a.get(_progress);
     return (
       view: AideaButtonList(
@@ -172,57 +211,62 @@ final _agent = [
       code: 'AideaTaskStatusGlyph(AideaTaskStatus.${status.name}, progress: $p)',
     );
   }),
-  _Demo('任务卡片', 'AideaTaskCard', Icons.checklist_rounded, [_status, _progress], (context, a) {
+  _Demo('任务卡片', 'AideaTaskCard', LucideIcons.listChecks, [_status, _progress], (context, a) {
     final s = a.get(_status), p = a.get(_progress);
+    final steps = [
+      ..._calendarChecks,
+      AideaTaskStep(
+        '写入日历',
+        s,
+        tool: '日历',
+        progress: p,
+        detail: s == AideaTaskStatus.running ? '正在同步日程 · ${(p * 100).round()}%' : s.label,
+      ),
+    ];
+    final overall = AideaTaskStep.overallProgress(steps);
     return (
       view: AideaTaskCard(
         title: '同步京都行程',
         status: s,
-        progress: p,
-        steps: [
-          ..._steps.take(2),
-          AideaTaskStep(
-            '写入日历',
-            s,
-            tool: '日历',
-            detail: s == AideaTaskStatus.running ? '正在同步日程 · ${(p * 100).round()}%' : s.label,
-          ),
-        ],
+        progress: overall,
+        steps: steps,
         onPause: () => a.set(_status, AideaTaskStatus.paused),
         onResume: () => a.set(_status, AideaTaskStatus.running),
       ),
       code:
           """AideaTaskCard(
   title: '同步京都行程',
-  status: AideaTaskStatus.${s.name}, progress: $p,
+  status: AideaTaskStatus.${s.name}, progress: $overall,
   onPause: () {}, onResume: () {},
   steps: const [
     AideaTaskStep('整理行程', AideaTaskStatus.done),
-    AideaTaskStep('检查日程冲突', AideaTaskStatus.done),
-    AideaTaskStep('写入日历', AideaTaskStatus.${s.name}, tool: '日历'),
+    AideaTaskStep('检查日程冲突', AideaTaskStatus.done, description: '没有冲突'),
+    AideaTaskStep('写入日历', AideaTaskStatus.${s.name}, tool: '日历', progress: $p),
   ],
 )""",
     );
   }),
-  _Demo('授权确认', 'AideaConfirmCard', Icons.shield_outlined, [_decision], (context, a) {
+  _Demo('授权确认', 'AideaConfirmCard', LucideIcons.shieldAlert, [_decision], (context, a) {
     final v = a.get(_decision);
     return (
       view: AideaConfirmCard(
         title: '将 5 个事项写入日历？',
+        tool: '日历',
+        safetyNote: '可在日历中随时删除',
         decision: v,
         details: _details,
         onDecision: (d) => a.set(_decision, d),
       ),
       code:
           """AideaConfirmCard(
-  title: '将 5 个事项写入日历？',
+  title: '将 5 个事项写入日历？',tool:'日历',safetyNote:'可在日历中随时删除',
   decision: AideaDecision.${v.name},
   details: const {'日历': '个人', '时间': '12 月 18 日至 22 日', '地点': '日本 · 京都'},
   onDecision: (decision) {},
 )""",
     );
   }),
-  _Demo('成果物', 'AideaArtifactCard', Icons.article_outlined, [_selected, _updated], (context, a) {
+  _Demo('成果物', 'AideaArtifactCard', LucideIcons.fileText, [_selected, _updated], (context, a) {
     final selected = a.get(_selected), updated = a.get(_updated);
     return (
       view: AideaArtifactCard(
@@ -236,12 +280,12 @@ final _agent = [
       code:
           """AideaArtifactCard(
   title: '京都五日行程', subtitle: '5 天 · 12 个地点',
-  preview: const Icon(Icons.map_outlined),
+  preview: const Icon(LucideIcons.map),
   selected: $selected, updated: $updated, onPressed: () {},
 )""",
     );
   }),
-  _Demo('欢迎页', 'AideaEmptyState', Icons.lightbulb_outline, [_prompts], (context, a) {
+  _Demo('欢迎页', 'AideaEmptyState', LucideIcons.lightbulb, [_prompts], (context, a) {
     final prompts = _suggestions.take(a.get(_prompts)).toList();
     return (
       view: AideaEmptyState(
@@ -254,7 +298,7 @@ final _agent = [
         'AideaEmptyState(',
         '  starters: const [',
         for (final (i, item) in prompts.indexed)
-          "    AideaStarter('${item.title}', icon: Icons.${['trending_up', 'place_outlined', 'description_outlined', 'auto_awesome_outlined'][i]}, subtitle: '${item.subtitle}'),",
+          "    AideaStarter('${item.title}', icon: LucideIcons.${['trendingUp', 'mapPin', 'fileText', 'sparkles'][i]}, subtitle: '${item.subtitle}', prompt: '${item.prompt}'),",
         '  ],',
         '  onPrompt: (text) {},',
         ')',
@@ -264,16 +308,18 @@ final _agent = [
 ];
 
 class _MapPreview extends StatelessWidget {
-  const _MapPreview({this.labels = false, this.day});
+  const _MapPreview({this.labels = false, this.day, this.trip = _Trip.v2});
+  final _Trip trip;
   final int? day;
   final bool labels;
   @override
   Widget build(BuildContext context) => Semantics(
     image: true,
-    label: '京都行程示意图',
+    label:
+        '京都行程示意图 · ${trip.name} · ${day == null ? trip.days.map((d) => d.title).join('、') : trip.days[day!].title}',
     child: ClipRRect(
       borderRadius: BorderRadius.circular(context.aidea.radii.menu),
-      child: CustomPaint(painter: _TripMap(context.colors.isDark, labels, day)),
+      child: CustomPaint(painter: _TripMap(context.colors.isDark, labels, day, trip)),
     ),
   );
 }
@@ -281,7 +327,8 @@ class _MapPreview extends StatelessWidget {
 // Miniature of the itinerary in the HTML prototype. Coordinates are local
 // illustration data, never a geographic or routing source.
 class _TripMap extends CustomPainter {
-  const _TripMap(this.dark, this.labels, this.day);
+  const _TripMap(this.dark, this.labels, this.day, this.trip);
+  final _Trip trip;
   final int? day;
   final bool labels;
   final bool dark;
@@ -328,17 +375,9 @@ class _TripMap extends CustomPainter {
         ..cubicTo(68, 124, 116, 268, 236, 330),
       paint,
     );
-    const origin = Offset(318, 268);
-    const airport = Offset(300, 352);
-    const routes = [
-      [airport, origin],
-      [origin, Offset(364, 300), Offset(400, 288)],
-      [origin, Offset(300, 168), Offset(402, 180)],
-      [origin, Offset(440, 106), Offset(428, 128)],
-      [origin, airport],
-    ];
-    for (final (index, points) in routes.indexed) {
-      final color = _days[index].color;
+    for (final (index, d) in trip.days.indexed) {
+      final points = d.route;
+      final color = d.color;
       final selected = day == null || index == day;
       paint
         ..color = color.withValues(alpha: selected ? .95 : .12)
@@ -386,19 +425,18 @@ class _TripMap extends CustomPainter {
       }
     }
     canvas.drawCircle(
-      origin,
+      _station,
       11,
       paint
         ..style = PaintingStyle.fill
         ..color = const Color(0xff1d1d1f),
     );
-    canvas.drawCircle(origin, 4, paint..color = Colors.white);
+    canvas.drawCircle(_station, 4, paint..color = Colors.white);
     if (labels) {
       for (final (text, offset) in [
         ('京都站 · 酒店', Offset(214, 261)),
-        if (day == null || day == 1) ...[('东福寺', Offset(356, 309)), ('泉涌寺', Offset(411, 282))],
-        if (day == null || day == 2) ...[('锦市场', Offset(247, 160)), ('高台寺', Offset(413, 173))],
-        if (day == null || day == 3) ...[('永观堂', Offset(451, 96)), ('南禅寺', Offset(439, 127))],
+        for (final (i, d) in trip.days.indexed)
+          if (day == null || day == i) ...d.labels,
       ]) {
         final label = TextPainter(
           textDirection: TextDirection.ltr,
@@ -419,7 +457,8 @@ class _TripMap extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_TripMap old) => old.dark != dark || old.labels != labels || old.day != day;
+  bool shouldRepaint(_TripMap old) =>
+      old.dark != dark || old.labels != labels || old.day != day || old.trip != trip;
 }
 
 String _modelName(AideaProvider p) => switch (p) {
@@ -462,7 +501,7 @@ class _ModelListState extends State<_ModelList> {
       children: [
         AideaTextField(
           placeholder: '搜索模型或服务商',
-          leading: const Icon(Icons.search_rounded),
+          leading: const Icon(LucideIcons.search),
           clearable: true,
           onChanged: (v) => setState(() => query = v),
         ),
@@ -470,7 +509,7 @@ class _ModelListState extends State<_ModelList> {
           Row(
             spacing: 6,
             children: [
-              Icon(Icons.speed_rounded, size: 15, color: context.colors.labelSecondary),
+              Icon(LucideIcons.gauge, size: 15, color: context.colors.labelSecondary),
               Text('思考级别', style: context.type.caption),
               Expanded(
                 child: Text(

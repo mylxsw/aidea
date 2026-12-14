@@ -518,6 +518,8 @@ void main() {
         () => channel.setMockMethodCallHandler(MacSecretStore.channel, null),
       );
       await r.mount(t, f);
+      await t.tap(find.byTooltip('检视面板'));
+      await t.pumpAndSettle();
       final thoughts = find.byType(AideaThinkingBlock);
       final tool = find.byType(AideaTaskCard);
       expect(thoughts, findsNWidgets(2));

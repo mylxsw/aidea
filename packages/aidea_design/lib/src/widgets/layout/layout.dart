@@ -2,10 +2,14 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../theme/aidea_theme.dart';
+import '../../foundation/action.dart';
 import '../../tokens/metrics.dart';
 import '../surface/materials.dart';
+import '../controls/indicators.dart';
+import '../agent/tasks.dart';
 import '../controls/buttons.dart';
 import '../controls/lists.dart';
 
@@ -91,6 +95,70 @@ class AideaNavItem extends StatelessWidget {
     leading: Icon(icon, color: context.colors.accent),
     trailing: trailing,
   );
+}
+
+/// The menu replaces the task marker on hover or keyboard focus.
+class AideaConversationRow extends StatefulWidget {
+  const AideaConversationRow(
+    this.title, {
+    super.key,
+    required this.onPressed,
+    this.onMore,
+    this.status,
+    this.progress,
+    this.selected = false,
+    this.menuOpen = false,
+  });
+  final String title;
+  final VoidCallback onPressed;
+  final VoidCallback? onMore;
+  final AideaTaskStatus? status;
+  final double? progress;
+  final bool selected, menuOpen;
+  @override
+  State<AideaConversationRow> createState() => _ConversationRowState();
+}
+
+class _ConversationRowState extends State<AideaConversationRow> {
+  bool hover = false, focus = false;
+  @override
+  Widget build(BuildContext context) {
+    final t = context.aidea;
+    final marker = switch (widget.status) {
+      AideaTaskStatus.running => AideaProgressRing(value: widget.progress, size: 12),
+      AideaTaskStatus.waitingConfirm => Container(
+        width: 7,
+        height: 7,
+        decoration: BoxDecoration(color: t.colors.accent, shape: BoxShape.circle),
+      ),
+      AideaTaskStatus.paused => Icon(LucideIcons.pause, size: 12, color: t.colors.labelTertiary),
+      _ => null,
+    };
+    final more = widget.onMore != null && (hover || focus || widget.menuOpen || t.touch);
+    return MouseRegion(
+      onEnter: (_) => setState(() => hover = true),
+      onExit: (_) => setState(() => hover = false),
+      child: Focus(
+        canRequestFocus: false,
+        onFocusChange: (value) => setState(() => focus = value),
+        child: AideaButtonListItem(
+          widget.title,
+          selected: widget.selected,
+          onPressed: widget.onPressed,
+          trailing: more
+              ? AideaIconButton(
+                  LucideIcons.ellipsis,
+                  tooltip: '更多',
+                  size: AideaSize.small,
+                  onPressed: widget.onMore,
+                )
+              : marker == null
+              ? null
+              : Semantics(label: widget.status!.label, child: marker),
+        ),
+      ),
+    );
+  }
 }
 
 class AideaSidebar extends StatelessWidget {
@@ -257,7 +325,11 @@ class AideaAppShell extends StatefulWidget {
     this.onNewConversation,
     this.inspectorFraction,
     this.sidebarVisible = true,
-    this.inspectorVisible = true,
+    this.inspectorVisible = false,
+    this.onTasks,
+    this.taskProgress,
+    this.taskCount = 0,
+    this.onMore,
   });
   final Widget child;
   final AideaSidebar? sidebar;
@@ -274,6 +346,9 @@ class AideaAppShell extends StatefulWidget {
   final VoidCallback? onNewConversation;
   final double? inspectorFraction;
   final bool sidebarVisible, inspectorVisible;
+  final VoidCallback? onTasks, onMore;
+  final double? taskProgress;
+  final int taskCount;
 
   static AideaAppShellState of(BuildContext context) =>
       context.findAncestorStateOfType<AideaAppShellState>()!;
@@ -420,6 +495,66 @@ class AideaAppShellState extends State<AideaAppShell> {
       ),
     ),
   );
+  Widget _trailingTools(AideaThemeData t, bool split, bool inspect) => TextFieldTapRegion(
+    enabled: !split,
+    child: AideaFloatingToolbar(
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        spacing: 2,
+        children: [
+          if (widget.onTasks != null)
+            Tooltip(
+              message: '任务',
+              child: AideaAction(
+                onPressed: widget.onTasks,
+                child: SizedBox.square(
+                  dimension: t.metrics.control,
+                  child: Stack(
+                    alignment: Alignment.center,
+                    clipBehavior: Clip.none,
+                    children: [
+                      if (widget.taskProgress == null)
+                        Icon(LucideIcons.listChecks, size: t.metrics.icon)
+                      else
+                        AideaProgressRing(value: widget.taskProgress),
+                      if (widget.taskCount > 0)
+                        Positioned(
+                          top: -2,
+                          right: -2,
+                          child: Container(
+                            constraints: const BoxConstraints(minWidth: 15, minHeight: 15),
+                            padding: const EdgeInsets.symmetric(horizontal: 3),
+                            decoration: BoxDecoration(color: t.colors.accentFill, borderRadius: t.radii.pill),
+                            child: Text(
+                              widget.taskCount > 99 ? '99+' : '${widget.taskCount}',
+                              textAlign: TextAlign.center,
+                              style: t.typography.control.copyWith(
+                                fontSize: 10,
+                                height: 1.5,
+                                color: t.colors.onAccent,
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          if (inspect)
+            AideaIconButton(
+              LucideIcons.panelRight,
+              tooltip: '检视面板',
+              active: inspectorOpen,
+              onPressed: toggleInspector,
+            ),
+          if (widget.onMore != null)
+            AideaIconButton(LucideIcons.ellipsis, tooltip: '更多', onPressed: widget.onMore),
+        ],
+      ),
+    ),
+  );
+
   Widget _layout(BuildContext context, BoxConstraints box) {
     final w = box.maxWidth;
     final t = context.aidea;
@@ -456,7 +591,12 @@ class AideaAppShellState extends State<AideaAppShell> {
           : null,
     );
     final inset = compact ? 10.0 : 24.0;
-    final tools = widget.toolbar != null || widget.sidebar != null || inspect;
+    final tools =
+        widget.toolbar != null ||
+        widget.sidebar != null ||
+        inspect ||
+        widget.onTasks != null ||
+        widget.onMore != null;
     _measureChrome();
     final safe = EdgeInsets.only(
       top: tools ? (_toolsHeight ?? t.metrics.control + 20) : 0,
@@ -548,13 +688,13 @@ class AideaAppShellState extends State<AideaAppShell> {
                                       spacing: 2,
                                       children: [
                                         AideaIconButton(
-                                          Icons.view_sidebar_outlined,
+                                          LucideIcons.panelLeft,
                                           tooltip: sidebarOpen ? '收起侧栏' : '打开侧栏',
                                           onPressed: toggleSidebar,
                                         ),
                                         if (widget.onNewConversation case final start?)
                                           AideaIconButton(
-                                            Icons.edit_square,
+                                            LucideIcons.squarePen,
                                             tooltip: '新对话',
                                             onPressed: start,
                                           ),
@@ -569,18 +709,8 @@ class AideaAppShellState extends State<AideaAppShell> {
                                     ? AideaFloatingToolbar(child: widget.toolbar!)
                                     : widget.toolbar!,
                               ),
-                              if (inspect)
-                                TextFieldTapRegion(
-                                  enabled: !split,
-                                  child: AideaFloatingToolbar(
-                                    child: AideaIconButton(
-                                      Icons.vertical_split_outlined,
-                                      tooltip: '检视面板',
-                                      active: inspectorOpen,
-                                      onPressed: toggleInspector,
-                                    ),
-                                  ),
-                                ),
+                              if (inspect || widget.onTasks != null || widget.onMore != null)
+                                _trailingTools(t, split, inspect),
                             ],
                           ),
                         ),

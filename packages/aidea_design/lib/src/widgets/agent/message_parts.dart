@@ -1,10 +1,13 @@
 import 'dart:math' show max;
 
 import 'package:flutter/material.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../foundation/action.dart';
+import '../../foundation/provider_mark.dart';
 import '../../theme/aidea_theme.dart';
 import '../controls/buttons.dart';
+import '../controls/selection.dart';
 
 class AideaThinkingBlock extends StatefulWidget {
   const AideaThinkingBlock(this.text, {super.key, required this.elapsed, this.live = false, this.summary});
@@ -70,7 +73,7 @@ class _ThinkingState extends State<AideaThinkingBlock> with SingleTickerProvider
               mainAxisSize: MainAxisSize.min,
               spacing: 6,
               children: [
-                Icon(Icons.speed, size: 14, color: ink),
+                Icon(LucideIcons.gauge, size: 14, color: ink),
                 Flexible(
                   child: FadeTransition(
                     opacity: pulse,
@@ -85,7 +88,7 @@ class _ThinkingState extends State<AideaThinkingBlock> with SingleTickerProvider
                 AnimatedRotation(
                   turns: open ? 0.5 : 0,
                   duration: t.motion.feedback,
-                  child: Icon(Icons.keyboard_arrow_down, size: 14, color: ink),
+                  child: Icon(LucideIcons.chevronDown, size: 14, color: ink),
                 ),
               ],
             ),
@@ -112,16 +115,63 @@ class _ThinkingState extends State<AideaThinkingBlock> with SingleTickerProvider
 }
 
 enum AideaMessageAction {
-  copy('复制', Icons.copy_rounded),
-  retry('重新生成', Icons.refresh),
-  edit('编辑', Icons.edit_outlined),
-  quote('引用', Icons.format_quote),
-  delete('删除', Icons.delete_outline),
-  export('导出', Icons.ios_share);
+  copy('复制', LucideIcons.copy),
+  retry('重试', LucideIcons.rotateCcw),
+  edit('编辑', LucideIcons.pencil),
+  quote('引用', LucideIcons.quote),
+  delete('删除', LucideIcons.trash2),
+  export('导出', LucideIcons.download),
+  more('更多', LucideIcons.ellipsis);
 
   const AideaMessageAction(this.label, this.icon);
   final String label;
   final IconData icon;
+}
+
+class AideaMessageMeta extends StatelessWidget {
+  const AideaMessageMeta({
+    super.key,
+    required this.provider,
+    required this.model,
+    this.thinking,
+    this.cost,
+    this.byok = false,
+  });
+  final AideaProvider provider;
+  final String model;
+  final String? thinking;
+  final int? cost;
+  final bool byok;
+  @override
+  Widget build(BuildContext context) {
+    final t = context.aidea;
+    final label = [
+      model,
+      if (thinking != null) '思考 $thinking',
+      if (byok) '自有 Key' else if (cost != null) '$cost 智慧果',
+    ].join(' · ');
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      spacing: 5,
+      children: [
+        AideaProviderMark(provider),
+        Flexible(
+          child: Tooltip(
+            message: label,
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: t.typography.caption.copyWith(
+                fontSize: t.touch ? 12.5 : 11.5,
+                color: t.colors.labelTertiary,
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
 }
 
 /// Wrap the whole message so moving from the text to the toolbar retains hover.
@@ -131,10 +181,14 @@ class AideaMessageActions extends StatefulWidget {
     required this.child,
     required this.actions,
     this.alwaysVisible = false,
+    this.meta,
+    this.suggestions = const {},
   });
   final Widget child;
   final Map<AideaMessageAction, VoidCallback> actions;
   final bool alwaysVisible;
+  final AideaMessageMeta? meta;
+  final Map<String, VoidCallback> suggestions;
   @override
   State<AideaMessageActions> createState() => _ActionsState();
 }
@@ -155,6 +209,7 @@ class _ActionsState extends State<AideaMessageActions> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             widget.child,
+            const SizedBox(height: 8),
             IgnorePointer(
               ignoring: !visible,
               child: AnimatedOpacity(
@@ -162,13 +217,43 @@ class _ActionsState extends State<AideaMessageActions> {
                 opacity: visible ? 1 : 0,
                 duration: t.motion.feedback,
                 child: Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 1,
                   children: [
                     for (final e in widget.actions.entries)
-                      AideaIconButton(e.key.icon, onPressed: e.value, tooltip: e.key.label),
+                      SizedBox.square(
+                        dimension: t.touch ? 36 : 28,
+                        child: AideaIconButton(
+                          e.key.icon,
+                          onPressed: e.value,
+                          tooltip: e.key.label,
+                          iconSize: t.touch ? 17 : 15,
+                          color: t.colors.labelTertiary,
+                        ),
+                      ),
+                    if (widget.meta != null)
+                      Padding(padding: const EdgeInsets.only(left: 5), child: widget.meta),
                   ],
                 ),
               ),
             ),
+            if (widget.suggestions.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final entry in widget.suggestions.entries)
+                      AideaChip(
+                        entry.key,
+                        leading: Icon(LucideIcons.sparkles, color: t.colors.accent, size: 12),
+                        onPressed: entry.value,
+                        labelColor: t.colors.labelSecondary,
+                      ),
+                  ],
+                ),
+              ),
           ],
         ),
       ),
@@ -240,7 +325,7 @@ class AideaAttachmentChip extends StatelessWidget {
                       child: thumbnail != null
                           ? null
                           : ext.length > 4 || !name.contains('.')
-                          ? const Icon(Icons.code, size: 18, color: Colors.white)
+                          ? const Icon(LucideIcons.code, size: 18, color: Colors.white)
                           : Text(
                               ext,
                               style: t.typography.control.copyWith(color: Colors.white, fontSize: 10),
@@ -302,7 +387,7 @@ class AideaAttachmentChip extends StatelessWidget {
                       color: c.label,
                       boxShadow: [BoxShadow(color: c.card, spreadRadius: 2)],
                     ),
-                    child: Icon(Icons.close, size: 10, color: c.bg),
+                    child: Icon(LucideIcons.x, size: 10, color: c.bg),
                   ),
                 ),
               ),
