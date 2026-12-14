@@ -98,7 +98,24 @@ class _DesktopState extends State<Desktop> {
 
   // In memory only. Never combine the editor's attachments with a pending send.
   final _drafts = <_DraftScope, List<_Draft>>{};
-  _DraftScope? get _scope => workspace == null ? null : (current, workspace!);
+  // Keep the picker spelling for display and bookmarks. Only compare resolved
+  // roots, including before a welcome draft has been assigned a session ID.
+  String? get _resolvedRoot {
+    final path = workspace;
+    if (path == null) return null;
+    try {
+      final dir = Directory(path);
+      return dir.existsSync() ? dir.resolveSymbolicLinksSync() : null;
+    } on FileSystemException {
+      return null;
+    }
+  }
+
+  _DraftScope? get _scope {
+    final root = current == null ? _resolvedRoot : info?.workspace;
+    return root == null ? null : (current, root);
+  }
+
   _Draft _snapshot(String text) => (
     text: text,
     files: List<String>.unmodifiable(attachments),
@@ -147,7 +164,7 @@ class _DesktopState extends State<Desktop> {
   });
 
   void syncWorkspace() {
-    if (attachments.isNotEmpty && workspace != attachmentRoot) {
+    if (attachments.isNotEmpty && _resolvedRoot != attachmentRoot) {
       setState(attachments.clear);
     }
   }
@@ -215,7 +232,6 @@ class _DesktopState extends State<Desktop> {
     final dir = await choose();
     if (dir != null && mounted) {
       await settings.save(workspace: dir);
-      if (mounted) setState(attachments.clear);
     }
   });
   Future<void> reauthorize(String path) => guard(context, () async {
@@ -233,8 +249,9 @@ class _DesktopState extends State<Desktop> {
     }
   });
   Future<void> attach() => guard(context, () async {
-    final root = workspace;
-    if (root == null) return directory();
+    if (workspace == null) return directory();
+    final root = _resolvedRoot;
+    if (root == null) throw StateError('无法访问工作区，请重新选择目录');
     final ticket = selection;
     // A picker opened for the next draft may return after a blocked send.
     final revision = _editorRevision;
@@ -243,15 +260,15 @@ class _DesktopState extends State<Desktop> {
         !mounted ||
         ticket != selection ||
         revision != _editorRevision ||
-        root != workspace) {
+        root != _resolvedRoot) {
       return;
     }
-    final path = File(file).resolveSymbolicLinksSync(),
-        base = Directory(root).resolveSymbolicLinksSync();
-    if (!p.isWithin(base, path)) throw StateError('请选择工作区内的文件');
-    final relative = p.relative(path, from: base);
+    final path = File(file).resolveSymbolicLinksSync();
+    if (!p.isWithin(root, path)) throw StateError('请选择工作区内的文件');
+    final relative = p.relative(path, from: root);
+    syncWorkspace();
     if (!attachments.contains(relative)) {
-      attachmentRoot = base;
+      attachmentRoot = root;
       setState(() => attachments.add(relative));
     }
   });
@@ -261,17 +278,16 @@ class _DesktopState extends State<Desktop> {
       input.text = text;
       return;
     }
+    final root = _resolvedRoot;
     if (attachments.isNotEmpty) {
-      final root = workspace;
       try {
-        if (root == null ||
-            Directory(root).resolveSymbolicLinksSync() != attachmentRoot) {
+        if (root == null || root != attachmentRoot) {
           throw StateError('工作区已更改');
         }
         for (final name in attachments) {
-          final file = File(p.join(attachmentRoot!, name));
+          final file = File(p.join(root, name));
           if (!file.existsSync() ||
-              !p.isWithin(attachmentRoot!, file.resolveSymbolicLinksSync())) {
+              !p.isWithin(root, file.resolveSymbolicLinksSync())) {
             throw StateError('附件已更改');
           }
         }
@@ -296,12 +312,12 @@ class _DesktopState extends State<Desktop> {
       return;
     }
     final model = (info?.model ?? settings.model)!;
-    final root = workspace!;
+    if (root == null) throw StateError('无法访问工作区，请重新选择目录');
     final draft = _snapshot(input.text.trim() == text ? input.text : text);
     final files = draft.files;
     try {
       app.models.requireAvailable(model);
-      if (root != workspace || (files.isNotEmpty && attachments.isEmpty)) {
+      if (root != _resolvedRoot || (files.isNotEmpty && attachments.isEmpty)) {
         throw StateError('工作区已更改，请确认后重新发送');
       }
     } on StateError {
@@ -321,7 +337,7 @@ class _DesktopState extends State<Desktop> {
       try {
         id = await agent.create(
           message.characters.take(24).toString(),
-          workspace: Directory(files.isEmpty ? root : draft.attachmentRoot!),
+          workspace: Directory(root),
           model: model,
         );
         // The picker may use an alias. Capture the stored workspace before
@@ -574,7 +590,7 @@ class _DesktopState extends State<Desktop> {
     builder: (context, _) {
       final s = session, meta = info;
       final busy = creating || s?.busy == true;
-      final saved = _drafts[_scope]?.firstOrNull;
+      final saved = _drafts.isEmpty ? null : _drafts[_scope]?.firstOrNull;
       return CallbackShortcuts(
         bindings: {
           const SingleActivator(LogicalKeyboardKey.keyN, meta: true): start,
