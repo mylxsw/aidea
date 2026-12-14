@@ -83,7 +83,7 @@ class Desktop extends StatefulWidget {
   State<Desktop> createState() => _DesktopState();
 }
 
-typedef _Draft = ({String text, List<String> files, String? attachmentRoot});
+typedef _Draft = ({String text, List<String> files, String root});
 typedef _DraftScope = (String?, String);
 
 class _DesktopState extends State<Desktop> {
@@ -94,7 +94,16 @@ class _DesktopState extends State<Desktop> {
   final focus = FocusNode();
   final opened = <String, AgentSession>{};
   final attachments = <String>[];
-  String? attachmentRoot;
+  // Pin ownership on the first edit, not when navigating away. The live
+  // picker path may disappear or point elsewhere while a draft is open.
+  String? _editorRoot;
+  void _trackEditor() {
+    if (input.text.isEmpty && attachments.isEmpty) {
+      _editorRoot = null;
+    } else {
+      _editorRoot ??= _scope?.$2;
+    }
+  }
 
   // In memory only. Never combine the editor's attachments with a pending send.
   final _drafts = <_DraftScope, List<_Draft>>{};
@@ -116,41 +125,44 @@ class _DesktopState extends State<Desktop> {
     return root == null ? null : (current, root);
   }
 
-  _Draft _snapshot(String text) => (
-    text: text,
-    files: List<String>.unmodifiable(attachments),
-    attachmentRoot: attachmentRoot,
-  );
+  _Draft _snapshot(String text, String root) =>
+      (text: text, files: List<String>.unmodifiable(attachments), root: root);
 
   int _editorRevision = 0;
   void _load(_Draft? draft) {
     _editorRevision++;
+    _editorRoot = draft?.root;
+    attachments
+      ..clear()
+      ..addAll(draft?.files ?? const []);
     input.value = TextEditingValue(
       text: draft?.text ?? '',
       selection: TextSelection.collapsed(offset: draft?.text.length ?? 0),
     );
-    attachments
-      ..clear()
-      ..addAll(draft?.files ?? const []);
-    attachmentRoot = draft?.attachmentRoot;
   }
 
-  void _saveEditor({bool first = true}) {
-    final scope = _scope;
-    if (scope == null || (input.text.isEmpty && attachments.isEmpty)) return;
-    final queue = _drafts[scope] ??= [];
-    queue.insert(first ? 0 : queue.length, _snapshot(input.text));
+  bool _saveEditor({bool first = true}) {
+    if (input.text.isEmpty && attachments.isEmpty) return true;
+    final root = _editorRoot ?? _scope?.$2;
+    if (root == null) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('无法暂存草稿，请先选择可用的工作区')));
+      return false;
+    }
+    final queue = _drafts[(current, root)] ??= [];
+    queue.insert(first ? 0 : queue.length, _snapshot(input.text, root));
+    return true;
   }
 
   void _restore(_DraftScope scope, _Draft draft) {
     if (!mounted) return;
     setState(() {
-      if (scope != _scope) {
+      if (scope != _scope || !_saveEditor()) {
         (_drafts[scope] ??= []).insert(0, draft);
         return;
       }
       // Keep the next message accessible while the blocked original is retried.
-      _saveEditor();
       _load(draft);
     });
   }
@@ -158,14 +170,17 @@ class _DesktopState extends State<Desktop> {
   void _switchDraft() => setState(() {
     final queue = _drafts[_scope];
     if (queue == null || queue.isEmpty) return;
-    final draft = queue.removeAt(0);
-    _saveEditor(first: false);
-    _load(draft);
+    if (_saveEditor(first: false)) _load(queue.removeAt(0));
   });
 
   void syncWorkspace() {
-    if (attachments.isNotEmpty && _resolvedRoot != attachmentRoot) {
-      setState(attachments.clear);
+    if (current != null) return;
+    final root = _resolvedRoot;
+    if (root == null) return;
+    if (_editorRoot != null && root != _editorRoot) {
+      if (_saveEditor()) setState(() => _load(null));
+    } else {
+      _trackEditor();
     }
   }
 
@@ -179,6 +194,7 @@ class _DesktopState extends State<Desktop> {
   @override
   void initState() {
     super.initState();
+    input.addListener(_trackEditor);
     settings.addListener(syncWorkspace);
     final id = agent.selected;
     if (id != null) {
@@ -201,7 +217,7 @@ class _DesktopState extends State<Desktop> {
   void start() {
     selection++;
     setState(() {
-      _saveEditor();
+      if (!_saveEditor()) return;
       current = null;
       _load(null);
       archived = false;
@@ -214,7 +230,7 @@ class _DesktopState extends State<Desktop> {
     final next = await agent.select(id);
     if (!mounted || selection != ticket) return;
     setState(() {
-      _saveEditor();
+      if (!_saveEditor()) return;
       opened[id] = next;
       current = id;
       final queue = _drafts[_scope];
@@ -268,7 +284,7 @@ class _DesktopState extends State<Desktop> {
     final relative = p.relative(path, from: root);
     syncWorkspace();
     if (!attachments.contains(relative)) {
-      attachmentRoot = root;
+      _editorRoot = root;
       setState(() => attachments.add(relative));
     }
   });
@@ -281,7 +297,7 @@ class _DesktopState extends State<Desktop> {
     final root = _resolvedRoot;
     if (attachments.isNotEmpty) {
       try {
-        if (root == null || root != attachmentRoot) {
+        if (root == null || root != _editorRoot) {
           throw StateError('工作区已更改');
         }
         for (final name in attachments) {
@@ -293,7 +309,10 @@ class _DesktopState extends State<Desktop> {
         }
       } catch (_) {
         input.text = text;
-        setState(attachments.clear);
+        setState(() {
+          attachments.clear();
+          _trackEditor();
+        });
         throw StateError('工作区或附件已更改，请重新选择文件');
       }
     }
@@ -313,7 +332,13 @@ class _DesktopState extends State<Desktop> {
     }
     final model = (info?.model ?? settings.model)!;
     if (root == null) throw StateError('无法访问工作区，请重新选择目录');
-    final draft = _snapshot(input.text.trim() == text ? input.text : text);
+    if (_editorRoot != null && root != _editorRoot) {
+      throw StateError('工作区已更改，请切回原工作区发送草稿');
+    }
+    final draft = _snapshot(
+      input.text.trim() == text ? input.text : text,
+      root,
+    );
     final files = draft.files;
     try {
       app.models.requireAvailable(model);
@@ -321,7 +346,7 @@ class _DesktopState extends State<Desktop> {
         throw StateError('工作区已更改，请确认后重新发送');
       }
     } on StateError {
-      if (input.text.isEmpty) input.text = text;
+      if (input.text.isEmpty && root == _resolvedRoot) input.text = text;
       rethrow;
     }
     final message = [
@@ -682,7 +707,10 @@ class _DesktopState extends State<Desktop> {
                       : () => guard(context, s.cancelAsync),
                   attachments: attachments.toList(),
                   onAttach: s?.acceptsText == false ? null : attach,
-                  onRemove: (f) => setState(() => attachments.remove(f)),
+                  onRemove: (f) => setState(() {
+                    attachments.remove(f);
+                    _trackEditor();
+                  }),
                   tools: settings.approval != ApprovalMode.deny,
                   onTools: (_) => preferences(2),
                   thinking:
