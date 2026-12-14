@@ -46,7 +46,14 @@ class AgentService extends ChangeNotifier {
     return [...items.where((s) => s.pinned), ...items.where((s) => !s.pinned)];
   }
 
-  SessionInfo info(String id) => SessionInfo(_index.data[id] as Json);
+  Json _requireSession(Json index, String id) {
+    final row = index[id];
+    if (row is! Json || row['id'] != id) throw StateError('会话不存在或已删除');
+    return row;
+  }
+
+  SessionInfo info(String id) => SessionInfo(_requireSession(_index.data, id));
+
   Future<String> create(
     String title, {
     Directory? workspace,
@@ -69,6 +76,7 @@ class AgentService extends ChangeNotifier {
     final dir = _store.create(root);
     final id = p.basename(dir.path);
     await _index.update((j) {
+      if (j.containsKey(id)) throw StateError('会话已存在');
       j[id] = {
         'id': id,
         'title': title,
@@ -92,7 +100,7 @@ class AgentService extends ChangeNotifier {
     if (_closed || _deleting.containsKey(id)) throw StateError('会话已关闭');
     await _index.update((j) {
       j[id] = {
-        ...j[id] as Json,
+        ..._requireSession(j, id),
         'title': ?title,
         'pinned': ?pinned,
         'archived': ?archived,
@@ -104,6 +112,7 @@ class AgentService extends ChangeNotifier {
 
   Future<AgentSession> open(String id) async {
     if (_closed || _deleting.containsKey(id)) throw StateError('会话已关闭');
+    if (!_index.data.containsKey(id)) _index.refresh();
     final meta = info(id);
     final entry = _sessions.putIfAbsent(id, () {
       final session = AgentSession(
@@ -130,7 +139,8 @@ class AgentService extends ChangeNotifier {
     final session = await open(id);
     if (_closed || _deleting.containsKey(id)) throw StateError('会话已关闭');
     await _index.update((j) {
-      if (j.containsKey(id)) j['selected'] = id;
+      _requireSession(j, id);
+      j['selected'] = id;
     });
     return session;
   }
@@ -187,8 +197,10 @@ class AgentService extends ChangeNotifier {
   Future<void> _delete(String id) async {
     final dir = _store.resolveId(id);
     await _sessions.remove(id)?.session.close();
+    // Lock order is session then index. No index transaction waits for a session.
     await SessionLock.run(dir.resolveSymbolicLinksSync(), () async {
       await _index.update((j) {
+        _requireSession(j, id);
         j.remove(id);
         if (j['selected'] == id) j.remove('selected');
       });

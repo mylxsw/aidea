@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_agent_harness/harness.dart';
+import 'package:path/path.dart' as p;
 import '../capabilities/config.dart';
 import '../models/config.dart';
 
@@ -10,32 +12,81 @@ enum Appearance { system, light, dark }
 /// Serialize read-modify-write transactions and publish only after rename.
 class AtomicJson extends ChangeNotifier {
   AtomicJson(this._file) {
-    if (_file.existsSync()) _data = jsonDecode(_file.readAsStringSync());
+    _data = _read();
   }
+
   final File _file;
-  Json _data = {};
+  late Json _data;
   Json get data => Map.unmodifiable(_data);
+  Json _read() =>
+      _file.existsSync() ? jsonDecode(_file.readAsStringSync()) as Json : {};
+
+  // Atomic replacement also lets readers discover a newly created row
+  // without acquiring a write lock or holding it while opening a session.
+  void refresh() {
+    if (_closing != null) throw StateError('存储已关闭');
+    _data = _read();
+    notifyListeners();
+  }
+
+  // POSIX locks alone do not exclude writers in the same process. Queue
+  // local instances by canonical path before opening the stable sidecar.
+  static final _writers = <String, Future<void>>{};
   Future<void> _tail = Future.value();
   Future<void>? _closing;
+
   Future<void> update(void Function(Json) change) {
     if (_closing != null) return Future.error(StateError('存储已关闭'));
-    final write = _tail.then((_) async {
-      final next = Json.of(_data);
+    final write = _tail.then((_) => _transaction(change));
+    _tail = write.catchError((_) {});
+    return write;
+  }
+
+  Future<void> _transaction(void Function(Json) change) async {
+    await _file.parent.create(recursive: true);
+    final path = p.join(
+      await _file.parent.resolveSymbolicLinks(),
+      p.basename(_file.path),
+    );
+    final previous = _writers[path];
+    final done = Completer<void>();
+    _writers[path] = done.future;
+    try {
+      await previous;
+      final lock = await File('$path.lock').open(mode: FileMode.append);
+      try {
+        await lock.lock(FileLock.blockingExclusive);
+        await _commit(path, change);
+      } finally {
+        await lock.close();
+      }
+    } finally {
+      if (identical(_writers[path], done.future)) _writers.remove(path);
+      done.complete();
+    }
+  }
+
+  Future<void> _commit(String path, void Function(Json) change) async {
+    final latest = _read();
+    final next = Json.of(latest);
+    try {
       change(next);
       final encoded = jsonEncode(next);
-      await _file.parent.create(recursive: true);
-      final tmp = File('${_file.path}.${newId()}.tmp');
+      final tmp = File('$path.${newId()}.tmp');
       try {
         await tmp.writeAsString(encoded, flush: true);
-        await tmp.rename(_file.path);
+        await tmp.rename(path);
       } finally {
         if (await tmp.exists()) await tmp.delete();
       }
       _data = jsonDecode(encoded);
+    } catch (_) {
+      // A rejected stale edit should also drop deleted rows locally.
+      _data = latest;
+      rethrow;
+    } finally {
       notifyListeners();
-    });
-    _tail = write.catchError((_) {});
-    return write;
+    }
   }
 
   Future<void> close() => _closing ??= _tail.then((_) => dispose());
@@ -51,7 +102,7 @@ class V3SettingsStore extends ChangeNotifier {
   Future<void> close() => _closing ??= _file.close().then((_) => dispose());
 
   Future<void> enableSkill(String name, bool enabled) => _file.update((j) {
-    final disabled = disabledSkills;
+    final disabled = Set<String>.from(j['disabledSkills'] ?? []);
     if (enabled) {
       disabled.remove(name);
     } else {
@@ -62,7 +113,10 @@ class V3SettingsStore extends ChangeNotifier {
   Future<McpServer?> replaceServer(String id, McpServer? next) async {
     McpServer? old;
     await _file.update((j) {
-      final list = servers;
+      final list = (j['servers'] as List? ?? [])
+          .cast<Json>()
+          .map(McpServer.fromJson)
+          .toList();
       old = list.where((s) => s.id == id).firstOrNull;
       list.removeWhere((s) => s.id == id);
       if (next != null) list.add(next);
