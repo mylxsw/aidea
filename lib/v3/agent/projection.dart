@@ -1,3 +1,5 @@
+import 'dart:convert';
+import 'package:crypto/crypto.dart';
 import 'package:aidea_design/reasoning.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_agent_harness/harness.dart';
@@ -5,6 +7,13 @@ import '../models/router.dart';
 
 typedef Message = ({String runId, String role, String text});
 typedef Artifact = ({String path, String operation, String summary});
+typedef ArtifactVersion = ({
+  String hash,
+  String body,
+  String? runId,
+  int sequence,
+});
+const previewLimit = 256 * 1024;
 typedef Attempt = ({String text, String thinking});
 
 Object? _freeze(Object? value) => switch (value) {
@@ -36,7 +45,8 @@ enum TimelineKind {
 
 /// Keep unknown events available as immutable evidence across Harness upgrades.
 class TimelineEntry {
-  TimelineEntry(Json row) : data = freezeEvent(row);
+  TimelineEntry(Json row, {this.sequence = 0}) : data = freezeEvent(row);
+  final int sequence;
   final Json data;
   String get type => data['type'];
   TimelineKind get kind =>
@@ -61,9 +71,58 @@ class Conversation extends ChangeNotifier {
   final _messages = <Message>[];
   final _timeline = <TimelineEntry>[];
   final _artifacts = <String, Artifact>{};
+  final _versions = <String, List<ArtifactVersion>>{};
+  List<ArtifactVersion> versions(String path) =>
+      List.unmodifiable(_versions[path] ?? const <ArtifactVersion>[]);
+
+  // Only trust complete journal text whose bytes match the tool receipt.
+  // A ranged read, redaction or approximate edit is not a restorable version.
+  void _remember(TimelineEntry entry, String path, Map result) {
+    final hash = result['version'];
+    if (hash is! String || hash.length != 64) return;
+    final history = _versions[path] ??= [];
+    final prior = history.lastOrNull;
+    final args = entry.data['arguments'];
+    var body = entry.tool == 'read_file' ? result['content'] : args['content'];
+    if (entry.tool == 'edit_file' && prior != null) {
+      final old = args['oldText'], next = args['newText'];
+      if (old is String && old.isNotEmpty && next is String) {
+        final count = args['replaceAll'] == true
+            ? old.allMatches(prior.body).length
+            : 1;
+        if (prior.body.length + count * (next.length - old.length) >
+            previewLimit) {
+          return;
+        }
+        body = args['replaceAll'] == true
+            ? prior.body.replaceAll(old, next)
+            : prior.body.replaceFirst(old, next);
+      }
+    }
+    if (body is! String ||
+        body.length > previewLimit ||
+        body.contains('\x00')) {
+      return;
+    }
+    final bytes = utf8.encode(body);
+    if (bytes.length > previewLimit ||
+        sha256.convert(bytes).toString() != hash) {
+      return;
+    }
+    if (entry.tool == 'read_file' && prior?.hash == hash) return;
+    history.add((
+      hash: hash,
+      body: body,
+      runId: entry.runId,
+      sequence: entry.sequence,
+    ));
+  }
+
   final _attempts = <String, Attempt>{};
   // Deltas never enter the journal. Retain completed thinking in this session only.
   final _started = <String, DateTime>{};
+  final _levels = <String, AideaReasoning>{};
+  AideaReasoning? levelOf(TimelineEntry e) => _levels[e.attemptId];
   final _thoughts = <String, Thought>{};
   final _runTimes = <String, DateTime>{};
   DateTime? runTime(String run) => _runTimes[run];
@@ -89,17 +148,19 @@ class Conversation extends ChangeNotifier {
     _started.clear();
     _usage.clear();
     _artifacts.clear();
+    _versions.clear();
     _attempts.clear();
     _status = null;
     _error = null;
     for (final event in history.events) {
       _apply(event, official, restoring: true);
     }
-    _thoughts.removeWhere(
-      (id, _) => !_timeline.any(
-        (e) => e.kind == TimelineKind.modelResponded && e.attemptId == id,
-      ),
-    );
+    final completed = _timeline
+        .where((e) => e.kind == TimelineKind.modelResponded)
+        .map((e) => e.attemptId)
+        .toSet();
+    _levels.removeWhere((id, _) => !completed.contains(id));
+    _thoughts.removeWhere((id, _) => !completed.contains(id));
     if (_status == 'running') _status = 'interrupted';
     notifyListeners();
   }
@@ -137,7 +198,7 @@ class Conversation extends ChangeNotifier {
       );
       return;
     }
-    final entry = TimelineEntry(e);
+    final entry = TimelineEntry(e, sequence: _timeline.length);
     _timeline.add(entry);
     if (entry.kind == TimelineKind.modelUsageReported) {
       final key = (entry.runId, id ?? 'event-${_timeline.length}');
@@ -148,6 +209,7 @@ class Conversation extends ChangeNotifier {
       );
     }
     if (type == 'modelResponded' && id != null && entry.runId != null) {
+      if (!restoring) _levels[id] = level;
       final text = _attempts[id]?.thinking;
       if (text != null && text.isNotEmpty) {
         _thoughts[id] = (
@@ -207,6 +269,7 @@ class Conversation extends ChangeNotifier {
             }.contains(name) &&
             result is Map &&
             (result['status'] == null || result['status'] == 'ok')) {
+          _remember(entry, path, result);
           _artifacts[path] = (
             path: path,
             operation: name,

@@ -106,6 +106,7 @@ class AideaComposer extends StatefulWidget {
     this.toolCount,
     this.thinking = false,
     this.onTools,
+    this.onToolsMenu,
     this.onThinking,
     this.thinkingLevel,
     this.fixedThinking = false,
@@ -131,7 +132,7 @@ class AideaComposer extends StatefulWidget {
   final ValueChanged<BuildContext>? onThinkingMenu;
 
   /// Anchor file and workspace actions to the plus button. Overrides [onAttach].
-  final ValueChanged<BuildContext>? onAttachMenu;
+  final ValueChanged<BuildContext>? onAttachMenu, onToolsMenu;
   final String? thinkingLevel;
   final bool fixedThinking;
   final String? quote;
@@ -328,15 +329,23 @@ class _ComposerState extends State<AideaComposer> {
                             ),
                           ),
                         ),
-                      if (widget.onTools != null)
-                        _ComposerTool(
-                          icon: LucideIcons.wrench,
-                          title: '工具',
-                          count: widget.toolCount,
-                          showArrow: widget.toolCount == null,
-                          labels: labels,
-                          active: widget.tools,
-                          onPressed: () => widget.onTools!(!widget.tools),
+                      if (widget.onTools != null || widget.onToolsMenu != null)
+                        Builder(
+                          builder: (anchor) => _ComposerTool(
+                            icon: LucideIcons.wrench,
+                            title: '工具',
+                            count: widget.toolCount,
+                            showArrow: widget.toolCount == null,
+                            labels: labels,
+                            active: widget.tools,
+                            onPressed: () {
+                              if (widget.onToolsMenu case final show?) {
+                                show(anchor);
+                              } else {
+                                widget.onTools!(!widget.tools);
+                              }
+                            },
+                          ),
                         ),
                       if (widget.onThinking != null || widget.onThinkingMenu != null)
                         Builder(

@@ -65,9 +65,7 @@ void main() {
     await waitFor(() => find.byType(AideaEmptyState).evaluate().isEmpty);
     await tester.pumpAndSettle();
     expect(find.byType(AideaSplitPane), findsNothing);
-    await tester.tap(find.byTooltip('检视面板'));
-    await tester.pumpAndSettle();
-    expect(find.byType(AideaSplitPane), findsOneWidget);
+    expect(find.byTooltip('检视面板'), findsNothing);
     expect(find.text('文件任务'), findsOneWidget);
     await tester.tap(find.byType(AideaModelPickerPill));
     await tester.pumpAndSettle();
@@ -108,9 +106,14 @@ void main() {
       find.text('本会话同类放行'),
       session.approvals.single.supportsSession ? findsOneWidget : findsNothing,
     );
-    expect(find.byIcon(Icons.shield_outlined), findsOneWidget);
+    expect(find.byIcon(LucideIcons.shieldAlert), findsOneWidget);
     final row = find.widgetWithText(AideaButtonListItem, '文件任务');
-    final badge = find.descendant(of: row, matching: find.text('审批'));
+    final badge = find.descendant(
+      of: row,
+      matching: find.byWidgetPredicate(
+        (w) => w is Semantics && w.properties.label == '等你确认',
+      ),
+    );
     expect(badge, findsOneWidget);
     final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
     await mouse.addPointer();
@@ -131,7 +134,7 @@ void main() {
     expect(badge, findsOneWidget);
     final buttonFocus = Focus.of(
       tester.element(
-        find.descendant(of: more, matching: find.byIcon(Icons.more_horiz)),
+        find.descendant(of: more, matching: find.byIcon(LucideIcons.ellipsis)),
       ),
     );
     buttonFocus.requestFocus();
@@ -143,20 +146,43 @@ void main() {
     expect(find.text('取消置顶'), findsOneWidget);
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
-    expect(find.text('写入文件 report.txt'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(AideaConfirmCard),
+        matching: find.text('写入文件 report.txt'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      tester.widget<AideaTaskCard>(find.byType(AideaTaskCard)).status,
+      AideaTaskStatus.waitingConfirm,
+    );
+    await tester.tap(find.byTooltip('任务'));
+    await tester.pumpAndSettle();
+    final confirm = find.widgetWithText(AideaButton, '去确认');
+    expect(tester.widget<AideaButton>(confirm).role, AideaButtonRole.primary);
+    await tester.tap(find.text('查看全部'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<AideaButton>(confirm).role, AideaButtonRole.primary);
+    await tester.runAsync(() => tester.tap(confirm));
+    await waitFor(() => find.byType(AideaConfirmCard).evaluate().isNotEmpty);
+    expect(session.approvals, hasLength(1));
     final actions = find
-        .ancestor(of: find.text('允许本次'), matching: find.byType(Wrap))
+        .ancestor(of: find.text('批准'), matching: find.byType(Wrap))
         .first;
     expect(tester.widget<Wrap>(actions).alignment, WrapAlignment.end);
-    await tester.tap(find.text('允许本次'));
+    await tester.tap(find.text('批准'));
     await waitFor(() => done.isCompleted);
     await tester.pumpAndSettle();
     expect(session.conversation.artifacts, contains('report.txt'));
+    await tester.tap(find.byTooltip('检视面板'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AideaSplitPane), findsOneWidget);
     // Each of the two model responses repeats its usage in modelResponded.
     expect(find.text('输入  22     输出  6'), findsOneWidget);
     expect(find.textContaining('已思考'), findsWidgets);
     await tester.runAsync(() async {
-      await tester.tap(find.text('report.txt'));
+      await tester.tap(find.widgetWithText(AideaButtonListItem, 'report.txt'));
       await tester.pump();
     });
     await waitFor(() => find.text('OK').evaluate().isNotEmpty);

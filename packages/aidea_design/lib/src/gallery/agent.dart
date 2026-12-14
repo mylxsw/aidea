@@ -166,7 +166,13 @@ final _agent = [
           attachments: files ? const ['京都行程.pdf'] : const [],
           quote: quote ? '第三天去岚山' : null,
           dragging: drag,
-          onTools: (v) => a.set(_tools, v),
+          onToolsMenu: (anchor) async {
+            final value = await showAideaMenu<bool>(
+              anchor,
+              items: [AideaMenuEntry(tools ? '停用工具' : '启用工具', value: !tools, icon: LucideIcons.wrench)],
+            );
+            if (anchor.mounted && value != null) a.set(_tools, value);
+          },
           onThinking: (v) => a.set(_thinking, v),
           onSend: (_) => a.set(_busy, true),
           onStop: () => a.set(_busy, false),
@@ -180,7 +186,7 @@ final _agent = [
   attachments: ${files ? "const ['京都行程.pdf']" : "const []"},
   quote: ${quote ? "'第三天去岚山'" : "null"},
   tools: $tools, toolCount: ${tools ? 5 : 0}, listening: ${a.get(_listening)}, onVoice: () {}, thinkingLevel: '中', thinking: $think, busy: $busy, dragging: $drag,
-  onTools: (value) {}, onThinking: (value) {},
+  onToolsMenu: (anchor) {}, onThinking: (value) {},
   onAttach: () {}, onRemove: (name) {}, onClearQuote: () {},
   onSend: (text) {}, onStop: () {},
 )""",
@@ -253,6 +259,8 @@ final _agent = [
         title: '将 5 个事项写入日历？',
         tool: '日历',
         safetyNote: '可在日历中随时删除',
+        detailColors: {'日历': context.colors.accent, '时间': context.colors.blue, '地点': context.colors.positive},
+        onApproveSession: () => a.set(_decision, AideaDecision.approved),
         decision: v,
         details: _details,
         onDecision: (d) => a.set(_decision, d),

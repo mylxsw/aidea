@@ -1,17 +1,21 @@
 import 'dart:async';
 
+import 'package:flutter/gestures.dart' show PointerDeviceKind, kPrimaryButton;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:markdown/markdown.dart' as md;
 
+import '../../foundation/action.dart';
 import '../../theme/aidea_theme.dart';
 import '../../tokens/metrics.dart';
 import '../controls/buttons.dart';
+import '../surface/materials.dart';
 
 /// Renders the latest accumulated message synchronously. No HTML or network images.
 class AideaMarkdownBody extends StatefulWidget {
-  const AideaMarkdownBody(this.source, {super.key, this.onLink});
+  const AideaMarkdownBody(this.source, {super.key, this.onLink, this.onQuote});
+  final ValueChanged<String>? onQuote;
   final String source;
   final ValueChanged<String>? onLink;
   @override
@@ -29,7 +33,7 @@ class _MarkdownState extends State<AideaMarkdownBody> {
   }
 
   @override
-  Widget build(BuildContext context) => SelectionArea(child: _blocks(blocks));
+  Widget build(BuildContext context) => AideaQuoteSelection(onQuote: widget.onQuote, child: _blocks(blocks));
 
   Widget _blocks(List<md.Node> nodes) => Column(
     mainAxisSize: MainAxisSize.min,
@@ -265,6 +269,134 @@ class _CodeState extends State<_CodeCard> {
             child: Text.rich(TextSpan(children: spans), style: t.typography.mono),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Show follow-up actions next to a mouse selection. Keep the platform menu
+/// for keyboard, secondary-click and touch selection.
+class AideaQuoteSelection extends StatefulWidget {
+  const AideaQuoteSelection({super.key, required this.child, this.onQuote});
+  final Widget child;
+  final ValueChanged<String>? onQuote;
+  @override
+  State<AideaQuoteSelection> createState() => _QuoteSelectionState();
+}
+
+class _QuoteSelectionState extends State<AideaQuoteSelection> {
+  final area = GlobalKey<SelectionAreaState>();
+  ScrollPosition? scroll;
+  late final ContextMenuController menu = ContextMenuController(
+    onRemove: () {
+      scroll?.removeListener(menu.remove);
+      scroll = null;
+    },
+  );
+  int? primaryPointer;
+  String selected = '';
+
+  @override
+  void dispose() {
+    menu.remove();
+    super.dispose();
+  }
+
+  void showActions(PointerUpEvent event) {
+    if (event.pointer != primaryPointer || widget.onQuote == null || selected.isEmpty) return;
+    final region = area.currentState!.selectableRegion;
+    final text = selected;
+    final anchors = region.contextMenuAnchors;
+    void finish(VoidCallback action) {
+      menu.remove();
+      region.clearSelection();
+      action();
+    }
+
+    menu.remove();
+    scroll = Scrollable.maybeOf(context)?.position;
+    scroll?.addListener(menu.remove);
+    menu.show(
+      context: context,
+      contextMenuBuilder: (context) {
+        final t = context.aidea;
+        final actionHeight = t.touch ? 40.0 : 32.0;
+        Widget action(String label, IconData icon, VoidCallback onPressed) => AideaAction(
+          onPressed: () => finish(onPressed),
+          child: Container(
+            height: actionHeight,
+            padding: const EdgeInsets.symmetric(horizontal: 11),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              spacing: 6,
+              children: [
+                Icon(icon, size: t.touch ? 17 : 15, color: t.colors.label),
+                Text(label, style: t.typography.control.copyWith(fontWeight: FontWeight.w500)),
+              ],
+            ),
+          ),
+        );
+        return TextSelectionToolbar(
+          toolbarBuilder: (context, child) => AideaGlassSurface(
+            radius: t.radii.pill,
+            padding: const EdgeInsets.all(4),
+            child: Material(type: MaterialType.transparency, child: child),
+          ),
+          anchorAbove: anchors.primaryAnchor,
+          anchorBelow: anchors.secondaryAnchor ?? event.position,
+          children: [
+            action('引用追问', LucideIcons.quote, () => widget.onQuote?.call(text)),
+            SizedBox(
+              height: actionHeight,
+              child: Center(
+                widthFactor: 1,
+                child: Container(
+                  width: .5,
+                  height: 18,
+                  margin: const EdgeInsets.symmetric(horizontal: 4),
+                  color: t.colors.separator,
+                ),
+              ),
+            ),
+            action('复制', LucideIcons.copy, () => Clipboard.setData(ClipboardData(text: text))),
+          ],
+        );
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.onQuote == null) return SelectionArea(child: widget.child);
+    return Listener(
+      onPointerDown: (e) {
+        primaryPointer = e.kind == PointerDeviceKind.mouse && e.buttons == kPrimaryButton ? e.pointer : null;
+      },
+      onPointerUp: showActions,
+      child: SelectionArea(
+        key: area,
+        onSelectionChanged: (value) {
+          menu.remove();
+          selected = value?.plainText.trim() ?? '';
+        },
+        contextMenuBuilder: (context, region) {
+          final text = selected;
+          return AdaptiveTextSelectionToolbar.buttonItems(
+            anchors: region.contextMenuAnchors,
+            buttonItems: [
+              if (text.isNotEmpty)
+                ContextMenuButtonItem(
+                  label: '引用追问',
+                  onPressed: () {
+                    region.clearSelection();
+                    widget.onQuote?.call(text);
+                  },
+                ),
+              ...region.contextMenuButtonItems,
+            ],
+          );
+        },
+        child: widget.child,
       ),
     );
   }

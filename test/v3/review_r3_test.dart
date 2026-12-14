@@ -337,7 +337,10 @@ void main() {
         await reply(req.response);
       });
       final id = await f.app.agent.create('layout');
-      expect((await f.app.agent.send(id, 'report'))?.status, 'completed');
+      expect(
+        (await f.app.agent.send(id, 'report\n工作区附件：["weekly.md"]'))?.status,
+        'completed',
+      );
     });
     await r.mount(t, f);
     await t.tap(find.byTooltip('检视面板'));
@@ -435,7 +438,7 @@ void main() {
     await t.tap(find.byTooltip('检视面板'));
     await t.pumpAndSettle();
     await io(t, () async {
-      await t.tap(find.text('weekly.md'));
+      await t.tap(find.widgetWithText(AideaButtonListItem, 'weekly.md'));
       await t.pump();
     });
     await r.flush(

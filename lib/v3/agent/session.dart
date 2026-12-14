@@ -456,7 +456,18 @@ class AgentSession extends ChangeNotifier {
         cancel: token,
         onDelta: receive,
         onThinkingDelta: receive,
-        onEvent: receive,
+        onEvent: (event) {
+          receive(event);
+          // Update progress outside the thread without rebuilding the shell on text deltas.
+          if (!_closed &&
+              const {
+                'toolStarted',
+                'toolFinished',
+                'approvalDecided',
+              }.contains(event['type'])) {
+            notifyListeners();
+          }
+        },
         logDeltas: false,
         resume: resume,
         expectedPauseSequence: pause?['sequence'],

@@ -24,7 +24,8 @@ class AideaArtifactHeader extends StatelessWidget {
     this.onVersionChanged,
   });
   final String title, subtitle;
-  final VoidCallback onCopyMarkdown, onExport, onClose;
+  final VoidCallback? onCopyMarkdown, onExport;
+  final VoidCallback onClose;
   final List<String> versions;
   final String? version;
   final ValueChanged<String>? onVersionChanged;
@@ -190,7 +191,19 @@ class _LinePainter extends CustomPainter {
     if (size.isEmpty) return;
     // Use the same viewBox and plot insets as crashChart in the prototype.
     final h = mini ? 120.0 : 160.0;
-    final plot = mini ? const Rect.fromLTRB(6, 10, 414, 110) : const Rect.fromLTRB(38, 16, 402, 132);
+    final tickStyle = TextStyle(fontFamily: 'PingFang SC', fontSize: 10.5, color: c.labelSecondary);
+    final labels = [
+      if (!mini)
+        for (final v in guides)
+          TextPainter(
+            text: TextSpan(text: format(v), style: tickStyle),
+            textDirection: TextDirection.ltr,
+          )..layout(),
+    ];
+    final left = labels.fold(38.0, (width, label) => math.max(width, label.width + 6));
+    final plot = mini
+        ? const Rect.fromLTRB(6, 10, 414, 110)
+        : Rect.fromLTRB(math.min(left, 200), 16, 402, 132);
     canvas.save();
     canvas.clipRect(Offset.zero & size);
     canvas.scale(size.width / 420, size.height / h);
@@ -202,7 +215,7 @@ class _LinePainter extends CustomPainter {
           y(p.$2),
         ),
     ];
-    void text(String value, Offset at, {bool bold = false, bool right = false}) {
+    void text(String value, Offset at, {bool bold = false}) {
       final painter = TextPainter(
         textDirection: TextDirection.ltr,
         maxLines: 1,
@@ -212,18 +225,18 @@ class _LinePainter extends CustomPainter {
           style: TextStyle(
             fontFamily: 'PingFang SC',
             fontSize: bold ? 11 : 10.5,
-            color: bold ? c.label : c.labelTertiary,
+            color: bold ? c.label : c.labelSecondary,
             fontWeight: bold ? FontWeight.w700 : FontWeight.normal,
           ),
         ),
-      )..layout(maxWidth: right ? 32 : math.min(90, plot.width / points.length));
-      final x = (at.dx - painter.width * (right ? 1 : .5)).clamp(0.0, 420 - painter.width);
+      )..layout(maxWidth: bold ? 120 : math.min(90, plot.width / points.length));
+      final x = (at.dx - painter.width / 2).clamp(0.0, 420 - painter.width);
       painter.paint(canvas, Offset(x, math.max(0, at.dy - painter.height / 2)));
       painter.dispose();
     }
 
     if (!mini) {
-      for (final v in guides) {
+      for (final (i, v) in guides.indexed) {
         canvas.drawLine(
           Offset(plot.left, y(v)),
           Offset(plot.right, y(v)),
@@ -231,7 +244,13 @@ class _LinePainter extends CustomPainter {
             ..color = c.separator
             ..strokeWidth = 1,
         );
-        text(format(v), Offset(plot.left - 6, y(v)), right: true);
+        final label = labels[i];
+        canvas.save();
+        canvas.translate(plot.left - 6, y(v));
+        canvas.scale(math.min(1.0, (plot.left - 6) / label.width), 1);
+        label.paint(canvas, Offset(-label.width, -label.height / 2));
+        canvas.restore();
+        label.dispose();
       }
     }
     final line = Path()..addPolygon(pts, false);
