@@ -156,6 +156,22 @@ void main() {
     await tester.pumpAndSettle();
     expect(selected!.model.id, 'c');
     expect(selected!.level, isNull);
+    // A stale off slot on an unsupported model is not an explicit choice.
+    await tester.pumpWidget(
+      host(
+        AideaModelPicker(
+          models: models,
+          model: models.last,
+          level: AideaReasoning.off,
+          onChanged: (v) => selected = v,
+        ),
+      ),
+    );
+    await tester.tap(find.byType(AideaModelPickerPill));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Claude').last);
+    await tester.pumpAndSettle();
+    expect(selected!.level, AideaReasoning.medium);
   });
   testWidgets('account validation, consent, social buttons and password login', (tester) async {
     AideaAuthInput? sent;

@@ -49,6 +49,17 @@ enum ModelReasoning {
   AideaReasoning read(String? saved) =>
       normalize(AideaReasoning.values.asNameMap()[saved]);
 
+  // A non-reasoning model stores "off" for the harness but has no prior
+  // choice. Only a real off selection carries the lowest weight.
+  AideaReasoning switchFrom(ModelReasoning? previous, String? saved) {
+    if (previous == null) return read(saved);
+    final prior = previous.levels.isEmpty ? null : previous.read(saved);
+    return levels.nearest(prior) ?? AideaReasoning.off;
+  }
+
+  AideaReasoning? choice(ThinkingLevel level) =>
+      levels.isEmpty ? null : resolve(level);
+
   AideaReasoning resolve(ThinkingLevel level) =>
       levels.where((r) => r.slot == level).firstOrNull ?? read(level.name);
 

@@ -1,5 +1,23 @@
 part of 'desktop.dart';
 
+void _modelHint(
+  AideaHudController hud,
+  ModelDescriptor model,
+  AideaReasoning? before,
+  AideaReasoning? after,
+) {
+  final name = model.name ?? model.id;
+  if (after == null) {
+    hud.show('$name 不支持思考', warning: true);
+  } else if (model.reasoning.fixedOn) {
+    hud.show('$name 始终思考');
+  } else if (before != null && before != after) {
+    hud.show('已切换到 $name，思考级别调整为「${after.label}」');
+  } else {
+    hud.show('已切换到 $name');
+  }
+}
+
 class _Models extends StatelessWidget {
   const _Models(this.app, this.session, this.manage, {this.switching = false});
   final bool switching;
@@ -61,6 +79,8 @@ class _Models extends StatelessWidget {
         onPressed: manage,
       );
     }
+    final profile = s.profile(current);
+    final before = profile.choice(session?.thinking ?? s.thinking);
     return AideaModelPicker(
       models: options,
       triggerLabel: switching ? '切换模型' : null,
@@ -71,17 +91,28 @@ class _Models extends StatelessWidget {
             current != null && !current.official ? '请重新选择模型' : '选择模型',
             AideaProvider.custom,
           ),
-      level: s.profile(current).resolve(session?.thinking ?? s.thinking),
+      level: before,
       onManage: manage,
       onChanged: (value) {
         final model = all.firstWhere((m) => key(m) == value.model.id);
-        final thinking = value.level?.slot ?? ThinkingLevel.off;
-        guard(
-          context,
-          () => session == null
-              ? s.save(model: model, thinking: thinking)
-              : app.agent.edit(session!.id, model: model, thinking: thinking),
-        );
+        // Initial setup preserves the default off slot. Switching from a
+        // model without levels instead uses the picker's medium fallback.
+        final level = current == null
+            ? value.model.nearest(AideaReasoning.off)
+            : value.level;
+        final thinking = level?.slot ?? ThinkingLevel.off;
+        guard(context, () async {
+          if (session == null) {
+            await s.save(model: model, thinking: thinking);
+          } else {
+            await app.agent.edit(session!.id, model: model, thinking: thinking);
+          }
+          if (context.mounted &&
+              current != null &&
+              key(current) != value.model.id) {
+            _modelHint(AideaHudOverlay.of(context), model, before, level);
+          }
+        });
       },
     );
   }
@@ -97,6 +128,7 @@ class _Preferences extends StatefulWidget {
 }
 
 class _PreferencesState extends State<_Preferences> {
+  final hud = AideaHudController();
   late int tab = widget.tab;
   V3AppServices get app => widget.app;
   V3SettingsStore get s => app.settings;
@@ -125,6 +157,7 @@ class _PreferencesState extends State<_Preferences> {
 
   @override
   void dispose() {
+    hud.dispose();
     s.removeListener(syncProbes);
     super.dispose();
   }
@@ -150,12 +183,15 @@ class _PreferencesState extends State<_Preferences> {
   }
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
+  Widget build(BuildContext context) =>
+      SizedBox(height: 560, child: _preferences());
+
+  Widget _preferences() => ListenableBuilder(
     listenable: Listenable.merge([s, app.account]),
     builder: (context, _) {
       final content = pages;
-      return SizedBox(
-        height: 560,
+      return AideaHudOverlay(
+        controller: hud,
         child: Column(
           children: [
             Padding(
@@ -374,7 +410,17 @@ class _PreferencesState extends State<_Preferences> {
   Widget modelRow(ModelDescriptor m) => AideaButtonListItem(
     m.name ?? m.id,
     checked: s.model?.id == m.id && s.model?.provider == m.provider,
-    onPressed: () => guard(context, () => s.save(model: m)),
+    onPressed: () => guard(context, () async {
+      final current = s.model;
+      final profile = s.profile(current);
+      final before = profile.choice(s.thinking);
+      await s.save(model: m);
+      if (mounted &&
+          current != null &&
+          (current.provider != m.provider || current.id != m.id)) {
+        _modelHint(hud, m, before, m.reasoning.choice(s.thinking));
+      }
+    }),
   );
   void editProvider([ModelProviderConfig? provider]) =>
       modal<void>(context, _Editor(app, provider: provider), width: 520);

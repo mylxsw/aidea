@@ -59,6 +59,10 @@ void main() {
           providers: [ModelProviderConfig('openai', f.url)],
           customModels: [gpt],
         );
+        await f.app.models.credentials(
+          f.app.settings.providers.single,
+          key: 'local-fixture-secret',
+        );
       });
       await ui.mount(t, f);
       final picker = t.widget<AideaModelPicker>(find.byType(AideaModelPicker));
@@ -95,8 +99,9 @@ void main() {
       await io(t, () => t.tap(find.text('GPT-5')));
       await ui.flush(t, () => f.app.settings.model?.id == 'gpt-5');
       await t.pumpAndSettle();
-      expect(find.text('思考 · 最少'), findsOneWidget);
-      expect(find.text('思考 最少'), findsOneWidget);
+      expect(find.text('已切换到 GPT-5'), findsOneWidget);
+      expect(find.text('思考 · 中'), findsOneWidget);
+      expect(find.text('思考 中'), findsOneWidget);
       await t.tap(trigger);
       await t.pumpAndSettle();
       expect(find.text('关闭'), findsNothing);
@@ -108,6 +113,10 @@ void main() {
       expect(find.text('最少'), findsOneWidget);
       await io(t, () => t.tap(find.text('最少')));
       await ui.flush(t, () => find.text('思考 · 最少').evaluate().isNotEmpty);
+      await io(t, () async {
+        final client = await f.app.models.client(gpt, f.app.settings.thinking);
+        expect(client.request([], {})['reasoning_effort'], 'minimal');
+      });
       await t.pumpWidget(const SizedBox());
       expect(levels, {
         'DeepSeek R1': ['始终开启'],
@@ -163,6 +172,22 @@ void main() {
       expect(body.containsKey('tools'), isFalse);
       await f.app.settings.save(model: kimi, thinking: ThinkingLevel.high);
       expect(f.app.settings.thinking, ThinkingLevel.off);
+      final fromKimi = await f.app.agent.create('new', model: gpt);
+      expect(f.app.agent.info(fromKimi).thinking, ThinkingLevel.medium);
+      await f.app.settings.save(model: gpt);
+      expect(f.app.settings.thinking, ThinkingLevel.medium);
+      await f.app.agent.edit(id, model: kimi);
+      await f.app.agent.edit(id, model: gpt);
+      expect(f.app.agent.info(id).thinking, ThinkingLevel.medium);
+      const optional = ModelDescriptor(
+        'openai',
+        'custom',
+        supportReasoning: true,
+      );
+      await f.app.settings.save(model: optional, thinking: ThinkingLevel.off);
+      await f.app.settings.save(model: gpt);
+      final minimal = await f.app.models.client(gpt, f.app.settings.thinking);
+      expect(minimal.request([], {})['reasoning_effort'], 'minimal');
       final unsupported = await f.app.models.client(kimi, ThinkingLevel.high);
       expect(
         unsupported.request([], {}).containsKey('reasoning_effort'),

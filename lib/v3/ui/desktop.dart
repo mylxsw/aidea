@@ -93,6 +93,7 @@ class _DesktopState extends State<Desktop> {
   AgentService get agent => app.agent;
   V3SettingsStore get settings => app.settings;
   final input = TextEditingController(), search = TextEditingController();
+  final hud = AideaHudController();
   final focus = FocusNode();
   final opened = <String, AgentSession>{};
   final attachments = <String>[];
@@ -221,6 +222,7 @@ class _DesktopState extends State<Desktop> {
     settings.removeListener(syncWorkspace);
     input.dispose();
     search.dispose();
+    hud.dispose();
     focus.dispose();
     super.dispose();
   }
@@ -236,26 +238,33 @@ class _DesktopState extends State<Desktop> {
     });
   }
 
-  Future<void> select(String id) => guard(context, () async {
-    if (!_canLeaveEditor()) return;
-    final ticket = ++selection;
-    try {
-      await agent.select(
-        id,
-        canCommit: () => mounted && selection == ticket && _canLeaveEditor(),
-        onSelected: (next) => setState(() {
-          // No await since canCommit. Include edits made during the flush.
-          _saveEditor();
-          opened[id] = next;
-          current = id;
-          final queue = _drafts[_scope];
-          _load(queue == null || queue.isEmpty ? null : queue.removeAt(0));
-        }),
-      );
-    } catch (_) {
-      if (mounted && selection == ticket) rethrow;
-    }
-  });
+  Future<void> select(String id, {bool reveal = false}) =>
+      guard(context, () async {
+        if (!_canLeaveEditor()) return;
+        final ticket = ++selection;
+        try {
+          await agent.select(
+            id,
+            canCommit: () =>
+                mounted && selection == ticket && _canLeaveEditor(),
+            onSelected: (next) => setState(() {
+              // No await since canCommit. Include edits made during the flush.
+              _saveEditor();
+              opened[id] = next;
+              current = id;
+              if (reveal) {
+                final target = agent.info(id);
+                archived = target.archived;
+                if (!_matchesSearch(target)) search.clear();
+              }
+              final queue = _drafts[_scope];
+              _load(queue == null || queue.isEmpty ? null : queue.removeAt(0));
+            }),
+          );
+        } catch (_) {
+          if (mounted && selection == ticket) rethrow;
+        }
+      });
   void preferences([int tab = 0]) => modal<void>(
     context,
     _Preferences(app, tab, info?.workspace),
@@ -541,15 +550,16 @@ class _DesktopState extends State<Desktop> {
         },
       ),
     );
-    if (mounted && id != null) await select(id);
+    if (mounted && id != null) await select(id, reveal: true);
   }
+
+  bool _matchesSearch(SessionInfo s) =>
+      s.title.toLowerCase().contains(search.text.toLowerCase());
 
   AideaSidebar sidebar() {
     final user = app.account.user?.user;
     final rows = agent.sessions.reversed.where(
-      (s) =>
-          s.archived == archived &&
-          s.title.toLowerCase().contains(search.text.toLowerCase()),
+      (s) => s.archived == archived && _matchesSearch(s),
     );
     final pending = opened.values.fold<int>(
       0,
@@ -715,7 +725,9 @@ class _DesktopState extends State<Desktop> {
   }
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
+  Widget build(BuildContext context) => Scaffold(body: _desktop());
+
+  Widget _desktop() => ListenableBuilder(
     listenable: Listenable.merge([
       agent,
       app.account,
@@ -743,8 +755,9 @@ class _DesktopState extends State<Desktop> {
           const SingleActivator(LogicalKeyboardKey.comma, meta: true):
               preferences,
         },
-        child: Scaffold(
-          body: AideaAppShell(
+        child: AideaHudOverlay(
+          controller: hud,
+          child: AideaAppShell(
             sidebar: sidebar(),
             sidebarHasToggle: true,
             onNewConversation: start,
@@ -1007,12 +1020,14 @@ class _SessionRowState extends State<_SessionRow> {
             trailing: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                if (widget.session?.approvals.isNotEmpty == true)
-                  const AideaBadge('审批')
-                else if (widget.session?.busy == true)
-                  const AideaProgressRing()
-                else if (widget.session?.conversation.status == 'paused')
-                  const Icon(Icons.pause_rounded, size: 14),
+                if (!show) ...[
+                  if (widget.session?.approvals.isNotEmpty == true)
+                    const AideaBadge('审批')
+                  else if (widget.session?.busy == true)
+                    const AideaProgressRing()
+                  else if (widget.session?.conversation.status == 'paused')
+                    const Icon(Icons.pause_rounded, size: 14),
+                ],
                 ClipRect(
                   child: Align(
                     widthFactor: show ? 1 : 0,

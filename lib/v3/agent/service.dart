@@ -93,10 +93,7 @@ class AgentService extends ChangeNotifier {
         'workspace': canonical,
         'model': chosen,
         'createdAt': DateTime.now().toUtc().toIso8601String(),
-        'thinking': settings
-            .profile(chosen)
-            .resolve(thinking ?? settings.thinking)
-            .name,
+        'thinking': settings.initialReasoning(chosen, thinking).name,
       };
       j['selected'] = id;
     });
@@ -114,9 +111,8 @@ class AgentService extends ChangeNotifier {
     if (_closed || _deleting.containsKey(id)) throw StateError('会话已关闭');
     await _index.update((j) {
       final old = _requireSession(j, id);
-      final profile = router.settings.profile(
-        model ?? ModelDescriptor.fromJson(old['model']),
-      );
+      final previous = ModelDescriptor.fromJson(old['model']);
+      final profile = router.settings.profile(model ?? previous);
       j[id] = {
         ...old,
         'title': ?title,
@@ -126,7 +122,10 @@ class AgentService extends ChangeNotifier {
         if (thinking != null || model != null)
           'thinking':
               (thinking == null
-                      ? profile.read(old['thinking'])
+                      ? profile.switchFrom(
+                          router.settings.profile(previous),
+                          old['thinking'],
+                        )
                       : profile.resolve(thinking))
                   .name,
       };

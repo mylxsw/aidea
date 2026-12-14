@@ -158,7 +158,7 @@ class _MenuState extends State<_PickerMenu> {
     closing = true;
     final model = results[index];
     Navigator.pop(context);
-    widget.picker.onChanged((model: model, level: model.nearest(level ?? widget.picker.level)));
+    widget.picker.onChanged((model: model, level: model.nearest(level)));
   }
 
   Widget row(int index, AideaModelOption m) {

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'package:aidea_design/reasoning.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_agent_harness/harness.dart';
 import 'package:path/path.dart' as p;
@@ -180,6 +181,18 @@ class V3SettingsStore extends ChangeNotifier {
     return (entry == null ? m : ModelDescriptor.fromJson(entry)).reasoning;
   }
 
+  AideaReasoning initialReasoning(
+    ModelDescriptor target,
+    ThinkingLevel? explicit,
+  ) {
+    final selected = model;
+    final next = profile(target);
+    if (explicit != null || selected == null) {
+      return next.resolve(explicit ?? thinking);
+    }
+    return next.switchFrom(profile(selected), _data['thinking']);
+  }
+
   ThinkingLevel get thinking => profile(model).read(_data['thinking']).slot;
   ApprovalMode get approval =>
       ApprovalMode.values.byName(_data['approval'] ?? 'ask');
@@ -214,6 +227,9 @@ class V3SettingsStore extends ChangeNotifier {
     List<ModelDescriptor>? catalog,
     List<ModelDescriptor>? customModels,
   }) => _file.update((j) {
+    final previous = model != null && j['model'] != null
+        ? _profile(ModelDescriptor.fromJson(j['model']), j)
+        : null;
     if (customModels != null && j['model'] != null) {
       final current = ModelDescriptor.fromJson(j['model']);
       if (!current.official &&
@@ -249,7 +265,7 @@ class V3SettingsStore extends ChangeNotifier {
       final profile = _profile(selected, j);
       j['thinking'] =
           (thinking == null
-                  ? profile.read(j['thinking'])
+                  ? profile.switchFrom(previous, j['thinking'])
                   : profile.resolve(thinking))
               .name;
     }
