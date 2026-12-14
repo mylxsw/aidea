@@ -60,7 +60,9 @@ git checkout 1.0.15
 
 ## 社区交流
 
-添加微信号 `x-prometheus` 可获邀加入技术交流群。扫描下方二维码可关注微信公众号。
+欢迎在 X 上关注 [@mylxsw](https://x.com/mylxsw)，获取产品动态与开发进展。
+
+也可以添加微信号 `x-prometheus` 加入技术交流群，或扫描下方二维码关注微信公众号。
 
 <img src="https://github.com/mylxsw/aidea-server/assets/2330911/376a3b9f-eacd-45c6-9630-39eb720ba097" alt="微信公众号二维码" width="500" />
 
