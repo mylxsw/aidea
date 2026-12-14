@@ -314,6 +314,7 @@ class _DesktopState extends State<Desktop> {
     ].join('\n').trim();
     setState(() => _load(null));
     var id = current;
+    _DraftScope recovery = (id, root);
     if (id == null) {
       final ticket = ++selection;
       setState(() => creating = true);
@@ -323,9 +324,12 @@ class _DesktopState extends State<Desktop> {
           workspace: Directory(files.isEmpty ? root : draft.attachmentRoot!),
           model: model,
         );
+        // The picker may use an alias. Capture the stored workspace before
+        // opening the session, even if opening fails or selection changes.
+        recovery = (id, agent.info(id).workspace);
         final next = await agent.open(id);
         if (!mounted || ticket != selection) {
-          _restore((id, root), draft);
+          _restore(recovery, draft);
           return;
         }
         setState(() {
@@ -334,7 +338,7 @@ class _DesktopState extends State<Desktop> {
           archived = false;
         });
       } catch (_) {
-        _restore((id, root), draft);
+        _restore(recovery, draft);
         rethrow;
       } finally {
         if (mounted) setState(() => creating = false);
@@ -347,7 +351,7 @@ class _DesktopState extends State<Desktop> {
         await agent.send(id, message);
       }
     } on ModelUnavailable {
-      _restore((id, root), draft);
+      _restore(recovery, draft);
       rethrow;
     }
   });
