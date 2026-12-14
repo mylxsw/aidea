@@ -1,0 +1,550 @@
+import 'dart:convert';
+import 'dart:io';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:aidea_design/aidea_design.dart';
+import 'package:flutter_agent_harness/harness.dart' show ThinkingLevel;
+import 'package:path/path.dart' as p;
+import '../agent/service.dart';
+import '../agent/session.dart';
+import '../agent/projection.dart';
+import '../app/services.dart';
+import '../capabilities/config.dart';
+import '../capabilities/service.dart';
+import '../models/config.dart';
+import '../security/secret_store.dart';
+import '../settings/store.dart';
+part 'thread.dart';
+part 'preferences.dart';
+part 'account.dart';
+part 'editors.dart';
+
+const gap = AideaSpacing.s3;
+const inset = EdgeInsets.all(AideaSpacing.s4);
+
+Future<void> guard(BuildContext context, Future<void> Function() action) async {
+  try {
+    await action();
+  } catch (e) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e is StateError ? e.message : '操作失败，请检查配置与权限')),
+      );
+    }
+  }
+}
+
+Future<T?> modal<T>(
+  BuildContext context,
+  Widget content, {
+  double width = 440,
+}) => showDialog<T>(
+  context: context,
+  barrierColor: context.colors.scrim,
+  builder: (c) => Dialog(
+    backgroundColor: Colors.transparent,
+    elevation: 0,
+    child: SizedBox(
+      width: width,
+      child: AideaGlassSurface(
+        tier: AideaGlassTier.thick,
+        padding: inset,
+        child: content,
+      ),
+    ),
+  ),
+);
+
+String displayPath(String path) {
+  final home = Platform.environment['HOME'];
+  if (home != null && p.isWithin(home, path)) {
+    return p.join('~', p.relative(path, from: home));
+  }
+  return path;
+}
+
+Future<String?> choose([String kind = 'directory']) =>
+    MacSecretStore.channel.invokeMethod<String>(kind);
+
+class Desktop extends StatefulWidget {
+  const Desktop(this.app, {super.key});
+  final V3AppServices app;
+  @override
+  State<Desktop> createState() => _DesktopState();
+}
+
+class _DesktopState extends State<Desktop> {
+  V3AppServices get app => widget.app;
+  AgentService get agent => app.agent;
+  V3SettingsStore get settings => app.settings;
+  final input = TextEditingController(), search = TextEditingController();
+  final focus = FocusNode();
+  final opened = <String, AgentSession>{};
+  final attachments = <String>[];
+  String? current;
+  AgentSession? get session => opened[current];
+  SessionInfo? get info =>
+      agent.sessions.where((s) => s.id == current).firstOrNull;
+  String? get workspace => info?.workspace ?? settings.workspace;
+  bool archived = false, creating = false;
+  int selection = 0;
+  @override
+  void initState() {
+    super.initState();
+    final id = agent.selected;
+    if (id != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && selection == 0) select(id);
+      });
+    }
+    if (app.account.signedIn) app.models.refreshCatalog();
+  }
+
+  @override
+  void dispose() {
+    input.dispose();
+    search.dispose();
+    focus.dispose();
+    super.dispose();
+  }
+
+  void start() {
+    selection++;
+    setState(() {
+      current = null;
+      input.clear();
+      attachments.clear();
+      archived = false;
+      search.clear();
+    });
+  }
+
+  Future<void> select(String id) => guard(context, () async {
+    final ticket = ++selection;
+    final next = await agent.select(id);
+    if (!mounted || selection != ticket) return;
+    setState(() {
+      opened[id] = next;
+      current = id;
+      input.clear();
+      attachments.clear();
+    });
+  });
+  void preferences([int tab = 0]) =>
+      modal<void>(context, _Preferences(app, tab, workspace), width: 820);
+  void account() => modal<void>(context, _Account(app, () => preferences(1)));
+  Future<void> directory() => guard(context, () async {
+    final dir = await choose();
+    if (dir != null && mounted) {
+      await settings.save(workspace: dir);
+      if (mounted) setState(attachments.clear);
+    }
+  });
+  Future<void> attach() => guard(context, () async {
+    final root = workspace;
+    if (root == null) return directory();
+    final file = await choose('file');
+    if (file == null || !mounted || root != workspace) return;
+    final path = File(file).resolveSymbolicLinksSync(),
+        base = Directory(root).resolveSymbolicLinksSync();
+    if (!p.isWithin(base, path)) throw StateError('请选择工作区内的文件');
+    final relative = p.relative(path, from: base);
+    if (!attachments.contains(relative)) {
+      setState(() => attachments.add(relative));
+    }
+  });
+  Future<void> send(String text) => guard(context, () async {
+    if (creating) return;
+    if (current != null && info == null) {
+      start();
+      input.text = text;
+      throw StateError('会话不存在或已删除');
+    }
+    if (workspace == null || (info?.model ?? settings.model) == null) {
+      input.text = text;
+      if (workspace == null) {
+        await directory();
+      } else {
+        preferences(1);
+      }
+      return;
+    }
+    final message = [
+      text,
+      if (attachments.isNotEmpty) '工作区附件：${jsonEncode(attachments)}',
+    ].join('\n').trim();
+    var id = current;
+    if (id == null) {
+      final ticket = ++selection;
+      setState(() => creating = true);
+      try {
+        id = await agent.create(message.characters.take(24).toString());
+        final next = await agent.open(id);
+        if (!mounted || ticket != selection) return;
+        setState(() {
+          current = id;
+          opened[id!] = next;
+          archived = false;
+        });
+      } catch (_) {
+        if (mounted && selection == ticket) input.text = text;
+        rethrow;
+      } finally {
+        if (mounted) setState(() => creating = false);
+      }
+    }
+    setState(attachments.clear);
+    if (session!.conversation.status == 'paused') {
+      await agent.resumeWithAnswer(id, QuestionAnswer.text(message));
+    } else {
+      await agent.send(id, message);
+    }
+  });
+  Future<void> menu(SessionInfo s) => guard(context, () async {
+    final action = await modal<String>(
+      context,
+      Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            s.title,
+            style: context.type.heading,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+          Text(s.workspace, style: context.type.caption),
+          for (final item in [
+            '重命名',
+            s.pinned ? '取消置顶' : '置顶',
+            s.archived ? '取消归档' : '归档',
+            '删除',
+          ])
+            AideaButtonListItem(
+              item,
+              danger: item == '删除',
+              onPressed: () => Navigator.pop(context, item),
+            ),
+        ],
+      ),
+    );
+    if (!mounted || action == null) return;
+    switch (action) {
+      case '重命名':
+        var title = s.title;
+        final result = await modal<String>(
+          context,
+          Column(
+            mainAxisSize: MainAxisSize.min,
+            spacing: gap,
+            children: [
+              AideaTextField(
+                placeholder: s.title,
+                onChanged: (v) => title = v.trim(),
+                onSubmitted: (v) => Navigator.pop(context, v.trim()),
+              ),
+              AideaButton('保存', onPressed: () => Navigator.pop(context, title)),
+            ],
+          ),
+        );
+        if (result != null && result.isNotEmpty) {
+          await agent.edit(s.id, title: result);
+        }
+      case '删除':
+        if (await showAideaDialog(
+              context,
+              title: '删除对话？',
+              message: s.title,
+              danger: true,
+              confirm: '删除',
+            ) ==
+            true) {
+          if (!mounted) return;
+          // Detach listeners before the service disposes the session.
+          setState(() => opened.remove(s.id));
+          if (current == s.id) start();
+          await agent.delete(s.id);
+        }
+      case '置顶' || '取消置顶':
+        await agent.edit(s.id, pinned: !s.pinned);
+      default:
+        await agent.edit(s.id, archived: !s.archived);
+    }
+  });
+  AideaSidebar sidebar() {
+    final user = app.account.user?.user;
+    final rows = agent.sessions.reversed.where(
+      (s) =>
+          s.archived == archived &&
+          s.title.toLowerCase().contains(search.text.toLowerCase()),
+    );
+    return AideaSidebar(
+      header: Column(
+        spacing: gap,
+        children: [
+          Row(
+            children: [
+              Image.asset(
+                'assets/aidea.webp',
+                package: 'aidea_design',
+                width: 32,
+              ),
+              const SizedBox(width: gap),
+              Flexible(
+                child: Text(
+                  'AIdea',
+                  style: context.type.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              const SizedBox(width: gap),
+              const AideaBadge('V3'),
+              const Spacer(),
+              AideaIconButton(
+                Icons.edit_square,
+                tooltip: '新建任务',
+                onPressed: start,
+              ),
+            ],
+          ),
+          AideaTextField(
+            controller: search,
+            focusNode: focus,
+            leading: const Icon(Icons.search),
+            placeholder: '搜索对话',
+            onChanged: (_) => setState(() {}),
+          ),
+          AideaNavItem(
+            '新对话',
+            icon: Icons.edit_outlined,
+            onPressed: start,
+            trailing: const AideaKeycap('⌘N'),
+          ),
+          AideaNavItem(
+            '已归档',
+            icon: Icons.archive_outlined,
+            selected: archived,
+            onPressed: () => setState(() => archived = !archived),
+          ),
+        ],
+      ),
+      footer: Row(
+        children: [
+          Expanded(
+            child: AideaButtonListItem(
+              user?.displayName() ?? '游客模式',
+              subtitle: app.account.signedIn
+                  ? '${app.account.quota?.total ?? "—"} 智慧果'
+                  : '登录 AIdea',
+              leading: CircleAvatar(
+                radius: context.aidea.metrics.smallIcon,
+                backgroundColor: context.colors.accentFill,
+                foregroundImage: user?.avatar?.startsWith('https://') == true
+                    ? NetworkImage(user!.avatar!)
+                    : null,
+                child: Icon(Icons.person, color: context.colors.onAccent),
+              ),
+              onPressed: account,
+            ),
+          ),
+          AideaIconButton(
+            Icons.settings_outlined,
+            tooltip: '设置',
+            onPressed: preferences,
+          ),
+        ],
+      ),
+      child: Column(
+        children: [
+          for (final pinned in [true, false])
+            if (rows.any((s) => s.pinned == pinned))
+              AideaSection(
+                title: pinned ? '置顶' : '最近',
+                child: Column(
+                  children: [
+                    for (final s in rows.where((s) => s.pinned == pinned))
+                      AideaButtonListItem(
+                        s.title,
+                        selected: s.id == current,
+                        subtitle: p.basename(s.workspace),
+                        onPressed: () => select(s.id),
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (opened[s.id]?.approvals.isNotEmpty == true)
+                              const AideaBadge('审批')
+                            else if (opened[s.id]?.busy == true)
+                              const AideaProgressRing(),
+                            AideaIconButton(
+                              Icons.more_horiz,
+                              tooltip: '对话操作',
+                              onPressed: () => menu(s),
+                            ),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([
+      agent,
+      app.account,
+      settings,
+      ...opened.values,
+    ]),
+    builder: (context, _) {
+      final s = session, meta = info;
+      return CallbackShortcuts(
+        bindings: {
+          const SingleActivator(LogicalKeyboardKey.keyN, meta: true): start,
+          const SingleActivator(LogicalKeyboardKey.keyK, meta: true):
+              focus.requestFocus,
+          const SingleActivator(LogicalKeyboardKey.comma, meta: true):
+              preferences,
+        },
+        child: Scaffold(
+          body: AideaAppShell(
+            sidebar: sidebar(),
+            wrapToolbar: false,
+            toolbar: Align(
+              alignment: Alignment.centerLeft,
+              child: _Models(app, meta, () => preferences(1)),
+            ),
+            inspector: _Inspector(app, s, workspace),
+            dock: Column(
+              mainAxisSize: MainAxisSize.min,
+              spacing: AideaSpacing.s1,
+              children: [
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: AideaChip(
+                    workspace == null ? '选择工作区' : p.basename(workspace!),
+                    leading: const Icon(Icons.folder_outlined),
+                    onPressed: meta == null
+                        ? directory
+                        : () => guard(
+                            context,
+                            () => MacSecretStore.channel.invokeMethod<void>(
+                              'reveal',
+                              workspace,
+                            ),
+                          ),
+                  ),
+                ),
+                AideaComposer(
+                  controller: input,
+                  onSend: send,
+                  busy: creating || s?.busy == true,
+                  onStop: s == null
+                      ? null
+                      : () => guard(context, s.cancelAsync),
+                  attachments: attachments.toList(),
+                  onAttach: attach,
+                  onRemove: (f) => setState(() => attachments.remove(f)),
+                  tools: settings.approval != ApprovalMode.deny,
+                  onTools: (_) => preferences(2),
+                  thinking:
+                      (meta?.thinking ?? settings.thinking) !=
+                      ThinkingLevel.off,
+                  onThinking: (_) => level(meta),
+                ),
+                Text('AIdea 也会出错，重要信息请核对', style: context.type.caption),
+              ],
+            ),
+            child: s == null || meta == null
+                ? welcome()
+                : _Thread(
+                    key: ValueKey(meta.id),
+                    session: s,
+                    agent: agent,
+                    id: meta.id,
+                    account: account,
+                    models: () => preferences(1),
+                    start: start,
+                  ),
+          ),
+        ),
+      );
+    },
+  );
+  void level(SessionInfo? meta) {
+    modal<void>(
+      context,
+      Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final v in ThinkingLevel.values)
+            AideaButtonListItem(
+              AideaReasoning.values.byName(v.name).label,
+              checked: v == (meta?.thinking ?? settings.thinking),
+              onPressed: () {
+                Navigator.pop(context);
+                guard(
+                  context,
+                  () => meta == null
+                      ? settings.save(thinking: v)
+                      : agent.edit(meta.id, thinking: v),
+                );
+              },
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget welcome() {
+    final hour = DateTime.now().hour;
+    final greeting = hour < 12
+        ? '早上好'
+        : hour < 18
+        ? '下午好'
+        : '晚上好';
+    return Center(
+      child: SingleChildScrollView(
+        padding: inset,
+        child: AideaEmptyState(
+          title: [greeting, ?app.account.user?.user.displayName()].join('，'),
+          subtitle: '今天想让我帮你做点什么？',
+          starters: [
+            AideaStarter(
+              '整理本周周报',
+              subtitle: '根据日历和提交记录生成',
+              icon: Icons.trending_up,
+              color: context.colors.blue,
+              prompt: '根据这周的日历和提交记录，帮我写周报',
+            ),
+            AideaStarter(
+              '规划一次短途旅行',
+              subtitle: '周末带爸妈去杭州',
+              icon: Icons.place_outlined,
+              color: context.colors.positive,
+              prompt: '周末带爸妈去杭州，两天一夜，少走路，帮我排个行程',
+            ),
+            AideaStarter(
+              '读文件并总结',
+              subtitle: '找出合同里的付款与违约条款',
+              icon: Icons.description_outlined,
+              color: context.colors.caution,
+              prompt: '总结这份合同里的付款和违约条款',
+            ),
+            AideaStarter(
+              '比较后给建议',
+              subtitle: '换一台适合出差的笔记本',
+              icon: Icons.auto_awesome_outlined,
+              color: context.colors.purple,
+              prompt: '经常出差，预算 8000，笔记本怎么选？',
+            ),
+          ],
+          onPrompt: (v) => input.text = v,
+        ),
+      ),
+    );
+  }
+}

@@ -126,6 +126,7 @@ class V3SettingsStore extends ChangeNotifier {
     return old;
   }
 
+  bool get reducedTransparency => _data['reducedTransparency'] ?? false;
   Appearance get appearance =>
       Appearance.values.byName(_data['appearance'] ?? 'system');
   String? get workspace => _data['workspace'];
@@ -153,6 +154,7 @@ class V3SettingsStore extends ChangeNotifier {
 
   Future<void> save({
     Appearance? appearance,
+    bool? reducedTransparency,
     String? workspace,
     ModelDescriptor? model,
     ThinkingLevel? thinking,
@@ -166,6 +168,7 @@ class V3SettingsStore extends ChangeNotifier {
     List<ModelDescriptor>? customModels,
   }) => _file.update((j) {
     j.addAll({
+      'reducedTransparency': ?reducedTransparency,
       if (appearance != null) 'appearance': appearance.name,
       'workspace': ?workspace,
       if (model != null) 'model': model.toJson(),

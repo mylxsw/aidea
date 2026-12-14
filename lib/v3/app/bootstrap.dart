@@ -1,6 +1,8 @@
 import 'dart:io';
 import 'dart:ui' show AppExitResponse;
-import 'package:flutter/widgets.dart';
+import 'package:flutter/material.dart';
+import 'package:aidea_design/aidea_design.dart';
+import '../ui/desktop.dart';
 import 'services.dart';
 
 Future<V3AppServices>? services;
@@ -10,7 +12,7 @@ void bootstrap() {
   if (!Platform.isMacOS) return;
   services = V3AppServices.bootstrap();
   services!.ignore();
-  _lifecycle = AppLifecycleListener(
+  _lifecycle ??= AppLifecycleListener(
     onExitRequested: () async {
       try {
         await (await services)?.dispose();
@@ -20,6 +22,57 @@ void bootstrap() {
         _lifecycle?.dispose();
       }
       return AppExitResponse.exit;
+    },
+  );
+}
+
+class AideaApp extends StatefulWidget {
+  const AideaApp({super.key});
+  @override
+  State<AideaApp> createState() => _AppState();
+}
+
+class _AppState extends State<AideaApp> {
+  @override
+  Widget build(BuildContext context) => FutureBuilder<V3AppServices>(
+    future: services,
+    builder: (context, snapshot) {
+      final app = snapshot.data;
+      if (app == null) {
+        return MaterialApp(
+          debugShowCheckedModeBanner: false,
+          home: Scaffold(
+            body: Center(
+              child: snapshot.hasError
+                  ? AideaButton(
+                      '初始化失败，重试',
+                      onPressed: () => setState(bootstrap),
+                    )
+                  : services == null
+                  ? const Text('请使用 AIdea macOS 客户端')
+                  : const AideaProgressRing(),
+            ),
+          ),
+        );
+      }
+      return ListenableBuilder(
+        listenable: app.settings,
+        builder: (context, _) {
+          ThemeData theme(Brightness brightness) => AideaThemeData(
+            brightness: brightness,
+            density: AideaDensity.pointer,
+            reducedTransparency: app.settings.reducedTransparency,
+          ).toMaterialTheme();
+          return MaterialApp(
+            title: 'AIdea',
+            debugShowCheckedModeBanner: false,
+            theme: theme(Brightness.light),
+            darkTheme: theme(Brightness.dark),
+            themeMode: ThemeMode.values.byName(app.settings.appearance.name),
+            home: Desktop(app),
+          );
+        },
+      );
     },
   );
 }

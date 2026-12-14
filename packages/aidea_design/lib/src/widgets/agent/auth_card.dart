@@ -22,8 +22,8 @@ class AideaAuthCard extends StatefulWidget {
     this.initialMode = AideaAuthMode.account,
     required this.onSubmit,
     required this.onSendCode,
-    required this.onApple,
-    required this.onWechat,
+    this.onApple,
+    this.onWechat,
     this.onTerms,
     this.onPrivacy,
     this.error,
@@ -38,7 +38,7 @@ class AideaAuthCard extends StatefulWidget {
   final AideaAuthMode initialMode;
   final ValueChanged<AideaAuthInput> onSubmit;
   final void Function(String, AideaAuthMode) onSendCode;
-  final VoidCallback onApple, onWechat;
+  final VoidCallback? onApple, onWechat;
   final VoidCallback? onTerms, onPrivacy;
   final String? error;
   final bool newAccount, busy;
@@ -324,7 +324,7 @@ class _AuthState extends State<AideaAuthCard> {
                         link('忘记密码', () => go(AideaAuthMode.reset)),
                       ],
                     ),
-                  if (first) ...[
+                  if (first && (widget.onApple != null || widget.onWechat != null)) ...[
                     Row(
                       children: [
                         const Expanded(child: Divider()),
@@ -336,8 +336,16 @@ class _AuthState extends State<AideaAuthCard> {
                       alignment: WrapAlignment.center,
                       spacing: 14,
                       children: [
-                        social(Icons.apple, '通过 Apple 登录', widget.onApple, t.colors.label, t.colors.bg),
-                        social(Icons.wechat, '微信登录', widget.onWechat, t.colors.card, const Color(0xff07c160)),
+                        if (widget.onApple != null)
+                          social(Icons.apple, '通过 Apple 登录', widget.onApple!, t.colors.label, t.colors.bg),
+                        if (widget.onWechat != null)
+                          social(
+                            Icons.wechat,
+                            '微信登录',
+                            widget.onWechat!,
+                            t.colors.card,
+                            const Color(0xff07c160),
+                          ),
                       ],
                     ),
                   ],

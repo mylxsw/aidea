@@ -115,8 +115,17 @@ class AgentService extends ChangeNotifier {
     if (!_index.data.containsKey(id)) _index.refresh();
     final meta = info(id);
     final entry = _sessions.putIfAbsent(id, () {
+      final Directory directory;
+      try {
+        directory = _store.resolveId(id);
+      } on StateError {
+        // Another process may have removed an unopened session.
+        _index.refresh();
+        _requireSession(_index.data, id);
+        rethrow;
+      }
       final session = AgentSession(
-        _store.resolveId(id),
+        directory,
         _store,
         Directory(meta.workspace),
         router,

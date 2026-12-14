@@ -12,6 +12,7 @@ class MainFlutterWindow: NSWindow {
 
     let available = screen?.visibleFrame.size ?? NSSize(width: 1240, height: 850)
     setContentSize(NSSize(width: min(1240, available.width), height: min(820, available.height - 30)))
+    minSize = NSSize(width: 800, height: 560)
     center()
 
     RegisterGeneratedPlugins(registry: flutterViewController)
@@ -27,8 +28,56 @@ class MainFlutterWindow: NSWindow {
 // Never fall back to UserDefaults when the keychain is locked or unavailable.
 private let storageQueue = DispatchQueue(label: "cc.aicode.aidea.storage")
 
+// Paths alone do not restore sandbox access after a relaunch.
+private let directoryKey = "v3.directoryBookmarks"
+private var activeDirectories: [URL] = []
+
+private func restoreDirectories() {
+  guard activeDirectories.isEmpty else { return }
+  let bookmarks = UserDefaults.standard.dictionary(forKey: directoryKey) as? [String: Data] ?? [:]
+  for (path, data) in bookmarks {
+    var stale = false
+    guard let url = try? URL(resolvingBookmarkData: data, options: [.withSecurityScope, .withoutUI],
+                             relativeTo: nil, bookmarkDataIsStale: &stale),
+          url.path == path, url.startAccessingSecurityScopedResource() else { continue }
+    activeDirectories.append(url)
+    if stale { rememberDirectory(url) }
+  }
+}
+
+private func rememberDirectory(_ url: URL) {
+  guard let data = try? url.bookmarkData(options: .withSecurityScope,
+                                         includingResourceValuesForKeys: nil, relativeTo: nil) else { return }
+  var bookmarks = UserDefaults.standard.dictionary(forKey: directoryKey) as? [String: Data] ?? [:]
+  bookmarks[url.path] = data
+  UserDefaults.standard.set(bookmarks, forKey: directoryKey)
+}
+
 private func handleStorage(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+  if call.method == "directory" || call.method == "file" {
+    let picker = NSOpenPanel()
+    picker.canChooseDirectories = call.method == "directory"
+    picker.canChooseFiles = !picker.canChooseDirectories
+    picker.begin { response in
+      guard response == .OK, let url = picker.url else { result(nil); return }
+      if picker.canChooseDirectories { rememberDirectory(url) }
+      result(url.path)
+    }
+    return
+  }
+  if call.method == "reveal", let path = call.arguments as? String {
+    NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+    result(nil)
+    return
+  }
+  if call.method == "legal", let page = call.arguments as? String,
+     ["terms-user", "privacy-policy"].contains(page),
+     let url = URL(string: "https://ai.aicode.cc/\(page).html") {
+    result(NSWorkspace.shared.open(url))
+    return
+  }
   if call.method == "support" {
+    restoreDirectories()
     result(FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?.path)
     return
   }
