@@ -142,10 +142,15 @@ class AgentService extends ChangeNotifier {
     return session.send(meta.model, meta.thinking, text, resume: resume);
   }
 
-  Future<TurnOutcome?> retry(String id) async {
+  /// Bind a retry button to the failedRequestId it was rendered for.
+  Future<TurnOutcome?> retry(String id, {String? expectedRequestId}) async {
     final session = await open(id);
     final meta = info(id);
-    return session.retry(meta.model, meta.thinking);
+    return session.retry(
+      meta.model,
+      meta.thinking,
+      expectedRequestId: expectedRequestId,
+    );
   }
 
   Future<TurnOutcome?> resume(String id, [String answer = '']) =>

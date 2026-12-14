@@ -6,6 +6,7 @@ import 'package:flutter_agent_harness/questions.dart' show questions;
 import '../capabilities/service.dart';
 import '../models/config.dart';
 import '../models/router.dart';
+import '../settings/store.dart';
 import 'projection.dart';
 
 enum Decision { once, session, deny }
@@ -45,10 +46,11 @@ class AgentSession extends ChangeNotifier {
     this.workspace,
     this.router,
     this.capabilities,
-  ) {
+  ) : _retryState = AtomicJson(File('${dir.path}/retry.json')) {
     _session = DurableSession(dir, store: store, redactJournal: _redact);
   }
   late final DurableSession _session;
+  final AtomicJson _retryState;
   final Directory workspace;
   final ModelRouter router;
   final CapabilityService capabilities;
@@ -63,6 +65,7 @@ class AgentSession extends ChangeNotifier {
   bool get busy => _done != null;
   String? error;
   FailedRequest? _failure;
+  String? get failedRequestId => _failure?.requestId;
   FailureStage? get failureStage => _failure?.stage;
 
   // Only the latest failed run can be replayed. Never search backwards
@@ -72,6 +75,7 @@ class AgentSession extends ChangeNotifier {
     if (start == null ||
         history.finishes[start['runId']]?['status'] != 'failed' ||
         start['requestId'] is! String ||
+        start['requestId'] == _retryState.data['supersededRequestId'] ||
         start['message'] is! String) {
       return null;
     }
@@ -84,13 +88,17 @@ class AgentSession extends ChangeNotifier {
 
   Future<TurnOutcome?> retry(
     ModelDescriptor model,
-    ThinkingLevel thinking,
-  ) async {
+    ThinkingLevel thinking, {
+    String? expectedRequestId,
+  }) async {
     if (conversation.status == 'paused') {
       throw StateError('回合已暂停，请使用 resume 恢复');
     }
     final failure = _failure;
     if (failure == null) throw StateError('没有可重试的失败请求');
+    if (expectedRequestId != null && failure.requestId != expectedRequestId) {
+      throw StateError('重试目标已变更，请重新选择失败请求');
+    }
     return send(model, thinking, failure.text);
   }
 
@@ -153,16 +161,21 @@ class AgentSession extends ChangeNotifier {
     await done?.future;
   }
 
+  Json? _pendingQuestion(Transcript history) {
+    final pause = history.pause;
+    if (pause?['reason'] != 'awaitingAnswer') return null;
+    final id = pause!['checkpoint']['next']['questionId'];
+    return questions(history.events)
+        .where((q) => q['questionId'] == id && q['status'] == 'pending')
+        .firstOrNull;
+  }
+
   Future<void> _answer(
-    Transcript history,
+    Json question,
     String input,
     QuestionAnswer? answer,
   ) async {
-    final id = history.pause!['checkpoint']['next']['questionId'];
-    final question = questions(
-      history.events,
-    ).singleWhere((q) => q['questionId'] == id);
-    if (question['status'] != 'pending') return;
+    final String id = question['questionId'];
     // Preserve the string shortcut for text and option-only prompts.
     final options = question['options'] as List? ?? [];
     final allowText = question['allowFreeText'] ?? options.isEmpty;
@@ -196,7 +209,8 @@ class AgentSession extends ChangeNotifier {
     if (resume != (conversation.status == 'paused')) {
       throw StateError(resume ? '没有待恢复的回合' : '回合已暂停，请使用 resume 恢复');
     }
-    _failure = null;
+    if (!resume && answer != null) throw StateError('当前没有待回答的问题');
+    final previous = _failure;
     _official = model.official;
     final done = _done = Completer<void>();
     final token = _cancel = Cancellation();
@@ -204,11 +218,36 @@ class AgentSession extends ChangeNotifier {
     error = null;
     notifyListeners();
     LocalCapabilities? local;
-    var submitted = false;
+    String? targetRequest = resume ? null : request;
     try {
+      // Retire the old failure before any operation that may reject the new
+      // request. Only the ID survives a restart, never the user's draft.
+      if (previous != null && previous.stage == FailureStage.failedTurn) {
+        try {
+          await _retryState.update(
+            (j) => j['supersededRequestId'] = previous.requestId,
+          );
+        } on FileSystemException {
+          error = '无法保存重试状态，未发送新请求，请检查存储空间和权限';
+          return null;
+        }
+      }
+      _failure = null;
+      if (token.cancelled) return null;
       final history = resume ? await _session.read() : null;
       final pause = history?.pause;
-      if (resume && pause == null) throw StateError('没有待恢复的回合');
+      if (resume && pause == null) {
+        error = '没有待恢复的回合';
+        return null;
+      }
+      final question = history == null ? null : _pendingQuestion(history);
+      if (resume && question == null && (answer != null || text.isNotEmpty)) {
+        error = '当前没有待回答的问题，请直接恢复回合';
+        return null;
+      }
+      if (pause != null) {
+        targetRequest = history!.starts[pause['runId']]?['requestId'];
+      }
       final client = await router.client(model, thinking);
       local = await capabilities.open(workspace);
       if (token.cancelled) return null;
@@ -220,9 +259,9 @@ class AgentSession extends ChangeNotifier {
       }..remove('');
       // Harness deduplicates submit IDs. The checkpoint, not a reused
       // request ID, binds a new resume operation to the paused run.
-      if (pause?['reason'] == 'awaitingAnswer') {
+      if (question != null) {
         try {
-          await _answer(history!, text, answer);
+          await _answer(question, text, answer);
         } on FormatException {
           error = '回答格式无效，请检查选项、可选数量或自由文本要求';
           return null;
@@ -231,7 +270,6 @@ class AgentSession extends ChangeNotifier {
       if (token.cancelled) return null;
       void receive(Json event) =>
           conversation.accept(event, official: model.official);
-      submitted = true;
       final result = await _session.submit(
         request,
         resume ? '' : _redact(text),
@@ -253,14 +291,10 @@ class AgentSession extends ChangeNotifier {
       );
       if (model.official) unawaited(router.account.refresh());
       return result;
+    } on SessionBusy {
+      error = '会话正被占用，请稍后重试';
+      return null;
     } catch (_) {
-      if (!submitted && !resume && !token.cancelled) {
-        _failure = (
-          requestId: request,
-          text: text,
-          stage: FailureStage.beforeSubmit,
-        );
-      }
       error = model.official && !router.account.signedIn
           ? '请先登录 AIdea 或选择自配模型'
           : '请检查工作区、密钥和模型配置后重试';
@@ -270,11 +304,21 @@ class AgentSession extends ChangeNotifier {
       try {
         if (local != null) await capabilities.release(local);
         final history = await _session.read();
-        if (submitted) {
-          final failure = _committedFailure(history);
-          if (failure != null && (failure.requestId == request || resume)) {
-            _failure = failure;
-          }
+        // Calling submit does not guarantee that the journal accepted it.
+        // A writer lock, for example, can fail before runStarted.
+        final failure = _committedFailure(history);
+        if (failure != null && failure.requestId == targetRequest) {
+          _failure = failure;
+        } else if (_failure == null &&
+            !resume &&
+            error != null &&
+            !token.cancelled &&
+            !history.requests.containsKey(request)) {
+          _failure = (
+            requestId: request,
+            text: text,
+            stage: FailureStage.beforeSubmit,
+          );
         }
         conversation.restore(history, official: model.official);
       } finally {
@@ -292,7 +336,7 @@ class AgentSession extends ChangeNotifier {
     _closed = true;
     if (busy) await cancelAsync();
     _failure = null;
-    await _session.close();
+    await Future.wait([_session.close(), _retryState.close()]);
     conversation.dispose();
     dispose();
   }
