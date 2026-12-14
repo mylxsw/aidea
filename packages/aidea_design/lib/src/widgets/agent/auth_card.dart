@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../foundation/action.dart';
@@ -15,21 +17,29 @@ typedef AideaAuthInput = ({AideaAuthMode mode, String account, String code, Stri
 class AideaAuthCard extends StatefulWidget {
   const AideaAuthCard({
     super.key,
+    this.mode,
+    this.onModeChanged,
     this.initialMode = AideaAuthMode.account,
     required this.onSubmit,
     required this.onSendCode,
     required this.onApple,
     required this.onWechat,
     this.onTerms,
+    this.onPrivacy,
     this.error,
     this.newAccount = false,
     this.busy = false,
   });
+
+  /// When controlled, the host advances from account to verify only after
+  /// onSubmit has completed account discovery. Navigation emits onModeChanged.
+  final AideaAuthMode? mode;
+  final ValueChanged<AideaAuthMode>? onModeChanged;
   final AideaAuthMode initialMode;
   final ValueChanged<AideaAuthInput> onSubmit;
   final void Function(String, AideaAuthMode) onSendCode;
   final VoidCallback onApple, onWechat;
-  final VoidCallback? onTerms;
+  final VoidCallback? onTerms, onPrivacy;
   final String? error;
   final bool newAccount, busy;
   @override
@@ -37,7 +47,17 @@ class AideaAuthCard extends StatefulWidget {
 }
 
 class _AuthState extends State<AideaAuthCard> {
-  late AideaAuthMode mode = widget.initialMode;
+  late AideaAuthMode localMode = widget.initialMode;
+  AideaAuthMode get mode => widget.mode ?? localMode;
+  Timer? countdown, submitGuard;
+  int seconds = 0;
+  @override
+  void didUpdateWidget(AideaAuthCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.mode != widget.mode) resetFields();
+    if (oldWidget.busy && !widget.busy) submitGuard?.cancel();
+  }
+
   final account = TextEditingController(),
       password = TextEditingController(),
       code = TextEditingController(),
@@ -51,20 +71,47 @@ class _AuthState extends State<AideaAuthCard> {
   bool get needsPassword => !first && (!verify || usePassword && !widget.newAccount);
   @override
   void dispose() {
+    countdown?.cancel();
+    submitGuard?.cancel();
     for (final c in [account, password, code, invite]) {
       c.dispose();
     }
     super.dispose();
   }
 
-  void go(AideaAuthMode next) => setState(() {
-    mode = next;
+  void go(AideaAuthMode next) {
+    if (widget.busy) return;
+    if (widget.mode == null) {
+      setState(() {
+        localMode = next;
+        resetFields();
+      });
+    }
+    widget.onModeChanged?.call(next);
+  }
+
+  void resetFields() {
+    submitGuard?.cancel();
     error = null;
     usePassword = false;
     password.clear();
     code.clear();
     invite.clear();
-  });
+  }
+
+  void sendCode() {
+    if (widget.busy || seconds > 0 || !validAccount()) return;
+    setState(() {
+      seconds = 60;
+      error = null;
+    });
+    countdown = Timer.periodic(const Duration(seconds: 1), (timer) {
+      setState(() => seconds = (60 - timer.tick).clamp(0, 60));
+      if (seconds == 0) timer.cancel();
+    });
+    widget.onSendCode(account.text.trim(), mode);
+  }
+
   bool fail(String text) {
     setState(() => error = text);
     return false;
@@ -79,7 +126,7 @@ class _AuthState extends State<AideaAuthCard> {
 
   bool consent() => agreed || fail('请先阅读并同意用户协议与隐私政策');
   void submit() {
-    if (widget.busy || !validAccount()) return;
+    if (widget.busy || (submitGuard?.isActive ?? false) || !validAccount()) return;
     if ((first || signup) && !consent()) return;
     if (needsCode && !RegExp(r'^\d{6}$').hasMatch(code.text)) {
       fail('请输入 6 位验证码');
@@ -101,6 +148,7 @@ class _AuthState extends State<AideaAuthCard> {
       }
     }
     setState(() => error = null);
+    submitGuard = Timer(const Duration(milliseconds: 400), () => submitGuard = null);
     widget.onSubmit((
       mode: mode,
       account: account.text.trim(),
@@ -108,7 +156,7 @@ class _AuthState extends State<AideaAuthCard> {
       password: needsPassword ? pwd : '',
       invite: invite.text,
     ));
-    if (first && mounted) go(AideaAuthMode.verify);
+    if (mounted && first && widget.mode == null) go(AideaAuthMode.verify);
   }
 
   @override
@@ -201,6 +249,7 @@ class _AuthState extends State<AideaAuthCard> {
                   if (!verify)
                     AideaTextField(
                       controller: account,
+                      enabled: !widget.busy,
                       placeholder: '手机号或邮箱',
                       leading: const Icon(Icons.person_outline),
                       hint: first ? '未注册的账号验证后将自动注册' : null,
@@ -233,13 +282,10 @@ class _AuthState extends State<AideaAuthCard> {
                       key: const ValueKey('code'),
                       controller: code,
                       placeholder: '验证码',
+                      onSubmitted: (_) => submit(),
                       trailing: link(
-                        '获取验证码',
-                        widget.busy
-                            ? null
-                            : () {
-                                if (validAccount()) widget.onSendCode(account.text.trim(), mode);
-                              },
+                        seconds == 0 ? '获取验证码' : '$seconds 秒后重发',
+                        widget.busy || seconds > 0 ? null : sendCode,
                       ),
                     ),
                   if (needsPassword)
@@ -256,7 +302,7 @@ class _AuthState extends State<AideaAuthCard> {
                       onSubmitted: (_) => submit(),
                     ),
                   if (signup || verify && widget.newAccount)
-                    AideaTextField(controller: invite, placeholder: '邀请码（选填）'),
+                    AideaTextField(controller: invite, placeholder: '邀请码（选填）', onSubmitted: (_) => submit()),
                   AideaButton(
                     first
                         ? '继续'
@@ -308,20 +354,27 @@ class _AuthState extends State<AideaAuthCard> {
                         ),
                         const SizedBox(width: 6),
                         Expanded(
-                          child: AideaAction(
-                            onPressed: widget.onTerms,
-                            child: Text.rich(
-                              TextSpan(
-                                text: '已阅读并同意',
-                                children: [
-                                  TextSpan(
-                                    text: '用户协议与隐私政策',
-                                    style: TextStyle(color: t.colors.accentInk),
-                                  ),
-                                ],
+                          child: Wrap(
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            spacing: 3,
+                            children: [
+                              Text('已阅读并同意', style: t.typography.caption),
+                              AideaAction(
+                                onPressed: widget.onTerms,
+                                child: Text(
+                                  '用户协议',
+                                  style: t.typography.caption.copyWith(color: t.colors.accentInk),
+                                ),
                               ),
-                              style: t.typography.caption,
-                            ),
+                              Text('和', style: t.typography.caption),
+                              AideaAction(
+                                onPressed: widget.onPrivacy,
+                                child: Text(
+                                  '隐私政策',
+                                  style: t.typography.caption.copyWith(color: t.colors.accentInk),
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       ],

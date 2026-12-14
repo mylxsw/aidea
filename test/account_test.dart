@@ -113,7 +113,7 @@ void main() {
       'quota': {'quota': 10, 'rest': 8, 'used': 2},
       'control': {},
     };
-    expect((await api.userInfo())!.quota.quotaRemain(), 8);
+    expect((await api.userInfo())!.quota!.quotaRemain(), 8);
     result = {'total': 8, 'details': []};
     expect((await api.quotaDetails())!.total, 8);
     result = {

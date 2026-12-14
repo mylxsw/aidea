@@ -10,6 +10,8 @@
 analyzer:
   exclude:
     - build/**
+    # Independent Flutter package, analyzed from its own root.
+    - packages/aidea_design/**
     - android/**
     - ios/**
     - web/**

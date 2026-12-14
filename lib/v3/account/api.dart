@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
@@ -16,6 +17,45 @@ class AideaApiException implements Exception {
   final String message;
 }
 
+typedef AideaGlobalAlert = ({
+  String id,
+  String type,
+  List<String> pages,
+  String? message,
+});
+
+class _Alerts {
+  _Alerts(this.onAlert);
+  final void Function(AideaGlobalAlert)? onAlert;
+  String? lastId;
+
+  void accept(Map<String, String> headers) {
+    final id = headers['aidea-global-alert-id'];
+    if (onAlert == null || id == null || id.isEmpty || id == lastId) return;
+    final encoded = headers['aidea-global-alert-msg'];
+    String? message;
+    if (encoded != null) {
+      try {
+        message = utf8.decode(base64Decode(encoded));
+      } on FormatException {
+        // Invalid optional metadata must not discard the account response.
+        return;
+      }
+    }
+    lastId = id;
+    onAlert!((
+      id: id,
+      type: headers['aidea-global-alert-type'] ?? 'info',
+      pages: (headers['aidea-global-alert-pages'] ?? '')
+          .split(',')
+          .map((s) => s.trim())
+          .where((s) => s.isNotEmpty)
+          .toList(),
+      message: message,
+    ));
+  }
+}
+
 /// The caller owns the HTTP client and supplies only the current AIdea session.
 /// Responses are never cached across users or written to disk.
 class AideaAccountApi {
@@ -27,7 +67,36 @@ class AideaAccountApi {
     this.platform = 'macos',
     this.platformVersion = '',
     this.language = 'zh',
-  });
+    this.timeout = const Duration(seconds: 10),
+    void Function(AideaGlobalAlert)? onAlert,
+  }) : _alerts = _Alerts(onAlert),
+       _cancel = null;
+
+  AideaAccountApi._scoped(AideaAccountApi parent, this.timeout, this._cancel)
+    : client = parent.client,
+      base = parent.base,
+      sessionToken = parent.sessionToken,
+      version = parent.version,
+      platform = parent.platform,
+      platformVersion = parent.platformVersion,
+      language = parent.language,
+      _alerts = parent._alerts;
+
+  /// Complete [cancel] normally to cancel this operation. Other calls on the
+  /// original API keep their own deadlines and the same host-owned client.
+  AideaAccountApi forRequest({Duration? timeout, Future<void>? cancel}) =>
+      AideaAccountApi._scoped(this, timeout ?? this.timeout, cancel);
+
+  final Duration timeout;
+  final Future<void>? _cancel;
+  final _Alerts _alerts;
+
+  String get _paymentSource => switch (platform.toLowerCase()) {
+    'macos' || 'windows' || 'linux' || 'pc' => 'pc',
+    'web' => 'web',
+    _ => 'app',
+  };
+
   final http.Client client;
   final Uri base;
   final String? Function() sessionToken;
@@ -52,10 +121,14 @@ class AideaAccountApi {
           : _fields(queryParameters),
     );
     final token = sessionToken();
+    final abort = Completer<void>();
     final http.BaseRequest request = formData == null
-        ? http.Request(method, uri)
-        : (http.MultipartRequest(method, uri)
-            ..fields.addAll(_fields(formData)));
+        ? http.AbortableRequest(method, uri, abortTrigger: abort.future)
+        : (http.AbortableMultipartRequest(
+            method,
+            uri,
+            abortTrigger: abort.future,
+          )..fields.addAll(_fields(formData)));
     request
       ..followRedirects = false
       ..headers.addAll({
@@ -66,10 +139,25 @@ class AideaAccountApi {
         if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
       });
 
-    final response = await client
-        .send(request)
-        .then(http.Response.fromStream)
-        .timeout(const Duration(seconds: 10));
+    // Signal the transport even during body streaming. Also bound the wait
+    // for custom clients that do not implement Abortable.
+    final cancel = _cancel;
+    final pending = client.send(request).then(http.Response.fromStream);
+    final response =
+        await Future.any<http.Response>([
+          pending,
+          if (cancel != null)
+            cancel.then<http.Response>((_) {
+              if (!abort.isCompleted) abort.complete();
+              throw http.RequestAbortedException(uri);
+            }),
+        ]).timeout(
+          timeout,
+          onTimeout: () {
+            if (!abort.isCompleted) abort.complete();
+            throw TimeoutException('AIdea request timed out', timeout);
+          },
+        );
     final body = utf8.decode(response.bodyBytes, allowMalformed: true);
     if (response.statusCode < 200 || response.statusCode >= 300) {
       String message = 'HTTP ${response.statusCode}';
@@ -81,7 +169,25 @@ class AideaAccountApi {
       }
       throw AideaApiException(response.statusCode, message);
     }
-    return parse(body.isEmpty ? null : jsonDecode(body));
+    _alerts.accept(response.headers);
+    try {
+      return parse(body.isEmpty ? null : jsonDecode(body));
+    } on FormatException {
+      throw AideaApiException(response.statusCode, '服务端响应格式错误');
+    } on TypeError {
+      throw AideaApiException(response.statusCode, '服务端响应字段类型错误');
+    }
+  }
+
+  static List<Map<String, dynamic>> _items(
+    dynamic response, [
+    String key = 'data',
+  ]) {
+    final items = response is Map ? response[key] : null;
+    if (items is! List || items.any((e) => e is! Map<String, dynamic>)) {
+      throw const AideaApiException(200, '列表数据暂不可用');
+    }
+    return items.cast<Map<String, dynamic>>();
   }
 
   /// 用户配额详情
@@ -499,7 +605,7 @@ class AideaAccountApi {
   Future<List<QuotaUsageInDay>> quotaUsedStatistics() async {
     return _request('GET', '/v1/users/quota/usage-stat', (resp) {
       var res = <QuotaUsageInDay>[];
-      for (var item in resp['usages']) {
+      for (final item in _items(resp, 'usages')) {
         res.add(QuotaUsageInDay.fromJson(item));
       }
 
@@ -513,7 +619,7 @@ class AideaAccountApi {
   }) async {
     return _request('GET', '/v1/users/quota/usage-stat/$date', (resp) {
       var res = <QuotaUsageDetailInDay>[];
-      for (var item in resp['data']) {
+      for (final item in _items(resp)) {
         res.add(QuotaUsageDetailInDay.fromJson(item));
       }
 
@@ -554,26 +660,17 @@ class AideaAccountApi {
     );
   }
 
-  Future<List<FreeModelCount>> userFreeStatistics() async {
-    return _request('GET', '/v1/users/stat/free-chat-counts', (resp) {
-      var items = <FreeModelCount>[];
-      for (var item in resp['data']) {
-        items.add(FreeModelCount.fromJson(item));
-      }
-      return items;
-    });
-  }
+  Future<List<FreeModelCount>> userFreeStatistics() =>
+      _freeCounts('/v1/users/stat/free-chat-counts');
 
-  /// 免费聊天次数统计(登录不登录都可以访问)
-  Future<List<FreeModelCount>> freeChatCounts() async {
-    return _request('GET', '/public/info/free-chat-counts', (resp) {
-      var items = <FreeModelCount>[];
-      for (var item in resp['data']) {
-        items.add(FreeModelCount.fromJson(item));
-      }
-      return items;
-    });
-  }
+  Future<List<FreeModelCount>> freeChatCounts() =>
+      _freeCounts('/public/info/free-chat-counts');
+
+  Future<List<FreeModelCount>> _freeCounts(String path) => _request(
+    'GET',
+    path,
+    (resp) => _items(resp).map(FreeModelCount.fromJson).toList(),
+  );
 
   /// 用户免费聊天次数统计(单个模型)
   Future<FreeModelCount> userFreeStatisticsForModel({
@@ -588,9 +685,7 @@ class AideaAccountApi {
 
   Future<List<UserAPIKey>> userAPIKeys() async {
     return _request('GET', '/v1/api-keys', (data) {
-      return ((data['data'] ?? []) as List<dynamic>)
-          .map((e) => UserAPIKey.fromJson(e))
-          .toList();
+      return _items(data).map((e) => UserAPIKey.fromJson(e)).toList();
     });
   }
 
@@ -623,7 +718,7 @@ class AideaAccountApi {
   }) async {
     return _request('GET', '/v1/notifications', (resp) {
       var res = <NotifyMessage>[];
-      for (var item in resp['data']) {
+      for (final item in _items(resp)) {
         res.add(NotifyMessage.fromJson(item));
       }
 
@@ -642,7 +737,7 @@ class AideaAccountApi {
   }) async {
     return _request('POST', '/v1/payment/stripe/payment-sheet', (resp) {
       return StripePaymentCreatedResponse.fromJson(resp);
-    }, formData: {'product_id': productId, 'source': source});
+    }, formData: {'product_id': productId, 'source': source ?? _paymentSource});
   }
 
   /// 发起微信支付
@@ -652,7 +747,7 @@ class AideaAccountApi {
   }) async {
     return _request('POST', '/v1/payment/wechatpay/', (resp) {
       return WechatPaymentCreatedResponse.fromJson(resp);
-    }, formData: {'product_id': productId, 'source': source});
+    }, formData: {'product_id': productId, 'source': source ?? _paymentSource});
   }
 
   Future<Article> article({required int id}) => _request(
@@ -664,7 +759,7 @@ class AideaAccountApi {
   Future<Map<String, List<PromotionEvent>>> notificationPromotionEvents() =>
       _request('GET', '/v1/notifications/promotions', (data) {
         final result = <String, List<PromotionEvent>>{};
-        for (final item in data['data']) {
+        for (final item in _items(data)) {
           (result[item['id']] ??= []).add(PromotionEvent.fromJson(item));
         }
         return result;

@@ -18,11 +18,11 @@ void main() {
     expect(copy.user.needBindPhone, isTrue);
     expect(copy.control.isSetPassword, isTrue);
     expect(copy.showInviteMessage, isTrue);
-    expect(copy.quota.quotaPercent(), .5);
-    expect(copy.quota.quotaString(), '2,000');
-    expect(copy.quota.usedString(), '1,000');
-    expect(copy.quota.quotaRemainString(), '1000');
-    expect(UserInfo.empty().quota.quotaPercent(), 0);
+    expect(copy.quota!.quotaPercent(), .5);
+    expect(copy.quota!.quotaString(), '2,000');
+    expect(copy.quota!.usedString(), '1,000');
+    expect(copy.quota!.quotaRemainString(), '1000');
+    expect(UserInfo.empty().quota, isNull);
   });
   test(
     'quota history preserves expiration and uses start as missing creation date',

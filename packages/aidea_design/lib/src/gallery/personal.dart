@@ -13,17 +13,34 @@ const _options = [
     'sonnet',
     'Claude Sonnet 5.5',
     AideaProvider.claude,
+    vendor: 'Anthropic',
+    tag: '均衡',
+    contextWindow: '200K',
+    vision: true,
+    isDefault: true,
     levels: [AideaReasoning.off, AideaReasoning.low, AideaReasoning.medium, AideaReasoning.high],
   ),
   AideaModelOption(
     'gpt',
     'GPT-5',
     AideaProvider.gpt,
+    vendor: 'OpenAI',
+    tag: '通用旗舰',
+    contextWindow: '400K',
+    vision: true,
     byok: true,
     levels: [AideaReasoning.minimal, AideaReasoning.low, AideaReasoning.medium, AideaReasoning.high],
   ),
-  AideaModelOption('r1', 'DeepSeek R1', AideaProvider.deepSeek, levels: [AideaReasoning.always]),
-  AideaModelOption('kimi', 'Kimi K2', AideaProvider.kimi, byok: true),
+  AideaModelOption(
+    'r1',
+    'DeepSeek R1',
+    AideaProvider.deepSeek,
+    tag: '推理',
+    contextWindow: '128K',
+    tools: false,
+    levels: [AideaReasoning.always],
+  ),
+  AideaModelOption('kimi', 'Kimi K2', AideaProvider.kimi, vendor: '月之暗面', contextWindow: '256K', tag: '长文本'),
 ];
 const _trip =
     '## 京都 · 5 天\n\n**第一天** 抵达京都站，入住后步行去 *鸭川*。\n\n> 建议提前预约\n\n日期 | 地点\n--- | ---\n11/20 | 京都站\n11/21 | 清水寺';
@@ -63,19 +80,29 @@ final _personal = [
       a,
     ) {
       final remove = a.get(_remove);
+      final removed = a.values['removed'] == true;
       final chip = AideaAttachmentChip(
         '行程.pdf',
         detail: '1.2 MB',
         onPreview: () => showAideaPopover<void>(context, builder: (_) => const AideaMarkdownBody(_trip)),
-        onRemove: remove ? () => a.set(_remove, false) : null,
+        onRemove: remove ? () => a.change('removed', true) : null,
       );
       final code =
           "AideaAttachmentChip('行程.pdf', detail: '1.2 MB', onPreview: preview, onRemove: ${remove ? 'remove' : 'null'})";
       return (
         view: bar
-            ? AideaAttachmentBar([chip, const AideaAttachmentChip('route.dart', detail: '12 KB')])
+            ? AideaAttachmentBar([
+                if (!removed) chip,
+                const AideaAttachmentChip('route.dart', detail: '12 KB'),
+              ])
+            : removed
+            ? AideaButton('恢复附件', onPressed: () => a.change('removed', false))
             : chip,
-        code: bar
+        code: removed
+            ? (bar
+                  ? "const AideaAttachmentBar([AideaAttachmentChip('route.dart', detail: '12 KB')])"
+                  : "AideaButton('恢复附件', onPressed: restore)")
+            : bar
             ? "AideaAttachmentBar([$code, const AideaAttachmentChip('route.dart', detail: '12 KB')])"
             : code,
       );
@@ -88,13 +115,14 @@ final _personal = [
         models: _options,
         model: _options[i],
         level: l,
+        onManage: () => _notice(context, '管理模型与服务商'),
         onChanged: (v) {
           a.set(_model, _model.options[_options.indexOf(v.model)]);
           a.change('effort', v.level ?? AideaReasoning.medium);
         },
       ),
       code:
-          'AideaModelPicker(models: models, model: models[$i], level: AideaReasoning.${l.name}, onChanged: select)',
+          'AideaModelPicker(models: models, model: models[$i], level: AideaReasoning.${l.name}, onChanged: select, onManage: manage)',
     );
   }),
   _Demo('厂商与密钥', 'AideaProviderCard', Icons.key, [_provider, _state], (context, a) {
@@ -145,10 +173,11 @@ final _personal = [
         onSendCode: (_, _) => _notice(context, '演示模式，不发送验证码'),
         onApple: () => _notice(context, 'Apple 授权演示'),
         onWechat: () => _notice(context, '微信授权演示'),
-        onTerms: () => _notice(context, '用户协议与隐私政策'),
+        onTerms: () => _notice(context, '用户协议'),
+        onPrivacy: () => _notice(context, '隐私政策'),
       ),
       code:
-          'AideaAuthCard(initialMode: AideaAuthMode.${mode.name}, error: $error, onSubmit: submit, onSendCode: sendCode, onApple: apple, onWechat: wechat)',
+          'AideaAuthCard(initialMode: AideaAuthMode.${mode.name}, error: $error, onSubmit: submit, onSendCode: sendCode, onApple: apple, onWechat: wechat, onTerms: terms, onPrivacy: privacy)',
     );
   }),
 ];

@@ -203,7 +203,7 @@ class AideaAttachmentChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = context.aidea, c = t.colors, ext = name.split('.').last.toUpperCase();
     final radius = BorderRadius.circular(14);
-    return Container(
+    final card = Container(
       constraints: const BoxConstraints(maxWidth: 240),
       decoration: BoxDecoration(
         color: c.card,
@@ -273,15 +273,46 @@ class AideaAttachmentChip extends StatelessWidget {
               ),
             ),
           ),
-          if (onRemove != null)
-            AideaIconButton(
-              Icons.close,
-              tooltip: '移除 $name',
-              onPressed: onRemove,
-              size: t.touch ? AideaSize.regular : AideaSize.small,
-            ),
         ],
       ),
+    );
+    if (onRemove == null) return card;
+    // Keep the entire hit target inside the Stack, even above the card rim.
+    final hit = t.touch ? 44.0 : 24.0;
+    final inset = hit / 2 - 4;
+    return Stack(
+      children: [
+        Padding(
+          padding: EdgeInsets.only(top: inset, right: inset),
+          child: card,
+        ),
+        Positioned(
+          top: 0,
+          right: 0,
+          child: Tooltip(
+            message: '移除 $name',
+            child: AideaAction(
+              label: '移除 $name',
+              onPressed: onRemove,
+              child: SizedBox.square(
+                dimension: hit,
+                child: Center(
+                  child: Container(
+                    width: 20,
+                    height: 20,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: c.label,
+                      boxShadow: [BoxShadow(color: c.card, spreadRadius: 2)],
+                    ),
+                    child: Icon(Icons.close, size: 10, color: c.bg),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

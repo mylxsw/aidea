@@ -18,6 +18,7 @@ class UserAPIKey {
   });
 
   factory UserAPIKey.fromJson(Map<String, dynamic> json) {
+    final created = json['created_at'] ?? json['CreatedAt'];
     return UserAPIKey(
       id: json['id'],
       userId: json['user_id'],
@@ -27,9 +28,7 @@ class UserAPIKey {
       validBefore: json['valid_before'] != null
           ? DateTime.parse(json['valid_before'])
           : null,
-      createdAt: json['created_at'] != null
-          ? DateTime.parse(json['created_at'])
-          : null,
+      createdAt: created is String ? DateTime.tryParse(created) : null,
     );
   }
 

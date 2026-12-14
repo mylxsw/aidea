@@ -120,7 +120,7 @@ void main() {
       AideaModelOption('c', 'K2', AideaProvider.kimi),
     ];
     AideaModelSelection? selected;
-    expect(models.first.nearest(AideaReasoning.low), AideaReasoning.medium);
+    expect(models.first.nearest(AideaReasoning.low), AideaReasoning.off);
     await tester.pumpWidget(
       host(AideaModelPicker(models: models, model: models.first, onChanged: (v) => selected = v)),
     );
@@ -131,7 +131,10 @@ void main() {
     expect(selected!.level, AideaReasoning.high);
     await tester.tap(find.text('R1'));
     await tester.pumpAndSettle();
-    expect(find.text('始终思考'), findsOneWidget);
+    expect(selected!.level, AideaReasoning.always);
+    expect(find.byType(AideaPopover), findsNothing);
+    await tester.tap(find.byType(AideaModelPickerPill));
+    await tester.pumpAndSettle();
     await tester.enterText(find.byType(EditableText), 'K2');
     await tester.pump();
     expect(find.text('自有 Key · BYOK'), findsNothing);

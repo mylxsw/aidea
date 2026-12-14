@@ -67,7 +67,9 @@ class User {
 
 class UserInfo {
   User user;
-  Quota quota;
+
+  /// Null when the profile was returned without an available balance.
+  Quota? quota;
   UserControl control;
 
   bool get showInviteMessage =>
@@ -77,14 +79,14 @@ class UserInfo {
 
   Map<String, dynamic> toJson() => {
     'user': user.toJson(),
-    'quota': quota.toJson(),
+    'quota': quota?.toJson(),
     'control': control.toJson(),
   };
 
   static UserInfo fromJson(Map<String, dynamic> json) {
     return UserInfo(
       User.fromJson(json['user']),
-      Quota.fromJson(json['quota']),
+      json['quota'] == null ? null : Quota.fromJson(json['quota']),
       UserControl.fromJson(json['control']),
     );
   }
@@ -92,7 +94,7 @@ class UserInfo {
   static UserInfo empty() {
     return UserInfo(
       User(0, "-", "-", "-"),
-      Quota(0, 0, 0),
+      null,
       UserControl(enableInvite: true),
     );
   }
