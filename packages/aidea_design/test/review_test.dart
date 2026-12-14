@@ -52,6 +52,78 @@ void main() {
     expect(binary.nearest(AideaReasoning.high), AideaReasoning.enabled);
     expect(auto.nearest(AideaReasoning.auto), AideaReasoning.auto);
   });
+  for (final key in [LogicalKeyboardKey.enter, LogicalKeyboardKey.numpadEnter, null]) {
+    testWidgets('empty search keeps BYOK on ${key?.keyLabel ?? "Done"} without a selection write', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        _host(
+          AideaModelPicker(
+            model: byok,
+            models: const [byok, hosted],
+            onChanged: (_) => fail('empty confirmation must not change the billing channel'),
+          ),
+        ),
+      );
+      await tester.tap(find.byType(AideaModelPickerPill));
+      await tester.pumpAndSettle();
+      expect(
+        tester.getCenter(find.byIcon(Icons.check)).dy,
+        greaterThan(tester.getCenter(find.text('自有 Key · BYOK')).dy),
+      );
+      if (key == null) {
+        await tester.testTextInput.receiveAction(TextInputAction.done);
+      } else {
+        await tester.sendKeyEvent(key);
+      }
+      await tester.pumpAndSettle();
+      expect(find.byType(AideaPopover), findsNothing);
+    });
+  }
+  testWidgets('arrows start at the exact channel, vendor, provider and model after clearing search', (
+    tester,
+  ) async {
+    const otherVendor = AideaModelOption('same', 'Shared', AideaProvider.claude, byok: true, vendor: 'Other');
+    const otherProvider = AideaModelOption(
+      'same',
+      'Shared',
+      AideaProvider.gpt,
+      byok: true,
+      vendor: 'Anthropic',
+    );
+    const otherId = AideaModelOption('next', 'Next', AideaProvider.claude, byok: true, vendor: 'Anthropic');
+    const current = AideaModelOption('same', 'Shared', AideaProvider.claude, byok: true, vendor: 'Anthropic');
+    final choices = <AideaModelSelection>[];
+    await tester.pumpWidget(
+      _host(
+        AideaModelPicker(
+          model: current,
+          models: const [otherVendor, otherProvider, current, otherId, hosted],
+          onChanged: choices.add,
+        ),
+      ),
+    );
+    final pill = find.byType(AideaModelPickerPill);
+    await tester.tap(pill);
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.check), findsOneWidget);
+    await tester.enterText(find.byType(EditableText), 'next');
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(EditableText), '');
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.numpadEnter);
+    await tester.pumpAndSettle();
+    expect(choices.single.model, same(otherId));
+    await tester.tap(pill);
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pumpAndSettle();
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(choices.last.model, same(otherProvider));
+  });
   for (final customFirst in [true, false]) {
     testWidgets('keyboard follows visible billing order, BYOK first = $customFirst', (tester) async {
       final choices = <AideaModelSelection>[];

@@ -91,9 +91,17 @@ class _MenuState extends State<_PickerMenu> {
   final highlightedKey = GlobalKey();
   late final current = widget.picker.model;
   late var level = current.nearest(widget.picker.level);
-  late List<AideaModelOption> results = filtered('');
-  int highlighted = 0;
-  bool navigating = false;
+  late final all = filtered('');
+  late final currentIndex = all.indexWhere(isCurrent);
+  late List<AideaModelOption> results = all;
+  // Only an explicit search or navigation creates a candidate to submit.
+  int? highlighted;
+
+  bool isCurrent(AideaModelOption m) =>
+      m.byok == current.byok &&
+      m.provider == current.provider &&
+      m.group == current.group &&
+      m.id == current.id;
 
   // The same flattened order drives group headers, focus and submission,
   // including identically named models billed to different channels.
@@ -121,17 +129,25 @@ class _MenuState extends State<_PickerMenu> {
       if (!search.value.composing.isCollapsed) return KeyEventResult.ignored;
       final key = event.logicalKey;
       if (key == LogicalKeyboardKey.enter || key == LogicalKeyboardKey.numpadEnter) {
-        if (event is KeyDownEvent) choose(highlighted);
+        if (event is KeyDownEvent) submit();
         return KeyEventResult.handled;
       }
       if (key != LogicalKeyboardKey.arrowDown && key != LogicalKeyboardKey.arrowUp) {
         return KeyEventResult.ignored;
       }
-      highlight((highlighted + (key == LogicalKeyboardKey.arrowDown ? 1 : -1)) % results.length);
+      final down = key == LogicalKeyboardKey.arrowDown;
+      final from = highlighted ?? currentIndex;
+      if (from < 0) {
+        highlight(down ? 0 : results.length - 1);
+      } else {
+        highlight((from + (down ? 1 : -1)) % results.length);
+      }
       return KeyEventResult.handled;
     };
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && !context.aidea.touch) focus.requestFocus();
+      if (!mounted) return;
+      if (!context.aidea.touch) focus.requestFocus();
+      revealHighlight();
     });
   }
 
@@ -142,29 +158,34 @@ class _MenuState extends State<_PickerMenu> {
     super.dispose();
   }
 
-  void highlight(int index) {
-    setState(() {
-      highlighted = index;
-      navigating = true;
-    });
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      final target = highlightedKey.currentContext;
-      if (target != null) Scrollable.ensureVisible(target, alignment: .5);
-    });
+  void revealHighlight() {
+    final target = highlightedKey.currentContext;
+    if (target != null) Scrollable.ensureVisible(target, alignment: .5);
   }
 
-  void choose(int index) {
-    if (closing || index >= results.length) return;
+  void highlight(int? index) {
+    setState(() => highlighted = index);
+    WidgetsBinding.instance.addPostFrameCallback((_) => revealHighlight());
+  }
+
+  void submit() {
+    if (results.isEmpty || !search.value.composing.isCollapsed) return;
+    final index = highlighted;
+    choose(index == null ? null : results[index]);
+  }
+
+  void choose(AideaModelOption? model) {
+    if (closing) return;
     closing = true;
-    final model = results[index];
     Navigator.pop(context);
+    if (model == null) return;
     widget.picker.onChanged((model: model, level: model.nearest(level)));
   }
 
   Widget row(int index, AideaModelOption m) {
     final t = context.aidea;
-    final selected = m.id == current.id && m.byok == current.byok && m.group == current.group;
-    final active = navigating && index == highlighted;
+    final selected = isCurrent(m);
+    final active = index == (highlighted ?? currentIndex);
     return Focus(
       canRequestFocus: false,
       onFocusChange: (focused) {
@@ -172,15 +193,15 @@ class _MenuState extends State<_PickerMenu> {
       },
       child: AideaAction(
         selected: selected,
-        onPressed: () => choose(index),
+        onPressed: () => choose(m),
         radius: BorderRadius.circular(12),
-        hoverColor: active || selected ? Colors.transparent : t.colors.glassLens,
+        hoverColor: active ? Colors.transparent : t.colors.glassLens,
         child: Container(
           key: active ? highlightedKey : null,
           padding: EdgeInsets.symmetric(horizontal: 10, vertical: t.touch ? 10 : 7),
           constraints: BoxConstraints(minHeight: t.touch ? 52 : 42),
           decoration: BoxDecoration(
-            color: selected || active ? t.colors.glassLens : null,
+            color: active ? t.colors.glassLens : null,
             borderRadius: BorderRadius.circular(12),
           ),
           child: Row(
@@ -288,10 +309,11 @@ class _MenuState extends State<_PickerMenu> {
           leading: const Icon(Icons.search),
           clearable: true,
           onChanged: (s) {
-            results = filtered(s);
-            highlight(0);
+            final empty = s.trim().isEmpty;
+            results = empty ? all : filtered(s);
+            highlight(empty ? null : 0);
           },
-          onSubmitted: (_) => choose(highlighted),
+          onSubmitted: (_) => submit(),
         ),
         if (phone) thinking,
         ConstrainedBox(
