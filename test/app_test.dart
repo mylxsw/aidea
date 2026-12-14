@@ -1,22 +1,119 @@
+import 'dart:async';
 import 'package:aidea_design/aidea_design.dart';
-import 'package:aidea_design/gallery.dart';
-import 'package:askaide/main.dart';
+import 'package:askaide/v3/app/bootstrap.dart';
+import 'package:askaide/v3/app/services.dart';
+import 'package:askaide/v3/settings/store.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'v3/fixture.dart';
 
 void main() {
-  testWidgets('desktop entry mounts the gallery and opens a reply', (
+  tearDown(() => services = null);
+  testWidgets('bootstrap shows loading then a recoverable error', (
     tester,
   ) async {
-    await tester.binding.setSurfaceSize(const Size(1240, 820));
-    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final pending = Completer<V3AppServices>();
+    services = pending.future;
     await tester.pumpWidget(const AideaApp());
+    expect(find.byType(AideaProgressRing), findsOneWidget);
+    pending.completeError(StateError('test'));
     await tester.pumpAndSettle();
-    expect(find.byType(AideaDesignGallery), findsOneWidget);
-    expect(AideaDesignGallery.components.length, greaterThanOrEqualTo(49));
-    await tester.tap(find.textContaining('已思考 8 秒').first);
-    await tester.pumpAndSettle();
-    expect(find.textContaining('地理位置').first, findsOneWidget);
-    expect(find.byType(AideaThinkingBlock), findsOneWidget);
+    expect(find.text('初始化失败，重试'), findsOneWidget);
   });
+  testWidgets(
+    'desktop welcome, guest account and settings use live app state',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1240, 820));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final f = Fixture();
+      await tester.runAsync(() => f.start(login: false));
+      services = Future.value(f.app);
+      await tester.pumpWidget(const AideaApp());
+      await tester.pumpAndSettle();
+      for (final type in [AideaSidebar, AideaComposer, AideaEmptyState]) {
+        expect(find.byType(type), findsOneWidget);
+      }
+      expect(find.byType(AideaSplitPane), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.byType(AideaModelPickerPill)).dx,
+        closeTo(252, 1),
+      );
+      await tester.tap(find.text('整理本周周报'));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<AideaComposer>(find.byType(AideaComposer))
+            .controller!
+            .text,
+        contains('提交记录'),
+      );
+      await tester.tap(find.text('游客模式'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AideaAuthCard), findsOneWidget);
+      await tester.tap(find.text('使用自配模型'));
+      await tester.pumpAndSettle();
+      expect(find.text('添加供应商'), findsOneWidget);
+      await tester.tap(find.text('添加供应商'));
+      await tester.pumpAndSettle();
+      Future<void> fill(String label, String value) async {
+        final field = find.byKey(ValueKey(label));
+        await tester.ensureVisible(field);
+        await tester.enterText(field, value);
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+
+      await fill('Model ID', 'local-one,local-two');
+      await fill('API Key', 'test-provider-secret');
+      await fill('Extra Headers', '{"X-Private":"test-header-secret"}');
+      final apiKey = tester.widget<AideaTextField>(
+        find.byKey(const ValueKey('API Key')),
+      );
+      expect(apiKey.obscureText, isTrue);
+      expect(apiKey.revealable, isFalse);
+      await tester.ensureVisible(find.text('保存'));
+      await tester.pumpAndSettle();
+      // Keep the file transaction in the real I/O zone, outside FakeAsync.
+      final save = tester.widget<AideaButton>(
+        find.widgetWithText(AideaButton, '保存'),
+      );
+      await tester.runAsync(() async {
+        save.onPressed!();
+      });
+      for (var i = 0; i < 200 && find.text('保存').evaluate().isNotEmpty; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 30)),
+        );
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      await tester.pumpAndSettle();
+      expect(f.app.settings.customModels.map((m) => m.id), [
+        'local-one',
+        'local-two',
+      ]);
+      expect(f.memory.data.values.single, contains('test-provider-secret'));
+      expect(f.contents, isNot(contains('test-provider-secret')));
+      expect(f.contents, isNot(contains('test-header-secret')));
+      for (final pair in {
+        'Skills': '添加目录',
+        'MCP 服务器': '添加服务器',
+        '本地工具': '审批策略',
+        '通用与外观': '降低透明度',
+      }.entries) {
+        await tester.tap(find.text(pair.key).first);
+        await tester.pumpAndSettle();
+        expect(find.text(pair.value), findsOneWidget);
+      }
+      await tester.runAsync(
+        () => f.app.settings.save(
+          appearance: Appearance.dark,
+          reducedTransparency: true,
+        ),
+      );
+      await tester.pumpAndSettle();
+      final theme = tester.element(find.byType(AideaComposer)).aidea;
+      expect(theme.reducedTransparency, isTrue);
+      expect(theme.brightness, Brightness.dark);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 }

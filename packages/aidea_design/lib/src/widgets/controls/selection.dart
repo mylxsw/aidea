@@ -179,13 +179,24 @@ class AideaSwitch extends StatelessWidget {
 }
 
 class AideaCheckbox extends StatelessWidget {
-  const AideaCheckbox({super.key, required this.value, required this.onChanged, this.label});
+  final bool showLabel;
+  const AideaCheckbox({
+    super.key,
+    this.showLabel = false,
+    required this.value,
+    required this.onChanged,
+    this.label,
+  });
   final bool value;
   final ValueChanged<bool>? onChanged;
   final String? label;
   @override
-  Widget build(BuildContext context) =>
-      _Check(value: value, label: label, action: onChanged == null ? null : () => onChanged!(!value));
+  Widget build(BuildContext context) => _Check(
+    showLabel: showLabel,
+    value: value,
+    label: label,
+    action: onChanged == null ? null : () => onChanged!(!value),
+  );
 }
 
 class AideaRadio extends StatelessWidget {
@@ -198,13 +209,44 @@ class AideaRadio extends StatelessWidget {
 }
 
 class _Check extends StatelessWidget {
-  const _Check({required this.value, required this.label, required this.action, this.radio = false});
-  final bool value, radio;
+  const _Check({
+    this.showLabel = false,
+    required this.value,
+    required this.label,
+    required this.action,
+    this.radio = false,
+  });
+  final bool value, radio, showLabel;
   final VoidCallback? action;
   final String? label;
   @override
   Widget build(BuildContext context) {
     final t = context.aidea, c = t.colors;
+    final indicator = SizedBox.square(
+      dimension: t.touch ? t.metrics.control : 18,
+      child: Center(
+        child: AnimatedContainer(
+          duration: t.motion.feedback,
+          width: 18,
+          height: 18,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: value && !radio ? c.accentFill : null,
+            border: value && !radio
+                ? null
+                : Border.all(color: value ? c.accent : c.labelTertiary, width: value ? 5.5 : 1.5),
+          ),
+          child: radio
+              ? null
+              : AnimatedScale(
+                  duration: t.motion.toggle,
+                  curve: AideaMotion.toggleCurve,
+                  scale: value ? 1 : 0,
+                  child: Icon(Icons.check_rounded, size: 13, color: c.onAccent),
+                ),
+        ),
+      ),
+    );
     return Semantics(
       checked: value,
       inMutuallyExclusiveGroup: radio,
@@ -212,31 +254,18 @@ class _Check extends StatelessWidget {
         label: label,
         onPressed: action,
         disabled: action == null,
-        child: SizedBox.square(
-          dimension: t.touch ? t.metrics.control : 18,
-          child: Center(
-            child: AnimatedContainer(
-              duration: t.motion.feedback,
-              width: 18,
-              height: 18,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: value && !radio ? c.accentFill : null,
-                border: value && !radio
-                    ? null
-                    : Border.all(color: value ? c.accent : c.labelTertiary, width: value ? 5.5 : 1.5),
-              ),
-              child: radio
-                  ? null
-                  : AnimatedScale(
-                      duration: t.motion.toggle,
-                      curve: AideaMotion.toggleCurve,
-                      scale: value ? 1 : 0,
-                      child: Icon(Icons.check_rounded, size: 13, color: c.onAccent),
-                    ),
-            ),
-          ),
-        ),
+        child: showLabel && label != null
+            ? ConstrainedBox(
+                constraints: BoxConstraints(minHeight: t.metrics.control),
+                child: Row(
+                  spacing: 8,
+                  children: [
+                    indicator,
+                    Expanded(child: Text(label!, style: t.typography.body)),
+                  ],
+                ),
+              )
+            : indicator,
       ),
     );
   }

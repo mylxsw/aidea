@@ -25,7 +25,9 @@ class AtomicJson extends ChangeNotifier {
   // without acquiring a write lock or holding it while opening a session.
   void refresh() {
     if (_closing != null) throw StateError('存储已关闭');
-    _data = _read();
+    final committed = _read();
+    if (jsonEncode(committed) == jsonEncode(_data)) return;
+    _data = committed;
     notifyListeners();
   }
 
@@ -97,6 +99,11 @@ class V3SettingsStore extends ChangeNotifier {
     _file.addListener(notifyListeners);
   }
   final AtomicJson _file;
+
+  // A second desktop process can atomically replace settings.json at any time.
+  // Publish that committed snapshot to the picker before checking a binding.
+  void refresh() => _file.refresh();
+
   Json get _data => _file.data;
   Future<void>? _closing;
   Future<void> close() => _closing ??= _file.close().then((_) => dispose());
@@ -126,11 +133,18 @@ class V3SettingsStore extends ChangeNotifier {
     return old;
   }
 
+  bool get reducedTransparency => _data['reducedTransparency'] ?? false;
   Appearance get appearance =>
       Appearance.values.byName(_data['appearance'] ?? 'system');
   String? get workspace => _data['workspace'];
   ModelDescriptor? get model =>
       _data['model'] == null ? null : ModelDescriptor.fromJson(_data['model']);
+  bool canThink(ModelDescriptor? m) {
+    if (m == null || !m.official) return true;
+    return (catalog.where((x) => x.id == m.id).firstOrNull ?? m)
+        .supportReasoning;
+  }
+
   ThinkingLevel get thinking =>
       ThinkingLevel.values.byName(_data['thinking'] ?? 'off');
   ApprovalMode get approval =>
@@ -153,6 +167,7 @@ class V3SettingsStore extends ChangeNotifier {
 
   Future<void> save({
     Appearance? appearance,
+    bool? reducedTransparency,
     String? workspace,
     ModelDescriptor? model,
     ThinkingLevel? thinking,
@@ -165,7 +180,17 @@ class V3SettingsStore extends ChangeNotifier {
     List<ModelDescriptor>? catalog,
     List<ModelDescriptor>? customModels,
   }) => _file.update((j) {
+    if (customModels != null && j['model'] != null) {
+      final current = ModelDescriptor.fromJson(j['model']);
+      if (!current.official &&
+          !customModels.any(
+            (m) => m.provider == current.provider && m.id == current.id,
+          )) {
+        j.remove('model');
+      }
+    }
     j.addAll({
+      'reducedTransparency': ?reducedTransparency,
       if (appearance != null) 'appearance': appearance.name,
       'workspace': ?workspace,
       if (model != null) 'model': model.toJson(),

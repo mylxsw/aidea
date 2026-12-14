@@ -30,13 +30,45 @@ void main() {
     await second.agent.open(a);
   });
 
+  Directory dir(String id) => Directory("${f.support.path}/sessions/$id");
+  for (final select in [true, false]) {
+    test('unopened deletion refreshes index (select=$select)', () async {
+      await second.agent.delete(a);
+      var changes = 0;
+      first.agent.addListener(() => changes++);
+      await expectLater(
+        select ? first.agent.select(a) : first.agent.open(a),
+        throwsA(
+          isA<StateError>().having((e) => e.message, 'message', '会话不存在或已删除'),
+        ),
+      );
+      expect(first.agent.sessions, isEmpty);
+      expect(first.agent.selected, isNull);
+      expect(changes, 1);
+    });
+  }
+
+  test('missing storage with surviving row keeps original error', () async {
+    await dir(a).rename('${dir(a).path}.missing');
+    await expectLater(
+      first.agent.open(a),
+      throwsA(
+        isA<StateError>().having(
+          (e) => e.message,
+          'message',
+          contains('Unknown session'),
+        ),
+      ),
+    );
+    expect(first.agent.info(a).title, 'A');
+  });
+
   Future<void> restart() async {
     await first.dispose();
     await second.dispose();
     await f.boot();
   }
 
-  Directory dir(String id) => Directory('${f.support.path}/sessions/$id');
   Map<String, dynamic> disk() => jsonDecode(index.readAsStringSync());
 
   test(

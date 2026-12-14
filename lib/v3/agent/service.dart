@@ -37,6 +37,11 @@ class AgentService extends ChangeNotifier {
   final _sessions = <String, ({AgentSession session, Future<void> ready})>{};
   final _deleting = <String, Future<void>>{};
   bool _closed = false;
+  Iterable<String> get busyWorkspaces => [
+    for (final entry in _sessions.entries)
+      if (entry.value.session.busy && _index.data.containsKey(entry.key))
+        info(entry.key).workspace,
+  ];
   String? get selected => _index.data['selected'];
   List<SessionInfo> get sessions {
     final items = _index.data.values
@@ -115,13 +120,23 @@ class AgentService extends ChangeNotifier {
     if (!_index.data.containsKey(id)) _index.refresh();
     final meta = info(id);
     final entry = _sessions.putIfAbsent(id, () {
+      final Directory directory;
+      try {
+        directory = _store.resolveId(id);
+      } on StateError {
+        // Another process may have removed an unopened session.
+        _index.refresh();
+        _requireSession(_index.data, id);
+        rethrow;
+      }
       final session = AgentSession(
-        _store.resolveId(id),
+        directory,
         _store,
         Directory(meta.workspace),
         router,
         capabilities,
       );
+      session.addListener(notifyListeners);
       return (session: session, ready: session.restore(meta.model.official));
     });
     try {

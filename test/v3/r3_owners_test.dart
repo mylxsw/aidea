@@ -60,7 +60,13 @@ void main() {
 
   Future<void> draftB(V3AppServices app) async {
     final s = await app.agent.open(id);
-    await app.agent.edit(id, model: const ModelDescriptor('absent', 'demo'));
+    // A removed model is rejected before submission. Exercise the original
+    // pre-submit configuration failure with a registered model missing its key.
+    await app.settings.save(
+      providers: [ModelProviderConfig('unkeyed', f.url)],
+      customModels: [const ModelDescriptor('unkeyed', 'demo')],
+    );
+    await app.agent.edit(id, model: const ModelDescriptor('unkeyed', 'demo'));
     expect(await app.agent.send(id, 'Draft B'), isNull);
     expect(s.error, contains('配置'));
     expect(s.failureStage, FailureStage.beforeSubmit);

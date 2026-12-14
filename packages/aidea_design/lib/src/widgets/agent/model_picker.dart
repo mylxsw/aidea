@@ -73,19 +73,25 @@ class AideaModelPicker extends StatelessWidget {
     this.level,
     required this.onChanged,
     this.onManage,
+    this.triggerLabel,
   });
   final List<AideaModelOption> models;
   final AideaModelOption model;
   final AideaReasoning? level;
   final ValueChanged<AideaModelSelection> onChanged;
   final VoidCallback? onManage;
+  final String? triggerLabel;
   @override
-  Widget build(BuildContext context) => AideaModelPickerPill(
-    provider: model.provider,
-    model: model.name,
-    thinking: model.nearest(level)?.label,
-    onPressed: () => showAideaPopover<void>(context, width: 380, builder: (_) => _PickerMenu(this)),
-  );
+  Widget build(BuildContext context) {
+    void show() => showAideaPopover<void>(context, width: 380, builder: (_) => _PickerMenu(this));
+    if (triggerLabel != null) return AideaButton(triggerLabel!, onPressed: show);
+    return AideaModelPickerPill(
+      provider: model.provider,
+      model: model.name,
+      thinking: model.nearest(level)?.label,
+      onPressed: show,
+    );
+  }
 }
 
 class _PickerMenu extends StatefulWidget {
@@ -165,7 +171,7 @@ class _MenuState extends State<_PickerMenu> {
     closing = true;
     final model = results[index];
     Navigator.pop(context);
-    widget.picker.onChanged((model: model, level: model.nearest(level)));
+    widget.picker.onChanged((model: model, level: model.nearest(level ?? widget.picker.level)));
   }
 
   Widget row(int index, AideaModelOption m) {

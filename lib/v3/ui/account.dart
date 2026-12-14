@@ -1,0 +1,322 @@
+part of 'desktop.dart';
+
+void showAccount(
+  BuildContext context,
+  V3AppServices app,
+  VoidCallback byok, {
+  bool reauth = false,
+}) {
+  showDialog<void>(
+    context: context,
+    builder: (_) => _Account(app, byok, reauth: reauth),
+  );
+}
+
+class _Account extends StatefulWidget {
+  const _Account(this.app, this.byok, {required this.reauth});
+  final bool reauth;
+  final V3AppServices app;
+  final VoidCallback byok;
+  @override
+  State<_Account> createState() => _AccountState();
+}
+
+class _AccountState extends State<_Account> {
+  late final account = widget.app.account;
+  bool busy = false, newAccount = false;
+  String? error, codeId, recipient;
+  AideaAuthMode mode = AideaAuthMode.account;
+  List<Widget> rows = [];
+  Future<void> run(Future<void> Function() action) async {
+    if (busy) return;
+    setState(() {
+      busy = true;
+      error = null;
+    });
+    try {
+      await action();
+    } catch (_) {
+      error = '操作失败，请检查输入或网络后重试';
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  void sendCode(String name, AideaAuthMode value) => run(() async {
+    final type = name.contains('@') ? 'email' : 'sms';
+    codeId = null;
+    recipient = name;
+    codeId = value == AideaAuthMode.reset
+        ? await account.api.sendResetPasswordCode(name, verifyType: type)
+        : await account.sendCode(
+            name,
+            verifyType: type,
+            signup: value == AideaAuthMode.signup || newAccount,
+          );
+  });
+  void submit(AideaAuthInput value) => run(() async {
+    final name = value.account;
+    if (value.mode == AideaAuthMode.account) {
+      newAccount = !(await account.api.checkPhoneExists(name)).exist;
+      mode = AideaAuthMode.verify;
+      return;
+    }
+    if (value.code.isNotEmpty && (codeId == null || recipient != name)) {
+      error = '请先获取验证码';
+      return;
+    }
+    if (value.mode == AideaAuthMode.reset) {
+      await account.api.resetPasswordByCode(
+        username: name,
+        password: value.password,
+        verifyCodeId: codeId!,
+        verifyCode: value.code,
+      );
+      mode = AideaAuthMode.account;
+      return;
+    }
+    if (value.mode == AideaAuthMode.signup) {
+      await account.authenticate(
+        account.api.signupWithPassword(
+          username: name,
+          password: value.password,
+          verifyCodeId: codeId!,
+          verifyCode: value.code,
+          inviteCode: value.invite,
+        ),
+      );
+    } else if (value.code.isNotEmpty) {
+      await account.verify(name, codeId!, value.code, inviteCode: value.invite);
+    } else {
+      await account.login(name, value.password);
+    }
+    await widget.app.models.refreshCatalog();
+    if (mounted && widget.reauth) Navigator.pop(context);
+  });
+  void usage() => run(() async {
+    rows = [
+      for (final item in await account.usage())
+        AideaButtonListItem(
+          item.date,
+          value: '${item.used}',
+          chevron: true,
+          onPressed: () => details(item.date, 0),
+        ),
+    ];
+    if (rows.isEmpty) rows = [const Text('暂无使用记录')];
+  });
+  void details(String date, int offset) => run(() async {
+    final data = await account.details(date, offset: offset, limit: 21);
+    rows = [
+      Text(date),
+      for (final item in data.take(20))
+        AideaButtonListItem(
+          item.type,
+          subtitle: item.createdAt,
+          value: '${item.used}',
+        ),
+      Wrap(
+        spacing: gap,
+        children: [
+          if (offset > 0)
+            AideaButton('上一页', onPressed: () => details(date, offset - 20)),
+          if (data.length > 20)
+            AideaButton('下一页', onPressed: () => details(date, offset + 20)),
+        ],
+      ),
+    ];
+  });
+  void notifications([int start = 0]) => run(() async {
+    final page = await account.notifications(startId: start);
+    if (!mounted) return;
+    rows = [
+      if (page.data.isEmpty) const Text('暂无通知'),
+      for (final n in page.data)
+        AideaCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(n.title),
+              SelectableText(n.content, style: context.type.caption),
+            ],
+          ),
+        ),
+      if (page.data.length == page.perPage && page.lastId != start)
+        AideaButton('下一页', onPressed: () => notifications(page.lastId)),
+    ];
+  });
+  void products() => run(() async {
+    final products = await account.products();
+    rows = [
+      if (products.consume.isEmpty) const Text('暂无套餐'),
+      for (final product in products.consume)
+        AideaButtonListItem(
+          product.name,
+          subtitle: product.expirePolicyText,
+          value: products.preferUSD
+              ? product.retailPriceUSDText
+              : product.retailPriceText,
+          onPressed: () => run(() async {
+            if (await showAideaDialog(
+                  context,
+                  title: '创建订单？',
+                  message: product.name,
+                ) !=
+                true) {
+              return;
+            }
+            final order = await account.order(product.id);
+            rows = [
+              SelectableText(order.paymentId),
+              AideaButton('查询支付状态', onPressed: () => payment(order.paymentId)),
+            ];
+          }),
+        ),
+    ];
+  });
+  void payment(String id) => run(() async {
+    final status = await account.payment(id.trim());
+    if (status.success) await account.refresh();
+    rows = [
+      Text(status.success ? '已支付' : status.note ?? '未支付'),
+      AideaButton('重新查询', onPressed: () => payment(id)),
+    ];
+  });
+  void legal(String page) => guard(context, () async {
+    await MacSecretStore.channel.invokeMethod<bool>('legal', page);
+  });
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: account,
+    builder: (context, _) {
+      if (!account.signedIn || widget.reauth) {
+        return Material(
+          color: Colors.transparent,
+          child: AideaAuthBackground(
+            child: Stack(
+              children: [
+                Positioned.fill(
+                  child: Center(
+                    child: SingleChildScrollView(
+                      padding: inset,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        spacing: gap,
+                        children: [
+                          AideaAuthCard(
+                            mode: mode,
+                            newAccount: newAccount,
+                            busy: busy,
+                            error: error ?? account.error,
+                            onSubmit: submit,
+                            onSendCode: sendCode,
+                            onModeChanged: (v) => setState(() {
+                              mode = v;
+                              codeId = null;
+                              error = null;
+                              newAccount = false;
+                            }),
+                            onTerms: () => legal('terms-user'),
+                            onPrivacy: () => legal('privacy-policy'),
+                          ),
+                          AideaButton(
+                            '使用自配模型',
+                            onPressed: () {
+                              Navigator.pop(context);
+                              widget.byok();
+                            },
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                Positioned(
+                  top: gap,
+                  left: gap,
+                  child: AideaIconButton.close(
+                    onPressed: () => Navigator.pop(context),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      }
+      return Dialog(
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        child: SizedBox(
+          width: 480,
+          child: AideaGlassSurface(
+            tier: AideaGlassTier.thick,
+            padding: inset,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                spacing: gap,
+                children: [
+                  Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      Text('智慧果', style: context.type.heading),
+                      Row(
+                        children: [
+                          AideaIconButton.close(
+                            onPressed: () => Navigator.pop(context),
+                          ),
+                          const Spacer(),
+                          AideaIconButton(
+                            Icons.refresh,
+                            tooltip: '刷新',
+                            onPressed: () => run(account.refresh),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                  AideaBalanceCard(
+                    balance: account.quota?.total,
+                    name: account.user?.user.displayName() ?? 'AIdea',
+                    onBuy: products,
+                    onHistory: usage,
+                  ),
+                  for (final item in account.quota?.details ?? [])
+                    AideaButtonListItem(
+                      item.note ?? '配额',
+                      value: '${item.rest} / ${item.quota}',
+                    ),
+                  AideaButtonListItem(
+                    '系统通知',
+                    leading: const Icon(Icons.notifications_outlined),
+                    chevron: true,
+                    onPressed: notifications,
+                  ),
+                  AideaTextField(
+                    placeholder: '输入订单号，回车查询支付状态',
+                    onSubmitted: payment,
+                  ),
+                  if (busy) const AideaProgressRing(),
+                  if (error != null || account.error != null)
+                    Text(error ?? account.error!),
+                  ...rows,
+                  AideaButton(
+                    '退出登录',
+                    role: AideaButtonRole.danger,
+                    onPressed: () => run(() async {
+                      await account.logout();
+                      mode = AideaAuthMode.account;
+                      rows = [];
+                      newAccount = false;
+                      codeId = null;
+                    }),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    },
+  );
+}

@@ -22,8 +22,8 @@ class AideaAuthCard extends StatefulWidget {
     this.initialMode = AideaAuthMode.account,
     required this.onSubmit,
     required this.onSendCode,
-    required this.onApple,
-    required this.onWechat,
+    this.onApple,
+    this.onWechat,
     this.onTerms,
     this.onPrivacy,
     this.error,
@@ -38,7 +38,7 @@ class AideaAuthCard extends StatefulWidget {
   final AideaAuthMode initialMode;
   final ValueChanged<AideaAuthInput> onSubmit;
   final void Function(String, AideaAuthMode) onSendCode;
-  final VoidCallback onApple, onWechat;
+  final VoidCallback? onApple, onWechat;
   final VoidCallback? onTerms, onPrivacy;
   final String? error;
   final bool newAccount, busy;
@@ -324,7 +324,7 @@ class _AuthState extends State<AideaAuthCard> {
                         link('忘记密码', () => go(AideaAuthMode.reset)),
                       ],
                     ),
-                  if (first) ...[
+                  if (first && (widget.onApple != null || widget.onWechat != null)) ...[
                     Row(
                       children: [
                         const Expanded(child: Divider()),
@@ -336,8 +336,16 @@ class _AuthState extends State<AideaAuthCard> {
                       alignment: WrapAlignment.center,
                       spacing: 14,
                       children: [
-                        social(Icons.apple, '通过 Apple 登录', widget.onApple, t.colors.label, t.colors.bg),
-                        social(Icons.wechat, '微信登录', widget.onWechat, t.colors.card, const Color(0xff07c160)),
+                        if (widget.onApple != null)
+                          social(Icons.apple, '通过 Apple 登录', widget.onApple!, t.colors.label, t.colors.bg),
+                        if (widget.onWechat != null)
+                          social(
+                            Icons.wechat,
+                            '微信登录',
+                            widget.onWechat!,
+                            t.colors.card,
+                            const Color(0xff07c160),
+                          ),
                       ],
                     ),
                   ],
@@ -387,4 +395,123 @@ class _AuthState extends State<AideaAuthCard> {
       ),
     );
   }
+}
+
+class AideaAuthBackground extends StatelessWidget {
+  const AideaAuthBackground({super.key, required this.child});
+  final Widget child;
+  @override
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return ColoredBox(
+      color: context.colors.bgSecondary,
+      child: LayoutBuilder(
+        builder: (_, box) => Stack(
+          fit: StackFit.expand,
+          children: [
+            for (final (center, w, h, color) in [
+              (
+                const Alignment(-.64, -.76),
+                520,
+                380,
+                dark ? const Color(0x38ff8c3c) : const Color(0x6bffb05c),
+              ),
+              (
+                const Alignment(.76, -.56),
+                460,
+                400,
+                dark ? const Color(0x24ff468c) : const Color(0x38ff5ea0),
+              ),
+              (const Alignment(.4, .84), 520, 420, dark ? const Color(0x293c8cff) : const Color(0x385cb6ff)),
+              if (!dark) (const Alignment(-.84, .76), 420, 360, const Color(0x4dffd65a)),
+            ])
+              Positioned.fromRect(
+                rect: Rect.fromCenter(center: center.alongSize(box.biggest), width: h * 2.0, height: h * 2.0),
+                child: Transform.scale(
+                  scaleX: w / h,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: RadialGradient(radius: .31, colors: [color, color.withValues(alpha: 0)]),
+                    ),
+                  ),
+                ),
+              ),
+            child,
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class AideaBalanceCard extends StatelessWidget {
+  const AideaBalanceCard({
+    super.key,
+    required this.name,
+    required this.balance,
+    required this.onBuy,
+    required this.onHistory,
+  });
+  final String name;
+  final int? balance;
+  final VoidCallback onBuy, onHistory;
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.fromLTRB(18, 18, 18, 16),
+    foregroundDecoration: const BoxDecoration(
+      gradient: RadialGradient(
+        center: Alignment(.7, -.9),
+        radius: .44,
+        colors: [Color(0x60ffdc96), Color(0x00ffdc96)],
+      ),
+    ),
+    decoration: BoxDecoration(
+      borderRadius: BorderRadius.circular(16),
+      boxShadow: const [BoxShadow(color: Color(0x40b8461f), blurRadius: 30, offset: Offset(0, 10))],
+      gradient: const LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [Color(0xffe8784a), Color(0xffc9472a), Color(0xff9e3a2a)],
+        stops: [0, .6, 1],
+      ),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          '智慧果余额 · $name',
+          style: context.type.body.copyWith(color: Colors.white),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+        Text(
+          balance?.toString() ?? '—',
+          style: const TextStyle(color: Colors.white, fontSize: 38, fontWeight: FontWeight.bold),
+        ),
+        Text(
+          '托管模型按用量扣除 · 自有 Key 的模型不消耗',
+          style: context.type.caption.copyWith(color: Colors.white.withValues(alpha: .85)),
+        ),
+        const SizedBox(height: 14),
+        Row(
+          children: [
+            FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: Colors.white,
+                foregroundColor: const Color(0xffac3928),
+              ),
+              onPressed: onBuy,
+              child: const Text('购买智慧果'),
+            ),
+            const SizedBox(width: 8),
+            TextButton(
+              style: TextButton.styleFrom(backgroundColor: Colors.white24, foregroundColor: Colors.white),
+              onPressed: onHistory,
+              child: const Text('使用明细'),
+            ),
+          ],
+        ),
+      ],
+    ),
+  );
 }

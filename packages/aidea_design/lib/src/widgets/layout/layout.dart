@@ -105,7 +105,7 @@ class AideaSidebar extends StatelessWidget {
       tier: AideaGlassTier.thick,
       radius: drawer
           ? const BorderRadius.horizontal(left: Radius.circular(44), right: Radius.circular(28))
-          : BorderRadius.circular(t.touch ? 22 : 16),
+          : BorderRadius.circular(t.touch ? 22 : 12),
       padding: EdgeInsets.all(
         drawer
             ? 12
@@ -198,18 +198,20 @@ class AideaSplitPane extends StatefulWidget {
 }
 
 class _SplitPaneState extends State<AideaSplitPane> {
-  late double width = widget.initialWidth;
+  double? draggedWidth;
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, box) {
       final max = box.maxWidth - widget.minContentWidth - _Handle.width;
-      final actual = max >= widget.minWidth ? width.clamp(widget.minWidth, max) : null;
+      final actual = max >= widget.minWidth
+          ? (draggedWidth ?? widget.initialWidth).clamp(widget.minWidth, max)
+          : null;
       return Row(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Expanded(child: widget.child),
           if (actual != null) ...[
-            _Handle((delta) => setState(() => width = (actual - delta).clamp(widget.minWidth, max))),
+            _Handle((delta) => setState(() => draggedWidth = (actual - delta).clamp(widget.minWidth, max))),
             SizedBox(
               width: actual,
               child: ColoredBox(color: context.colors.bgSecondary, child: widget.panel),
@@ -234,6 +236,8 @@ class AideaAppShell extends StatefulWidget {
     this.dock,
     this.inspector,
     this.initialSidebarWidth = 236,
+    this.sidebarHasToggle = false,
+    this.inspectorFraction,
     this.sidebarVisible = true,
     this.inspectorVisible = true,
   });
@@ -248,6 +252,8 @@ class AideaAppShell extends StatefulWidget {
   /// Page containers and scroll views already extend behind the chrome.
   final bool extendBody;
   final double initialSidebarWidth;
+  final bool sidebarHasToggle;
+  final double? inspectorFraction;
   final bool sidebarVisible, inspectorVisible;
 
   static AideaAppShellState of(BuildContext context) =>
@@ -415,7 +421,7 @@ class AideaAppShellState extends State<AideaAppShell> {
 
   Widget _frame(BuildContext context, double w, bool wide, bool compact, double width, double fraction) {
     final t = context.aidea;
-    final left = wide ? (width + 18) * fraction : 0.0;
+    final left = wide ? (width + (widget.sidebarHasToggle ? 16 : 18)) * fraction : 0.0;
     final split = !compact && w - left >= 720;
     if (_canSplit != split) _inspecting = false;
     _canSplit = split;
@@ -468,7 +474,9 @@ class AideaAppShellState extends State<AideaAppShell> {
     );
     if (inspect && split && _split) {
       content = AideaSplitPane(
-        initialWidth: math.min(500, (w - left) * .45),
+        initialWidth: widget.inspectorFraction == null
+            ? math.min(500, (w - left) * .45)
+            : w * widget.inspectorFraction!,
         panel: MediaQuery(
           data: MediaQuery.of(context).copyWith(padding: EdgeInsets.only(top: safe.top)),
           child: widget.inspector!,
@@ -495,13 +503,18 @@ class AideaAppShellState extends State<AideaAppShell> {
                       child: _measure(
                         _toolsKey,
                         Padding(
-                          padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
+                          padding: EdgeInsets.fromLTRB(
+                            widget.sidebarHasToggle && wide && _pinned ? 0 : 12,
+                            8,
+                            12,
+                            6,
+                          ),
                           child: Row(
                             spacing: 8,
                             children: [
                               // A mouse down outside the editor normally clears focus
                               // before the button's tap can remember it for dismissal.
-                              if (widget.sidebar != null)
+                              if (widget.sidebar != null && !(widget.sidebarHasToggle && wide && _pinned))
                                 TextFieldTapRegion(
                                   enabled: !wide,
                                   child: AideaFloatingToolbar(
@@ -542,14 +555,14 @@ class AideaAppShellState extends State<AideaAppShell> {
           ),
           if (wide && widget.sidebar != null && fraction > 0) ...[
             Positioned(
-              left: left - width - 10,
+              left: left - width - (widget.sidebarHasToggle ? 8 : 10),
               top: 8,
               bottom: 8,
               width: width,
               child: ExcludeFocus(excluding: modal || !_pinned, child: widget.sidebar!),
             ),
             Positioned(
-              left: left - 10,
+              left: left - (widget.sidebarHasToggle ? 8 : 10),
               top: 8,
               bottom: 8,
               child: _Handle(

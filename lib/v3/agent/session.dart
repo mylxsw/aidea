@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_agent_harness/harness.dart';
-import 'package:flutter_agent_harness/questions.dart' show questions;
+import 'package:flutter_agent_harness/questions.dart' show questions, wallClock;
 import '../capabilities/service.dart';
 import '../models/config.dart';
 import '../models/router.dart';
@@ -83,6 +83,33 @@ class AgentSession extends ChangeNotifier {
   // Snapshot the visible checkpoint before enqueueing. A run may pause
   // repeatedly, even for successive questions with identical text.
   ({String runId, int sequence, String? questionId})? _pause;
+  Timer? _expiry;
+  Json? _question;
+  final _choices = <String>{};
+  Set<String> get choices => Set.unmodifiable(_choices);
+  void toggleChoice(String questionId, String id) {
+    final q = pendingQuestion;
+    if (q == null || q['questionId'] != questionId || busy) return;
+    if (!_choices.remove(id)) {
+      if (q['multiSelect'] != true) _choices.clear();
+      _choices.add(id);
+    }
+    notifyListeners();
+  }
+
+  Json? get pendingQuestion {
+    final q = _question;
+    final until = DateTime.tryParse(q?['expiresAt'] ?? '');
+    return until != null && !until.isAfter(wallClock()) ? null : q;
+  }
+
+  bool get acceptsText {
+    if (_pause == null) return true;
+    final q = pendingQuestion;
+    return q != null &&
+        (q['allowFreeText'] ?? (q['options'] as List? ?? []).isEmpty);
+  }
+
   void _project(Transcript history, bool official) {
     final pause = history.pause;
     _pause = pause == null
@@ -90,8 +117,20 @@ class AgentSession extends ChangeNotifier {
         : (
             runId: pause['runId'] as String,
             sequence: pause['sequence'] as int,
-            questionId: _pendingQuestion(history)?['questionId'] as String?,
+            // Expiry changes what can be submitted, not the checkpoint identity.
+            questionId: pause['checkpoint']?['next']?['questionId'] as String?,
           );
+    _expiry?.cancel();
+    final question = _pendingQuestion(history);
+    if (question?['questionId'] != _question?['questionId']) _choices.clear();
+    _question = question == null ? null : freezeEvent(question);
+    final until = DateTime.tryParse(_question?['expiresAt'] ?? '');
+    if (!_closed && until != null) {
+      _expiry = Timer(until.difference(wallClock()), () {
+        _question = null;
+        if (!_closed) notifyListeners();
+      });
+    }
     conversation.restore(history, official: official);
   }
 
@@ -297,14 +336,30 @@ class AgentSession extends ChangeNotifier {
           }
           text = previous.text;
         }
+        // Preserve the checkpoint and retry marker when the bound model is gone.
+        final provider = router.requireAvailable(model);
+        if (waiting.cancelled) return null;
         _queued = null;
-        return _submit(model, thinking, text, history, marker, answer);
+        return _submit(
+          model,
+          thinking,
+          text,
+          history,
+          marker,
+          answer,
+          provider,
+        );
       }, waiting: waiting);
     } on StateError {
       if (waiting.cancelled) return null;
       rethrow;
     }
   }
+
+  String _configurationError(ModelDescriptor model) =>
+      model.official && !router.account.signedIn
+      ? '请先登录 AIdea 或选择自配模型'
+      : '请检查工作区、密钥和模型配置后重试';
 
   Future<TurnOutcome?> _submit(
     ModelDescriptor model,
@@ -313,6 +368,7 @@ class AgentSession extends ChangeNotifier {
     Transcript history,
     AtomicJson marker,
     QuestionAnswer? answer,
+    ModelProviderConfig? provider,
   ) async {
     final pause = history.pause;
     final resume = pause != null;
@@ -320,24 +376,41 @@ class AgentSession extends ChangeNotifier {
     final done = _done = Completer<void>();
     final token = _cancel = Cancellation();
     final request = _request = newId();
-    error = null;
     notifyListeners();
     LocalCapabilities? local;
-    String? targetRequest = resume ? null : request;
+    String? targetRequest;
     try {
-      // Retire the old failure before any operation that may reject the new
-      // request. Only the ID survives a restart, never the user's draft.
+      // Both credential stores can yield to a peer editing settings. Even if
+      // preparation fails, distinguish a removed binding from a retryable draft.
+      WireClient? client;
+      try {
+        client = await router.client(model, thinking);
+        if (token.cancelled) return null;
+        local = await capabilities.open(workspace);
+      } on ModelUnavailable {
+        rethrow;
+      } catch (_) {
+        // A missing key still supersedes the old failure if the binding is valid.
+        client = null;
+      }
+      if (token.cancelled) return null;
+      router.requireAvailable(model, expected: provider);
+
       if (previous != null && previous.stage == FailureStage.failedTurn) {
         try {
-          await marker.update(
-            (j) => j['supersededRequestId'] = previous.requestId,
-          );
+          await marker.update((j) {
+            // Acquiring the marker lock may itself have yielded to a peer.
+            router.requireAvailable(model, expected: provider);
+            j['supersededRequestId'] = previous.requestId;
+          });
         } on FileSystemException {
           error = '无法保存重试状态，未发送新请求，请检查存储空间和权限';
           return null;
         }
       }
+      error = null;
       _failure = null;
+      targetRequest = resume ? null : request;
       if (token.cancelled) return null;
       final question = _pendingQuestion(history);
       if (resume && question == null && (answer != null || text.isNotEmpty)) {
@@ -347,9 +420,10 @@ class AgentSession extends ChangeNotifier {
       if (pause != null) {
         targetRequest = history.starts[pause['runId']]?['requestId'];
       }
-      final client = await router.client(model, thinking);
-      local = await capabilities.open(workspace);
-      if (token.cancelled) return null;
+      if (client == null || local == null) {
+        error = _configurationError(model);
+        return null;
+      }
       _private = {
         client.key,
         ...client.credentialValues,
@@ -367,8 +441,14 @@ class AgentSession extends ChangeNotifier {
         }
       }
       if (token.cancelled) return null;
-      void receive(Json event) =>
-          conversation.accept(event, official: model.official);
+      final effectiveLevel = router.settings.canThink(model)
+          ? thinking
+          : ThinkingLevel.off;
+      void receive(Json event) => conversation.accept(
+        event,
+        official: model.official,
+        level: effectiveLevel,
+      );
       final result = await _session.submit(
         request,
         resume ? '' : _redact(text),
@@ -390,13 +470,13 @@ class AgentSession extends ChangeNotifier {
       );
       if (model.official) unawaited(router.account.refresh());
       return result;
+    } on ModelUnavailable {
+      rethrow;
     } on SessionBusy {
       error = '会话正被占用，请稍后重试';
       return null;
     } catch (_) {
-      error = model.official && !router.account.signedIn
-          ? '请先登录 AIdea 或选择自配模型'
-          : '请检查工作区、密钥和模型配置后重试';
+      error = _configurationError(model);
       return null;
     } finally {
       _reject();
@@ -409,7 +489,7 @@ class AgentSession extends ChangeNotifier {
         if (failure != null && failure.requestId == targetRequest) {
           _failure = failure;
         } else if (_failure == null &&
-            !resume &&
+            targetRequest == request &&
             error != null &&
             !token.cancelled &&
             !history.requests.containsKey(request)) {
@@ -436,6 +516,7 @@ class AgentSession extends ChangeNotifier {
   Future<void> close() => _closing ??= _close();
   Future<void> _close() async {
     _closed = true;
+    _expiry?.cancel();
     for (final token in _operations.keys) {
       token.cancel();
     }

@@ -22,6 +22,10 @@ String modelError(Json e, {required bool official}) {
   };
 }
 
+class ModelUnavailable extends StateError {
+  ModelUnavailable() : super('模型配置已变更，请重新选择模型');
+}
+
 class ModelRouter {
   ModelRouter(this.account, this.settings, this._store);
   final AccountController account;
@@ -62,6 +66,30 @@ class ModelRouter {
   }) => _store.write(_slot(p), jsonEncode({'key': key, 'headers': headers}));
   Future<void> forget(ModelProviderConfig p) => _store.delete(_slot(p));
 
+  ModelProviderConfig? requireAvailable(
+    ModelDescriptor model, {
+    ModelProviderConfig? expected,
+  }) {
+    if (model.official) return null;
+    try {
+      settings.refresh();
+      final provider = settings.providers
+          .where((p) => p.id == model.provider)
+          .firstOrNull;
+      if (provider != null &&
+          (expected == null || jsonEncode(provider) == jsonEncode(expected)) &&
+          settings.customModels.any(
+            (m) => m.provider == provider.id && m.id == model.id,
+          )) {
+        return provider;
+      }
+    } on Exception {
+      // Fail closed on an unreadable snapshot instead of trusting cached IDs.
+      throw ModelUnavailable();
+    }
+    throw ModelUnavailable();
+  }
+
   Future<WireClient> client(ModelDescriptor model, ThinkingLevel level) async {
     final id = model.id;
     if (model.official) {
@@ -87,16 +115,26 @@ class ModelRouter {
         },
         true,
         null,
-        thinkingLevel: level,
+        thinkingLevel: settings.canThink(model) ? level : ThinkingLevel.off,
         endpointPath: '/v1/chat/completions',
       );
     }
-    final p = settings.providers
-        .where((p) => p.id == model.provider)
-        .firstOrNull;
-    if (p == null) throw StateError('请先配置模型供应商');
-    final transport = p.transport();
+    final p = requireAvailable(model)!;
+    final send = p.transport();
     final saved = await _store.read(_slot(p));
+    requireAvailable(model, expected: p);
+    // A client may outlive the configuration across retries or tool calls.
+    Stream<Json> transport(
+      String path,
+      Map<String, String> headers,
+      Json body,
+      bool stream,
+      Cancellation cancel,
+    ) {
+      requireAvailable(model, expected: p);
+      return send(path, headers, body, stream, cancel);
+    }
+
     if (saved == null) throw StateError('请先配置供应商密钥');
     final auth = jsonDecode(saved) as Json;
     final String key = auth['key'];

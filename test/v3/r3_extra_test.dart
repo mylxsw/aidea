@@ -124,9 +124,15 @@ void main() {
     () async {
       final tasks = serve([400]);
       final a = await fail('A');
+      // A removed model is rejected before submission. Exercise the original
+      // pre-submit configuration failure with a registered model missing its key.
+      await f.app.settings.save(
+        providers: [ModelProviderConfig('unkeyed', f.url)],
+        customModels: [const ModelDescriptor('unkeyed', 'demo')],
+      );
       await f.app.agent.edit(
         id,
-        model: const ModelDescriptor('absent', 'demo'),
+        model: const ModelDescriptor('unkeyed', 'demo'),
       );
       expect(await f.app.agent.send(id, 'config draft'), isNull);
       expect(s.error, contains('配置'));
