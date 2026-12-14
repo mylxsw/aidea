@@ -1,0 +1,148 @@
+import 'dart:math';
+import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
+import '../security/secret_store.dart';
+import 'api.dart';
+import 'notification.dart';
+import 'page.dart';
+import 'payment.dart';
+import 'quota.dart';
+import 'responses.dart';
+import 'user.dart';
+
+class AccountController extends ChangeNotifier {
+  AccountController(
+    this._store,
+    http.Client client,
+    Uri base, {
+    required String version,
+    void Function(AideaGlobalAlert)? onAlert,
+  }) {
+    api = AideaAccountApi(
+      client,
+      base,
+      sessionToken: () => _token,
+      version: version,
+      onAlert: onAlert,
+    );
+  }
+  static const _key = 'account.session';
+  final SecretStore _store;
+  late final AideaAccountApi api;
+  String? _token;
+  int _epoch = 0;
+  UserInfo? user;
+  QuotaResp? quota;
+  String? error;
+  bool get signedIn => _token?.isNotEmpty == true;
+  Future<void> restore() async {
+    final epoch = ++_epoch;
+    try {
+      final token = await _store.read(_key);
+      if (epoch != _epoch) return;
+      _token = token;
+      if (signedIn) await refresh();
+    } catch (_) {
+      if (epoch == _epoch) {
+        error = '无法恢复登录，请检查钥匙串';
+        notifyListeners();
+      }
+    }
+  }
+
+  Future<void> refresh() async {
+    if (!signedIn) return;
+    final epoch = _epoch;
+    try {
+      final (info, balance) = await (api.userInfo(), api.quotaDetails()).wait;
+      if (epoch != _epoch) return;
+      user = info;
+      quota = balance;
+      error = null;
+    } catch (_) {
+      if (epoch != _epoch) return;
+      error = '账户信息刷新失败，请检查网络或重新登录';
+    }
+    notifyListeners();
+  }
+
+  Future<void> login(String username, String password) =>
+      authenticate(api.signInWithPassword(username, password));
+  Future<String> sendCode(
+    String username, {
+    required String verifyType,
+    required bool signup,
+  }) => api.sendSigninOrSignupVerifyCode(
+    username,
+    verifyType: verifyType,
+    isSignup: signup,
+  );
+  Future<void> verify(
+    String username,
+    String id,
+    String code, {
+    String? inviteCode,
+  }) => authenticate(
+    api.signInOrUp(
+      username: username,
+      verifyCodeId: id,
+      verifyCode: code,
+      inviteCode: inviteCode,
+    ),
+  );
+  Future<void> authenticate(Future<SignInResp> request) async {
+    final epoch = ++_epoch;
+    final result = await request;
+    if (epoch != _epoch) return;
+    if (result.token.isEmpty) throw const AideaApiException(401, '登录失败');
+    await _store.write(_key, result.token);
+    if (epoch != _epoch) return;
+    _token = result.token;
+    user = null;
+    quota = null;
+    error = null;
+    notifyListeners();
+    await refresh();
+  }
+
+  Future<void> logout() async {
+    _epoch++;
+    _token = null;
+    user = null;
+    quota = null;
+    error = null;
+    final deletion = _store.delete(_key);
+    notifyListeners();
+    await deletion;
+  }
+
+  Future<List<QuotaUsageInDay>> usage() => api.quotaUsedStatistics();
+  // V2 returns a whole day. Page the snapshot locally.
+  Future<List<QuotaUsageDetailInDay>> details(
+    String date, {
+    int offset = 0,
+    int limit = 20,
+  }) async {
+    if (offset < 0 || limit < 1) throw RangeError('分页参数错误');
+    final items = await api.quotaUsedDetails(date: date);
+    return items.sublist(
+      min(items.length, offset),
+      min(items.length, offset + limit),
+    );
+  }
+
+  Future<PaymentProducts> products() => api.paymentProducts();
+  Future<OtherPayCreatedReponse> order(String id) =>
+      api.createOtherPay(id, source: 'pc');
+  Future<PaymentStatus> payment(String id) => api.queryPaymentStatus(id);
+  Future<OffsetPageData<NotifyMessage>> notifications({
+    int startId = 0,
+    int perPage = 20,
+  }) => api.notifications(startId: startId, perPage: perPage);
+  @override
+  void dispose() {
+    _epoch++;
+    _token = null;
+    super.dispose();
+  }
+}

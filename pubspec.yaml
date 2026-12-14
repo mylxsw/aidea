@@ -9,6 +9,11 @@ dependencies:
     sdk: flutter
   aidea_design:
     path: packages/aidea_design
+  path: ^1.9.1
+  flutter_agent_harness:
+    git:
+      url: https://github.com/mylxsw/flutter-agent-harness.git
+      ref: 3eb0889d9698ec247427e4aef6b3de39a9551420
   http: ^1.6.0
   intl: ^0.20.2
 dev_dependencies:

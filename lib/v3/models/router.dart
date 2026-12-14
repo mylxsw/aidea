@@ -1,0 +1,152 @@
+import 'dart:convert';
+import 'package:flutter_agent_harness/harness.dart';
+import 'package:flutter_agent_harness/http_io.dart';
+import 'package:flutter_agent_harness/providers/anthropic.dart';
+import 'package:flutter_agent_harness/providers/gemini.dart';
+import 'package:flutter_agent_harness/providers/openai_chat.dart';
+import 'package:flutter_agent_harness/providers/openai_responses.dart';
+import '../account/controller.dart';
+import '../security/secret_store.dart';
+import '../settings/store.dart';
+import 'config.dart';
+
+String modelError(Json e, {required bool official}) {
+  if (e['kind'] == 'quotaExhausted' || e['httpStatus'] == 402) {
+    return official ? '智慧果不足，请充值后重试' : '模型额度不足，请检查供应商余额';
+  }
+  return switch (e['httpStatus']) {
+    400 when official => '请求无效或思考引用已过期（30 分钟），请新建会话重试',
+    401 || 403 => official ? '请重新登录 AIdea' : '请检查供应商密钥和权限',
+    429 => '请求过于频繁，请稍后重试',
+    _ => '请求失败，请检查模型配置和网络后重试',
+  };
+}
+
+class ModelRouter {
+  ModelRouter(this.account, this.settings, this._store);
+  final AccountController account;
+  final V3SettingsStore settings;
+  final SecretStore _store;
+
+  Future<List<ModelDescriptor>> refreshCatalog() async {
+    try {
+      final list = await account.api.models();
+      await settings.save(
+        catalog: [
+          for (final m in list)
+            if (m.isChat && !m.disabled)
+              ModelDescriptor('aidea', m.id, name: m.name),
+        ],
+      );
+    } catch (_) {
+      /* Keep last known catalog for offline use. */
+    }
+    return settings.catalog;
+  }
+
+  // Bind credentials to the configured origin so editing a URL cannot forward an old key.
+  String _slot(ModelProviderConfig p) =>
+      'byok.${p.id}.${Uri.parse(p.baseUrl).origin}';
+  Future<void> credentials(
+    ModelProviderConfig p, {
+    required String key,
+    Map<String, String> headers = const {},
+  }) => _store.write(_slot(p), jsonEncode({'key': key, 'headers': headers}));
+  Future<void> forget(ModelProviderConfig p) => _store.delete(_slot(p));
+
+  Future<WireClient> client(ModelDescriptor model, ThinkingLevel level) async {
+    final id = model.id;
+    if (model.official) {
+      final token = account.api.sessionToken();
+      if (token == null || token.isEmpty) {
+        throw StateError('请先登录 AIdea 或选择自配模型');
+      }
+      final transport = ioTransport(account.api.base.toString());
+      return OpenAiChatClient(
+        id,
+        token,
+        (path, headers, body, stream, cancel) {
+          if (body.containsKey('tools')) body['tool_choice'] = 'auto';
+          return transport(path, headers, body, stream, cancel);
+        },
+        true,
+        null,
+        thinkingLevel: level,
+        extraHeaders: const {'X-AIdea-Protocol': 'openai'},
+        endpointPath: '/v1/chat/completions',
+      );
+    }
+    final p = settings.providers
+        .where((p) => p.id == model.provider)
+        .firstOrNull;
+    if (p == null) throw StateError('请先配置模型供应商');
+    final transport = ioTransport(p.baseUrl);
+    final saved = await _store.read(_slot(p));
+    if (saved == null) throw StateError('请先配置供应商密钥');
+    final auth = jsonDecode(saved) as Json;
+    final String key = auth['key'];
+    final headers = Map<String, String>.from(auth['headers']);
+    const public = {'X-Title', 'HTTP-Referer'};
+    if (p.id == 'openrouter') {
+      headers.removeWhere(
+        (k, _) => public.any((n) => n.toLowerCase() == k.toLowerCase()),
+      );
+      headers.addAll({
+        'X-Title': 'AIdea',
+        'HTTP-Referer': 'https://aidea.aicode.cc',
+      });
+    }
+    final attribution = p.id == 'openrouter' ? public : const <String>{};
+    return switch (p.protocol) {
+      Protocol.chat => OpenAiChatClient(
+        id,
+        key,
+        transport,
+        true,
+        null,
+        thinkingLevel: level,
+        thinkingBudget: p.thinkingBudget,
+        endpointPath: p.endpointPath,
+        extraHeaders: headers,
+        publicAttributionHeaders: attribution,
+        includeStreamUsage: p.includeStreamUsage,
+      ),
+      Protocol.responses => OpenAiResponsesClient(
+        id,
+        key,
+        transport,
+        true,
+        null,
+        thinkingLevel: level,
+        thinkingBudget: p.thinkingBudget,
+        endpointPath: p.endpointPath,
+        extraHeaders: headers,
+        publicAttributionHeaders: attribution,
+      ),
+      Protocol.anthropic => AnthropicClient(
+        id,
+        key,
+        transport,
+        true,
+        null,
+        thinkingLevel: level,
+        thinkingBudget: p.thinkingBudget,
+        endpointPath: p.endpointPath,
+        extraHeaders: headers,
+        publicAttributionHeaders: attribution,
+      ),
+      Protocol.gemini => GeminiClient(
+        id,
+        key,
+        transport,
+        true,
+        null,
+        thinkingLevel: level,
+        thinkingBudget: p.thinkingBudget,
+        endpointPath: p.endpointPath,
+        extraHeaders: headers,
+        publicAttributionHeaders: attribution,
+      ),
+    };
+  }
+}

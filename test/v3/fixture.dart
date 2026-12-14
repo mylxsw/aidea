@@ -1,0 +1,107 @@
+import 'dart:convert';
+import 'dart:io';
+import 'package:askaide/v3/app/services.dart';
+import 'package:askaide/v3/security/secret_store.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+
+class Memory implements SecretStore {
+  final data = <String, String>{};
+  @override
+  Future<String?> read(String key) async => data[key];
+  @override
+  Future<void> write(String key, String value) async {
+    data[key] = value;
+  }
+
+  @override
+  Future<void> delete(String key) async {
+    data.remove(key);
+  }
+}
+
+class Fixture {
+  final memory = Memory();
+  final root = Directory.systemTemp.createTempSync('aidea-test-');
+  late final work = Directory('${root.path}/workspace')..createSync();
+  late final support = Directory('${root.path}/support');
+  late HttpServer server;
+  late V3AppServices app;
+  String get url => 'http://127.0.0.1:${server.port}';
+  bool offline = false;
+  Future<void> start({bool login = true}) async {
+    server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    if (login) await memory.write('account.session', 'test-login-secret');
+    await boot();
+    addTearDown(() async {
+      await app.dispose();
+      await server.close(force: true);
+      await root.delete(recursive: true);
+    });
+  }
+
+  Future<void> boot() async {
+    app = await V3AppServices.bootstrap(
+      directory: support,
+      home: root,
+      secrets: memory,
+      apiBaseUrl: url,
+      client: MockClient((r) async {
+        if (offline) return http.Response('', 503);
+        final path = r.url.path;
+        if (path.startsWith('/v1/users/')) {
+          expect(r.headers['Authorization'], 'Bearer test-login-secret');
+        }
+        return http.Response(
+          jsonEncode(switch (path) {
+            '/v1/users/current' => {
+              'user': {'id': 7, 'name': 'Sam'},
+              'control': {},
+            },
+            '/v1/users/quota' => {'total': 42, 'details': []},
+            '/v1/users/quota/usage-stat' => {
+              'usages': [
+                {'date': 'today', 'used': 3},
+              ],
+            },
+            '/v1/users/quota/usage-stat/today' => {
+              'data': [
+                for (final n in [1, 2])
+                  {'used': n, 'type': 'chat', 'created_at': 'now'},
+              ],
+            },
+            '/v1/notifications' => {
+              'data': [],
+              'last_id': 1,
+              'start_id': 0,
+              'per_page': 20,
+            },
+            '/v1/auth/sign-in' || '/v1/auth/2in1/sign-inup' => {
+              'id': 7,
+              'name': 'Sam',
+              'token': 'test-login-secret',
+            },
+            '/v2/models' => [
+              {
+                'id': 'chat',
+                'name': 'Chat',
+                'category': 'chat',
+                'is_chat': true,
+                'is_image': false,
+              },
+            ],
+            _ => {'id': 'code-id'},
+          }),
+          200,
+        );
+      }),
+    );
+  }
+
+  String get contents => support
+      .listSync(recursive: true)
+      .whereType<File>()
+      .map((f) => utf8.decode(f.readAsBytesSync(), allowMalformed: true))
+      .join();
+}

@@ -26,12 +26,6 @@
 		<string>$(FLUTTER_BUILD_NUMBER)</string>
 		<key>ITSAppUsesNonExemptEncryption</key>
 		<false/>
-		<key>LSApplicationQueriesSchemes</key>
-		<array>
-			<string>weixin</string>
-			<string>weixinURLParamsAPI</string>
-			<string>weixinULAPI</string>
-		</array>
 		<key>LSRequiresIPhoneOS</key>
 		<true/>
 		<key>LSSupportsOpeningDocumentsInPlace</key>
@@ -43,16 +37,6 @@
 			<key>NSAllowsArbitraryLoadsForMedia</key>
 			<true/>
 		</dict>
-		<key>NSCameraUsageDescription</key>
-		<string>Used to demonstrate image picker plugin</string>
-		<key>NSDocumentsFolderUsageDescription</key>
-		<string>$(PRODUCT_NAME) needs access to your documents folder to save your files.</string>
-		<key>NSMicrophoneUsageDescription</key>
-		<string>We need to access to the microphone to record audio file</string>
-		<key>NSPhotoLibraryUsageDescription</key>
-		<string>Used to demonstrate image picker plugin</string>
-		<key>NSLocationWhenInUseUsageDescription</key>
-		<string>To enable GPS location access for Exif data</string>
 		<key>UIApplicationSupportsIndirectInputEvents</key>
 		<true/>
 		<key>UIFileSharingEnabled</key>
