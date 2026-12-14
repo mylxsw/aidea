@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:crypto/crypto.dart';
 import 'package:intl/intl.dart';
 import 'dart:io';
 import 'package:flutter/material.dart';
@@ -102,7 +103,7 @@ class _DesktopState extends State<Desktop> {
       agent.sessions.where((s) => s.id == current).firstOrNull;
   String? get workspace => info?.workspace ?? settings.workspace;
   bool archived = false, creating = false;
-  int selection = 0;
+  int selection = 0, accessRevision = 0;
   @override
   void initState() {
     super.initState();
@@ -217,6 +218,12 @@ class _DesktopState extends State<Desktop> {
         preferences(1);
       }
       return;
+    }
+    try {
+      app.models.requireAvailable((info?.model ?? settings.model)!);
+    } on StateError {
+      input.text = text;
+      rethrow;
     }
     final message = [
       text,
@@ -335,6 +342,26 @@ class _DesktopState extends State<Desktop> {
       header: Column(
         spacing: gap,
         children: [
+          SizedBox(
+            height: AideaSpacing.sidebarToolbar,
+            child: Row(
+              children: [
+                const Spacer(),
+                Builder(
+                  builder: (c) => AideaIconButton(
+                    Icons.view_sidebar_outlined,
+                    tooltip: '收起侧栏',
+                    onPressed: AideaAppShell.of(c).toggleSidebar,
+                  ),
+                ),
+                AideaIconButton(
+                  Icons.edit_square,
+                  tooltip: '新建任务',
+                  onPressed: start,
+                ),
+              ],
+            ),
+          ),
           Row(
             children: [
               Image.asset(
@@ -343,7 +370,7 @@ class _DesktopState extends State<Desktop> {
                 width: 32,
               ),
               const SizedBox(width: gap),
-              Expanded(
+              Flexible(
                 child: Text(
                   'AIdea',
                   style: context.type.title,
@@ -353,19 +380,6 @@ class _DesktopState extends State<Desktop> {
               ),
               const SizedBox(width: gap),
               const AideaBadge('V3'),
-              if (MediaQuery.sizeOf(context).width >= 1024)
-                Builder(
-                  builder: (c) => AideaIconButton(
-                    Icons.view_sidebar_outlined,
-                    tooltip: '收起侧栏',
-                    onPressed: AideaAppShell.of(c).toggleSidebar,
-                  ),
-                ),
-              AideaIconButton(
-                Icons.edit_square,
-                tooltip: '新建任务',
-                onPressed: start,
-              ),
             ],
           ),
           AideaTextField(
@@ -457,6 +471,7 @@ class _DesktopState extends State<Desktop> {
     listenable: Listenable.merge([
       agent,
       app.account,
+      app.failedDirectories,
       settings,
       ...opened.values,
     ]),
@@ -480,11 +495,31 @@ class _DesktopState extends State<Desktop> {
               alignment: Alignment.centerLeft,
               child: _Models(app, meta, () => preferences(1)),
             ),
-            inspector: _Inspector(app, s, workspace),
+            inspector: _Inspector(
+              app,
+              s,
+              workspace,
+              key: ValueKey(accessRevision),
+            ),
             dock: Column(
               mainAxisSize: MainAxisSize.min,
               spacing: AideaSpacing.s1,
               children: [
+                if (app.failedDirectories.value case [final path, ...])
+                  AideaButtonListItem(
+                    '目录授权失效，请重新授权',
+                    subtitle: displayPath(path),
+                    leading: const Icon(Icons.folder_off_outlined),
+                    chevron: true,
+                    onPressed: () => guard(context, () async {
+                      if (await choose() == null) return;
+                      await app.syncDirectories();
+                      if (app.failedDirectories.value.contains(path)) {
+                        throw StateError('请重新授权原目录：${displayPath(path)}');
+                      }
+                      if (mounted) setState(() => accessRevision++);
+                    }),
+                  ),
                 Align(
                   alignment: Alignment.centerLeft,
                   child: AideaChip(

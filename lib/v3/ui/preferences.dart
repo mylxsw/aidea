@@ -60,7 +60,12 @@ class _Models extends StatelessWidget {
       models: options,
       triggerLabel: switching ? '切换模型' : null,
       model:
-          selected ?? const AideaModelOption('', '选择模型', AideaProvider.custom),
+          selected ??
+          AideaModelOption(
+            '',
+            current != null && !current.official ? '请重新选择模型' : '选择模型',
+            AideaProvider.custom,
+          ),
       level: AideaReasoning.values.byName(
         (session?.thinking ?? s.thinking).name,
       ),
@@ -104,11 +109,31 @@ class _PreferencesState extends State<_Preferences> {
   };
   List<SkillInfo>? skills;
   final results = <String, ProbeResult>{};
-  final testing = <String>{};
+  final testing = <String, int>{};
+  int sequence = 0;
+  late String probeScope;
+  String get scope =>
+      jsonEncode([workspace, s.servers.map((v) => v.toJson()).toList()]);
+  void syncProbes() {
+    final next = scope;
+    if (probeScope == next) return;
+    probeScope = next;
+    testing.clear();
+    results.clear();
+  }
+
+  @override
+  void dispose() {
+    s.removeListener(syncProbes);
+    super.dispose();
+  }
+
   bool refreshing = false;
   @override
   void initState() {
     super.initState();
+    probeScope = scope;
+    s.addListener(syncProbes);
     if (tab == 3) scan();
   }
 
@@ -233,7 +258,6 @@ class _PreferencesState extends State<_Preferences> {
       if (path != null) {
         await s.save(workspace: path);
         if (mounted) {
-          results.clear();
           scan();
         }
       }
@@ -484,13 +508,21 @@ class _PreferencesState extends State<_Preferences> {
   Future<void> probe(McpServer server) => guard(context, () async {
     final dir = workspace;
     if (dir == null) throw StateError('请先选择工作区');
-    if (!testing.add(server.id)) return;
-    setState(() => results.remove(server.id));
+    final request = ++sequence;
+    final startScope = scope;
+    setState(() {
+      testing[server.id] = request;
+      results.remove(server.id);
+    });
+    bool current() =>
+        mounted && testing[server.id] == request && scope == startScope;
     try {
-      results[server.id] = await app.capabilities.probe(Directory(dir), server);
+      final result = await app.capabilities.probe(Directory(dir), server);
+      if (current()) results[server.id] = result;
+    } catch (_) {
+      if (current()) rethrow;
     } finally {
-      testing.remove(server.id);
-      if (mounted) setState(() {});
+      if (current()) setState(() => testing.remove(server.id));
     }
   });
   Future<void> editServer([McpServer? server]) async {
@@ -536,13 +568,13 @@ class _PreferencesState extends State<_Preferences> {
                 AideaButton(
                   '编辑',
                   role: AideaButtonRole.secondary,
-                  onPressed: testing.contains(server.id)
+                  onPressed: testing.containsKey(server.id)
                       ? null
                       : () => editServer(server),
                 ),
                 AideaButton(
                   '探测测试',
-                  loading: testing.contains(server.id),
+                  loading: testing.containsKey(server.id),
                   onPressed: () => probe(server),
                 ),
               ],

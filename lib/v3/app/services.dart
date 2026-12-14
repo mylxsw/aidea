@@ -1,4 +1,6 @@
 import 'dart:io';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:flutter_agent_harness/http_io.dart';
 import 'package:path/path.dart' as p;
@@ -67,23 +69,8 @@ class V3AppServices {
       root,
     );
     final agent = AgentService(root, models, capabilities);
-    if (directory == null) {
-      // Keep background runs authorized until their last operation finishes.
-      Future<void> sync() => MacSecretStore.channel.invokeMethod<void>(
-        'directories',
-        {
-          ?settings.workspace,
-          ...settings.skillDirectories,
-          if (agent.selected case final String id) agent.info(id).workspace,
-          ...agent.busyWorkspaces,
-        }.toList(),
-      );
-      await sync();
-      settings.addListener(sync);
-      agent.addListener(sync);
-    }
     await account.restore();
-    return V3AppServices._(
+    final services = V3AppServices._(
       directory == null,
       transport,
       settings,
@@ -92,11 +79,48 @@ class V3AppServices {
       capabilities,
       agent,
     );
+    if (services._native) {
+      await services.syncDirectories();
+      settings.addListener(services.syncDirectories);
+      agent.addListener(services.syncDirectories);
+    }
+    return services;
+  }
+
+  final failedDirectories = ValueNotifier<List<String>>(const []);
+  int _syncSequence = 0;
+  Future<void> syncDirectories() async {
+    final sequence = ++_syncSequence;
+    final paths = {
+      ?settings.workspace,
+      ...settings.skillDirectories,
+      if (agent.selected case final String id) agent.info(id).workspace,
+      ...agent.busyWorkspaces,
+    }.toList();
+    List<String> failures;
+    try {
+      failures =
+          await MacSecretStore.channel.invokeListMethod<String>(
+            'directories',
+            paths,
+          ) ??
+          paths;
+    } on PlatformException {
+      failures = paths;
+    }
+    if (_closing == null &&
+        sequence == _syncSequence &&
+        !listEquals(failures, failedDirectories.value)) {
+      failedDirectories.value = failures;
+    }
   }
 
   Future<void>? _closing;
   Future<void> dispose() => _closing ??= _dispose();
   Future<void> _dispose() async {
+    settings.removeListener(syncDirectories);
+    agent.removeListener(syncDirectories);
+    failedDirectories.dispose();
     try {
       await Future.wait([
         agent.close(),
@@ -107,7 +131,7 @@ class V3AppServices {
       account.dispose();
       _http.close();
       if (_native) {
-        await MacSecretStore.channel.invokeMethod<void>(
+        await MacSecretStore.channel.invokeListMethod<String>(
           'directories',
           <String>[],
         );

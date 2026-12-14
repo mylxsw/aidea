@@ -29,6 +29,7 @@ enum AideaViewportClass {
 }
 
 abstract final class AideaSpacing {
+  static const double attachmentGap = 6, messageInset = 28, sidebarToolbar = 40;
   static const double s1 = 4, s2 = 8, s3 = 12, s4 = 16, s5 = 20, s6 = 24, s8 = 32;
   static const values = [s1, s2, s3, s4, s5, s6, s8];
 }

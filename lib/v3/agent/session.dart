@@ -85,6 +85,18 @@ class AgentSession extends ChangeNotifier {
   ({String runId, int sequence, String? questionId})? _pause;
   Timer? _expiry;
   Json? _question;
+  final _choices = <String>{};
+  Set<String> get choices => Set.unmodifiable(_choices);
+  void toggleChoice(String questionId, String id) {
+    final q = pendingQuestion;
+    if (q == null || q['questionId'] != questionId || busy) return;
+    if (!_choices.remove(id)) {
+      if (q['multiSelect'] != true) _choices.clear();
+      _choices.add(id);
+    }
+    notifyListeners();
+  }
+
   Json? get pendingQuestion {
     final q = _question;
     final until = DateTime.tryParse(q?['expiresAt'] ?? '');
@@ -110,6 +122,7 @@ class AgentSession extends ChangeNotifier {
           );
     _expiry?.cancel();
     final question = _pendingQuestion(history);
+    if (question?['questionId'] != _question?['questionId']) _choices.clear();
     _question = question == null ? null : freezeEvent(question);
     final until = DateTime.tryParse(_question?['expiresAt'] ?? '');
     if (!_closed && until != null) {
@@ -323,6 +336,8 @@ class AgentSession extends ChangeNotifier {
           }
           text = previous.text;
         }
+        // Preserve the checkpoint and retry marker when the bound model is gone.
+        if (resume || retryTarget != null) router.requireAvailable(model);
         _queued = null;
         return _submit(model, thinking, text, history, marker, answer);
       }, waiting: waiting);
@@ -393,8 +408,14 @@ class AgentSession extends ChangeNotifier {
         }
       }
       if (token.cancelled) return null;
-      void receive(Json event) =>
-          conversation.accept(event, official: model.official);
+      final effectiveLevel = router.settings.canThink(model)
+          ? thinking
+          : ThinkingLevel.off;
+      void receive(Json event) => conversation.accept(
+        event,
+        official: model.official,
+        level: effectiveLevel,
+      );
       final result = await _session.submit(
         request,
         resume ? '' : _redact(text),

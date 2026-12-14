@@ -179,6 +179,13 @@ while read -r line; do :; done
         await Future.wait([
           settings.save(
             providers: cfg,
+            customModels: [
+              for (final p in cfg)
+                ModelDescriptor(
+                  p.id,
+                  p.protocol == Protocol.gemini ? 'gemini-2.5-flash' : 'test',
+                ),
+            ],
             appearance: Appearance.dark,
             panels: {'files': true},
           ),

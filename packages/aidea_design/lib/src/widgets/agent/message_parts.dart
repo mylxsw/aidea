@@ -1,3 +1,5 @@
+import 'dart:math' show max;
+
 import 'package:flutter/material.dart';
 
 import '../../foundation/action.dart';
@@ -47,7 +49,7 @@ class _ThinkingState extends State<AideaThinkingBlock> with SingleTickerProvider
       pulse.value = 1;
     }
     final label = [
-      widget.live ? '思考中' : '已思考 ${widget.elapsed.inSeconds} 秒',
+      widget.live ? '思考中' : '已思考 ${max(1, (widget.elapsed.inMilliseconds / 1000).round())} 秒',
       if (widget.live) '${widget.elapsed.inSeconds} 秒',
       ?widget.summary,
     ].join(' · ');

@@ -66,7 +66,10 @@ void main() {
         endpointPath: '/custom',
         includeStreamUsage: false,
       );
-      await f.app.settings.save(providers: [config]);
+      await f.app.settings.save(
+        providers: [config],
+        customModels: [const ModelDescriptor('openrouter', 'example')],
+      );
       await f.app.models.credentials(
         config,
         key: 'mock-key-private',

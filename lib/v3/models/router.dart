@@ -62,6 +62,16 @@ class ModelRouter {
   }) => _store.write(_slot(p), jsonEncode({'key': key, 'headers': headers}));
   Future<void> forget(ModelProviderConfig p) => _store.delete(_slot(p));
 
+  void requireAvailable(ModelDescriptor model) {
+    if (model.official) return;
+    if (!settings.providers.any((p) => p.id == model.provider) ||
+        !settings.customModels.any(
+          (m) => m.provider == model.provider && m.id == model.id,
+        )) {
+      throw StateError('模型配置已移除，请重新选择模型');
+    }
+  }
+
   Future<WireClient> client(ModelDescriptor model, ThinkingLevel level) async {
     final id = model.id;
     if (model.official) {
@@ -91,12 +101,14 @@ class ModelRouter {
         endpointPath: '/v1/chat/completions',
       );
     }
+    requireAvailable(model);
     final p = settings.providers
         .where((p) => p.id == model.provider)
         .firstOrNull;
     if (p == null) throw StateError('请先配置模型供应商');
     final transport = p.transport();
     final saved = await _store.read(_slot(p));
+    requireAvailable(model);
     if (saved == null) throw StateError('请先配置供应商密钥');
     final auth = jsonDecode(saved) as Json;
     final String key = auth['key'];

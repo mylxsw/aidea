@@ -27,7 +27,8 @@ class _Thread extends StatelessWidget {
         final error = session.error ?? c.error;
         final events = <String?, List<TimelineEntry>>{};
         for (final e in timeline) {
-          if (e.kind == TimelineKind.toolStarted ||
+          if (e.kind == TimelineKind.modelResponded ||
+              e.kind == TimelineKind.toolStarted ||
               e.kind == TimelineKind.toolFinished) {
             (events[e.runId] ??= []).add(e);
           }
@@ -43,9 +44,7 @@ class _Thread extends StatelessWidget {
                   ),
                 ),
               ...userMessage(m.text),
-              for (final thought in c.thoughts(m.runId))
-                AideaThinkingBlock(thought.text, elapsed: thought.elapsed),
-              if (events[m.runId] case final list?) tasks(list, c.status),
+              if (events[m.runId] case final list?) ...activity(list, c),
             ] else
               AideaMessageActions(
                 actions: {
@@ -111,6 +110,29 @@ class _Thread extends StatelessWidget {
     );
   }
 
+  Iterable<Widget> activity(List<TimelineEntry> list, Conversation c) sync* {
+    final tools = <TimelineEntry>[];
+    for (final e in list) {
+      if (e.kind != TimelineKind.modelResponded) {
+        tools.add(e);
+        continue;
+      }
+      if (tools.isNotEmpty) {
+        yield tasks(tools, c.status);
+        tools.clear();
+      }
+      if (c.thought(e) case final thought?) {
+        yield AideaThinkingBlock(
+          thought.text,
+          key: ValueKey(e.attemptId),
+          elapsed: thought.elapsed,
+          summary: AideaReasoning.values.byName(thought.level.name).label,
+        );
+      }
+    }
+    if (tools.isNotEmpty) yield tasks(tools, c.status);
+  }
+
   Iterable<Widget> userMessage(String message) sync* {
     final match = RegExp(r'(?:^|\n)工作区附件：(\[.*\])$').firstMatch(message);
     if (match != null) {
@@ -119,13 +141,18 @@ class _Thread extends StatelessWidget {
         if (files is List &&
             files.isNotEmpty &&
             files.every((name) => name is String && name.isNotEmpty)) {
-          yield Align(
-            alignment: Alignment.centerRight,
-            child: AideaAttachmentBar([
-              for (final path in files) AideaAttachmentChip(path),
-            ]),
+          final text = message.substring(0, match.start);
+          yield Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            spacing: AideaSpacing.attachmentGap,
+            children: [
+              AideaAttachmentBar([
+                for (final path in files) AideaAttachmentChip(path),
+              ]),
+              if (text.isNotEmpty) AideaMessageBubble(text, user: true),
+            ],
           );
-          message = message.substring(0, match.start);
+          return;
         }
       } on FormatException {
         // A user can also type the marker literally.
@@ -249,50 +276,43 @@ class _Thread extends StatelessWidget {
     void answer(QuestionAnswer value) => guard(context, () async {
       await agent.resumeWithAnswer(id, value);
     });
-    final selected = <String>{};
-    return StatefulBuilder(
-      builder: (context, update) => AideaCard(
-        child: Column(
-          spacing: gap,
-          children: [
-            Text(q['question'], style: context.type.heading),
-            for (final o in q['options'] ?? [])
-              AideaCheckbox(
-                label: o['label'],
-                value: selected.contains(o['id']),
-                onChanged: (v) => update(() {
-                  if (q['multiSelect'] != true) selected.clear();
-                  if (v) {
-                    selected.add(o['id']);
-                  } else {
-                    selected.remove(o['id']);
-                  }
-                }),
-              ),
-            Wrap(
-              spacing: gap,
-              children: [
-                AideaButton(
-                  '跳过',
-                  onPressed: () => answer(const QuestionAnswer.decline()),
-                ),
-                if (selected.isNotEmpty)
-                  AideaButton(
-                    '提交',
-                    onPressed: () =>
-                        answer(QuestionAnswer.choices(selected.toList())),
-                  ),
-              ],
+    final selected = session.choices;
+    return AideaCard(
+      key: ValueKey(q['questionId']),
+      child: Column(
+        spacing: gap,
+        children: [
+          Text(q['question'], style: context.type.heading),
+          for (final o in q['options'] ?? [])
+            AideaCheckbox(
+              showLabel: true,
+              label: o['label'],
+              value: selected.contains(o['id']),
+              onChanged: (_) => session.toggleChoice(q['questionId'], o['id']),
             ),
-          ],
-        ),
+          Wrap(
+            spacing: gap,
+            children: [
+              AideaButton(
+                '跳过',
+                onPressed: () => answer(const QuestionAnswer.decline()),
+              ),
+              if (selected.isNotEmpty)
+                AideaButton(
+                  '提交',
+                  onPressed: () =>
+                      answer(QuestionAnswer.choices(selected.toList())),
+                ),
+            ],
+          ),
+        ],
       ),
     );
   }
 }
 
 class _Inspector extends StatefulWidget {
-  const _Inspector(this.app, this.session, this.root);
+  const _Inspector(this.app, this.session, this.root, {super.key});
   final V3AppServices app;
   final AgentSession? session;
   final String? root;
@@ -530,7 +550,10 @@ class _MessageListState extends State<_MessageList> {
         },
         child: ListView.separated(
           controller: scroll,
-          padding: inset,
+          padding: const EdgeInsets.symmetric(
+            horizontal: AideaSpacing.messageInset,
+            vertical: AideaSpacing.s4,
+          ),
           itemCount: widget.items.length,
           separatorBuilder: (_, _) => const SizedBox(height: AideaSpacing.s5),
           itemBuilder: (_, i) => widget.items[i],
@@ -562,16 +585,24 @@ class _ArtifactPreviewState extends State<_ArtifactPreview> {
   }
 
   late final preview = read();
-  Future<String?> read() async {
+  Future<({String? body, bool? changed})> read() async {
     final bytes = await File(
       resolve(),
     ).openRead(0, 256 * 1024 + 1).expand((chunk) => chunk).toList();
-    if (bytes.length > 256 * 1024 || bytes.contains(0)) return null;
-    try {
-      return utf8.decode(bytes);
-    } on FormatException {
-      return null;
+    if (bytes.length > 256 * 1024) return (body: null, changed: null);
+    final version = widget.artifact.summary;
+    final changed = RegExp(r'^[0-9a-f]{64}$').hasMatch(version)
+        ? sha256.convert(bytes).toString() != version
+        : null;
+    String? body;
+    if (!bytes.contains(0)) {
+      try {
+        body = utf8.decode(bytes);
+      } on FormatException {
+        body = null;
+      }
     }
+    return (body: body, changed: changed);
   }
 
   @override
@@ -614,13 +645,13 @@ class _ArtifactPreviewState extends State<_ArtifactPreview> {
                 ],
               ),
               SelectableText(
-                '${a.path} · ${a.operation}\n${a.summary}',
+                '${a.path} · ${a.operation}\n记录版本 · ${a.summary}',
                 style: context.type.caption,
               ),
               Expanded(
                 child: AideaCard(
                   child: SingleChildScrollView(
-                    child: FutureBuilder<String?>(
+                    child: FutureBuilder<({String? body, bool? changed})>(
                       future: preview,
                       builder: (context, snapshot) {
                         if (snapshot.hasError) {
@@ -629,14 +660,34 @@ class _ArtifactPreviewState extends State<_ArtifactPreview> {
                         if (snapshot.connectionState != ConnectionState.done) {
                           return const Center(child: AideaProgressRing());
                         }
-                        final body = snapshot.data;
-                        if (body == null) {
-                          return const Text('仅预览 256 KB 以内的 UTF-8 文本');
-                        }
-                        if (body.isEmpty) return const Text('空文件');
-                        return p.extension(a.path) == '.md'
-                            ? AideaMarkdownBody(body)
-                            : SelectableText(body, style: context.type.mono);
+                        final data = snapshot.requireData;
+                        final body = data.body;
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          spacing: gap,
+                          children: [
+                            Text(
+                              switch (data.changed) {
+                                true => '文件已在磁盘上更改，以下为当前内容',
+                                false => '磁盘内容与记录版本一致',
+                                null => '当前磁盘文件 · 未核对版本',
+                              },
+                              style: context.type.caption.copyWith(
+                                color: data.changed == true
+                                    ? context.colors.critical
+                                    : null,
+                              ),
+                            ),
+                            if (body == null)
+                              const Text('仅预览 256 KB 以内的 UTF-8 文本')
+                            else if (body.isEmpty)
+                              const Text('空文件')
+                            else if (p.extension(a.path) == '.md')
+                              AideaMarkdownBody(body)
+                            else
+                              SelectableText(body, style: context.type.mono),
+                          ],
+                        );
                       },
                     ),
                   ),

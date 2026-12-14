@@ -49,7 +49,12 @@ class TimelineEntry {
   DateTime? get at => DateTime.tryParse(data['at'] ?? '');
 }
 
-typedef Thought = ({String runId, String text, Duration elapsed});
+typedef Thought = ({
+  String runId,
+  String text,
+  Duration elapsed,
+  ThinkingLevel level,
+});
 
 class Conversation extends ChangeNotifier {
   final _messages = <Message>[];
@@ -63,8 +68,7 @@ class Conversation extends ChangeNotifier {
   DateTime? runTime(String run) => _runTimes[run];
   Duration elapsed(String id) =>
       DateTime.now().difference(_started[id] ?? DateTime.now());
-  Iterable<Thought> thoughts(String run) =>
-      _thoughts.values.where((t) => t.runId == run);
+  Thought? thought(TimelineEntry event) => _thoughts[event.attemptId];
 
   // Usage events are cumulative snapshots. A partial update can omit either field.
   final _usage = <(String?, String), ({int input, int output})>{};
@@ -99,12 +103,21 @@ class Conversation extends ChangeNotifier {
     notifyListeners();
   }
 
-  void accept(Json event, {required bool official}) {
-    _apply(event, official);
+  void accept(
+    Json event, {
+    required bool official,
+    ThinkingLevel level = ThinkingLevel.off,
+  }) {
+    _apply(event, official, level: level);
     notifyListeners();
   }
 
-  void _apply(Json e, bool official, {bool restoring = false}) {
+  void _apply(
+    Json e,
+    bool official, {
+    bool restoring = false,
+    ThinkingLevel level = ThinkingLevel.off,
+  }) {
     final id = e['attemptId'] as String?;
     final type = e['type'];
     if (type == 'thinkingDelta' || type == 'textDelta') {
@@ -136,7 +149,12 @@ class Conversation extends ChangeNotifier {
     if (type == 'modelResponded' && id != null && entry.runId != null) {
       final text = _attempts[id]?.thinking;
       if (text != null && text.isNotEmpty) {
-        _thoughts[id] = (runId: entry.runId!, text: text, elapsed: elapsed(id));
+        _thoughts[id] = (
+          runId: entry.runId!,
+          text: text,
+          elapsed: elapsed(id),
+          level: level,
+        );
       }
     }
     if ([

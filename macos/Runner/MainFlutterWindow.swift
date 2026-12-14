@@ -33,34 +33,53 @@ private let directoryKey = "v3.directoryBookmarks"
 private var activeDirectories: [String: URL] = [:]
 private var picking = false
 
-private func syncDirectories(_ paths: Set<String>) {
-  for path in Set(activeDirectories.keys).subtracting(paths) {
+private func canonical(_ path: String) -> String {
+  URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath().path
+}
+
+private func syncDirectories(_ paths: Set<String>) -> [String] {
+  let requested = Set(paths.map(canonical))
+  for path in Set(activeDirectories.keys).subtracting(requested) {
     activeDirectories.removeValue(forKey: path)?.stopAccessingSecurityScopedResource()
   }
   let bookmarks = UserDefaults.standard.dictionary(forKey: directoryKey) as? [String: Data] ?? [:]
-  for path in paths where activeDirectories[path] == nil {
+  var failed = Set<String>()
+  for path in requested where activeDirectories[path] == nil {
     var stale = false
-    guard let data = bookmarks[path],
+    guard let data = bookmarks[path] ?? bookmarks.first(where: { canonical($0.key) == path })?.value,
           let url = try? URL(resolvingBookmarkData: data, options: [.withSecurityScope, .withoutUI],
                              relativeTo: nil, bookmarkDataIsStale: &stale),
-          url.path == path, url.startAccessingSecurityScopedResource() else { continue }
-    activeDirectories[path] = url
-    if stale { try? rememberDirectory(url) }
+          url.startAccessingSecurityScopedResource() else {
+      failed.insert(path)
+      continue
+    }
+    guard canonical(url.path) == path else {
+      url.stopAccessingSecurityScopedResource()
+      failed.insert(path)
+      continue
+    }
+    do {
+      if stale { try rememberDirectory(url) }
+      activeDirectories[path] = url
+    } catch {
+      url.stopAccessingSecurityScopedResource()
+      failed.insert(path)
+    }
   }
+  return failed.sorted()
 }
 
 private func rememberDirectory(_ url: URL) throws {
   let data = try url.bookmarkData(options: .withSecurityScope,
                                   includingResourceValuesForKeys: nil, relativeTo: nil)
   var bookmarks = UserDefaults.standard.dictionary(forKey: directoryKey) as? [String: Data] ?? [:]
-  bookmarks[url.path] = data
+  bookmarks[canonical(url.path)] = data
   UserDefaults.standard.set(bookmarks, forKey: directoryKey)
 }
 
 private func handleStorage(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
   if call.method == "directories", let paths = call.arguments as? [String] {
-    syncDirectories(Set(paths))
-    result(nil)
+    result(syncDirectories(Set(paths)))
     return
   }
   if call.method == "directory" || call.method == "file" {
@@ -73,13 +92,13 @@ private func handleStorage(_ call: FlutterMethodCall, result: @escaping FlutterR
       defer { picking = false }
       guard response == .OK, let url = picker.url else { result(nil); return }
       if picker.canChooseDirectories {
-        do { try rememberDirectory(url.resolvingSymlinksInPath()) }
+        do { try rememberDirectory(url) }
         catch {
           result(FlutterError(code: "bookmark", message: "目录授权失败，请重新授权", details: nil))
           return
         }
       }
-      result(url.path)
+      result(picker.canChooseDirectories ? canonical(url.path) : url.path)
     }
     return
   }
