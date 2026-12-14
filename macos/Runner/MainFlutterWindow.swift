@@ -116,6 +116,28 @@ private func handleStorage(_ call: FlutterMethodCall, result: @escaping FlutterR
     }
     return
   }
+  if call.method == "dictate" {
+    result(NSApp.sendAction(Selector(("startDictation:")), to: nil, from: nil))
+    return
+  }
+  if call.method == "exportMarkdown", let args = call.arguments as? [String: String],
+     let name = args["name"], let body = args["body"] {
+    guard !picking else { result(false); return }
+    picking = true
+    let panel = NSSavePanel()
+    panel.nameFieldStringValue = (name as NSString).lastPathComponent
+    panel.begin { response in
+      defer { picking = false }
+      guard response == .OK, let url = panel.url else { result(false); return }
+      do {
+        try body.write(to: url, atomically: true, encoding: .utf8)
+        result(true)
+      } catch {
+        result(FlutterError(code: "export", message: "导出失败", details: nil))
+      }
+    }
+    return
+  }
   if call.method == "reveal", let path = call.arguments as? String {
     NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
     result(nil)

@@ -138,7 +138,7 @@ void main() {
     expect(requests, 2);
     final card = t.widget<AideaTaskCard>(find.byType(AideaTaskCard));
     expect(card.status, AideaTaskStatus.done);
-    expect(card.steps.single.title, 'ask_user');
+    expect(card.steps.single.tool, 'ask_user');
     await t.pumpWidget(const SizedBox());
   });
 
@@ -550,7 +550,7 @@ void main() {
       expect(t.getRect(panel).width, lessThan(before.width));
       Future<void> open() async {
         await io(t, () async {
-          await t.tap(find.text('report.md'));
+          await t.tap(find.widgetWithText(AideaButtonListItem, 'report.md'));
           await t.pump();
         });
       }

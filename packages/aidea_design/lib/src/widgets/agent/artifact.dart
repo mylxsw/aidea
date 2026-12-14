@@ -24,7 +24,8 @@ class AideaArtifactHeader extends StatelessWidget {
     this.onVersionChanged,
   });
   final String title, subtitle;
-  final VoidCallback onCopyMarkdown, onExport, onClose;
+  final VoidCallback? onCopyMarkdown, onExport;
+  final VoidCallback onClose;
   final List<String> versions;
   final String? version;
   final ValueChanged<String>? onVersionChanged;

@@ -350,10 +350,12 @@ class AideaConfirmCard extends StatelessWidget {
     this.detailColors = const {},
     this.tool,
     this.safetyNote,
+    this.onApproveSession,
     this.decision = AideaDecision.pending,
   });
   final String title;
   final String? tool, safetyNote;
+  final VoidCallback? onApproveSession;
   final Map<String, String> details;
   final Map<String, Color> detailColors;
   final ValueChanged<AideaDecision> onDecision;
@@ -435,7 +437,7 @@ class AideaConfirmCard extends StatelessWidget {
                             ),
                           ),
                           Expanded(
-                            child: Text(
+                            child: SelectableText(
                               e.value,
                               style: t.typography.body.copyWith(fontSize: t.touch ? 14 : 12.5),
                             ),
@@ -455,6 +457,7 @@ class AideaConfirmCard extends StatelessWidget {
                   runSpacing: 8,
                   children: [
                     AideaButton('拒绝', onPressed: () => onDecision(AideaDecision.rejected)),
+                    if (onApproveSession != null) AideaButton('本会话同类放行', onPressed: onApproveSession),
                     AideaButton(
                       '批准',
                       role: AideaButtonRole.primary,
@@ -467,7 +470,9 @@ class AideaConfirmCard extends StatelessWidget {
                   style: t.typography.caption.copyWith(color: c.isDark ? c.labelTertiary : c.labelSecondary),
                 );
                 if (safetyNote == null) return Align(alignment: Alignment.centerRight, child: actions);
-                if (box.maxWidth < (t.touch ? 340 : 260) || MediaQuery.textScalerOf(context).scale(14) > 17) {
+                if (onApproveSession != null ||
+                    box.maxWidth < (t.touch ? 340 : 260) ||
+                    MediaQuery.textScalerOf(context).scale(14) > 17) {
                   return Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     spacing: 8,

@@ -18,6 +18,24 @@ void _modelHint(
   }
 }
 
+AideaProvider provider(String id) => switch (id) {
+  'openai' || 'openai-responses' => AideaProvider.gpt,
+  'anthropic' => AideaProvider.claude,
+  _ =>
+    AideaProvider.values
+            .where((p) => p.name.toLowerCase() == id.toLowerCase())
+            .firstOrNull ??
+        AideaProvider.custom,
+};
+AideaProvider modelMark(ModelDescriptor model) {
+  if (!model.official) return provider(model.provider);
+  final name = (model.name ?? model.id).toLowerCase();
+  return AideaProvider.values.firstWhere(
+    (p) => name.startsWith(p.label.toLowerCase()),
+    orElse: () => AideaProvider.custom,
+  );
+}
+
 class _Models extends StatelessWidget {
   const _Models(this.app, this.session, this.manage, {this.switching = false});
   final bool switching;
@@ -35,30 +53,12 @@ class _Models extends StatelessWidget {
       ),
     ];
     String key(ModelDescriptor m) => jsonEncode([m.provider, m.id]);
-    AideaProvider provider(String id) => switch (id) {
-      'openai' || 'openai-responses' => AideaProvider.gpt,
-      'anthropic' => AideaProvider.claude,
-      _ =>
-        AideaProvider.values
-                .where((p) => p.name.toLowerCase() == id.toLowerCase())
-                .firstOrNull ??
-            AideaProvider.custom,
-    };
-    AideaProvider mark(ModelDescriptor model) {
-      if (!model.official) return provider(model.provider);
-      final name = (model.name ?? model.id).toLowerCase();
-      return AideaProvider.values.firstWhere(
-        (p) => name.startsWith(p.label.toLowerCase()),
-        orElse: () => AideaProvider.custom,
-      );
-    }
-
     final options = [
       for (final m in all)
         AideaModelOption(
           key(m),
           m.name ?? m.id,
-          mark(m),
+          modelMark(m),
           byok: !m.official,
           vendor: m.official ? 'AIdea' : m.provider,
           isDefault: s.model != null && key(s.model!) == key(m),
@@ -134,11 +134,11 @@ class _PreferencesState extends State<_Preferences> {
   V3SettingsStore get s => app.settings;
   String? get workspace => widget.workspace ?? s.workspace;
   static const tabs = {
-    '通用与外观': Icons.tune,
-    '模型供应商': Icons.hub_outlined,
-    '本地工具': Icons.build_outlined,
-    'Skills': Icons.auto_awesome_outlined,
-    'MCP 服务器': Icons.dns_outlined,
+    '通用与外观': LucideIcons.slidersHorizontal,
+    '模型供应商': LucideIcons.network,
+    '本地工具': LucideIcons.wrench,
+    'Skills': LucideIcons.sparkles,
+    'MCP 服务器': LucideIcons.server,
   };
   List<SkillInfo>? skills;
   final results = <String, ProbeResult>{};
@@ -242,7 +242,7 @@ class _PreferencesState extends State<_Preferences> {
                           const Divider(),
                           AideaNavItem(
                             '账号与智慧果',
-                            icon: Icons.person_outline,
+                            icon: LucideIcons.userRound,
                             onPressed: () =>
                                 showAccount(context, app, () => change(1)),
                           ),
@@ -295,6 +295,7 @@ class _PreferencesState extends State<_Preferences> {
   };
   Widget directory() => AideaButtonListItem(
     '默认工作区',
+    leading: AideaSettingIcon(LucideIcons.folder, color: context.colors.blue),
     subtitle: s.workspace == null ? '选择文件夹' : displayPath(s.workspace!),
     chevron: true,
     onPressed: () => guard(context, () async {
@@ -312,6 +313,10 @@ class _PreferencesState extends State<_Preferences> {
       children: [
         AideaButtonListItem(
           '外观',
+          leading: AideaSettingIcon(
+            LucideIcons.sun,
+            color: context.colors.accentFill,
+          ),
           trailing: AideaSegmentedControl(
             style: AideaSegmentStyle.flat,
             items: const {
@@ -325,6 +330,10 @@ class _PreferencesState extends State<_Preferences> {
         ),
         AideaButtonListItem(
           '降低透明度',
+          leading: AideaSettingIcon(
+            LucideIcons.layers,
+            color: context.colors.purple,
+          ),
           trailing: AideaSwitch(
             value: s.reducedTransparency,
             onChanged: (v) =>
@@ -340,12 +349,20 @@ class _PreferencesState extends State<_Preferences> {
         children: [
           AideaButtonListItem(
             '默认模型',
+            leading: AideaSettingIcon(
+              LucideIcons.sparkles,
+              color: context.colors.purple,
+            ),
             trailing: _Models(app, null, () => change(1)),
           ),
           if (s.profile(s.model) case final profile
               when profile.levels.isNotEmpty)
             AideaButtonListItem(
               '思考级别',
+              leading: AideaSettingIcon(
+                LucideIcons.gauge,
+                color: context.colors.accentFill,
+              ),
               trailing: profile.fixedOn
                   ? Text(profile.defaultLevel.label)
                   : AideaSegmentedControl(
@@ -377,6 +394,10 @@ class _PreferencesState extends State<_Preferences> {
           if (!app.account.signedIn)
             AideaButtonListItem(
               '登录 AIdea',
+              leading: AideaSettingIcon(
+                LucideIcons.userRound,
+                color: context.colors.blue,
+              ),
               chevron: true,
               onPressed: () => showAccount(context, app, () => change(1)),
             ),
@@ -395,6 +416,10 @@ class _PreferencesState extends State<_Preferences> {
               children: [
                 AideaButtonListItem(
                   p.id,
+                  leading: AideaSettingIcon(
+                    LucideIcons.keyRound,
+                    color: context.colors.accentFill,
+                  ),
                   subtitle: p.baseUrl,
                   chevron: true,
                   onPressed: () => editProvider(p),
@@ -409,6 +434,7 @@ class _PreferencesState extends State<_Preferences> {
   ];
   Widget modelRow(ModelDescriptor m) => AideaButtonListItem(
     m.name ?? m.id,
+    leading: AideaProviderMark(modelMark(m)),
     checked: s.model?.id == m.id && s.model?.provider == m.provider,
     onPressed: () => guard(context, () async {
       final current = s.model;
@@ -430,6 +456,10 @@ class _PreferencesState extends State<_Preferences> {
         directory(),
         AideaButtonListItem(
           '审批策略',
+          leading: AideaSettingIcon(
+            LucideIcons.shieldCheck,
+            color: context.colors.positive,
+          ),
           trailing: AideaSegmentedControl(
             style: AideaSegmentStyle.flat,
             items: const {
@@ -454,40 +484,27 @@ class _PreferencesState extends State<_Preferences> {
         ),
       ],
     ),
-    AideaSection(
-      title: '内置工具',
-      child: AideaGroupedSurface(
-        children: [
-          for (final name in builtInTools)
-            AideaButtonListItem(
-              name,
-              trailing: AideaSwitch(
-                value: !s.disabledTools.contains(name),
-                onChanged: (v) => guard(
-                  context,
-                  () => s.save(
-                    disabledTools: v
-                        ? (s.disabledTools..remove(name))
-                        : (s.disabledTools..add(name)),
-                  ),
-                ),
-              ),
-            ),
-        ],
-      ),
-    ),
+    AideaSection(title: '内置工具', child: toolRows(context, s, builtInTools)),
   ];
   Widget workspaceContext() => AideaGroupedSurface(
     children: [
       directory(),
       AideaButtonListItem(
         '当前会话工作区',
+        leading: AideaSettingIcon(
+          LucideIcons.folderOpen,
+          color: context.colors.blue,
+        ),
         subtitle: widget.workspace == null
             ? '无'
             : displayPath(widget.workspace!),
       ),
       AideaButtonListItem(
         tab == 3 ? '扫描工作区' : '探测工作区',
+        leading: AideaSettingIcon(
+          tab == 3 ? LucideIcons.scanSearch : LucideIcons.server,
+          color: context.colors.purple,
+        ),
         subtitle: workspace == null ? '未选择' : displayPath(workspace!),
       ),
     ],
@@ -514,7 +531,7 @@ class _PreferencesState extends State<_Preferences> {
             AideaButtonListItem(
               displayPath(path),
               trailing: AideaIconButton(
-                Icons.remove_circle_outline,
+                LucideIcons.circleMinus,
                 tooltip: '移除目录',
                 onPressed: () => guard(context, () async {
                   await s.save(
@@ -642,3 +659,43 @@ class _PreferencesState extends State<_Preferences> {
       ),
   ];
 }
+
+Widget toolRows(
+  BuildContext context,
+  V3SettingsStore s,
+  Iterable<String> tools,
+) => AideaGroupedSurface(
+  children: [
+    for (final name in tools)
+      AideaButtonListItem(
+        name,
+        leading: AideaSettingIcon(
+          switch (name) {
+            'read_file' => LucideIcons.fileText,
+            'list_dir' => LucideIcons.folder,
+            'search_text' => LucideIcons.search,
+            'glob_files' => LucideIcons.files,
+            'ask_user' => LucideIcons.messageCircle,
+            'write_file' => LucideIcons.filePlus,
+            'edit_file' => LucideIcons.filePen,
+            'delete_file' => LucideIcons.trash2,
+            _ => LucideIcons.terminal,
+          },
+          color: readTools.contains(name)
+              ? context.colors.blue
+              : context.colors.accentFill,
+        ),
+        trailing: AideaSwitch(
+          value: !s.disabledTools.contains(name),
+          onChanged: (v) => guard(
+            context,
+            () => s.save(
+              disabledTools: v
+                  ? (s.disabledTools..remove(name))
+                  : (s.disabledTools..add(name)),
+            ),
+          ),
+        ),
+      ),
+  ],
+);

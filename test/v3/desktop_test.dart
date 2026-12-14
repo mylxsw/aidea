@@ -108,9 +108,14 @@ void main() {
       find.text('本会话同类放行'),
       session.approvals.single.supportsSession ? findsOneWidget : findsNothing,
     );
-    expect(find.byIcon(Icons.shield_outlined), findsOneWidget);
+    expect(find.byIcon(LucideIcons.shieldAlert), findsOneWidget);
     final row = find.widgetWithText(AideaButtonListItem, '文件任务');
-    final badge = find.descendant(of: row, matching: find.text('审批'));
+    final badge = find.descendant(
+      of: row,
+      matching: find.byWidgetPredicate(
+        (w) => w is Semantics && w.properties.label == '等你确认',
+      ),
+    );
     expect(badge, findsOneWidget);
     final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
     await mouse.addPointer();
@@ -131,7 +136,7 @@ void main() {
     expect(badge, findsOneWidget);
     final buttonFocus = Focus.of(
       tester.element(
-        find.descendant(of: more, matching: find.byIcon(Icons.more_horiz)),
+        find.descendant(of: more, matching: find.byIcon(LucideIcons.ellipsis)),
       ),
     );
     buttonFocus.requestFocus();
@@ -143,12 +148,22 @@ void main() {
     expect(find.text('取消置顶'), findsOneWidget);
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
-    expect(find.text('写入文件 report.txt'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(AideaConfirmCard),
+        matching: find.text('写入文件 report.txt'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      tester.widget<AideaTaskCard>(find.byType(AideaTaskCard)).status,
+      AideaTaskStatus.waitingConfirm,
+    );
     final actions = find
-        .ancestor(of: find.text('允许本次'), matching: find.byType(Wrap))
+        .ancestor(of: find.text('批准'), matching: find.byType(Wrap))
         .first;
     expect(tester.widget<Wrap>(actions).alignment, WrapAlignment.end);
-    await tester.tap(find.text('允许本次'));
+    await tester.tap(find.text('批准'));
     await waitFor(() => done.isCompleted);
     await tester.pumpAndSettle();
     expect(session.conversation.artifacts, contains('report.txt'));
@@ -156,7 +171,7 @@ void main() {
     expect(find.text('输入  22     输出  6'), findsOneWidget);
     expect(find.textContaining('已思考'), findsWidgets);
     await tester.runAsync(() async {
-      await tester.tap(find.text('report.txt'));
+      await tester.tap(find.widgetWithText(AideaButtonListItem, 'report.txt'));
       await tester.pump();
     });
     await waitFor(() => find.text('OK').evaluate().isNotEmpty);

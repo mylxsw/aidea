@@ -4,6 +4,10 @@ class _Thread extends StatelessWidget {
   const _Thread({
     super.key,
     required this.session,
+    required this.onPreview,
+    required this.model,
+    required this.preview,
+    required this.suggest,
     required this.agent,
     required this.id,
     required this.account,
@@ -12,6 +16,10 @@ class _Thread extends StatelessWidget {
     required this.start,
   });
   final AgentSession session;
+  final ModelDescriptor model;
+  final ValueChanged<_Preview?> onPreview;
+  final _Preview? preview;
+  final ValueChanged<String> suggest;
   final AgentService agent;
   final String id;
   final VoidCallback account, reauthenticate, start;
@@ -25,16 +33,23 @@ class _Thread extends StatelessWidget {
         final timeline = c.timeline;
         final failed = session.failedRequestId;
         final error = session.error ?? c.error;
+        final messages = c.messages;
+        final prompts = {
+          for (final m in messages)
+            if (m.role == 'user') m.runId: m.text,
+        };
         final events = <String?, List<TimelineEntry>>{};
         for (final e in timeline) {
           if (e.kind == TimelineKind.modelResponded ||
+              e.kind == TimelineKind.approvalRequested ||
+              e.kind == TimelineKind.approvalDecided ||
               e.kind == TimelineKind.toolStarted ||
               e.kind == TimelineKind.toolFinished) {
             (events[e.runId] ??= []).add(e);
           }
         }
         final children = <Widget>[
-          for (final m in c.messages)
+          for (final m in messages)
             if (m.role == 'user') ...[
               if (c.runTime(m.runId) case final at?)
                 Center(
@@ -44,14 +59,15 @@ class _Thread extends StatelessWidget {
                   ),
                 ),
               ...userMessage(m.text),
-              if (events[m.runId] case final list?) ...activity(list, c),
+              if (events[m.runId] case final list?)
+                ...activity(list, c, messages.last.runId == m.runId),
             ] else
-              AideaMessageActions(
-                actions: {
-                  AideaMessageAction.copy: () =>
-                      Clipboard.setData(ClipboardData(text: m.text)),
-                },
-                child: AideaMarkdownBody(m.text),
+              answer(
+                context,
+                m,
+                prompts[m.runId],
+                events[m.runId] ?? [],
+                m == messages.last,
               ),
           for (final a in c.attempts.entries) ...[
             if (a.value.thinking.isNotEmpty)
@@ -110,15 +126,120 @@ class _Thread extends StatelessWidget {
     );
   }
 
-  Iterable<Widget> activity(List<TimelineEntry> list, Conversation c) sync* {
+  Widget answer(
+    BuildContext context,
+    Message m,
+    String? prompt,
+    List<TimelineEntry> events,
+    bool last,
+  ) {
+    final response = events
+        .where((e) => e.kind == TimelineKind.modelResponded)
+        .lastOrNull;
+    final binding = response?.data['model'];
+    final origin = switch (binding) {
+      {'provider': String provider, 'model': String id} => ModelDescriptor(
+        provider,
+        id,
+        name: provider == model.provider && id == model.id ? model.name : null,
+      ),
+      _ => null,
+    };
+    final level = response == null
+        ? null
+        : session.conversation.levelOf(response);
+    // A balance refresh includes other sessions. Only show a per-response receipt.
+    final cost = response?.data['usage']?['wisdomFruit'];
+    final idle = !session.busy && session.conversation.status != 'paused';
+    final canPrompt = idle && last;
+    void previewAnswer() => onPreview(_Preview.answer(m));
+    return AideaMessageActions(
+      alwaysVisible: true,
+      meta: origin == null
+          ? null
+          : AideaMessageMeta(
+              provider: modelMark(origin),
+              model: origin.name ?? origin.id,
+              thinking: level?.label,
+              byok: !origin.official,
+              cost: cost is int && cost >= 0 ? cost : null,
+            ),
+      actions: {
+        AideaMessageAction.copy: () =>
+            Clipboard.setData(ClipboardData(text: m.text)),
+        if (idle && prompt != null)
+          AideaMessageAction.retry: () => guard(context, () async {
+            if (await showAideaDialog(
+                      context,
+                      title: '重新发送这条请求？',
+                      message: '将在当前对话中再次发送，可能重复执行工具并产生费用。',
+                      confirm: '重新发送',
+                    ) !=
+                    true ||
+                !context.mounted) {
+              return;
+            }
+            await agent.send(id, prompt);
+          }),
+        AideaMessageAction.more: () async {
+          final action = await modal<String>(
+            context,
+            Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                AideaButtonListItem(
+                  '预览回复',
+                  leading: const Icon(LucideIcons.panelRight),
+                  onPressed: () => Navigator.pop(context, 'preview'),
+                ),
+                AideaButtonListItem(
+                  '导出 Markdown',
+                  leading: const Icon(LucideIcons.download),
+                  onPressed: () => Navigator.pop(context, 'export'),
+                ),
+                if (idle)
+                  AideaButtonListItem(
+                    '引用回复',
+                    leading: const Icon(LucideIcons.quote),
+                    onPressed: () => Navigator.pop(context, 'quote'),
+                  ),
+              ],
+            ),
+          );
+          if (!context.mounted) return;
+          if (action == 'preview') previewAnswer();
+          if (action == 'export') exportMarkdown(context, 'AIdea.md', m.text);
+          if (action == 'quote') {
+            suggest('> ${m.text.replaceAll('\n', '\n> ')}\n');
+          }
+        },
+      },
+      suggestions: {
+        if (canPrompt)
+          for (final label
+              in m.text.contains('|')
+                  ? ['分析变化趋势', '整理成周报']
+                  : ['提炼关键要点', '列出下一步行动'])
+            label: () => suggest(label),
+      },
+      child: AideaMarkdownBody(m.text),
+    );
+  }
+
+  Iterable<Widget> activity(
+    List<TimelineEntry> list,
+    Conversation c,
+    bool latest,
+  ) sync* {
     final tools = <TimelineEntry>[];
+    final status = latest ? c.status : null;
     for (final e in list) {
       if (e.kind != TimelineKind.modelResponded) {
         tools.add(e);
         continue;
       }
       if (tools.isNotEmpty) {
-        yield tasks(tools, c.status);
+        yield* tasks(tools, status, c);
         tools.clear();
       }
       if (c.thought(e) case final thought?) {
@@ -130,7 +251,7 @@ class _Thread extends StatelessWidget {
         );
       }
     }
-    if (tools.isNotEmpty) yield tasks(tools, c.status);
+    if (tools.isNotEmpty) yield* tasks(tools, status, c);
   }
 
   Iterable<Widget> userMessage(String message) sync* {
@@ -147,7 +268,11 @@ class _Thread extends StatelessWidget {
             spacing: AideaSpacing.attachmentGap,
             children: [
               AideaAttachmentBar([
-                for (final path in files) AideaAttachmentChip(path),
+                for (final path in files)
+                  AideaAttachmentChip(
+                    path,
+                    onPreview: () => onPreview(_Preview.file(path)),
+                  ),
               ]),
               if (text.isNotEmpty) AideaMessageBubble(text, user: true),
             ],
@@ -161,165 +286,121 @@ class _Thread extends StatelessWidget {
     if (message.isNotEmpty) yield AideaMessageBubble(message, user: true);
   }
 
-  Widget tasks(List<TimelineEntry> entries, String? status) {
-    final tools = {for (final e in entries) e.toolCallId: e}.values;
-    AideaTaskStep step(TimelineEntry entry) {
-      final result = entry.data['result']?['status'];
-      final state = switch ((entry.kind, entry.tool, result)) {
-        (TimelineKind.toolStarted, _, _) =>
-          status == 'running'
-              ? AideaTaskStatus.running
-              : AideaTaskStatus.paused,
-        (_, 'ask_user', 'answered' || 'declined') => AideaTaskStatus.done,
-        (_, _, null || 'ok') => AideaTaskStatus.done,
-        (_, _, 'denied') => AideaTaskStatus.denied,
-        _ => AideaTaskStatus.failed,
-      };
-      return AideaTaskStep(
-        entry.tool ?? '工具',
-        state,
-        detail: entry.tool == 'ask_user' && result == 'declined'
-            ? '已跳过'
-            : entry.data['arguments']?['path']?.toString(),
-      );
-    }
-
-    final steps = tools.map(step).toList();
-    final done = steps.where((s) => s.status == AideaTaskStatus.done).length;
-    return AideaTaskCard(
+  Iterable<Widget> tasks(
+    List<TimelineEntry> entries,
+    String? status,
+    Conversation c,
+  ) sync* {
+    final steps = taskSteps(entries, status);
+    final states = steps.map((s) => s.status).toSet();
+    yield AideaTaskCard(
+      key: ValueKey(entries.first.toolCallId),
       title: '工具调用',
       steps: steps,
-      progress: done / steps.length,
-      status: done == steps.length
-          ? AideaTaskStatus.done
-          : steps.firstWhere((s) => s.status != AideaTaskStatus.done).status,
+      progress: AideaTaskStep.overallProgress(steps),
+      status: [
+        AideaTaskStatus.waitingConfirm,
+        AideaTaskStatus.running,
+        AideaTaskStatus.paused,
+        AideaTaskStatus.failed,
+        AideaTaskStatus.denied,
+        AideaTaskStatus.done,
+      ].firstWhere(states.contains),
     );
+    final requested = entries
+        .where((e) => e.kind == TimelineKind.approvalRequested)
+        .map((e) => e.toolCallId)
+        .toSet();
+    for (final e in entries) {
+      if (e.kind == TimelineKind.approvalDecided &&
+          requested.contains(e.toolCallId)) {
+        yield AideaConfirmCard(
+          title: toolSummary(e.data),
+          details: const {},
+          decision: e.data['approved'] == true
+              ? AideaDecision.approved
+              : AideaDecision.rejected,
+          onDecision: (_) {},
+        );
+      }
+      if (e.kind != TimelineKind.toolFinished ||
+          !{'write_file', 'edit_file'}.contains(e.tool) ||
+          e.data['result']?['status'] != 'ok') {
+        continue;
+      }
+      final path = e.data['arguments']?['path'];
+      if (path is! String) continue;
+      final versions = c.versions(path);
+      final index = versions.indexWhere(
+        (v) => v.hash == e.data['result']['version'] && v.runId == e.runId,
+      );
+      final version = index < 0 ? null : versions[index];
+      final target = _Preview.file(path, version);
+      yield _FileCard(
+        target,
+        index: index,
+        selected: preview?.path == path && preview?.version == version,
+        onPressed: () => onPreview(target),
+      );
+    }
   }
 
   Widget approval(BuildContext context, Approval item) {
     final proposal = item.proposal;
     final arguments = proposal['arguments'] as Map? ?? {};
-    final path = arguments['path'];
-    final summary = switch (proposal['name']) {
-      'write_file' => '写入文件 $path',
-      'edit_file' => '编辑文件 $path',
-      'delete_file' => '删除文件 $path',
-      'run_command' || 'run_shell' => '运行命令',
-      'mcp_discover' => '获取 MCP 服务器的工具列表',
-      _ => '调用工具 ${proposal['name']}',
-    };
     final scope = proposal['offeredScope'];
     final scopeLabel = switch (scope) {
       {'kind': 'path', 'path': String path, 'match': 'exact'} => '仅限 $path',
       _ => jsonEncode(scope),
     };
-    return AideaCard(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-      border: Border.all(color: context.colors.accent.withValues(alpha: .4)),
-      shadows: [
-        BoxShadow(
-          color: context.colors.accent.withValues(alpha: .1),
-          offset: const Offset(0, 6),
-          blurRadius: 24,
-        ),
-      ],
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        spacing: gap,
-        children: [
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            spacing: 6,
-            children: [
-              Row(
-                spacing: 6,
-                children: [
-                  Icon(
-                    Icons.shield_outlined,
-                    size: 14,
-                    color: context.colors.accent,
-                  ),
-                  Expanded(
-                    child: Text(
-                      '需要你确认 · ${proposal['name']}',
-                      style: context.type.caption.copyWith(
-                        color: context.colors.accent,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              Text(
-                summary,
-                style: context.type.heading.copyWith(
-                  fontSize: 15,
-                  height: 1.4,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ],
-          ),
-          AideaGroupedSurface(
-            children: [
-              for (final entry in arguments.entries)
-                Padding(
-                  padding: const EdgeInsets.all(AideaSpacing.s2),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Text(
-                        const {
-                              'path': '文件',
-                              'content': '内容',
-                              'command': '命令',
-                              'args': '参数',
-                            }[entry.key] ??
-                            entry.key.toString(),
-                        style: context.type.caption,
-                      ),
-                      SelectableText(
-                        entry.value is String
-                            ? entry.value
-                            : jsonEncode(entry.value),
-                        style: context.type.mono,
-                      ),
-                    ],
-                  ),
-                ),
-            ],
-          ),
-          if (proposal['launchPreview'] case final preview?)
-            SelectableText(preview.toString(), style: context.type.mono),
-          if (item.supportsSession && proposal['offeredScope'] != null)
-            Text('本会话放行范围 · $scopeLabel', style: context.type.caption),
-          SizedBox(
-            width: double.infinity,
-            child: Wrap(
-              alignment: WrapAlignment.end,
-              spacing: AideaSpacing.s2,
-              runSpacing: AideaSpacing.s2,
-              children: [
-                AideaButton(
-                  '拒绝',
-                  role: AideaButtonRole.secondary,
-                  onPressed: () => session.decide(item, Decision.deny),
-                ),
-                if (item.supportsSession)
-                  AideaButton(
-                    '本会话同类放行',
-                    role: AideaButtonRole.secondary,
-                    onPressed: () => session.decide(item, Decision.session),
-                  ),
-                AideaButton(
-                  '允许本次',
-                  role: AideaButtonRole.primary,
-                  onPressed: () => session.decide(item, Decision.once),
-                ),
-              ],
-            ),
-          ),
-        ],
+    final details = <String, String>{};
+    // Never let a tool argument hide another argument or an authorization scope.
+    void addDetail(String name, String value) {
+      var key = name;
+      for (var n = 2; details.containsKey(key); n++) {
+        key = '$name ($n)';
+      }
+      details[key] = value;
+    }
+
+    for (final entry in arguments.entries) {
+      final key =
+          const {
+            'path': '文件',
+            'content': '内容',
+            'command': '命令',
+            'args': '参数',
+            'oldText': '原文',
+            'newText': '替换为',
+            'expectedVersion': '原版本',
+          }[entry.key] ??
+          entry.key.toString();
+      addDetail(
+        key,
+        entry.value is String ? entry.value : jsonEncode(entry.value),
+      );
+    }
+    if (proposal['launchPreview'] case final preview?) {
+      addDetail('启动预览', preview.toString());
+    }
+    if (item.supportsSession && scope != null) addDetail('本会话放行范围', scopeLabel);
+    final c = context.colors;
+    final colors = [c.accent, c.blue, c.positive, c.purple];
+    return AideaConfirmCard(
+      key: ObjectKey(item),
+      title: toolSummary(proposal),
+      tool: proposal['name'],
+      details: details,
+      detailColors: {
+        for (final (i, k) in details.keys.indexed) k: colors[i % colors.length],
+      },
+      safetyNote: '请核对操作与目标，批准仅限本次',
+      onApproveSession: item.supportsSession
+          ? () => session.decide(item, Decision.session)
+          : null,
+      onDecision: (d) => session.decide(
+        item,
+        d == AideaDecision.approved ? Decision.once : Decision.deny,
       ),
     );
   }
@@ -374,7 +455,18 @@ class _Thread extends StatelessWidget {
 }
 
 class _Inspector extends StatefulWidget {
-  const _Inspector(this.app, this.session, this.root, {super.key});
+  const _Inspector(
+    this.app,
+    this.session,
+    this.root,
+    this.preview,
+    this.select,
+    this.close, {
+    super.key,
+  });
+  final _Preview? preview;
+  final ValueChanged<_Preview?> select;
+  final VoidCallback close;
   final V3AppServices app;
   final AgentSession? session;
   final String? root;
@@ -385,20 +477,29 @@ class _Inspector extends StatefulWidget {
 class _InspectorState extends State<_Inspector> {
   String? get root => widget.root;
   V3AppServices get app => widget.app;
-  String? selected;
+
   String shortVersion(String value) =>
       value.length > 14 ? '${value.substring(0, 10)}…' : value;
-  @override
-  void didUpdateWidget(_Inspector old) {
-    super.didUpdateWidget(old);
-    if (old.session != widget.session) selected = null;
-  }
-
   String? lastScan;
   Future<List<SkillInfo>>? scan;
   @override
   Widget build(BuildContext context) {
     final c = widget.session?.conversation;
+    if (widget.preview case final target? when c != null && root != null) {
+      return _ArtifactPreview(
+        root!,
+        target,
+        c,
+        widget.select,
+        widget.close,
+        key: ValueKey((
+          root,
+          target.path,
+          target.answer,
+          c.artifacts[target.path],
+        )),
+      );
+    }
     final signature = jsonEncode([
       root,
       app.settings.skillDirectories,
@@ -407,15 +508,6 @@ class _InspectorState extends State<_Inspector> {
     if (lastScan != signature) {
       lastScan = signature;
       scan = root == null ? null : app.capabilities.scan(Directory(root!));
-    }
-    final artifact = c?.artifacts[selected];
-    if (artifact != null && root != null) {
-      return _ArtifactPreview(
-        root!,
-        artifact,
-        () => setState(() => selected = null),
-        key: ValueKey((root, artifact)),
-      );
     }
     final servers = app.settings.servers.where((s) => s.enabled);
     return ColoredBox(
@@ -434,7 +526,7 @@ class _InspectorState extends State<_Inspector> {
                     AideaButtonListItem(
                       root == null ? '未选择' : p.basename(root!),
                       subtitle: root == null ? null : displayPath(root!),
-                      leading: const Icon(Icons.folder_outlined),
+                      leading: const Icon(LucideIcons.folder),
                     ),
                     for (final path in app.settings.skillDirectories)
                       AideaButtonListItem(
@@ -442,8 +534,8 @@ class _InspectorState extends State<_Inspector> {
                         subtitle: displayPath(path),
                         leading: Icon(
                           app.failedDirectories.value.contains(path)
-                              ? Icons.folder_off_outlined
-                              : Icons.folder_outlined,
+                              ? LucideIcons.folderX
+                              : LucideIcons.folder,
                         ),
                       ),
                     AideaButtonListItem(
@@ -503,12 +595,10 @@ class _InspectorState extends State<_Inspector> {
                                   a.path,
                                   subtitle:
                                       '${a.operation} · ${shortVersion(a.summary)}',
-                                  leading: const Icon(
-                                    Icons.description_outlined,
-                                  ),
+                                  leading: const Icon(LucideIcons.fileText),
                                   chevron: true,
                                   onPressed: () =>
-                                      setState(() => selected = a.path),
+                                      widget.select(_Preview.file(a.path)),
                                 ),
                             ],
                           ),
@@ -516,15 +606,17 @@ class _InspectorState extends State<_Inspector> {
                         AideaSection(
                           title: '执行时间线',
                           trailing: Text(
-                            const {
-                                  'running': '执行中',
-                                  'failed': '失败',
-                                  'completed': '已完成',
-                                  'cancelled': '已取消',
-                                  'paused': '已暂停',
-                                  'interrupted': '已中断',
-                                }[c.status] ??
-                                '',
+                            widget.session!.approvals.isNotEmpty
+                                ? '等你确认'
+                                : const {
+                                        'running': '执行中',
+                                        'failed': '失败',
+                                        'completed': '已完成',
+                                        'cancelled': '已取消',
+                                        'paused': '已暂停',
+                                        'interrupted': '已中断',
+                                      }[c.status] ??
+                                      '',
                             style: context.type.caption,
                           ),
                           child: AideaCard(
@@ -536,7 +628,7 @@ class _InspectorState extends State<_Inspector> {
                                   AideaButtonListItem(
                                     [labels[e.kind]!, ?e.tool].join(' · '),
                                     leading: Icon(
-                                      Icons.circle_outlined,
+                                      LucideIcons.circle,
                                       color: context.colors.accent,
                                     ),
                                     value: e.at?.toLocal().toString().substring(
@@ -643,144 +735,69 @@ class _MessageListState extends State<_MessageList> {
   }
 }
 
-class _ArtifactPreview extends StatefulWidget {
-  const _ArtifactPreview(this.root, this.artifact, this.close, {super.key});
-  final String root;
-  final Artifact artifact;
-  final VoidCallback close;
-  @override
-  State<_ArtifactPreview> createState() => _ArtifactPreviewState();
+String toolSummary(Map proposal) {
+  final path = proposal['arguments']?['path'] ?? '';
+  return switch (proposal['name']) {
+    'write_file' => '写入文件 $path',
+    'edit_file' => '编辑文件 $path',
+    'delete_file' => '删除文件 $path',
+    'read_file' => '读取文件 $path',
+    'run_command' || 'run_shell' => '运行命令',
+    'mcp_discover' => '获取 MCP 服务器的工具列表',
+    'ask_user' => '询问用户',
+    _ => '调用工具 ${proposal['name']}',
+  };
 }
 
-class _ArtifactPreviewState extends State<_ArtifactPreview> {
-  String resolve() {
-    final file = File(
-      p.join(widget.root, widget.artifact.path),
-    ).resolveSymbolicLinksSync();
-    if (!p.isWithin(widget.root, file) ||
-        FileSystemEntity.typeSync(file) != FileSystemEntityType.file) {
-      throw StateError('文件不存在或不在工作区内');
-    }
-    return file;
-  }
+AideaTaskStatus? taskStatus(AgentSession? session) {
+  if (session == null) return null;
+  if (session.approvals.isNotEmpty) return AideaTaskStatus.waitingConfirm;
+  if (session.busy) return AideaTaskStatus.running;
+  return session.conversation.status == 'paused'
+      ? AideaTaskStatus.paused
+      : null;
+}
 
-  late final preview = read();
-  Future<({String? body, bool? changed})> read() async {
-    final bytes = await File(
-      resolve(),
-    ).openRead(0, 256 * 1024 + 1).expand((chunk) => chunk).toList();
-    if (bytes.length > 256 * 1024) return (body: null, changed: null);
-    final version = widget.artifact.summary;
-    final changed = RegExp(r'^[0-9a-f]{64}$').hasMatch(version)
-        ? sha256.convert(bytes).toString() != version
-        : null;
-    String? body;
-    if (!bytes.contains(0)) {
-      try {
-        body = utf8.decode(bytes);
-      } on FormatException {
-        body = null;
-      }
-    }
-    return (body: body, changed: changed);
-  }
+double taskProgress(AgentSession session) {
+  final c = session.conversation;
+  if (c.status != 'running') return 0;
+  final events = c.timeline.reversed
+      .takeWhile((e) => e.kind != TimelineKind.runStarted)
+      .where((e) => e.toolCallId != null)
+      .toList()
+      .reversed;
+  return AideaTaskStep.overallProgress(taskSteps(events, c.status));
+}
 
-  @override
-  Widget build(BuildContext context) {
-    final a = widget.artifact;
-    return ColoredBox(
-      color: context.colors.bgSecondary,
-      child: SafeArea(
-        child: Padding(
-          padding: inset,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            spacing: gap,
-            children: [
-              Row(
-                children: [
-                  AideaIconButton(
-                    Icons.chevron_left,
-                    tooltip: '返回任务详情',
-                    onPressed: widget.close,
-                  ),
-                  Expanded(
-                    child: Text(
-                      p.basename(a.path),
-                      style: context.type.heading,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                  AideaIconButton(
-                    Icons.folder_open,
-                    tooltip: '在访达中显示',
-                    onPressed: () => guard(
-                      context,
-                      () => MacSecretStore.channel.invokeMethod<void>(
-                        'reveal',
-                        resolve(),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              SelectableText(
-                '${a.path} · ${a.operation}\n记录版本 · ${a.summary}',
-                style: context.type.caption,
-              ),
-              Expanded(
-                child: AideaCard(
-                  child: SingleChildScrollView(
-                    child: FutureBuilder<({String? body, bool? changed})>(
-                      future: preview,
-                      builder: (context, snapshot) {
-                        if (snapshot.hasError) {
-                          return const Text('无法打开文件，请检查路径与权限');
-                        }
-                        if (snapshot.connectionState != ConnectionState.done) {
-                          return const Center(child: AideaProgressRing());
-                        }
-                        final data = snapshot.requireData;
-                        final body = data.body;
-                        return Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          spacing: gap,
-                          children: [
-                            Text(
-                              switch (data.changed) {
-                                true
-                                    when body != null &&
-                                        body.trim().isNotEmpty =>
-                                  '文件已在磁盘上更改，以下为当前内容',
-                                true => '文件已在磁盘上更改',
-                                false => '磁盘内容与记录版本一致',
-                                null => '当前磁盘文件 · 未核对版本',
-                              },
-                              style: context.type.caption.copyWith(
-                                color: data.changed == true
-                                    ? context.colors.critical
-                                    : null,
-                              ),
-                            ),
-                            if (body == null)
-                              const Text('仅预览 256 KB 以内的 UTF-8 文本')
-                            else if (body.isEmpty)
-                              const Text('空文件')
-                            else if (p.extension(a.path) == '.md')
-                              AideaMarkdownBody(body)
-                            else
-                              SelectableText(body, style: context.type.mono),
-                          ],
-                        );
-                      },
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
+List<AideaTaskStep> taskSteps(Iterable<TimelineEntry> entries, String? status) {
+  final latest = {for (final e in entries) e.toolCallId: e};
+  return latest.values.map((e) {
+    final result = e.data['result']?['status'];
+    final state = switch (e.kind) {
+      TimelineKind.approvalRequested when status == 'running' =>
+        AideaTaskStatus.waitingConfirm,
+      TimelineKind.approvalDecided when e.data['approved'] == false =>
+        AideaTaskStatus.denied,
+      TimelineKind.toolFinished => switch (result) {
+        'answered' ||
+        'declined' when e.tool == 'ask_user' => AideaTaskStatus.done,
+        null || 'ok' => AideaTaskStatus.done,
+        'denied' => AideaTaskStatus.denied,
+        _ => AideaTaskStatus.failed,
+      },
+      _ =>
+        status == 'running' ? AideaTaskStatus.running : AideaTaskStatus.paused,
+    };
+    return AideaTaskStep(
+      toolSummary(e.data),
+      state,
+      tool: e.tool,
+      detail: result == 'declined' ? '已跳过' : state.label,
+      description: [
+        for (final arg in (e.data['arguments'] as Map? ?? {}).entries)
+          '${arg.key}: ${arg.value.toString().characters.take(200)}',
+        result ?? state.label,
+      ].join('\n'),
     );
-  }
+  }).toList();
 }

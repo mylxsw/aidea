@@ -435,7 +435,7 @@ void main() {
     await t.tap(find.byTooltip('检视面板'));
     await t.pumpAndSettle();
     await io(t, () async {
-      await t.tap(find.text('weekly.md'));
+      await t.tap(find.widgetWithText(AideaButtonListItem, 'weekly.md'));
       await t.pump();
     });
     await r.flush(

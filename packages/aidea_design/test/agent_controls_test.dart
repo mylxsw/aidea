@@ -72,7 +72,7 @@ void main() {
           ),
         ),
       );
-      expect(find.byTooltip('更多'), findsNothing);
+      expect(find.byTooltip('更多').hitTestable(), findsNothing);
       if (status == AideaTaskStatus.paused) expect(find.byIcon(LucideIcons.pause), findsOneWidget);
       if (status == AideaTaskStatus.running) {
         expect(t.getSize(find.byType(AideaProgressRing)), const Size.square(12));
@@ -85,7 +85,7 @@ void main() {
       await t.tap(find.byTooltip('更多'));
       await pointer.removePointer();
       await t.pumpAndSettle();
-      expect(find.byTooltip('更多'), findsNothing);
+      expect(find.byTooltip('更多').hitTestable(), findsNothing);
     }
     expect(more, 3);
     expect(open, 0);

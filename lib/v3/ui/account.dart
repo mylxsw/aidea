@@ -271,7 +271,7 @@ class _AccountState extends State<_Account> {
                           ),
                           const Spacer(),
                           AideaIconButton(
-                            Icons.refresh,
+                            LucideIcons.refreshCw,
                             tooltip: '刷新',
                             onPressed: () => run(account.refresh),
                           ),
@@ -285,16 +285,27 @@ class _AccountState extends State<_Account> {
                     onBuy: products,
                     onHistory: usage,
                   ),
-                  for (final item in account.quota?.details ?? [])
-                    AideaButtonListItem(
-                      item.note ?? '配额',
-                      value: '${item.rest} / ${item.quota}',
-                    ),
-                  AideaButtonListItem(
-                    '系统通知',
-                    leading: const Icon(Icons.notifications_outlined),
-                    chevron: true,
-                    onPressed: notifications,
+                  AideaGroupedSurface(
+                    children: [
+                      for (final item in account.quota?.details ?? [])
+                        AideaButtonListItem(
+                          item.note ?? '配额',
+                          leading: AideaSettingIcon(
+                            LucideIcons.gift,
+                            color: context.colors.accentFill,
+                          ),
+                          value: '${item.rest} / ${item.quota}',
+                        ),
+                      AideaButtonListItem(
+                        '系统通知',
+                        leading: AideaSettingIcon(
+                          LucideIcons.bell,
+                          color: context.colors.critical,
+                        ),
+                        chevron: true,
+                        onPressed: notifications,
+                      ),
+                    ],
                   ),
                   AideaTextField(
                     placeholder: '输入订单号，回车查询支付状态',

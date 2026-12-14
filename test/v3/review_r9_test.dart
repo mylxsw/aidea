@@ -81,6 +81,8 @@ void main() {
               .hitTestable(),
         );
         await t.pumpAndSettle();
+        await t.tap(find.text('添加工作区文件'));
+        await t.pumpAndSettle();
         expect(editor().attachments, ['doc.txt']);
       }
 

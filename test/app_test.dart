@@ -33,7 +33,7 @@ void main() {
       for (final type in [AideaSidebar, AideaComposer, AideaEmptyState]) {
         expect(find.byType(type), findsOneWidget);
       }
-      expect(find.byType(AideaSplitPane), findsOneWidget);
+      expect(find.byType(AideaSplitPane), findsNothing);
       expect(
         tester.getTopLeft(find.byType(AideaModelPickerPill)).dx,
         closeTo(252, 1),

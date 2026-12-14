@@ -108,6 +108,7 @@ class AideaConversationRow extends StatefulWidget {
     this.progress,
     this.selected = false,
     this.menuOpen = false,
+    this.moreTooltip = '更多',
   });
   final String title;
   final VoidCallback onPressed;
@@ -115,6 +116,7 @@ class AideaConversationRow extends StatefulWidget {
   final AideaTaskStatus? status;
   final double? progress;
   final bool selected, menuOpen;
+  final String moreTooltip;
   @override
   State<AideaConversationRow> createState() => _ConversationRowState();
 }
@@ -125,7 +127,10 @@ class _ConversationRowState extends State<AideaConversationRow> {
   Widget build(BuildContext context) {
     final t = context.aidea;
     final marker = switch (widget.status) {
-      AideaTaskStatus.running => AideaProgressRing(value: widget.progress, size: 12),
+      AideaTaskStatus.running => AideaProgressRing(
+        value: widget.progress == 0 ? null : widget.progress,
+        size: 12,
+      ),
       AideaTaskStatus.waitingConfirm => Container(
         width: 7,
         height: 7,
@@ -145,16 +150,26 @@ class _ConversationRowState extends State<AideaConversationRow> {
           widget.title,
           selected: widget.selected,
           onPressed: widget.onPressed,
-          trailing: more
-              ? AideaIconButton(
-                  LucideIcons.ellipsis,
-                  tooltip: '更多',
-                  size: AideaSize.small,
-                  onPressed: widget.onMore,
-                )
-              : marker == null
-              ? null
-              : Semantics(label: widget.status!.label, child: marker),
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (!more && marker != null) Semantics(label: widget.status!.label, child: marker),
+              // Keep the keyboard action in the focus traversal order while its visual is hidden.
+              if (widget.onMore != null)
+                ClipRect(
+                  key: const ValueKey('more'),
+                  child: Align(
+                    widthFactor: more ? 1 : 0,
+                    child: AideaIconButton(
+                      LucideIcons.ellipsis,
+                      tooltip: widget.moreTooltip,
+                      size: AideaSize.small,
+                      onPressed: widget.onMore,
+                    ),
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     );
@@ -327,6 +342,7 @@ class AideaAppShell extends StatefulWidget {
     this.sidebarVisible = true,
     this.inspectorVisible = false,
     this.onTasks,
+    this.tasksKey,
     this.taskProgress,
     this.taskCount = 0,
     this.onMore,
@@ -347,6 +363,7 @@ class AideaAppShell extends StatefulWidget {
   final double? inspectorFraction;
   final bool sidebarVisible, inspectorVisible;
   final VoidCallback? onTasks, onMore;
+  final Key? tasksKey;
   final double? taskProgress;
   final int taskCount;
 
@@ -504,6 +521,7 @@ class AideaAppShellState extends State<AideaAppShell> {
         children: [
           if (widget.onTasks != null)
             Tooltip(
+              key: widget.tasksKey,
               message: '任务',
               child: AideaAction(
                 onPressed: widget.onTasks,
@@ -516,7 +534,7 @@ class AideaAppShellState extends State<AideaAppShell> {
                       if (widget.taskProgress == null)
                         Icon(LucideIcons.listChecks, size: t.metrics.icon)
                       else
-                        AideaProgressRing(value: widget.taskProgress),
+                        AideaProgressRing(value: widget.taskProgress == 0 ? null : widget.taskProgress),
                       if (widget.taskCount > 0)
                         Positioned(
                           top: -2,
