@@ -216,9 +216,14 @@ void main() {
         isTrue,
       );
       await ui.flush(t, () => find.text('查看 Skill').evaluate().isNotEmpty);
+      await io(
+        t,
+        () => f.app.capabilities.changeMode('read_file', ApprovalMode.deny),
+      );
       await tap('查看 Skill');
       await ui.flush(t, () => find.text('编辑 Skill').evaluate().isNotEmpty);
       expect(find.text('编辑 Skill'), findsOneWidget);
+      expect(find.text('读取文件 · 已停用'), findsOneWidget);
       await tap('添加步骤');
       await t.enterText(find.byType(EditableText).last, '复核');
       await press(t, '保存');
@@ -228,6 +233,16 @@ void main() {
           '${f.work.path}/.agents/skills/weekly-report/SKILL.md',
         ).readAsStringSync(),
         contains('4. 复核'),
+      );
+      expect(
+        File(
+          '${f.work.path}/.agents/skills/weekly-report/SKILL.md',
+        ).readAsStringSync(),
+        contains('read_file'),
+      );
+      await io(
+        t,
+        () => f.app.capabilities.changeMode('read_file', ApprovalMode.auto),
       );
       await tap('工具与审批');
       final read = find.widgetWithText(AideaButtonListItem, '读取文件');

@@ -1138,7 +1138,7 @@ class _SkillEditorState extends State<_SkillEditor> {
         'SKILL.md',
       );
       name.text = item.name;
-      editingLocal = item.path == local && widget.content == draft.markdown;
+      editingLocal = item.path == local && widget.content == rawDraft.markdown;
       readOnly = !editingLocal;
       if (readOnly) name.text = '${item.name}-copy';
     } else {
@@ -1164,13 +1164,24 @@ class _SkillEditorState extends State<_SkillEditor> {
     }
   }
 
+  SkillDraft get rawDraft => SkillDraft(
+    name.text.trim(),
+    [...tags],
+    steps.map((c) => c.text).toList(),
+    tools,
+  );
   SkillDraft get draft => SkillDraft(
     name.text.trim(),
     [...tags, if (trigger.text.trim().isNotEmpty) trigger.text.trim()],
     steps.map((c) => c.text.trim()).toList(),
-    tools
-        .where((id) => widget.app.capabilities.modeFor(id) != ApprovalMode.deny)
-        .toSet(),
+    editingLocal
+        ? tools
+        : tools
+              .where(
+                (id) =>
+                    widget.app.capabilities.modeFor(id) != ApprovalMode.deny,
+              )
+              .toSet(),
   );
   @override
   void dispose() {
@@ -1308,10 +1319,14 @@ class _SkillEditorState extends State<_SkillEditor> {
             for (final id in builtInTools)
               AideaChip(
                 toolLabels[id]!.$1 +
-                    (widget.app.capabilities.modeFor(id) == ApprovalMode.ask
-                        ? ' · 需确认'
-                        : ''),
-                selected: draft.tools.contains(id),
+                    switch (widget.app.capabilities.modeFor(id)) {
+                      ApprovalMode.ask => ' · 需确认',
+                      ApprovalMode.deny => ' · 已停用',
+                      _ => '',
+                    },
+                selected:
+                    draft.tools.contains(id) &&
+                    widget.app.capabilities.modeFor(id) != ApprovalMode.deny,
                 onPressed:
                     readOnly ||
                         widget.app.capabilities.modeFor(id) == ApprovalMode.deny
