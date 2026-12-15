@@ -201,9 +201,16 @@ class _Thread extends StatelessWidget {
     final cost = response?.data['usage']?['wisdomFruit'];
     final idle = !session.busy && session.conversation.status != 'paused';
     final canPrompt = idle && last;
-    void previewAnswer() => openPreview(_Preview.answer(m));
+    final reply = _Preview.answer(session, m.runId);
+    String? visibleBody() => reply.replyBody(session, session.workspace.path);
+    void previewAnswer() {
+      if (visibleBody() != null) openPreview(reply);
+    }
+
     Future<void> copyAnswer() => guard(context, () async {
-      await Clipboard.setData(ClipboardData(text: m.text));
+      final body = visibleBody();
+      if (body == null) return;
+      await Clipboard.setData(ClipboardData(text: body));
       if (context.mounted) AideaHudOverlay.of(context).show('已复制');
     });
     final app = context.findAncestorWidgetOfExactType<Desktop>()!.app;
@@ -223,20 +230,18 @@ class _Thread extends StatelessWidget {
             )
             .take(4)
             .toList();
-    Future<void> retryWith(ModelDescriptor selected) =>
-        guard(context, () async {
-          if (await showAideaDialog(
-                    context,
-                    title: '重新生成这条回复？',
-                    message: '生成成功后会替换原回复，可能产生费用。',
-                    confirm: '重新发送',
-                  ) !=
-                  true ||
-              !context.mounted) {
-            return;
-          }
-          await app.regenerateReply(id, revision!, m.runId, selected);
-        });
+    Future<void> retryWith(
+      ModelDescriptor selected, {
+      bool adoptModel = false,
+    }) => guard(context, () async {
+      await app.regenerateReply(
+        id,
+        revision!,
+        m.runId,
+        selected,
+        adoptModel: adoptModel,
+      );
+    });
     Future<void> deleteAnswer() => guard(context, () async {
       final hud = AideaHudOverlay.of(context);
       final operation = await app.deleteReply(id, revision!, m.runId);
@@ -321,7 +326,10 @@ class _Thread extends StatelessWidget {
           return;
         }
         if (canEdit && action != null && action.startsWith('retry:')) {
-          await retryWith(alternateModels[int.parse(action.substring(6))]);
+          await retryWith(
+            alternateModels[int.parse(action.substring(6))],
+            adoptModel: true,
+          );
           return;
         }
         if (action == 'copy') {
@@ -329,8 +337,10 @@ class _Thread extends StatelessWidget {
           return;
         }
         if (action == 'preview') previewAnswer();
-        if (action == 'export') exportMarkdown(context, 'AIdea.md', m.text);
-        if (action == 'quote') onQuote(m.text);
+        final body = visibleBody();
+        if (body == null) return;
+        if (action == 'export') exportMarkdown(context, reply.path, body);
+        if (action == 'quote') onQuote(body);
       },
       suggestions: {
         if (canPrompt)
@@ -674,11 +684,11 @@ class _InspectorState extends State<_Inspector> {
       return _ArtifactPreview(
         root!,
         target,
-        c,
+        widget.session!,
         widget.select,
         widget.onQuote,
         widget.close,
-        key: ValueKey((root, target.path, target.answer, c)),
+        key: ValueKey((root, target.path, target.reply, c)),
       );
     }
     final signature = jsonEncode([

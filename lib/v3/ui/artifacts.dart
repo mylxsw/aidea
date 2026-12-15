@@ -1,13 +1,29 @@
 part of 'desktop.dart';
 
 class _Preview {
-  _Preview.file(this.path, [this.version]) : answer = null;
-  _Preview.answer(Message message)
+  _Preview.file(this.path, [this.version]) : reply = null;
+  _Preview.answer(AgentSession session, String runId)
     : path = 'AIdea.md',
-      answer = message.text,
+      reply = (
+        session: session,
+        workspace: session.workspace.path,
+        runId: runId,
+      ),
       version = null;
   final String path;
-  final String? answer;
+  final ({AgentSession session, String workspace, String runId})? reply;
+
+  String? replyBody(AgentSession session, String workspace) {
+    final scope = reply;
+    if (scope == null ||
+        scope.session != session ||
+        scope.workspace != workspace ||
+        scope.workspace != session.workspace.path) {
+      return null;
+    }
+    return session.conversation.replyBody(scope.runId);
+  }
+
   final ArtifactVersion? version;
   int diskRefresh = 0;
   _DatasetView datasetView = (chart: false, page: 0, metric: null);
@@ -22,9 +38,9 @@ class _Preview {
   }
 
   _Preview reselect(_Preview next) {
-    if (path != next.path || answer != next.answer) return next;
+    if (path != next.path || reply != next.reply) return next;
     if (version == next.version) {
-      if (answer == null) diskRefresh++;
+      if (reply == null) diskRefresh++;
       return this;
     }
     // Keep the view until the next target's actual revision has been checked.
@@ -811,7 +827,7 @@ class _ArtifactPreview extends StatefulWidget {
   const _ArtifactPreview(
     this.root,
     this.target,
-    this.conversation,
+    this.session,
     this.select,
     this.onQuote,
     this.close, {
@@ -819,7 +835,8 @@ class _ArtifactPreview extends StatefulWidget {
   });
   final String root;
   final _Preview target;
-  final Conversation conversation;
+  final AgentSession session;
+  Conversation get conversation => session.conversation;
   final ValueChanged<_Preview?> select;
   final ValueChanged<String> onQuote;
   final VoidCallback close;
@@ -871,7 +888,7 @@ class _ArtifactPreviewState extends State<_ArtifactPreview> {
   }
 
   Future<_Disk> read() async {
-    if (widget.target.answer case final body?) return (body: body, hash: null);
+    if (widget.target.reply != null) return (body: null, hash: null);
     final pinned = widget.target.version != null;
     final bytes = await File(
       resolve(),
@@ -889,7 +906,14 @@ class _ArtifactPreviewState extends State<_ArtifactPreview> {
   }
 
   @override
-  Widget build(BuildContext context) => SafeArea(
+  Widget build(BuildContext context) => widget.target.reply == null
+      ? _buildPreview(context)
+      : ListenableBuilder(
+          listenable: widget.conversation,
+          builder: (context, _) => _buildPreview(context),
+        );
+
+  Widget _buildPreview(BuildContext context) => SafeArea(
     child: Padding(
       padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
       child: FutureBuilder<_Disk>(
@@ -898,7 +922,7 @@ class _ArtifactPreviewState extends State<_ArtifactPreview> {
           if (snapshot.connectionState != ConnectionState.done) {
             return const Center(child: AideaProgressRing());
           }
-          final file = widget.target.answer == null;
+          final file = widget.target.reply == null;
           final data = snapshot.data;
           final c = widget.conversation;
           final artifact = file ? c.artifacts[path] : null;
@@ -920,7 +944,13 @@ class _ArtifactPreviewState extends State<_ArtifactPreview> {
               ?.key;
           final label = initial ?? diskLabel;
           final version = initial == null ? null : versions[initial];
-          final body = version?.body ?? data?.body;
+          final body = file
+              ? version?.body ?? data?.body
+              : widget.target.replyBody(widget.session, widget.root);
+          bool stillVisible() =>
+              mounted &&
+              (file ||
+                  widget.target.replyBody(widget.session, widget.root) == body);
           if (file) {
             widget.target.syncDisplayedRevision(
               version ?? (match ? history.last : null),
@@ -933,7 +963,7 @@ class _ArtifactPreviewState extends State<_ArtifactPreview> {
               ? hash != data?.hash
               : null;
           final status = switch (changed) {
-            _ when !file => '对话回复',
+            _ when !file => body == null ? '此回复已不可用' : '对话回复',
             _ when snapshot.hasError && version == null => '无法打开文件，请检查路径与权限',
             _ when version != null && !match && snapshot.hasError =>
               '历史版本 · 无法访问磁盘文件',
@@ -979,6 +1009,7 @@ class _ArtifactPreviewState extends State<_ArtifactPreview> {
                 onCopyMarkdown: body == null
                     ? null
                     : () => guard(context, () async {
+                        if (!stillVisible()) return;
                         await Clipboard.setData(
                           ClipboardData(
                             text: markdown
@@ -993,22 +1024,33 @@ class _ArtifactPreviewState extends State<_ArtifactPreview> {
                 exportFormats: dataset == null
                     ? const {}
                     : {
-                        'CSV': () => _exportText(
-                          context,
-                          p.setExtension(path, '.csv'),
-                          markdown ? dataset.toCsv() : body!,
-                        ),
-                        'Markdown': () => exportMarkdown(
-                          context,
-                          path,
-                          markdown ? body! : dataset.toMarkdown(),
-                        ),
+                        'CSV': () {
+                          if (!stillVisible()) return;
+                          _exportText(
+                            context,
+                            p.setExtension(path, '.csv'),
+                            markdown ? dataset.toCsv() : body!,
+                          );
+                        },
+                        'Markdown': () {
+                          if (!stillVisible()) return;
+                          exportMarkdown(
+                            context,
+                            path,
+                            markdown ? body! : dataset.toMarkdown(),
+                          );
+                        },
                       },
                 onExport: body == null || dataset != null
                     ? null
-                    : () => markdown
-                          ? exportMarkdown(context, path, body)
-                          : _exportText(context, path, body),
+                    : () {
+                        if (!stillVisible()) return;
+                        if (markdown) {
+                          exportMarkdown(context, path, body);
+                        } else {
+                          _exportText(context, path, body);
+                        }
+                      },
                 onClose: widget.close,
               ),
               Expanded(
@@ -1047,7 +1089,9 @@ class _ArtifactPreviewState extends State<_ArtifactPreview> {
                               )
                             else if (body == null)
                               Text(
-                                snapshot.hasError
+                                !file
+                                    ? '当前没有可预览的回复'
+                                    : snapshot.hasError
                                     ? '无法打开文件，请检查路径与权限'
                                     : '仅预览 256 KB 以内的 UTF-8 文本',
                               )

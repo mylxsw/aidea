@@ -340,8 +340,9 @@ class AgentSession extends ChangeNotifier {
   Future<ReplyHistoryCommit?> editReply(
     ReplyHistoryWriter writer,
     ReplyHistoryEdit edit,
-    ThinkingLevel thinking,
-  ) async {
+    ThinkingLevel Function() resolveThinking, {
+    Future<void> Function(ThinkingLevel)? onRegenerated,
+  }) async {
     if (_closed || busy || _switching) throw StateError('会话正忙或已关闭');
     if (edit.target.isEmpty || edit.operationId.isEmpty) {
       throw ArgumentError('缺少回复历史操作标识');
@@ -367,6 +368,7 @@ class AgentSession extends ChangeNotifier {
             throw StateError('找不到已完成的回复');
           }
           ModelClient? client;
+          final thinking = resolveThinking();
           if (edit.model case final model?) {
             if (conversation.replyUsedTools(history, edit.target)) {
               throw StateError('包含工具调用的回复不能重新生成');
@@ -393,6 +395,8 @@ class AgentSession extends ChangeNotifier {
               if (committed == null) {
                 await _refresh(marker, _official, replyWriter: writer);
               } else {
+                // Keep the session lock until the next turn can see the new route.
+                await onRegenerated?.call(thinking);
                 _project(committed.history, _official);
               }
             }

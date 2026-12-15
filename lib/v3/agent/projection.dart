@@ -190,6 +190,11 @@ class Conversation extends ChangeNotifier {
   final _deletedReplies = <String, String>{};
   String? deletedReply(String runId) => _deletedReplies[runId];
 
+  String? replyBody(String runId) => _messages
+      .where((message) => message.runId == runId && message.role == 'assistant')
+      .lastOrNull
+      ?.text;
+
   void _restoreEditedReplies(Transcript history) {
     _deletedReplies.clear();
     if (!history.events.any(

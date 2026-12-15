@@ -18,6 +18,7 @@ import '../agent/service.dart';
 import '../agent/session.dart';
 import '../capabilities/service.dart';
 import '../models/config.dart';
+import '../models/reasoning.dart';
 import '../models/router.dart';
 import '../security/secret_store.dart';
 import '../settings/store.dart';
@@ -99,8 +100,9 @@ class V3AppServices {
     String id,
     ReplyHistoryRevision expected,
     String runId,
-    ModelDescriptor model,
-  ) async =>
+    ModelDescriptor model, {
+    bool adoptModel = true,
+  }) async =>
       await _editReply(
         id,
         ReplyHistoryEdit.regenerate(
@@ -109,6 +111,7 @@ class V3AppServices {
           runId: runId,
           model: model,
         ),
+        adoptModel: adoptModel,
       ) !=
       null;
 
@@ -146,12 +149,29 @@ class V3AppServices {
 
   Future<ReplyHistoryCommit?> _editReply(
     String id,
-    ReplyHistoryEdit edit,
-  ) async {
+    ReplyHistoryEdit edit, {
+    bool adoptModel = false,
+  }) async {
     final writer = _replyHistoryWriter;
     if (writer == null) throw UnsupportedError('当前会话日志暂不支持编辑回复');
     final session = await agent.open(id);
-    return session.editReply(writer, edit, agent.info(id).thinking);
+    return session.editReply(
+      writer,
+      edit,
+      () {
+        final info = agent.info(id);
+        final model = edit.model;
+        if (!adoptModel || model == null) return info.thinking;
+        final previous = settings.profile(info.model);
+        return settings
+            .profile(model)
+            .switchFrom(previous, previous.resolve(info.thinking).name)
+            .slot;
+      },
+      onRegenerated: adoptModel && edit.model != null
+          ? (thinking) => agent.edit(id, model: edit.model, thinking: thinking)
+          : null,
+    );
   }
 
   static Future<V3AppServices> bootstrap({

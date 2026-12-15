@@ -167,11 +167,11 @@ void main() {
         matching: find.byTooltip('更多'),
       );
       await r2.tap(t, more());
-      await r2.tap(t, find.text('Model B'));
       await io(t, () async {
-        await t.tap(find.text('重新发送'));
-        await t.pump();
+        await t.tap(find.text('Model B'));
+        await t.pump(const Duration(milliseconds: 350));
       });
+      expect(find.text('重新发送'), findsNothing);
       await host.flush(t, () => writer.seen.length == 1 && !session.busy);
       expect(writer.seen.single.model!.id, 'second');
       expect(session.conversation.messages, [
@@ -195,6 +195,13 @@ void main() {
       expect(writer.seen.last.target, writer.seen[1].operationId);
       expect(session.conversation.messages, replaced);
       await t.pumpWidget(const SizedBox());
+      // The picker updates the index from the widget clock. Pump its queued
+      // callbacks while the real file handles close.
+      var disposed = false;
+      await io(t, () async {
+        unawaited(f.app.dispose().then((_) => disposed = true));
+      });
+      await host.flush(t, () => disposed);
     },
     variant: TargetPlatformVariant.only(TargetPlatform.macOS),
   );

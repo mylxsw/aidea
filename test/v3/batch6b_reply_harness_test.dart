@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:askaide/v3/app/services.dart';
 import 'package:askaide/v3/models/config.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_agent_harness/harness.dart' show ThinkingLevel;
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
@@ -78,6 +79,17 @@ List<String> _inputs(Map<String, dynamic> request) => [
       row['content'] as String,
 ];
 
+Future<V3AppServices> _peer(Fixture f) => V3AppServices.bootstrap(
+  directory: f.support,
+  home: f.root,
+  secrets: f.memory,
+  apiBaseUrl: f.url,
+  client: MockClient(
+    (_) async =>
+        http.Response('{"user":{"id":7,"name":"Sam"},"control":{}}', 200),
+  ),
+);
+
 void main() {
   test(
     'durable reply edits use the selected model and replay into later context',
@@ -106,9 +118,12 @@ void main() {
         'answer-2',
       ]);
       expect(server.requests.last['model'], 'second');
+      expect(f.app.agent.info(id).model.id, second.id);
+      expect(f.app.settings.model?.id, host.chat.id);
       expect(_inputs(server.requests.last), ['first']);
       expect(server.requests.last['tools'] as List? ?? [], isEmpty);
       expect((await f.app.agent.send(id, 'after edit'))?.status, 'completed');
+      expect(server.requests.last['model'], second.id);
       expect(_inputs(server.requests.last), [
         'first',
         'answer-3',
@@ -117,16 +132,7 @@ void main() {
         'after edit',
       ]);
 
-      final peer = await V3AppServices.bootstrap(
-        directory: f.support,
-        home: f.root,
-        secrets: f.memory,
-        apiBaseUrl: f.url,
-        client: MockClient(
-          (_) async =>
-              http.Response('{"user":{"id":7,"name":"Sam"},"control":{}}', 200),
-        ),
-      );
+      final peer = await _peer(f);
       addTearDown(peer.dispose);
       final peerSession = await peer.agent.open(id);
       final stale = peerSession.replyHistoryRevision!;
@@ -151,6 +157,7 @@ void main() {
       await f.app.dispose();
       await f.boot();
       session = await f.app.agent.open(id);
+      expect(f.app.agent.info(id).model.id, second.id);
       expect(session.conversation.deletedReply(first), erased);
       expect(session.conversation.messages.map((m) => m.text), [
         'first',
@@ -160,6 +167,7 @@ void main() {
         'answer-4',
       ]);
       expect((await f.app.agent.send(id, 'after delete'))?.status, 'completed');
+      expect(server.requests.last['model'], second.id);
       expect(_inputs(server.requests.last), [
         'first',
         'later',
@@ -228,6 +236,7 @@ void main() {
 
       server.failure = 500;
       await expectLater(regenerate(), throwsStateError);
+      expect(f.app.agent.info(id).model.id, host.chat.id);
       expect(session.conversation.messages, before);
       server.failure = null;
       final entered = Completer<void>(), release = Completer<void>();
@@ -238,6 +247,7 @@ void main() {
       release.complete();
       await stopped;
       expect(await pending, isFalse);
+      expect(f.app.agent.info(id).model.id, host.chat.id);
       expect(session.conversation.messages, before);
       server.stalled = null;
 
@@ -254,6 +264,79 @@ void main() {
       expect(session.conversation.messages, before);
       expect(File('${f.work.path}/effect.txt').existsSync(), isFalse);
       expect(server.requests.last['tools'] as List? ?? [], isEmpty);
+    },
+  );
+  test(
+    'only the winning model switch persists and ordinary retry keeps its reply model',
+    () async {
+      final (f, server) = await _fixture();
+      const chat = ModelDescriptor('aidea', 'chat', supportReasoning: true);
+      const modelB = ModelDescriptor('aidea', 'second', name: 'Qwen3 Thinking');
+      const modelC = ModelDescriptor(
+        'aidea',
+        'third',
+        name: 'Kimi K2 Thinking',
+      );
+      await f.app.settings.save(model: chat, catalog: [chat, modelB, modelC]);
+      final id = await f.app.agent.create('并发模型切换');
+      await f.app.agent.edit(id, thinking: ThinkingLevel.high);
+      expect(f.app.agent.info(id).thinking, ThinkingLevel.high);
+      await f.app.agent.send(id, 'first');
+      await f.app.agent.send(id, 'later');
+      final session = await f.app.agent.open(id);
+      final originals = session.conversation.messages;
+      final peer = await _peer(f);
+      addTearDown(peer.dispose);
+      final peerSession = await peer.agent.open(id);
+      final revision = session.replyHistoryRevision!;
+      expect(peerSession.replyHistoryRevision, revision);
+
+      final wins = await Future.wait([
+        for (final (app, model) in [(f.app, modelB), (peer, modelC)])
+          () async {
+            try {
+              return await app.regenerateReply(
+                    id,
+                    revision,
+                    originals.last.runId,
+                    model,
+                  )
+                  ? model.id
+                  : null;
+            } catch (_) {
+              return null;
+            }
+          }(),
+      ]);
+      final winner = wins.whereType<String>().single;
+      expect(server.requests, hasLength(3));
+      expect(server.requests.last['model'], winner);
+
+      await f.app.dispose();
+      await f.boot();
+      expect(f.app.agent.info(id).model.id, winner);
+      expect(f.app.agent.info(id).thinking, ThinkingLevel.medium);
+      expect(f.app.settings.model!.id, chat.id);
+      final reopened = await f.app.agent.open(id);
+      expect(reopened.conversation.messages, [
+        ...originals.take(3),
+        (runId: originals.last.runId, role: 'assistant', text: 'answer-3'),
+      ]);
+      expect(
+        await f.app.regenerateReply(
+          id,
+          reopened.replyHistoryRevision!,
+          originals[1].runId,
+          chat,
+          adoptModel: false,
+        ),
+        isTrue,
+      );
+      expect(server.requests.last['model'], chat.id);
+      expect(f.app.agent.info(id).model.id, winner);
+      expect(f.app.agent.info(id).thinking, ThinkingLevel.medium);
+      await f.app.agent.send(id, 'next');
+      expect(server.requests.last['model'], winner);
     },
   );
 }
