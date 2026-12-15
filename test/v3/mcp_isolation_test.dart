@@ -2,7 +2,6 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:askaide/v3/capabilities/config.dart';
 import 'package:askaide/v3/models/config.dart';
-import 'package:flutter_agent_harness/model.dart';
 import 'package:flutter_agent_harness/policy_host.dart';
 import 'package:flutter_agent_harness/runtime.dart';
 import 'package:flutter_agent_harness/session.dart';

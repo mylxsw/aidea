@@ -148,7 +148,7 @@ class _TasksState extends State<_Tasks> {
                         ? "已到期"
                         : plan.paused
                         ? "原计划已暂停"
-                        : DateFormat("HH:mm").format(plan.next) + " 到期"}',
+                        : "${DateFormat('HH:mm').format(plan.next)} 到期"}',
               trailing: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [

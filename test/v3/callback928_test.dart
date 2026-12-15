@@ -18,8 +18,9 @@ void main() {
       final attempt = BrowserLogin(
         client: MockClient((r) async {
           expect(r.url.host, 'mcp.notion.com');
-          if (r.url.path == '/register')
+          if (r.url.path == '/register') {
             return http.Response('{"client_id":"example"}', 201);
+          }
           expect(r.url.path, '/token');
           exchanges++;
           if (state == 'exchange-error') return http.Response('{}', 400);
