@@ -350,11 +350,10 @@ void main() {
     final popover = tester.getRect(find.byType(AideaPopover));
     expect(popover.top, greaterThan(trigger.bottom));
     expect(popover.height, lessThanOrEqualTo(500));
-    await tester.tap(find.text('低'));
-    await tester.pumpAndSettle();
+    expect(find.text('低'), findsNothing);
     await tester.tap(find.text('GPT-5'));
     await tester.pumpAndSettle();
-    expect(tester.widget<AideaModelPickerPill>(picker).thinking, '思考 低');
+    expect(tester.widget<AideaModelPickerPill>(picker).thinking, isNull);
     final draft = find.descendant(of: find.byType(AideaComposer), matching: find.byType(TextField));
     await tester.enterText(draft, 'draft');
     for (final visible in [false, true]) {

@@ -584,7 +584,6 @@ class _SandboxState extends State<_Sandbox> {
               builder: (anchor) => AideaModelPickerPill(
                 provider: provider,
                 model: MediaQuery.sizeOf(context).width < 360 ? provider.label : _modelName(provider),
-                thinking: level != '关闭' && !t.touch ? '思考 $level' : null,
                 onPressed: () async {
                   final picked = await _pickModel(anchor, provider, level);
                   if (mounted && picked != null) {

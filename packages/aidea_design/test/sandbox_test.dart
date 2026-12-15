@@ -157,9 +157,9 @@ void main() {
     verifyHistory();
     final picker = find.byType(AideaModelPickerPill);
     await _tap(t, picker);
-    await _tap(t, find.text('低'));
+    expect(find.text('低'), findsNothing);
     await _tap(t, find.text('GPT-5'));
-    expect(t.widget<AideaModelPickerPill>(picker).thinking, '思考 低');
+    expect(t.widget<AideaModelPickerPill>(picker).thinking, isNull);
     expect(t.widget<AideaModelPickerPill>(picker).provider, AideaProvider.gpt);
     verifyHistory();
     await _tap(t, find.text('京都五日行程'));

@@ -127,7 +127,6 @@ final _agent = [
         builder: (anchor) => AideaModelPickerPill(
           provider: p,
           model: _modelName(p),
-          thinking: level == '关闭' ? null : '思考 $level',
           onPressed: () async {
             final selected = await _pickModel(anchor, p, level);
             if (anchor.mounted && selected != null) {
@@ -141,7 +140,6 @@ final _agent = [
           """AideaModelPickerPill(
   provider: AideaProvider.${p.name},
   model: '${_modelName(p)}',
-  thinking: ${level == '关闭' ? "null" : "'思考 $level'"},
   onPressed: () {},
 )""",
     );
@@ -502,7 +500,7 @@ class _ModelList extends StatefulWidget {
 
 class _ModelListState extends State<_ModelList> {
   String query = '';
-  late String level = widget.level;
+  late final String level = widget.level;
   @override
   Widget build(BuildContext context) {
     final filtered = AideaProvider.values.where(
@@ -527,7 +525,7 @@ class _ModelListState extends State<_ModelList> {
               Text('思考级别', style: context.type.caption),
               Expanded(
                 child: Text(
-                  _modelName(widget.current),
+                  '${_modelName(widget.current)} · 支持 4 档',
                   textAlign: TextAlign.end,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
@@ -535,13 +533,6 @@ class _ModelListState extends State<_ModelList> {
                 ),
               ),
             ],
-          ),
-          AideaSegmentedControl<String>(
-            items: const {'关闭': '关闭', '低': '低', '中': '中', '高': '高'},
-            expanded: true,
-            style: AideaSegmentStyle.flat,
-            value: level,
-            onChanged: (v) => setState(() => level = v),
           ),
           Divider(height: 12, thickness: .5, color: context.colors.hairline),
         ],
