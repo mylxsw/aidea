@@ -481,7 +481,6 @@ class _PreferencesState extends State<_Preferences> {
           chevron: true,
           onPressed: () => change(2),
         ),
-        directory(),
       ],
     ),
     AideaSection(
@@ -514,6 +513,7 @@ class _PreferencesState extends State<_Preferences> {
                           guard(context, () => s.save(thinking: v)),
                     ),
             ),
+          directory(),
         ],
       ),
     ),
