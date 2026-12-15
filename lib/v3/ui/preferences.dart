@@ -463,6 +463,22 @@ class _PreferencesState extends State<_Preferences> {
   });
   List<Widget> models() => [
     AideaSection(
+      title: '默认模型',
+      child: AideaGroupedSurface(
+        children: [
+          if (s.model case final m?)
+            AideaButtonListItem(
+              m.name ?? m.id,
+              leading: AideaProviderMark(modelMark(m)),
+              subtitle: '新对话使用 · ${m.provider}',
+              checked: true,
+            )
+          else
+            const AideaButtonListItem('选择下方模型作为默认模型'),
+        ],
+      ),
+    ),
+    AideaSection(
       title: 'AIdea 官方',
       trailing: AideaButton('刷新', loading: refreshing, onPressed: refresh),
       child: AideaGroupedSurface(
@@ -493,7 +509,8 @@ class _PreferencesState extends State<_Preferences> {
                 AideaButtonListItem(
                   p.displayName ?? p.id,
                   leading: AideaProviderMark(provider(p.id)),
-                  subtitle: p.baseUrl,
+                  subtitle:
+                      '${p.baseUrl} · 已启用 ${s.customModels.where((m) => m.provider == p.id).length} 个模型',
                   chevron: true,
                   onPressed: () => editProvider(p),
                 ),
@@ -508,6 +525,11 @@ class _PreferencesState extends State<_Preferences> {
   Widget modelRow(ModelDescriptor m) => AideaButtonListItem(
     m.name ?? m.id,
     leading: AideaProviderMark(modelMark(m)),
+    subtitle: [
+      if (m.supportVision) '视觉',
+      if (m.reasoning.supportsTools) '工具',
+      if (m.reasoning.levels.length > 1) '思考',
+    ].join(' · '),
     checked: s.model?.id == m.id && s.model?.provider == m.provider,
     onPressed: () => guard(context, () async {
       final current = s.model;

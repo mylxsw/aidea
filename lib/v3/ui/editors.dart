@@ -88,7 +88,16 @@ class _EditorState extends State<_Editor> {
         enabled: name != 'ID' || !editing,
         obscureText: secret,
         onChanged: (_) {
-          if (result != null || error != null) {
+          if (!widget.mcp &&
+              const {
+                'Base URL',
+                'Endpoint Path',
+                'API Key',
+                'Extra Headers',
+                'ID',
+              }.contains(name)) {
+            setState(invalidateConnection);
+          } else if (widget.mcp && (result != null || error != null)) {
             setState(() {
               result = null;
               error = null;
@@ -97,6 +106,21 @@ class _EditorState extends State<_Editor> {
           }
         },
       );
+  final manualIds = <String>{};
+  late bool needsCheck = !editing;
+
+  void invalidateConnection() {
+    needsCheck = true;
+    result = null;
+    error = null;
+    added.clear();
+    if (!editing) {
+      ids.retainAll(manualIds);
+      enabled.retainAll(ids);
+      if (!ids.contains(selected)) selected = null;
+    }
+  }
+
   Future<void> saveProvider(String id, bool remove) async {
     if (!editing && s.providers.any((e) => e.id == id)) {
       throw StateError('供应商已存在，请编辑原配置');
@@ -114,6 +138,7 @@ class _EditorState extends State<_Editor> {
       await app.models.forget(old!);
       return;
     }
+    if (needsCheck) throw StateError('请先验证当前连接');
     final next = config(id);
     final originChanged =
         old != null &&
@@ -240,7 +265,9 @@ class _EditorState extends State<_Editor> {
       fields['ID']!.text = p.id;
       fields['Base URL']!.text = p.baseUrl;
       preset = p.id;
-      protocol = p.protocol;
+      protocol = p.id == 'openai' ? Protocol.responses : p.protocol;
+      manualIds.clear();
+      needsCheck = true;
       selected = result = error = null;
       usage = true;
       manual = advanced = only = false;
@@ -248,7 +275,9 @@ class _EditorState extends State<_Editor> {
       ids
         ..clear()
         ..addAll(recommended);
-      enabled.clear();
+      enabled
+        ..clear()
+        ..addAll(recommended);
       added.clear();
     });
   }
@@ -257,6 +286,7 @@ class _EditorState extends State<_Editor> {
     setState(() {
       busy = true;
       result = error = null;
+      needsCheck = true;
     });
     final timer = Stopwatch()..start();
     try {
@@ -270,7 +300,18 @@ class _EditorState extends State<_Editor> {
             Uri.parse(old!.baseUrl).origin == Uri.parse(next.baseUrl).origin,
       );
       if (!mounted) return;
-      if (editing) added.addAll(found.where((id) => !ids.contains(id)));
+      needsCheck = false;
+      if (editing) {
+        added.addAll(found.where((id) => !ids.contains(id)));
+      } else {
+        final available = {...manualIds, ...found};
+        enabled.addAll(
+          found.where((id) => !ids.contains(id) && recommended.contains(id)),
+        );
+        ids.retainAll(available);
+        enabled.retainAll(available);
+        if (!available.contains(selected)) selected = null;
+      }
       ids.addAll(found);
       result =
           '连接成功 · ${timer.elapsedMilliseconds} ms · 发现 ${found.length} 个模型';
@@ -295,7 +336,9 @@ class _EditorState extends State<_Editor> {
                 (v) => v.id != 'openai-responses',
               ))
                 SizedBox(
-                  width: (box.maxWidth - 2 * gap) / 3,
+                  width: p.id == 'custom'
+                      ? box.maxWidth
+                      : (box.maxWidth - gap) / 2,
                   child: AideaCard(
                     child: InkWell(
                       onTap: () => pick(p),
@@ -372,15 +415,15 @@ class _EditorState extends State<_Editor> {
             : '只保存在这台设备上',
         secret: true,
       ),
-      AideaButton(
-        editing ? '同步模型列表' : '连接并获取模型',
-        loading: busy,
-        onPressed: connect,
-      ),
+      if (!editing) AideaButton('连接并获取模型', loading: busy, onPressed: connect),
       if (result != null)
-        Text(
-          result!,
-          style: context.type.control.copyWith(color: context.colors.positive),
+        AideaCard(
+          child: Text(
+            result!,
+            style: context.type.control.copyWith(
+              color: context.colors.positive,
+            ),
+          ),
         ),
       Text('③  选择模型 · 已选 ${enabled.length} 个', style: context.type.heading),
       if (ids.isNotEmpty) ...[
@@ -467,6 +510,7 @@ class _EditorState extends State<_Editor> {
               return;
             }
             error = null;
+            manualIds.add(id);
             ids.add(id);
             enabled.add(id);
             only = false;
@@ -484,7 +528,10 @@ class _EditorState extends State<_Editor> {
         AideaSegmentedControl(
           items: {for (final v in Protocol.values) v: v.name},
           value: protocol,
-          onChanged: (v) => setState(() => protocol = v),
+          onChanged: (v) => setState(() {
+            protocol = v;
+            invalidateConnection();
+          }),
         ),
         field('ID'),
         if (!custom) field('Base URL'),
@@ -912,6 +959,8 @@ class _EditorState extends State<_Editor> {
               style: context.type.heading,
             ),
           ),
+          if (old != null)
+            AideaButton('同步模型列表', loading: busy, onPressed: connect),
         ],
       ),
       Flexible(
@@ -951,7 +1000,9 @@ class _EditorState extends State<_Editor> {
             AideaButton(
               '保存',
               role: AideaButtonRole.primary,
-              onPressed: busy ? null : () => commit(),
+              onPressed: busy || (!widget.mcp && needsCheck)
+                  ? null
+                  : () => commit(),
             ),
         ],
       ),

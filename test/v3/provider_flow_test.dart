@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:aidea_design/aidea_design.dart';
 import 'package:askaide/v3/models/config.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -70,6 +71,20 @@ void main() {
       await ui.flush(
         t,
         () => find.textContaining('发现 1 个模型').evaluate().isNotEmpty,
+      );
+      await t.enterText(find.byKey(const ValueKey('API Key')), 'changed');
+      await t.pumpAndSettle();
+      expect(find.text('alpha'), findsNothing);
+      expect(
+        t
+            .widget<AideaButton>(
+              find.ancestor(
+                of: find.text('保存'),
+                matching: find.byType(AideaButton),
+              ),
+            )
+            .onPressed,
+        isNull,
       );
       await tap('取消');
       expect(f.app.settings.providers, isEmpty);
