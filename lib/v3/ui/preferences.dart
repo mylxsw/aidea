@@ -47,7 +47,7 @@ final _brands = <AideaProvider, RegExp>{
 AideaProvider modelMark(ModelDescriptor model) {
   if (!model.official) return provider(model.provider);
   // Prefer the model family over a routing prefix such as openrouter:.
-  final parts = model.id.split(RegExp('[:/]'));
+  final parts = ModelReasoning.routeParts(model.id);
   for (final value in [
     parts.last,
     ?model.name,
