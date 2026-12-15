@@ -202,6 +202,7 @@ class _Thread extends StatelessWidget {
     final idle = !session.busy && session.conversation.status != 'paused';
     final canPrompt = idle && last;
     final reply = _Preview.answer(session, m.runId);
+    final displayedReply = session.visibleReply(m.runId);
     String? visibleBody() =>
         reply.readReply(session, session.workspace.path)?.body;
     Future<void> copyAnswer() => guard(context, () async {
@@ -358,7 +359,18 @@ class _Thread extends StatelessWidget {
                   : ['提炼关键要点', '列出下一步行动'])
             label: () => suggest(label),
       },
-      child: AideaMarkdownBody(m.text, onQuote: onQuote),
+      child: AideaMarkdownBody(
+        m.text,
+        onQuote: onQuote,
+        canCopyCode: () =>
+            context.mounted &&
+            displayedReply?.body == m.text &&
+            reply.canCopyReplyCode(
+              session,
+              session.workspace.path,
+              displayedReply,
+            ),
+      ),
     );
   }
 

@@ -34,6 +34,25 @@ class _Preview {
     return session.readVisibleReply(workspace, scope.runId);
   }
 
+  bool canCopyReplyCode(
+    AgentSession session,
+    String workspace,
+    VisibleReply? displayed,
+  ) {
+    if (displayed == null) return false;
+    try {
+      return readReply(session, workspace) == displayed;
+    } on StateError {
+      return false;
+    } on FileSystemException catch (error) {
+      debugPrint('Could not verify the reply for code copy: $error');
+      return false;
+    } on FormatException catch (error) {
+      debugPrint('Could not verify the reply for code copy: $error');
+      return false;
+    }
+  }
+
   final ArtifactVersion? version;
   int diskRefresh = 0;
   _DatasetView datasetView = (chart: false, page: 0, metric: null);
@@ -974,25 +993,6 @@ class _ArtifactPreviewState extends State<_ArtifactPreview> {
           final revision = reply == null
               ? null
               : widget.session.visibleReply(reply.runId);
-          bool canCopyReplyCode() {
-            if (!mounted ||
-                !identical(preview, widget.target) ||
-                revision == null) {
-              return false;
-            }
-            try {
-              return preview.readReply(widget.session, widget.root) == revision;
-            } on StateError {
-              return false;
-            } on FileSystemException catch (error) {
-              debugPrint('Could not verify the reply for code copy: $error');
-              return false;
-            } on FormatException catch (error) {
-              debugPrint('Could not verify the reply for code copy: $error');
-              return false;
-            }
-          }
-
           if (file) {
             widget.target.syncDisplayedRevision(
               version ?? (match ? history.last : null),
@@ -1154,7 +1154,16 @@ class _ArtifactPreviewState extends State<_ArtifactPreview> {
                                     ? body.substring(heading.end)
                                     : body,
                                 onQuote: widget.onQuote,
-                                canCopyCode: file ? null : canCopyReplyCode,
+                                canCopyCode: file
+                                    ? null
+                                    : () =>
+                                          mounted &&
+                                          identical(preview, widget.target) &&
+                                          preview.canCopyReplyCode(
+                                            widget.session,
+                                            widget.root,
+                                            revision,
+                                          ),
                               )
                             else
                               AideaQuoteSelection(

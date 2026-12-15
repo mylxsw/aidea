@@ -14,8 +14,20 @@ import 'session_test.dart' show reply;
 import 'package:askaide/v3/capabilities/config.dart';
 
 void main() {
-  for (final mode in ['unchanged', 'replace', 'same-code', 'delete', 'other']) {
-    testWidgets('R11 copy code inside the old preview: $mode', (t) async {
+  for (final (location, mode) in [
+    for (final location in ['preview', 'thread', 'thread with preview'])
+      for (final mode in [
+        'unchanged',
+        'replace',
+        'same-code',
+        'delete',
+        'other',
+      ])
+        (location, mode),
+  ]) {
+    testWidgets('Copy reply code in $location after peer action: $mode', (
+      t,
+    ) async {
       final f = Fixture();
       late String id;
       late String rid;
@@ -73,15 +85,17 @@ void main() {
         of: find.byType(AideaMessageActions),
         matching: find.byTooltip('更多'),
       );
-      await ui.tap(t, more);
-      await io(t, () async {
-        await t.tap(find.text('预览回复'));
-        await t.pump();
-      });
-      await host.flush(
-        t,
-        () => find.byType(AideaArtifactHeader).evaluate().isNotEmpty,
-      );
+      if (location != 'thread') {
+        await ui.tap(t, more);
+        await io(t, () async {
+          await t.tap(find.text('预览回复'));
+          await t.pump();
+        });
+        await host.flush(
+          t,
+          () => find.byType(AideaArtifactHeader).evaluate().isNotEmpty,
+        );
+      }
       if (mode == 'other') {
         await io(t, () async {
           unrelated = (await f.app.agent.send(id, 'other reply'))!.turnId;
@@ -89,6 +103,13 @@ void main() {
         await host.flush(t, () => count == 2);
       }
       Finder block() {
+        if (location != 'preview') {
+          final blocks = find.descendant(
+            of: find.byType(AideaMessageActions),
+            matching: find.byType(AideaCodeBlock),
+          );
+          return mode == 'other' ? blocks.first : blocks;
+        }
         final panel = t
             .widget<AideaSplitPane>(find.byType(AideaSplitPane))
             .panel;
@@ -132,7 +153,8 @@ void main() {
         }
       });
       await t.pumpAndSettle();
-      if (copyButton().evaluate().isNotEmpty) await ui.tap(t, copyButton());
+      expect(copyButton(), findsOneWidget);
+      await ui.tap(t, copyButton());
       if (mode == 'replace' || mode == 'same-code') {
         expect(copies, isEmpty);
         expect(
