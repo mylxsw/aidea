@@ -100,7 +100,7 @@ void main() {
             (w) =>
                 w is Text &&
                 w.style?.fontWeight == FontWeight.w700 &&
-                {'5299', '7499', '7999', '5999'}.contains(w.data),
+                {'¥5,299', '¥7,499', '¥7,999', '¥5,999'}.contains(w.data),
           ),
         )
         .map((w) => w.data)
@@ -119,7 +119,7 @@ void main() {
     expect(offsets, orderedEquals([...offsets]..sort()));
     expect(offsets.toSet(), hasLength(ranked.length));
     await t.pumpWidget(const SizedBox());
-    expect([min, ...winners], [true, '5299']);
+    expect([min, ...winners], [true, '¥5,299']);
   });
 
   for (final intro in [false, true]) {
