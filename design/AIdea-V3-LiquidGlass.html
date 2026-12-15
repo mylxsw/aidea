@@ -268,6 +268,7 @@ body.z1 #scaler{position:relative;left:auto;top:auto;margin:40px auto;transform:
 .bi.l{width:36px;height:36px;border-radius:10px}
 .touch .bi{width:24px;height:24px;border-radius:7px}
 .touch .bi.m{width:32px;height:32px;border-radius:9px}
+.touch .bi.l{width:40px;height:40px;border-radius:11px}
 .appicon{width:30px;height:30px;flex:none;display:block}
 .appicon img{width:100%;height:100%;display:block}
 
@@ -942,6 +943,88 @@ body.z1 #scaler{position:relative;left:auto;top:auto;margin:40px auto;transform:
 .savebar.stick{position:sticky;bottom:-26px;z-index:3;margin:16px -24px -26px;padding:12px 24px 16px;background:var(--g-thick);-webkit-backdrop-filter:blur(24px) saturate(1.6);backdrop-filter:blur(24px) saturate(1.6);border-top:.5px solid var(--sep)}
 .app.rt .savebar.stick{background:var(--bg2);-webkit-backdrop-filter:none;backdrop-filter:none}
 .phone .savebar.stick{bottom:-60px;margin:16px -16px -60px;padding:12px 16px 34px}
+
+/* add provider / models — progressive 3-step flow */
+.addlead{font-size:13px;color:var(--label2);line-height:1.55;padding:0 4px;margin:0}
+.touch .addlead{font-size:15px}
+.stepT{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:700;color:var(--label);padding:18px 4px 8px;min-height:24px}
+.touch .stepT{font-size:15px;padding:22px 6px 9px}
+.stepT .n{width:20px;height:20px;border-radius:50%;background:var(--accentTint);color:var(--accent);font-size:11.5px;font-weight:800;display:grid;place-items:center;flex:none;font-variant-numeric:tabular-nums}
+.stepT .n.done{background:var(--positive);color:#fff}
+.stepT .n svg{width:12px;height:12px;stroke-width:2.8}
+.stepT .r{margin-left:auto;display:flex;align-items:center;gap:8px;font-weight:500}
+.pgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(118px,1fr));gap:8px}
+.phone .pgrid{grid-template-columns:repeat(3,minmax(0,1fr))}
+.pcard{position:relative;display:flex;flex-direction:column;align-items:flex-start;gap:9px;padding:12px 12px 11px;border-radius:14px;background:var(--card);box-shadow:0 0 0 .5px var(--hair);text-align:left;min-width:0;transition:box-shadow .18s,transform .12s,background .15s}
+.pcard:hover{box-shadow:0 0 0 .5px var(--hair),0 6px 18px rgba(0,0,0,.07)}
+.app.dark .pcard:hover{background:color-mix(in srgb,var(--card) 88%,#fff)}
+.pcard:active{transform:scale(.97)}
+.pcard:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.pcard .tx{display:block;min-width:0;width:100%}
+.pcard b{display:block;font-size:13px;font-weight:600;color:var(--label);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pcard .s{display:block;font-size:11.5px;color:var(--label3);margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.touch .pcard b{font-size:14.5px}.touch .pcard .s{font-size:12.5px}
+.pcard .have{position:absolute;top:9px;right:9px;width:16px;height:16px;border-radius:50%;background:var(--positive);color:#fff;display:grid;place-items:center}
+.pcard .have svg{width:10px;height:10px;stroke-width:3}
+.pcard.custom{grid-column:span 2;flex-direction:row;align-items:center;gap:10px;background:transparent;box-shadow:inset 0 0 0 1px var(--sep);border:1px dashed color-mix(in srgb,var(--label3) 55%,transparent);padding:11px}
+.pcard.custom:hover{background:var(--hover)}
+.addf{padding:2px 14px 14px}
+.touch .addf{padding:4px 16px 16px}
+.addf .field>label .opt{font-weight:400;color:var(--label3)}
+.lnkbtn{margin-left:auto;color:var(--accent);font-size:12px;font-weight:500;white-space:nowrap}
+.touch .lnkbtn{font-size:13px}
+.lnkbtn:hover{text-decoration:underline}
+.baserow{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--label3);margin:-2px 2px 14px;min-width:0}
+.touch .baserow{font-size:13px}
+.baserow>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.baserow code{font-family:var(--mono);font-size:11.5px;color:var(--label2)}
+.btn.tint{background:var(--accentTint);color:var(--accent)}
+.app.dark .btn.tint{color:#FF9466}
+.tpls{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:11.5px;color:var(--label3);margin-top:2px}
+.touch .tpls{font-size:12.5px}
+.chip.sm{height:24px;padding:0 10px;font-size:12px}
+.touch .chip.sm{height:30px;padding:0 12px;font-size:13px}
+.mtool{display:flex;gap:8px;align-items:center;margin:0 0 8px}
+.mtool .fld{flex:1;min-width:0}
+.mtool .chip{height:var(--ctl);flex:none}
+.mtool .chip svg{width:13px;height:13px}
+.phone .mtool{flex-wrap:wrap}.phone .mtool .fld{flex:1 0 100%}.phone .mtool .chip{flex:1;justify-content:center}
+.mname{display:flex!important;align-items:center;gap:6px;min-width:0}
+.mname .nm{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.setrow .k b .nm{display:block;font-size:inherit;color:inherit;margin-top:0}
+.setrow .k b .mtag{display:inline-block;margin-top:0;font-size:10px;color:var(--accent)}
+.setrow .k b .mtag.g{color:var(--label2)}.setrow .k b .mtag.n{color:var(--blue)}
+.touch .setrow .k b .mtag{font-size:10.5px}
+.phone .mdef:not(.link) .lbl{display:none}
+.phone .mdef:not(.link){padding:0 8px}
+.mtag{font-size:10px;font-weight:700;color:var(--accent);background:var(--accentTint);padding:1px 6px;border-radius:5px;flex:none;line-height:1.5}
+.mtag.g{color:var(--label2);background:var(--fill2);box-shadow:inset 0 0 0 .5px var(--hair)}
+.mtag.n{color:var(--blue);background:color-mix(in srgb,var(--blue) 12%,transparent)}
+.chevr svg{transition:transform .22s cubic-bezier(.3,1.3,.5,1)}
+.chevr.open svg{transform:rotate(90deg)}
+.manrow:before{content:"";position:absolute;top:0;left:14px;right:0;height:.5px;background:var(--sep)}
+.manrow .k b{color:var(--accent)}
+.manrow .pl{width:28px;height:28px;border-radius:8px;display:grid;place-items:center;background:var(--accentTint);color:var(--accent);flex:none}
+.manual{padding:0 14px 12px 54px}
+.touch .manual{padding:0 16px 14px 56px}
+.manual .agree{margin-top:8px;display:flex;align-items:center;gap:8px;font-size:12px;color:var(--label2);cursor:pointer}
+.touch .manual .agree{font-size:13px}
+.inp.mono,.fld input.mono{font-family:var(--mono);font-size:12.5px}
+.touch .inp.mono{font-size:15px}
+textarea.inp.ta{height:auto;min-height:60px;padding:8px 12px;border-radius:12px;line-height:1.5;resize:vertical;display:block}
+.advb{padding:0 14px 14px;border-top:.5px solid var(--sep)}
+.touch .advb{padding:0 16px 16px}
+.advb .choice{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.phone .advb .choice{grid-template-columns:repeat(2,minmax(0,1fr))}
+.advb .choice button{flex-direction:column;align-items:flex-start;gap:1px;padding:7px 10px;text-align:left;min-width:0}
+.advb .choice b{font-size:12.5px;font-weight:600;white-space:nowrap}
+.advb .choice small{font-size:11px;color:var(--label3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.touch .advb .choice b{font-size:14px}.touch .advb .choice small{font-size:12px}
+.f2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.phone .f2{grid-template-columns:1fr;gap:0}
+.f2 .field{min-width:0}
+.swrow{display:flex;align-items:center;gap:10px;min-height:var(--ctl);font-size:12px;color:var(--label3)}
+.touch .swrow{font-size:13px}
 .setrow .k b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .setrow:has(>.seg) .k{min-width:max-content}
 .phone .setrow .seg.flat button{padding:0 10px}
@@ -1141,6 +1224,47 @@ function freshProviders(){return [
    {id:'or-llama',name:'Llama 4 Maverick',tag:'开源',ctx:'1M',vision:1,tools:1,think:[],on:true,cost:1}]},
 ];}
 let PROV=freshProviders();
+/* 添加服务商：预设（品牌图标 + 友好名称 + 官方地址 + 默认协议）与可拉取的模型目录（演示数据） */
+const ADDP=[
+ {k:'openai',name:'OpenAI',sub:'GPT 系列',img:'openai',base:'https://api.openai.com/v1',proto:'responses',keyHint:'sk-…',keyUrl:'platform.openai.com'},
+ {k:'anthropic',name:'Anthropic',sub:'Claude',img:'claude',base:'https://api.anthropic.com',proto:'anthropic',keyHint:'sk-ant-…',keyUrl:'console.anthropic.com'},
+ {k:'google',name:'Google',sub:'Gemini',img:'gemini',base:'https://generativelanguage.googleapis.com',proto:'gemini',keyHint:'AIza…',keyUrl:'aistudio.google.com'},
+ {k:'deepseek',name:'DeepSeek',sub:'深度求索',img:'deepseek',base:'https://api.deepseek.com',proto:'chat',keyHint:'sk-…',keyUrl:'platform.deepseek.com'},
+ {k:'qwen',name:'通义千问',sub:'阿里云百炼',img:'qwen',base:'https://dashscope.aliyuncs.com/compatible-mode/v1',proto:'chat',keyHint:'sk-…',keyUrl:'bailian.console.aliyun.com'},
+ {k:'openrouter',name:'OpenRouter',sub:'300+ 模型聚合',img:'openrouter',base:'https://openrouter.ai/api/v1',proto:'chat',keyHint:'sk-or-…',keyUrl:'openrouter.ai/keys'},
+ {k:'moonshot',name:'Kimi',sub:'月之暗面',img:'kimi',base:'https://api.moonshot.cn/v1',proto:'chat',keyHint:'sk-…',keyUrl:'platform.moonshot.cn'},
+ {k:'zhipu',name:'智谱 GLM',sub:'Z.ai',img:'zai',base:'https://open.bigmodel.cn/api/paas/v4',proto:'chat',keyHint:'…',keyUrl:'open.bigmodel.cn'},
+ {k:'doubao',name:'豆包',sub:'火山方舟',img:'doubao',base:'https://ark.cn-beijing.volces.com/api/v3',proto:'chat',keyHint:'…',keyUrl:'console.volcengine.com/ark'},
+ {k:'minimax',name:'MiniMax',sub:'海螺 AI',img:'minimax',base:'https://api.minimaxi.com/v1',proto:'chat',keyHint:'…',keyUrl:'platform.minimaxi.com'},
+ {k:'custom',name:'自定义兼容服务',sub:'OneAPI / Ollama / 自建网关',img:null,custom:true,proto:'chat'},
+];
+const TH4=['关闭','低','中','高'],THO=['最少','低','中','高'],THON=['关闭','开启'],THA=['始终开启'];
+/* [模型 ID, 显示名称, 思考档位, 看图, 工具, 上下文, 推荐] */
+const CAT={
+ openai:[['gpt-5','GPT-5',THO,1,1,'400K',1],['gpt-5-mini','GPT-5 mini',THO,1,1,'400K',1],['gpt-5-nano','GPT-5 nano',THO,1,1,'400K',0],['o3','o3',['低','中','高'],1,1,'200K',0],['o4-mini','o4-mini',['低','中','高'],1,1,'200K',0],['gpt-4.1','GPT-4.1',[],1,1,'1M',0],['gpt-4.1-mini','GPT-4.1 mini',[],1,1,'1M',0],['gpt-4o','GPT-4o',[],1,1,'128K',0]],
+ anthropic:[['claude-opus-5-5','Claude Opus 5.5',TH4,1,1,'200K',1],['claude-sonnet-5-5','Claude Sonnet 5.5',TH4,1,1,'200K',1],['claude-haiku-5-5','Claude Haiku 5.5',['关闭','低'],1,1,'200K',1],['claude-opus-4-1','Claude Opus 4.1',TH4,1,1,'200K',0],['claude-sonnet-4-5','Claude Sonnet 4.5',TH4,1,1,'200K',0]],
+ google:[['gemini-2.5-pro','Gemini 2.5 Pro',['低','中','高'],1,1,'1M',1],['gemini-2.5-flash','Gemini 2.5 Flash',TH4,1,1,'1M',1],['gemini-2.5-flash-lite','Gemini 2.5 Flash-Lite',TH4,1,1,'1M',0],['gemini-2.0-flash','Gemini 2.0 Flash',[],1,1,'1M',0]],
+ deepseek:[['deepseek-chat','DeepSeek V3.2',THON,0,1,'128K',1],['deepseek-reasoner','DeepSeek R1',THA,0,0,'128K',1]],
+ qwen:[['qwen3-max','Qwen3 Max',THON,0,1,'256K',1],['qwen-plus','Qwen Plus',THON,0,1,'128K',1],['qwen-turbo','Qwen Turbo',THON,0,1,'1M',0],['qwen3-vl-plus','Qwen3 VL Plus',THON,1,1,'256K',0],['qwen3-coder-plus','Qwen3 Coder Plus',[],0,1,'1M',0]],
+ openrouter:[['meta-llama/llama-4-maverick','Llama 4 Maverick',[],1,1,'1M',1],['anthropic/claude-sonnet-5.5','Claude Sonnet 5.5',TH4,1,1,'200K',1],['openai/gpt-5','GPT-5',THO,1,1,'400K',1],['google/gemini-2.5-pro','Gemini 2.5 Pro',['低','中','高'],1,1,'1M',0],['deepseek/deepseek-chat-v3.2','DeepSeek V3.2',THON,0,1,'128K',0],['qwen/qwen3-235b-a22b','Qwen3 235B',THON,0,1,'128K',0],['mistralai/mistral-large','Mistral Large',[],0,1,'128K',0],['x-ai/grok-4','Grok 4',THA,1,1,'256K',0]],
+ moonshot:[['kimi-k2','Kimi K2',[],0,1,'256K',1],['kimi-k2-thinking','Kimi K2 Thinking',THA,0,1,'256K',1],['kimi-k2-turbo','Kimi K2 Turbo',[],0,1,'256K',0],['moonshot-v1-128k-vision','Moonshot V1 Vision',[],1,0,'128K',0]],
+ zhipu:[['glm-4.6','GLM-4.6',THON,0,1,'200K',1],['glm-4.5-air','GLM-4.5 Air',THON,0,1,'128K',0],['glm-4.5v','GLM-4.5V',THON,1,1,'64K',0]],
+ doubao:[['doubao-seed-1-6','Doubao Seed 1.6',['关闭','自动','开启'],1,1,'256K',1],['doubao-seed-1-6-flash','Doubao Seed 1.6 Flash',['关闭','自动','开启'],1,1,'256K',0],['doubao-seed-1-6-thinking','Doubao Seed 1.6 Thinking',THA,1,1,'256K',0]],
+ minimax:[['MiniMax-M2','MiniMax-M2',THA,0,1,'200K',1],['MiniMax-Text-01','MiniMax-Text-01',[],0,1,'1M',0]],
+ custom:[['qwen2.5:14b','qwen2.5:14b',[],0,1,'32K',1],['llama3.1:8b','llama3.1:8b',[],0,1,'128K',1],['deepseek-r1:14b','deepseek-r1:14b',THA,0,0,'128K',0],['gemma3:12b','gemma3:12b',[],1,0,'128K',0],['mistral-nemo','mistral-nemo',[],0,1,'128K',0]],
+};
+const HIDDEN={openai:14,google:6,qwen:9,openrouter:41,zhipu:3,doubao:5,minimax:2,custom:2};
+const PROTOS=[['chat','OpenAI Chat','最通用的兼容格式'],['responses','Responses','OpenAI 新接口'],['anthropic','Anthropic','Messages API'],['gemini','Gemini','Google 原生']];
+const TPLS=[['Ollama（本机）','Ollama','http://localhost:11434/v1'],['LM Studio','LM Studio','http://localhost:1234/v1'],['OneAPI / New API','OneAPI','https://oneapi.example.com/v1']];
+const freshAdd=()=>({pick:null,name:'',base:'',key:'',keyShow:false,baseEdit:false,fetch:null,fetched:false,models:[],q:'',recOnly:false,def:null,manual:false,think:false,adv:false,proto:'chat',pid:'',path:'',budget:'',usage:true,headers:''});
+const addP=()=>S.add&&S.add.pick?ADDP.find(x=>x.k===S.add.pick):null;
+const hostOf=u=>{try{return new URL(u).host}catch(e){return u||''}};
+const isLocalUrl=u=>/^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]|192\.168\.|10\.|[\w-]+\.local\b)/i.test(u||'');
+function catModel(k,[mid,name,think,vision,tools,ctx,rec]){
+  const pv=PROV.find(p=>p.id===k&&p.on&&p.mode==='byok'&&p.key),ex=pv&&pv.models.find(m=>m.name===name);
+  return {mid,name,think:think.slice(),vision,tools,ctx,rec:!!rec,on:!!rec||!!(ex&&ex.on),have:!!ex};
+}
+const modelTag=m=>m.manual?'自定义':m.think.length?'推理':m.vision?'多模态':'通用';
 const allModels=()=>PROV.flatMap(p=>p.models.map(m=>Object.assign({prov:p},m)));
 const enabledModels=()=>PROV.filter(p=>p.on).flatMap(p=>p.models.filter(m=>m.on).map(m=>Object.assign({prov:p},m)));
 const modelById=id=>allModels().find(m=>m.id===id);
@@ -1823,7 +1947,7 @@ function authView(){
    Settings — one set of pages; window (iPad / Mac / PC) or push stack (iPhone)
    ===================================================================== */
 const SETCATS=[['account','账户与安全','user','#8E8E93'],['quota','智慧果与邀请','fruit','#D4572C'],['models','模型与服务商','layers','#4C7BB5'],['general','通用','gear','#636366'],['keys','AIdea API Key','key','#C9962B'],['system','系统与诊断','pulse','#3E8E6E'],['about','关于','info','#8A64B0']];
-const SUBT={prov:()=>provE()?.name||'服务商',password:'修改密码',bindphone:'更换手机号',destroy:'注销账号',status:'服务状态',diag:'故障诊断',root:'设置'};
+const SUBT={prov:()=>provE()?.name||'服务商',addprov:'添加服务商或模型',password:'修改密码',bindphone:'更换手机号',destroy:'注销账号',status:'服务状态',diag:'故障诊断',root:'设置'};
 function setTitle(p){const c=SETCATS.find(x=>x[0]===p);if(c)return c[1];const t=SUBT[p];return typeof t==='function'?t():t||''}
 const provE=()=>S.provEdit;
 const sw=(on,act,attrs='',dis)=>`<span class="switch ${on?'on':''} ${dis?'dis':''}" data-act="${act}" ${attrs} role="switch" aria-checked="${!!on}" tabindex="0"></span>`;
@@ -1883,9 +2007,10 @@ function setBody(p){
     <div class="grp"><div class="setrow">${sicon('star','#D4572C')}<div class="k"><b>默认模型</b><span>新对话使用</span></div><button class="mpick" data-act="defmodel" style="font-weight:500">${bi(d.prov.img)}<span class="nm">${esc(d.name)}</span>${ic('chevD','xs')}</button></div></div>
     <div class="secT">服务商<span class="count" style="margin-left:auto">${PROV.filter(p=>p.on).length} / ${PROV.length} 已启用</span></div>
     <div class="grp">${PROV.map(p=>`<div class="setrow lnk" data-act="provopen" data-id="${p.id}" role="button" tabindex="0">${bi(p.img,'m')}<div class="k"><b>${esc(p.name)}</b><span>${p.on?`${p.mode==='byok'?'自有厂商密钥':'AIdea 托管 · 智慧果'} · ${p.models.filter(m=>m.on).length} 个模型`:'未启用'}</span></div>${p.on?(p.mode==='byok'&&!p.verified?`<span class="status mid"><span class="dot"></span>未验证</span>`:`<span class="status ok"><span class="dot"></span>可用</span>`):`<span class="status idle"><span class="dot"></span>关闭</span>`}<span class="chevr">${ic('chevR','s')}</span></div>`).join('')}</div>
-    <div style="margin-top:10px"><button class="btn" data-act="addprov">${ic('plus','s')}添加 OpenAI 兼容服务</button></div>
-    <div class="foot-note">托管：通过 AIdea 服务调用，按智慧果计费。自有 Key：直接使用你的服务商账户，不消耗智慧果。</div>`;}
+    <div style="margin-top:10px"><button class="btn" data-act="addprov">${ic('plus','s')}添加服务商或模型</button></div>
+    <div class="foot-note">托管：通过 AIdea 服务调用，按智慧果计费。自有 Key：直接使用你的服务商账户，不消耗智慧果。添加时只需选服务商、填 API Key，再点选要用的模型。</div>`;}
   case 'prov': return provDetail();
+  case 'addprov': return addProvPage();
   case 'general': return `${isPhone()?'':'<div class="secT">通用</div>'}<div class="grp">${generalRows(false)}</div>
     <div class="secT">对话</div><div class="grp">
       <div class="setrow"><div class="k"><b>发送消息</b></div><div class="seg flat" data-seg="ssend"><button class="${S.sendKey==='enter'?'on':''}" data-act="ssend" data-v="enter">Enter</button><button class="${S.sendKey==='mod'?'on':''}" data-act="ssend" data-v="mod">${MOD()}Enter</button><i class="lens"></i></div></div>
@@ -1933,14 +2058,75 @@ function provDetail(){
    ${p.mode==='byok'?`<div class="field"><label>厂商 API Key</label><label class="fld">${ic('key','s')}<input id="pv_key" type="password" autocomplete="off" placeholder="${p.key?'已保存 · '+maskKey(p.key)+'，留空不修改':'sk-…'}" value="${esc(p.keyDraft||'')}"><button class="ib" data-act="eye" data-for="pv_key" title="显示">${ic('eye','s')}</button></label>
       ${warnLine().replace('请勿输入真实手机号、邮箱、密码或验证码。输入只用于本页校验，不会发送或保存。','请勿填写真实 API Key。内容只留在本页内存里，不会发送、不会写入存储，刷新即清除。')}</div>
      <div class="field"><label>接口地址</label><label class="fld">${ic('link','s')}<input id="pv_base" value="${esc(p.base)}" placeholder="https://…/v1" spellcheck="false"></label><div class="hint">${p.compat?'兼容 OpenAI Chat Completions 格式':'可改为代理或兼容地址；留空使用官方地址'}</div></div>`:''}
-   <div class="secT">模型<span class="count" style="margin-left:auto">开启的模型出现在聊天的模型列表里</span></div>
-   <div class="grp">${p.models.length?p.models.map(m=>`<div class="setrow"><div class="k"><b style="display:flex;align-items:center;gap:6px">${esc(m.name)}${(p.defPick||S.defModel)===m.id?'<span class="def" style="font-size:10px;font-weight:700;color:var(--accent);background:var(--accentTint);padding:1px 6px;border-radius:5px">默认</span>':''}</b><div class="capchips">${m.think.length?`<i class="th">思考 · ${m.think.length===1?m.think[0]:m.think.join('/')}</i>`:'<i>不支持思考</i>'}${m.vision?'<i>看图</i>':''}${m.tools?'<i>工具</i>':''}<i>${m.ctx}</i></div></div>
-      <button class="tbtn sm ${(p.defPick||S.defModel)===m.id?'link':''}" data-act="mdefault" data-id="${m.id}" ${m.on&&p.on?'':'disabled'} title="设为默认">${ic('star','xs')}${(p.defPick||S.defModel)===m.id?'默认':'设为默认'}</button>${sw(m.on,'mtoggle',`data-id="${m.id}"`)}</div>`).join(''):`<div class="empty" style="padding:22px">${ic('layers')}<div>还没有模型，在下面添加模型 ID</div></div>`}</div>
-   ${p.compat?`<div class="field"><label>添加模型</label><div style="display:flex;gap:8px"><input class="inp" id="pv_mid" placeholder="模型 ID，如 qwen2.5-72b-instruct" spellcheck="false"><button class="btn" data-act="addmodel">添加</button></div><label class="agree" style="margin-top:4px" data-act="addthink"><span class="chk ${S.addThink?'on':''}">${ic('check')}</span><span>支持思考参数（reasoning_effort）</span></label></div>`:''}
+   <div class="secT">模型<span class="count">${p.models.filter(m=>m.on).length} / ${p.models.length} 已开启</span><button class="tbtn link" data-act="provsync" ${p.sync?'disabled':''} title="从接口读取这个服务商当前可用的模型">${p.sync?spinSvg(12)+'正在同步…':ic('refresh','xs')+'同步模型列表'}</button></div>
+   <div class="grp">${p.models.length?p.models.map(m=>`<div class="setrow"><div class="k"><b style="display:flex;align-items:center;gap:6px">${esc(m.name)}${(p.defPick||S.defModel)===m.id?'<span class="def" style="font-size:10px;font-weight:700;color:var(--accent);background:var(--accentTint);padding:1px 6px;border-radius:5px">默认</span>':''}${m.fresh?'<span class="mtag n">新</span>':''}</b><div class="capchips">${m.think.length?`<i class="th">思考 · ${m.think.length===1?m.think[0]:m.think.join('/')}</i>`:'<i>不支持思考</i>'}${m.vision?'<i>看图</i>':''}${m.tools?'<i>工具</i>':''}<i>${m.ctx}</i></div></div>
+      <button class="tbtn sm ${(p.defPick||S.defModel)===m.id?'link':''}" data-act="mdefault" data-id="${m.id}" ${m.on&&p.on?'':'disabled'} title="设为默认">${ic('star','xs')}${(p.defPick||S.defModel)===m.id?'默认':'设为默认'}</button>${sw(m.on,'mtoggle',`data-id="${m.id}"`)}</div>`).join(''):`<div class="empty" style="padding:22px">${ic('layers')}<div>还没有模型，点右上角「同步模型列表」自动获取</div></div>`}
+   ${p.compat||p.mode==='byok'?`<div class="setrow lnk manrow" data-act="pvmanual" role="button" tabindex="0" aria-expanded="${!!p.manualOpen}"><span class="pl">${ic('plus','s')}</span><div class="k"><b>没找到？手动补充模型 ID</b><span>适合刚发布或私有部署的模型，一次添加一个</span></div><span class="chevr ${p.manualOpen?'open':''}">${ic('chevR','s')}</span></div>
+   ${p.manualOpen?`<div class="manual"><div style="display:flex;gap:8px"><input class="inp mono" id="pv_mid" placeholder="例如 gpt-5-pro，回车添加" spellcheck="false"><button class="btn" data-act="addmodel">添加</button></div><label class="agree" data-act="addthink"><span class="chk ${S.addThink?'on':''}">${ic('check')}</span><span>这个模型支持思考（推理）</span></label></div>`:''}`:''}</div>
+   <div class="foot-note">开启的模型会出现在聊天的模型列表里。${p.mode==='hosted'?'托管模型由 AIdea 维护，同步即可获得新上线的模型。':''}</div>
    ${t?`<div class="testres ${t.s}">${t.s==='run'?spinSvg(16):ic(t.s==='ok'?'check':'warn','s')}<div><b>${t.h}</b>${t.d?`<span>${t.d}</span>`:''}</div></div>`:''}
    <div class="savebar stick"><span class="count">${p.dirty?'有未保存的修改':'已保存'}</span>${p.custom?`<button class="btn danger" data-act="delprov">删除</button>`:''}<button class="btn" data-act="provtest" ${t&&t.s==='run'?'disabled':''}>测试连接</button><button class="btn pri" data-act="provsave" ${p.dirty?'':'disabled'}>保存</button></div>`;
 }
 const maskKey=k=>k?k.slice(0,7)+'…'+k.slice(-4):'';
+/* 添加服务商或模型：① 选服务商 → ② 填 Key 并连接 → ③ 点选模型；工程参数收进「高级选项」 */
+const stepT=(n,t,done,r='')=>`<div class="stepT"><span class="n ${done?'done':''}">${done?ic('check'):n}</span><span>${t}</span>${r?`<span class="r">${r}</span>`:''}</div>`;
+function addProvPage(){
+  const a=S.add||(S.add=freshAdd()),P=addP();
+  const head=isPhone()?'':subHead('添加服务商或模型');
+  if(!P) return `${head}<p class="addlead">选一个服务商，填好 API Key，就能把它的模型加进聊天。接口地址和推荐模型会自动填好。</p>
+    ${stepT(1,'选择服务商')}
+    <div class="pgrid">${ADDP.map(x=>{const have=!x.custom&&PROV.some(p=>p.id===x.k&&p.mode==='byok'&&p.key&&p.on);return `<button class="pcard ${x.custom?'custom':''}" data-act="addpick" data-k="${x.k}" aria-label="${esc(x.name)}">${bi(x.img,'l')}<span class="tx"><b>${esc(x.name)}</b><span class="s">${esc(x.sub)}</span></span>${have?`<i class="have" title="已接入">${ic('check')}</i>`:''}</button>`}).join('')}</div>
+    <div class="foot-note">带 ✓ 的服务商已用你的 Key 接入，再次添加可补充模型。密钥只保存在这台设备上。</div>`;
+  const ex=!P.custom&&PROV.find(p=>p.id===a.pid&&p.on&&(p.mode==='hosted'||p.key)),f=a.fetch,run=f&&f.s==='run',ok=f&&f.s==='ok';
+  const on=a.models.filter(m=>m.on).length;
+  const title=P.custom?(a.name||'自定义兼容服务'):P.name;
+  const s1=`${stepT(1,'服务商',true)}
+   <div class="grp"><div class="provhead">${bi(P.img,'l')}<div class="tx"><b>${esc(title)}</b><span>${P.custom?'兼容 OpenAI 接口的服务，如 OneAPI、Ollama、LM Studio':ex?(ex.mode==='byok'?'已用你的 Key 接入 · 可以更新 Key 或补充模型':'当前由 AIdea 托管 · 可改用你自己的 Key'):'官方地址和推荐模型已自动填好'}</span></div><button class="btn sm" data-act="addrepick">更换</button></div></div>`;
+  const custF=P.custom?`<div class="field"><label>显示名称</label><input class="inp" id="ad_name" value="${esc(a.name)}" placeholder="例如：公司网关、Ollama" maxlength="24"></div>
+     <div class="field"><label>接口地址</label><label class="fld">${ic('link','s')}<input id="ad_base" value="${esc(a.base)}" placeholder="https://api.example.com/v1" spellcheck="false" autocomplete="off"></label>
+       <div class="tpls"><span>快速填入</span>${TPLS.map((t,i)=>`<button class="chip sm" data-act="addtpl" data-i="${i}">${t[0]}</button>`).join('')}</div></div>`:'';
+  const keyF=`<div class="field"><label>API Key${P.custom?'<span class="opt">· 本机服务可不填</span>':''}${P.keyUrl?`<button class="lnkbtn" data-act="addkeyhelp">在哪里获取？</button>`:''}</label>
+     <label class="fld">${ic('key','s')}<input id="ad_key" type="${a.keyShow?'text':'password'}" autocomplete="off" spellcheck="false" placeholder="${P.custom?'没有可以留空':`粘贴你的 API Key，形如 ${P.keyHint}`}" value="${esc(a.key)}"><button class="ib" data-act="addeye" title="${a.keyShow?'隐藏':'显示'}">${ic(a.keyShow?'eyeoff':'eye','s')}</button></label>
+     <div class="hint">只保存在这台设备上 · 演示环境请勿填写真实 Key</div></div>`;
+  const baseF=P.custom?'':a.baseEdit?`<div class="field"><label>接口地址<button class="lnkbtn" data-act="addbasereset">恢复官方地址</button></label><label class="fld">${ic('link','s')}<input id="ad_base" value="${esc(a.base)}" placeholder="${esc(P.base)}" spellcheck="false" autocomplete="off"></label><div class="hint">使用中转或代理时才需要修改，需以 https:// 开头</div></div>`
+    :`<div class="baserow">${ic('link','xs')}<span>默认官方地址 <code>${esc(hostOf(a.base||P.base))}</code></span><button class="lnkbtn" data-act="addbase">使用中转或代理？</button></div>`;
+  const conn=`<button class="btn ${a.fetched?'':'tint'} wide" data-act="addfetch" ${run?'disabled':''}>${run?spinSvg(14)+'正在连接…':ic(a.fetched?'refresh':'spark','s')+(a.fetched?'重新获取模型':'连接并获取模型')}</button>`;
+  const res=f?`<div class="testres ${f.s}">${run?spinSvg(16):ic(ok?'check':'warn','s')}<div><b>${f.h}</b>${f.d?`<span>${f.d}</span>`:''}</div></div>`:'';
+  const s2=`${stepT(2,'连接账户',ok)}<div class="grp addf">${custF}${keyF}${baseF}${conn}${res}</div>`;
+  const s3=`${stepT(3,'选择模型',false,`<span class="count" id="ad_cnt">${on?`已选 ${on} 个`:'还没有选择'}</span>`)}
+   ${a.models.length?`<div class="mtool"><label class="fld">${ic('search','s')}<input id="ad_q" placeholder="搜索 ${a.models.length} 个模型" value="${esc(a.q)}" spellcheck="false" autocomplete="off"></label><button class="chip" data-act="addrec">${ic('check','xs')}全选推荐</button><button class="chip ${a.recOnly?'on':''}" data-act="addreconly" aria-pressed="${a.recOnly}">仅看推荐</button></div>`:''}
+   <div class="grp" id="ad_list">${addListHtml()}</div>
+   ${!a.fetched&&a.models.length?'<div class="foot-note">先列出了精选推荐。连接后会自动获取这个服务商的完整模型列表。</div>':''}`;
+  const adv=`<div class="grp" style="margin-top:16px"><div class="setrow lnk" data-act="addadv" role="button" tabindex="0" aria-expanded="${a.adv}">${sicon('gear','#8E8E93')}<div class="k"><b>高级选项</b><span>接口协议、内部标识、请求路径与请求头 · 一般无需修改</span></div><span class="chevr ${a.adv?'open':''}">${ic('chevR','s')}</span></div>
+   ${a.adv?`<div class="advb">
+     <div class="field"><label>接口协议</label><div class="choice">${PROTOS.map(([k,l,d])=>`<button class="${a.proto===k?'on':''}" data-act="addproto" data-v="${k}"><b>${l}</b><small>${d}</small></button>`).join('')}</div><div class="hint">${P.custom?'大多数兼容服务选「OpenAI Chat」即可':`已按 ${esc(P.name)} 自动选择，通常不用改`}</div></div>
+     <div class="f2"><div class="field"><label>内部标识 ID</label><input class="inp mono" id="ad_pid" value="${esc(a.pid)}" spellcheck="false" autocomplete="off"><div class="hint">改成新的标识，可以再接入一个同服务商的账户</div></div>
+       <div class="field"><label>自定义路径</label><input class="inp mono" id="ad_path" value="${esc(a.path)}" placeholder="${{anthropic:'/v1/messages',responses:'/responses',gemini:'/v1beta/models'}[a.proto]||'/chat/completions'}" spellcheck="false" autocomplete="off"><div class="hint">留空使用协议的默认路径</div></div></div>
+     <div class="f2"><div class="field"><label>思考预算</label><input class="inp mono" id="ad_budget" value="${esc(a.budget)}" placeholder="自动" inputmode="numeric" autocomplete="off"><div class="hint">推理模型最多使用的思考 token 数</div></div>
+       <div class="field"><label>流式用量统计</label><div class="swrow">${sw(a.usage,'addusage')}<span>${a.usage?'已开启':'已关闭'} · 中转不支持时关闭</span></div></div></div>
+     <div class="field" style="margin-bottom:0"><label>自定义请求头</label><textarea class="inp mono ta" id="ad_headers" rows="2" placeholder="每行一个，例如 HTTP-Referer: https://aidea.app" spellcheck="false">${esc(a.headers)}</textarea></div>
+   </div>`:''}</div>`;
+  const sb=`<div class="savebar stick"><span class="count">${on?`${ex?`将为 ${esc(P.name)} 启用`:'将添加'} ${on} 个模型`:'至少开启一个模型'}</span><button class="btn" data-act="setback">取消</button><button class="btn pri" data-act="addsave" ${on&&!run?'':'disabled'}>${ex?'更新':'添加'}</button></div>`;
+  return head+s1+s2+s3+adv+sb;
+}
+function addListHtml(){
+  const a=S.add;if(!a) return '';
+  const q=(a.q||'').trim().toLowerCase();
+  const list=a.models.filter(m=>(!a.recOnly||m.rec||m.manual)&&(!q||m.name.toLowerCase().includes(q)||m.mid.toLowerCase().includes(q)));
+  const rows=list.map(m=>{const d=a.def===m.mid,id=esc(m.mid);return `<div class="setrow"><div class="k"><b class="mname" title="${id}"><span class="nm">${esc(m.name)}</span>${m.rec?'<span class="mtag">推荐</span>':''}${m.manual?'<span class="mtag g">手动</span>':''}${m.have?'<span class="mtag g">已在用</span>':''}</b><div class="capchips">${m.think.length?'<i class="th">推理</i>':''}${m.vision?'<i>看图</i>':''}${m.tools?'<i>工具</i>':''}<i>${m.ctx}</i></div></div>
+     <button class="tbtn sm mdef ${d?'link':''}" data-act="adddef" data-id="${id}" title="设为新对话的默认模型">${ic('star','xs')}<span class="lbl">${d?'默认':'设为默认'}</span></button>${sw(m.on,'addtoggle',`data-id="${id}" aria-label="${esc(m.name)}"`)}</div>`}).join('');
+  const empty=!a.models.length?`<div class="empty" style="padding:24px 20px">${ic('layers')}<div>${a.pick==='custom'?'填好接口地址后点「连接并获取模型」<br>这里会自动列出可用的模型':'点「连接并获取模型」获取可用模型'}</div></div>`
+    :!list.length?`<div class="empty" style="padding:22px">${ic('search')}<div>没有匹配“${esc(a.q.trim())}”的模型</div></div>`:'';
+  const man=`<div class="setrow lnk manrow" data-act="addmanual" role="button" tabindex="0" aria-expanded="${a.manual}"><span class="pl">${ic('plus','s')}</span><div class="k"><b>没找到？手动补充模型 ID</b><span>适合刚发布或私有部署的模型，一次添加一个</span></div><span class="chevr ${a.manual?'open':''}">${ic('chevR','s')}</span></div>
+   ${a.manual?`<div class="manual"><div style="display:flex;gap:8px"><input class="inp mono" id="ad_mid" placeholder="例如 gpt-5-pro，回车添加" spellcheck="false" autocomplete="off"><button class="btn" data-act="addmid">添加</button></div><label class="agree" data-act="addthink2"><span class="chk ${a.think?'on':''}">${ic('check')}</span><span>这个模型支持思考（推理）</span></label></div>`:''}`;
+  return rows+empty+man;
+}
+function syncAddInputs(){
+  const a=S.add;if(!a) return;
+  [['ad_name','name'],['ad_base','base'],['ad_key','key'],['ad_q','q'],['ad_pid','pid'],['ad_path','path'],['ad_budget','budget'],['ad_headers','headers']].forEach(([i,k])=>{const e=$('#'+i,APP);if(e)a[k]=k==='q'||k==='headers'?e.value:e.value.trim()});
+}
+function addRefresh(focus){S._keepScroll=true;refreshSettings();if(focus)setTimeout(()=>$('#'+focus,APP)?.focus(),30)}
+function addUpdateCount(){const a=S.add,on=a.models.filter(m=>m.on).length;const c=$('#ad_cnt',APP);if(c)c.textContent=on?`已选 ${on} 个`:'还没有选择'}
 function settingsWindow(){
   const cat=S.setPath[0]||'general',sub=S.setPath[1];
   return `<div class="setwin"><div class="cats">${SETCATS.map(([k,l,i,c])=>`<div class="row ${cat===k?'on':''}" data-act="setcat" data-v="${k}" tabindex="0"><span class="ri" style="color:${cat===k?'var(--accent)':c}">${ic(i,'s')}</span><span class="lbl">${l}</span></div>`).join('')}</div>
@@ -1992,7 +2178,7 @@ function openSheet(kind,opt={}){
   closeOverlays();
   const sh=$('#sheet',APP),phone=isPhone();
   S.sheet=kind;let w=480,hgt='',html='',full=false;
-  if(kind==='settings'){w=S.dev==='tablet'?820:800;hgt=S.dev==='tablet'?620:560;html=shead('设置')+`<div style="flex:1;min-height:0" id="setwrap">${settingsWindow()}</div>`}
+  if(kind==='settings'){w=S.dev==='tablet'?820:800;hgt=setSheetH();html=shead('设置')+`<div style="flex:1;min-height:0" id="setwrap">${settingsWindow()}</div>`}
   else if(kind==='models'){html=shead('模型')+`<div class="sb" style="padding:0 10px 20px" id="mpanel">${modelsPanel()}</div>`;full=true}
   else if(kind==='tools'){html=shead('工具')+`<div class="sb" style="padding:0 10px 20px" id="tpanel">${toolsPanel()}</div>`}
   else if(kind==='search'){html=`${grab()}<div class="sh" style="display:flex;gap:8px">${xbtn()}<label class="fld" style="flex:1">${ic('search','s')}<input id="sq" placeholder="搜索对话、任务和成果物" value="${esc(S.q)}"></label></div>${searchPanel(true)}`;full=true}
@@ -2402,11 +2588,14 @@ function openSettings(path){
   if(isPhone()){S.route='settings';S.setPath=path||[];S.drawer=false;render();return}
   S.setPath=path&&path.length?path:['general'];openSheet('settings');
 }
+/* 设置窗口：添加服务商流程内容较长，窗口相应加高，返回后恢复 */
+function setSheetH(){const base=S.dev==='tablet'?620:560;return S.setPath[1]==='addprov'&&APP?Math.max(base,Math.min(S.dev==='tablet'?740:700,APP.offsetHeight-80)):base}
+function fitSettingsSheet(){const sh=$('#sheet',APP);if(!sh||S.sheet!=='settings'||isPhone())return;const h=setSheetH();if(parseInt(sh.style.height)!==h){sh.style.height=h+'px';sh.style.marginTop=(-h/2)+'px'}}
 function refreshSettings(){
   if(isPhone()&&S.route==='settings'){const pg=$('#setpg',APP),st=pg?pg.scrollTop:0;const c=$('#content',APP);c.innerHTML=routeContent();refreshTop();const p2=$('#setpg',APP);if(p2&&S._keepScroll)p2.scrollTop=st;S._keepScroll=false;lenses();return}
-  const w=$('#setwrap',APP);if(w){const b=$('#setbody',APP),st=b?b.scrollTop:0;w.innerHTML=settingsWindow();const b2=$('#setbody',APP);if(b2&&S._keepScroll)b2.scrollTop=st;S._keepScroll=false;lenses(w)}
+  const w=$('#setwrap',APP);if(w){fitSettingsSheet();const b=$('#setbody',APP),st=b?b.scrollTop:0;w.innerHTML=settingsWindow();const b2=$('#setbody',APP);if(b2&&S._keepScroll)b2.scrollTop=st;S._keepScroll=false;lenses(w)}
 }
-const SUBS=['prov','password','bindphone','destroy','status','diag'];
+const SUBS=['prov','addprov','password','bindphone','destroy','status','diag'];
 function setGo(v){
   if(isPhone()){S.setPath.push(v);refreshSettings();$('#setpg',APP)?.scrollTo(0,0);return}
   S.setPath=SUBS.includes(v)?[S.setPath[0],v]:[v];refreshSettings();
@@ -2435,7 +2624,7 @@ function login(isNew,name){
 }
 const freshAuth=()=>({step:'account',acc:'',isNew:false,mode:'code',agree:false,cd:0,err:{},wx:false});
 function logout(msg){S.loggedIn=false;S.route='auth';S.auth=freshAuth();closeOverlays();closeDlg();render();hud(msg||'已退出登录')}
-function resetData(){PROV=freshProviders();TASKS=freshTasks();CONVS=freshConvs();STREAMS.clear();S.user=freshUser();S.keys=freshKeys();S.tripMax=1;S.tripCal=false;S.defModel='claude-sonnet';S.cache=86.4;S.ver='3.0.0-beta.4';S.upd=null;S.reported=null;S.newKey=null;S.editNick=false;S.provEdit=null;S.att=[];S.draft='';S.quote=''}
+function resetData(){PROV=freshProviders();TASKS=freshTasks();CONVS=freshConvs();STREAMS.clear();S.user=freshUser();S.keys=freshKeys();S.tripMax=1;S.tripCal=false;S.defModel='claude-sonnet';S.cache=86.4;S.ver='3.0.0-beta.4';S.upd=null;S.reported=null;S.newKey=null;S.editNick=false;S.provEdit=null;S.add=null;S.att=[];S.draft='';S.quote=''}
 function resetConvData(){TASKS=freshTasks();CONVS=freshConvs();STREAMS.clear();S.tripMax=1;S.tripCal=false;S.att=[];S.draft='';S.quote=''}
 function ffKyoto(){const t=TASKS.k2;if(t&&t.steps[2].st==='run'){t.steps[2].p=1;completeStep(t,2);S.artFlash=0}}
 
@@ -2581,7 +2770,92 @@ const ACT={
   addthink(){S.addThink=!S.addThink;S._keepScroll=true;refreshSettings()},
   addmodel(){const p=provE(),v=($('#pv_mid',APP)?.value||'').trim();if(!v){hud('请填写模型 ID',null,true);return}if(p.models.some(m=>m.name===v)){hud('这个模型已经添加过了',null,true);return}
     p.models.push({id:p.id+'-'+v.replace(/[^\w.-]+/g,'-').toLowerCase(),name:v,tag:'自定义',ctx:'—',vision:0,tools:1,think:S.addThink?['关闭','低','中','高']:[],on:true,cost:1});p.dirty=true;S._keepScroll=true;refreshSettings()},
-  addprov(){const n=PROV.filter(p=>p.custom).length+1;S.provEdit={id:'custom'+n+Date.now().toString(36).slice(-3),name:'自定义服务 '+n,img:null,mode:'byok',compat:true,custom:true,on:true,base:'https://',key:'',verified:false,models:[],dirty:true,test:null,keyDraft:'',isNewProv:true};setGo('prov')},
+  addprov(){S.add=freshAdd();setGo('addprov');$('#setbody,#setpg',APP)?.scrollTo(0,0)},
+  addpick(el){const P=ADDP.find(x=>x.k===el.dataset.k);if(!P)return;const a=S.add||(S.add=freshAdd());
+    Object.assign(a,freshAdd(),{pick:P.k,name:P.custom?'':P.name,base:P.custom?'':P.base,proto:P.proto||'chat',pid:P.custom?'custom-'+Date.now().toString(36).slice(-4):P.k});
+    a.models=P.custom?[]:(CAT[P.k]||[]).filter(r=>r[6]).map(r=>catModel(P.k,r));
+    refreshSettings();$('#setbody,#setpg',APP)?.scrollTo(0,0);if(!isTouch())setTimeout(()=>$(P.custom?'#ad_name':'#ad_key',APP)?.focus(),40)},
+  addrepick(){syncAddInputs();S.add=freshAdd();refreshSettings();$('#setbody,#setpg',APP)?.scrollTo(0,0)},
+  addtpl(el){syncAddInputs();const t=TPLS[+el.dataset.i],a=S.add;a.name=a.name||t[1];a.base=t[2];a.fetch=null;addRefresh(isLocalUrl(t[2])?null:'ad_key');hud(isLocalUrl(t[2])?`已填入 ${t[1]} 地址 · 本机服务不需要 Key`:`已填入示例地址，请改成你的网关地址`)},
+  addeye(el){const a=S.add,i=$('#ad_key',APP);a.keyShow=!a.keyShow;if(i)i.type=a.keyShow?'text':'password';el.innerHTML=ic(a.keyShow?'eyeoff':'eye','s');el.title=a.keyShow?'隐藏':'显示'},
+  addkeyhelp(){const P=addP();hud(`在 ${P.keyUrl} 登录后创建 API Key（演示，不会打开网页）`)},
+  addbase(){syncAddInputs();S.add.baseEdit=true;addRefresh('ad_base')},
+  addbasereset(){const a=S.add,P=addP();a.base=P.base;a.baseEdit=false;a.fetch=null;addRefresh();hud('已恢复官方地址')},
+  addfetch(){
+    syncAddInputs();const a=S.add,P=addP();if(!P||a.fetch?.s==='run')return;
+    if(!P.custom&&!a.base)a.base=P.base;
+    const local=P.custom&&isLocalUrl(a.base);let err=null;
+    if(P.custom&&!/^https?:\/\/[^\s/]+/.test(a.base)) err=['请先填写接口地址','以 http:// 或 https:// 开头，例如 https://api.example.com/v1','ad_base'];
+    else if(!P.custom&&!/^https:\/\/[^\s/]+\.[^\s]+/.test(a.base)) err=['接口地址不正确','需要以 https:// 开头的完整地址，或点「恢复官方地址」','ad_base'];
+    else if(!a.key&&!local) err=[P.custom?'这个地址需要 API Key':'请先填写 API Key',P.custom?'本机服务（localhost / 局域网）可以不填':`可以在 ${P.keyUrl} 创建`,'ad_key'];
+    else if(a.key&&a.key.length<8) err=['API Key 格式不正确','演示规则：至少 8 位','ad_key'];
+    if(err){a.fetch={s:'bad',h:err[0],d:err[1]};addRefresh(err[2]);return}
+    a.fetch={s:'run',h:`正在连接 ${hostOf(a.base)}…`,d:'读取这个账户可用的模型'};addRefresh();
+    setTimeout(()=>{
+      if(S.add!==a||a.fetch?.s!=='run')return;
+      if(/fail|bad|wrong/i.test(a.key)) a.fetch={s:'bad',h:'401 · 密钥无效',d:'请检查 Key 是否完整、是否已过期（演示规则：包含 fail / bad / wrong）'};
+      else{
+        const cat=CAT[P.k]||[],prev=new Map(a.models.map(m=>[m.mid,m]));
+        const list=cat.map(r=>{const m=catModel(P.k,r),o=prev.get(m.mid);if(o)m.on=o.on;return m});
+        a.models.filter(m=>m.manual&&!list.some(x=>x.mid===m.mid)).forEach(m=>list.push(m));
+        a.models=list;a.fetched=true;const hid=HIDDEN[P.k]||0,rec=list.filter(m=>m.rec&&m.on).length;
+        a.fetch={s:'ok',h:`连接成功 · ${180+Math.floor(Math.random()*160)} ms · 发现 ${cat.length} 个可用模型`,d:`${rec?`推荐的 ${rec} 个已为你打开`:'打开开关即可使用'}${hid?` · 已隐藏 ${hid} 个向量、语音等非对话模型`:''} · 演示数据`};
+      }
+      addRefresh();
+    },1000);
+  },
+  addtoggle(el){const a=S.add,m=a.models.find(x=>x.mid===el.dataset.id);if(!m)return;m.on=!m.on;if(!m.on&&a.def===m.mid)a.def=null;addRefresh()},
+  adddef(el){const a=S.add,m=a.models.find(x=>x.mid===el.dataset.id);if(!m)return;a.def=a.def===m.mid?null:m.mid;if(a.def)m.on=true;addRefresh();if(a.def)hud(`保存后，新对话默认使用 ${m.name}`)},
+  addrec(){syncAddInputs();const a=S.add,r=a.models.filter(m=>m.rec);if(!r.length){hud('这个服务商没有推荐模型',null,true);return}const n=r.filter(m=>!m.on).length;r.forEach(m=>m.on=true);addRefresh();hud(n?`已打开 ${n} 个推荐模型`:'推荐模型已全部打开')},
+  addreconly(){syncAddInputs();S.add.recOnly=!S.add.recOnly;addRefresh()},
+  addmanual(){syncAddInputs();S.add.manual=!S.add.manual;addRefresh(S.add.manual?'ad_mid':null)},
+  addthink2(){S.add.think=!S.add.think;const c=$('.manual .chk',APP);if(c)c.classList.toggle('on',S.add.think)},
+  addmid(){
+    const a=S.add,i=$('#ad_mid',APP),v=(i?.value||'').trim();syncAddInputs();
+    if(!v){hud('请填写模型 ID',null,true);i?.focus();return}
+    const ids=v.split(/[\s,，]+/).filter(Boolean),added=[];
+    ids.forEach(id=>{if(a.models.some(m=>m.mid===id))return;a.models.push({mid:id,name:id,think:a.think?TH4.slice():[],vision:0,tools:1,ctx:'—',rec:false,on:true,have:false,manual:true});added.push(id)});
+    if(!added.length){hud('这个模型已经在列表里了',null,true);return}
+    a.q='';a.recOnly=false;addRefresh('ad_mid');hud(added.length===1?`已添加 ${added[0]}`:`已添加 ${added.length} 个模型`)},
+  addadv(){syncAddInputs();S.add.adv=!S.add.adv;addRefresh()},
+  addproto(el){syncAddInputs();S.add.proto=el.dataset.v;addRefresh()},
+  addusage(){syncAddInputs();S.add.usage=!S.add.usage;addRefresh()},
+  addsave(){
+    syncAddInputs();const a=S.add,P=addP();if(!P)return;
+    if(a.fetch?.s==='run'){hud('正在连接，请稍候');return}
+    const sel=a.models.filter(m=>m.on);if(!sel.length){hud('至少开启一个模型',null,true);return}
+    if(!P.custom&&!a.base)a.base=P.base;
+    if(P.custom&&!/^https?:\/\/[^\s/]+/.test(a.base)){a.fetch={s:'bad',h:'请先填写接口地址',d:'例如 https://api.example.com/v1'};addRefresh('ad_base');hud('请填写接口地址',null,true);return}
+    if(!a.key&&!(P.custom&&isLocalUrl(a.base))){a.fetch={s:'bad',h:'请先填写 API Key',d:P.custom?'本机服务（localhost / 局域网）可以不填':`可以在 ${P.keyUrl} 创建`};addRefresh('ad_key');hud('请先填写 API Key',null,true);return}
+    if(a.fetch?.s==='bad'){hud('请先解决连接问题，修改后重新连接',null,true);return}
+    if(!/^[a-z0-9][a-z0-9_-]{0,47}$/.test(a.pid)){a.adv=true;addRefresh('ad_pid');hud('内部标识只能用小写字母、数字、- 和 _',null,true);return}
+    if(P.custom&&PROV.some(p=>p.id===a.pid)){a.adv=true;addRefresh('ad_pid');hud('这个内部标识已被使用',null,true);return}
+    if(a.budget&&!/^[1-9]\d*$/.test(a.budget)){a.adv=true;addRefresh('ad_budget');hud('思考预算需要是正整数',null,true);return}
+    if(a.headers.split('\n').some(l=>l.trim()&&!/^[\w-]+\s*:\s*\S/.test(l.trim()))){a.adv=true;addRefresh('ad_headers');hud('请求头每行写成「名称: 值」',null,true);return}
+    const slug=x=>x.toLowerCase().replace(/[^a-z0-9.]+/g,'-').replace(/^-+|-+$/g,'');
+    const mk=m=>({id:a.pid+'-'+slug(m.mid),mid:m.mid,name:m.name,tag:modelTag(m),ctx:m.ctx,vision:m.vision,tools:m.tools,think:m.think.slice(),on:true,cost:1});
+    let t=PROV.find(p=>p.id===a.pid),defId=null,added=0;const merge=!!t&&t.on&&(t.mode==='hosted'||!!t.key),wasHosted=merge&&t.mode==='hosted';
+    if(t){Object.assign(t,{on:true,mode:'byok',key:a.key||t.key,base:a.base,verified:a.fetch?.s==='ok'||t.verified});
+      sel.forEach(m=>{let x=t.models.find(y=>y.name===m.name);if(x)x.on=true;else{x=mk(m);t.models.push(x);added++}if(a.def===m.mid)defId=x.id})}
+    else{t={id:a.pid,name:P.custom?(a.name||'自定义服务'):(a.pid===P.k?P.name:`${P.name}（${a.pid}）`),img:P.img,mode:'byok',compat:!!P.custom||P.k==='openrouter',custom:!!P.custom||a.pid!==P.k,on:true,base:a.base,key:a.key,verified:a.fetch?.s==='ok',models:[]};
+      sel.forEach(m=>{const x=mk(m);t.models.push(x);if(a.def===m.mid)defId=x.id});added=sel.length;PROV.push(t)}
+    Object.assign(t,{proto:a.proto,path:a.path,budget:a.budget,usage:a.usage,headers:a.headers});
+    if(defId)S.defModel=defId;
+    const msg=ensureModel();
+    S.add=null;S.setPath=isPhone()?['models']:[S.setPath[0]||'models'];
+    refreshSettings();refreshTop();refreshComposer();$('#setbody,#setpg',APP)?.scrollTo(0,0);
+    hud(msg||(merge?`${t.name} 已${wasHosted?'改用你的 Key':'更新'} · ${added?`新增 ${added} 个模型`:`${sel.length} 个模型可用`}`:`已添加 ${t.name} · ${sel.length} 个模型可在聊天中使用`));
+  },
+  pvmanual(){syncProvInputs();const p=provE();p.manualOpen=!p.manualOpen;S._keepScroll=true;refreshSettings();if(p.manualOpen)setTimeout(()=>$('#pv_mid',APP)?.focus(),30)},
+  provsync(){
+    const p=provE();syncProvInputs();if(p.sync)return;
+    if(p.mode==='byok'&&!(p.keyDraft||p.key)){hud('先填写 API Key，再同步模型列表',null,true);$('#pv_key',APP)?.focus();return}
+    p.sync=true;S._keepScroll=true;refreshSettings();
+    setTimeout(()=>{if(p!==provE())return;p.sync=false;
+      const cat=CAT[p.id]||(p.custom?CAT.custom:[]);const fresh=cat.filter(r=>!p.models.some(m=>m.name===r[1]));
+      fresh.forEach(([mid,name,think,vision,tools,ctx])=>p.models.push({id:p.id+'-'+mid.toLowerCase().replace(/[^a-z0-9.]+/g,'-'),mid,name,tag:modelTag({think,vision}),ctx,vision,tools,think:think.slice(),on:false,cost:1,fresh:true}));
+      if(fresh.length)p.dirty=true;S._keepScroll=true;refreshSettings();
+      hud(fresh.length?`发现 ${fresh.length} 个新模型，打开开关即可使用`:'模型列表已是最新')},900)},
   delprov(){const p=provE();ask(`删除「${p.name}」？`,'它提供的模型会从聊天中移除。','删除',()=>{const i=PROV.findIndex(x=>x.id===p.id);if(i>=0)PROV.splice(i,1);const msg=ensureModel();S.provEdit=null;ACT.setback();refreshChrome();hud(msg||'已删除')},true)},
   provtest(){
     const p=provE();syncProvInputs();if(!p.base&&!p.compat)p.base=freshProviders().find(x=>x.id===p.id)?.base||'';p.test={s:'run',h:'正在测试连接…'};S._keepScroll=true;refreshSettings();
@@ -2609,10 +2883,10 @@ const ACT={
     if(p.on&&p.mode==='byok'&&!(p.keyDraft||p.key)){hud('请先填写厂商 API Key',null,true);p.test={s:'bad',h:'请先填写 API Key',d:'或改用 AIdea 托管'};S._keepScroll=true;refreshSettings();return}
     let t=PROV.find(x=>x.id===p.id);if(!t){t={};PROV.push(t)}
     const def=p.defPick;
-    Object.assign(t,{id:p.id,name:p.name,img:p.img,mode:p.mode,compat:p.compat,custom:p.custom,on:p.on,base:p.base,key:p.keyDraft||p.key,verified:p.mode==='hosted'||!!p.okOnce||(!p.test&&t.verified&&t.base===p.base&&!p.keyDraft),models:p.models.map(m=>Object.assign({},m))});
+    Object.assign(t,{id:p.id,name:p.name,img:p.img,mode:p.mode,compat:p.compat,custom:p.custom,on:p.on,base:p.base,key:p.keyDraft||p.key,verified:p.mode==='hosted'||!!p.okOnce||(!p.test&&t.verified&&t.base===p.base&&!p.keyDraft),models:p.models.map(({fresh,...m})=>Object.assign({},m))});
     if(def&&t.on&&t.models.some(m=>m.id===def&&m.on)) S.defModel=def;
     const msg=ensureModel();
-    S.provEdit=JSON.parse(JSON.stringify(t));Object.assign(S.provEdit,{dirty:false,test:p.test,keyDraft:'',defPick:null,okOnce:p.okOnce});
+    S.provEdit=JSON.parse(JSON.stringify(t));Object.assign(S.provEdit,{dirty:false,test:p.test,keyDraft:'',defPick:null,okOnce:p.okOnce,manualOpen:p.manualOpen});
     S._keepScroll=true;refreshSettings();refreshTop();refreshComposer();
     hud(msg||`已保存 · 聊天里现在有 ${enabledModels().length} 个模型可选`);
   },
@@ -2728,6 +3002,7 @@ document.addEventListener('input',e=>{
   else if(id==='sq'){S.q=e.target.value;S.sidx=0;$('#sres',APP).innerHTML=searchResults()}
   else if(id==='mq'){S.mq=e.target.value;const l=$('#mlist',APP);if(l){const tmp=document.createElement('div');tmp.innerHTML=modelsPanel();l.innerHTML=$('#mlist',tmp).innerHTML}}
   else if(/^pv_(key|base|name)$/.test(id)){const p=provE();if(!p)return;syncProvInputs();p.dirty=true;p.test=null;p.okOnce=false;const sb=$('.savebar',APP);if(sb){$('.count',sb).textContent='有未保存的修改';const s=$('[data-act="provsave"]',sb);if(s)s.disabled=false}const tr=$('.testres',APP);if(tr)tr.remove()}
+  else if(/^ad_/.test(id)&&S.add){syncAddInputs();if(id==='ad_q'){const l=$('#ad_list',APP);if(l)l.innerHTML=addListHtml()}else if((id==='ad_key'||id==='ad_base')&&S.add.fetch&&S.add.fetch.s!=='run'){S.add.fetch=null;$('.addf .testres',APP)?.remove()}}
   else if(S.route==='auth'&&S.auth.err[id]){S.auth.err={};$('#f_'+id,APP)?.classList.remove('err');e.target.closest('.field')?.querySelector('.hint.err')?.remove()}
 });
 document.addEventListener('change',e=>{if(e.target.id==='filePick'||e.target.id==='imgPick'){if(e.target.files.length)addFiles(e.target.files);e.target.value=''}});
@@ -2762,6 +3037,8 @@ document.addEventListener('keydown',e=>{
   if((t.id==='code'||t.id==='pwd'||t.id==='inv')&&k==='Enter'&&S.route==='auth'){e.preventDefault();({verify:ACT.signin,signup:ACT.signup,reset:ACT.resetpwd}[S.auth.step]||(()=>{}))();return}
   if(t.id==='nickin'&&k==='Enter'){e.preventDefault();ACT.savenick();return}
   if(t.id==='pv_mid'&&k==='Enter'){e.preventDefault();ACT.addmodel();return}
+  if(t.id==='ad_mid'&&k==='Enter'&&!e.isComposing){e.preventDefault();ACT.addmid();return}
+  if((t.id==='ad_key'||t.id==='ad_base'||t.id==='ad_name')&&k==='Enter'&&!e.isComposing){e.preventDefault();ACT.addfetch();return}
   if((k==='Enter'||k===' ')&&t.matches&&t.matches('[role="button"],[role="switch"],[role="checkbox"],.row')&&APP.contains(t)){e.preventDefault();t.click();return}
   if(t.closest&&t.closest('input,textarea')) return;
   if(S.route==='auth') return;
@@ -2776,7 +3053,7 @@ document.addEventListener('keydown',e=>{
 const SCENES=[
  {g:'对话与任务',items:[['task','进行中的任务'],['new','新对话'],['models','模型与思考级别'],['attach','附件与工具'],['stream','生成中 · 停止与重试'],['confirm','需要你确认'],['artifact','成果物预览与导出'],['followup','引用追问'],['history','历史搜索与管理'],['tasks','任务列表']]},
  {g:'账户',items:[['login','登录'],['signup','注册'],['reset','忘记密码'],['wechat','微信登录'],['account','账户与安全'],['quota','智慧果与邀请']]},
- {g:'设置',items:[['settings','设置总览'],['providers','模型与服务商'],['keys','AIdea API Key'],['system','系统 · 缓存 / 更新 / 诊断']]},
+ {g:'设置',items:[['settings','设置总览'],['providers','模型与服务商'],['addmodel','添加模型与服务商'],['keys','AIdea API Key'],['system','系统 · 缓存 / 更新 / 诊断']]},
  {g:'规范',items:[['ds','设计系统']]},
 ];
 const INFO={
@@ -2829,9 +3106,13 @@ const INFO={
  settings:['设置总览','桌面与 iPad 为设置窗口（左侧分类）；iPhone 为推入页。',
    ['外观、降低透明度会立即作用于整个原型','发送方式影响输入栏的回车行为','关闭“显示思考过程”后，回复上方不再显示思考'],
    ['分组列表：开关、分段控件、跳转三种行'],['语言仅演示选择，界面只有中文']],
- providers:['模型与服务商','启用服务商、选择接入方式、填写 Key 与兼容地址、开关模型、设默认，测试后保存。',
-   ['改接口地址为 http:// 再测试，会提示格式错误','Key 包含 fail 会测试失败','停用一个模型并保存，聊天里的模型列表立即更新','“添加 OpenAI 兼容服务”可自定义名称、地址和模型 ID'],
-   ['未保存时保存按钮可用并提示','测试结果就地显示'],['请勿填写真实 Key：只在内存中，不发送不存储']],
+ providers:['模型与服务商','启用服务商、选择接入方式、填写 Key、开关模型、设默认，测试后保存。',
+   ['点模型标题栏的「同步模型列表」，新上线的模型会带“新”标记出现','改接口地址为 http:// 再测试，会提示格式错误','Key 包含 fail 会测试失败','停用一个模型并保存，聊天里的模型列表立即更新','列表底部「没找到？手动补充模型 ID」一次添加一个'],
+   ['未保存时保存按钮可用并提示','测试结果就地显示','手动填写模型 ID 只作为折叠的兜底入口'],['请勿填写真实 Key：只在内存中，不发送不存储']],
+ addmodel:['添加模型与服务商','三步完成：选服务商 → 填 API Key 并连接 → 点选模型。不用写 ID、不用选协议，也不用手写逗号分隔的模型名。',
+   ['点「OpenAI」：名称、官方地址和推荐模型自动填好','填任意 8 位以上的 Key，点「连接并获取模型」，列表自动补全','搜索模型、「仅看推荐」、打开开关或设为默认','列表底部「没找到？手动补充模型 ID」，回车添加一个','选「自定义兼容服务」，可一键填入 Ollama / LM Studio；本机服务免填 Key','展开「高级选项」可改接口协议、内部标识、路径、思考预算与请求头'],
+   ['默认只有 API Key 一个必填项；接口地址折叠为一行说明','服务商用品牌图标卡片和中文名称，不出现内部 slug','步骤按需出现：选好服务商后，网格收起为一行摘要','连接结果就地显示：耗时、发现的模型数、已隐藏的非对话模型','工程参数统一收进默认折叠的「高级选项」'],
+   ['Key 包含 fail / bad / wrong 会返回 401','模型目录为演示数据，不发出真实请求','请勿填写真实 Key：只在内存中，不发送不存储']],
  keys:['AIdea API Key','管理供外部应用调用 AIdea 的账户密钥。',['新建后显示一次完整密钥，可复制','删除前确认，删除后可撤销'],['密钥列表只显示前后几位'],['演示密钥无法调用任何服务']],
  system:['系统 · 缓存 / 更新 / 诊断','服务状态、清除缓存、检查更新、故障诊断。',
    ['检查更新 → 更新 → 重启，版本号会变','清除缓存后大小归零','服务状态可重新检查','诊断页可上报日志或重置系统'],['对应 v2 的系统信息与实验室'],['不连接服务器']],
@@ -2861,6 +3142,8 @@ function scene(id){
     case 'settings': openConv('kyoto');if(isPhone()){S.route='settings';S.setPath=[]}else after.push(()=>openSettings(['general']));break;
     case 'providers': {openConv('kyoto');const p=PROV.find(x=>x.id==='openai');S.provEdit=JSON.parse(JSON.stringify(p));Object.assign(S.provEdit,{dirty:false,test:null,keyDraft:'',defPick:null});
       if(isPhone()){S.route='settings';S.setPath=['models','prov']}else after.push(()=>{S.setPath=['models','prov'];openSheet('settings')});break;}
+    case 'addmodel': openConv('kyoto');S.add=freshAdd();
+      if(isPhone()){S.route='settings';S.setPath=['models','addprov']}else after.push(()=>{S.setPath=['models','addprov'];openSheet('settings')});break;
     case 'keys': openConv('kyoto');if(isPhone()){S.route='settings';S.setPath=['keys']}else after.push(()=>openSettings(['keys']));break;
     case 'system': openConv('kyoto');if(isPhone()){S.route='settings';S.setPath=['system']}else after.push(()=>openSettings(['system']));break;
     case 'ds': S.route='ds';break;
