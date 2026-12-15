@@ -6,10 +6,51 @@ import 'package:askaide/v3/capabilities/config.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'fixture.dart';
+import 'package:askaide/v3/settings/store.dart';
 import 'review_r2_test.dart' show io, press;
 import 'review_regression_test.dart' as ui;
 
 void main() {
+  testWidgets(
+    'account destruction needs verification, confirmation and successful response',
+    (t) async {
+      final f = Fixture();
+      await io(t, () => ui.start(f));
+      await ui.mount(t, f);
+      Future<void> tap(String title) async {
+        final button = find.text(title).last;
+        await t.ensureVisible(button);
+        await t.pump();
+        await t.pump(const Duration(milliseconds: 450));
+        await t.pump();
+        await t.tap(button);
+        await t.pump();
+        await t.pump(const Duration(milliseconds: 450));
+        await t.pump();
+      }
+
+      await t.tap(find.byTooltip('设置'));
+      await t.pumpAndSettle();
+      for (final title in ['账户与安全', '系统通知与账户管理', '注销账号', '发送验证码']) {
+        await tap(title);
+      }
+      await t.enterText(find.byType(EditableText).last, '123456');
+      await tap('确认');
+      await tap('取消');
+      expect(f.destroyAttempts, 0);
+      f.offline = true;
+      await tap('确认');
+      await tap('永久注销');
+      expect(f.app.account.signedIn, isTrue);
+      expect(find.text('操作失败，请检查输入和网络'), findsOneWidget);
+      f.offline = false;
+      await tap('确认');
+      await tap('永久注销');
+      expect(f.destroyAttempts, 2);
+      expect(f.app.account.signedIn, isFalse);
+      await t.pumpWidget(const SizedBox());
+    },
+  );
   testWidgets('deferred key deletion allows undo, then commits only once', (
     t,
   ) async {
@@ -52,9 +93,14 @@ void main() {
         panels: {'test': true},
         disabledTools: {'read_file'},
       );
-      await s.resetPreferences();
+      await s.save(language: LanguagePreference.english);
       await f.app.dispose();
       await f.boot();
+      expect(f.app.settings.language, LanguagePreference.english);
+      await f.app.settings.resetPreferences();
+      await f.app.dispose();
+      await f.boot();
+      expect(f.app.settings.language, LanguagePreference.system);
       expect(f.app.settings.modifierSend, isFalse);
       expect(f.app.settings.panels, isEmpty);
       expect(f.app.settings.disabledTools, contains('read_file'));
@@ -77,6 +123,7 @@ void main() {
     await t.tap(find.text('AIdea API Key'));
     await t.pumpAndSettle();
     expect(find.textContaining('2026-12-14'), findsOneWidget);
+    expect(find.textContaining('最近使用时间未提供'), findsOneWidget);
     expect(find.textContaining('sample-0000'), findsNothing);
     expect(find.text('创建 API Key'), findsNothing);
     await t.tap(find.text('新建 API Key'));

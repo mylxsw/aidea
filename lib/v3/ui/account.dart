@@ -539,10 +539,13 @@ class _AccountSettingsState extends State<_AccountSettings> {
 
   Future<void> verifyAccount() async {
     final bind = action == '绑定手机号';
+    final destroy = action == '注销账号';
+    final epoch = account.sessionEpoch;
     final target = input.text.trim();
     final id = verification;
     if ((bind && target.isEmpty) ||
-        (id != null && (code.text.trim().isEmpty || target.isEmpty))) {
+        (id != null &&
+            (code.text.trim().isEmpty || (!destroy && target.isEmpty)))) {
       setState(() => error = '请填写完整信息');
       return;
     }
@@ -552,10 +555,30 @@ class _AccountSettingsState extends State<_AccountSettings> {
     });
     try {
       if (id == null) {
-        verification = bind
+        verification = destroy
+            ? await account.api.sendDestroyAccountSMSCode()
+            : bind
             ? await account.api.sendBindPhoneCode(target)
             : await account.api.sendResetPasswordCodeForSignedUser();
       } else {
+        if (destroy) {
+          final value = code.text.trim();
+          if (await showAideaDialog(
+                    context,
+                    title: '永久注销此账号？',
+                    message: '账号数据将无法恢复。确认注销后会退出登录。',
+                    confirm: '永久注销',
+                    danger: true,
+                  ) !=
+                  true ||
+              !mounted ||
+              epoch != account.sessionEpoch) {
+            return;
+          }
+          await account.api.destroyAccount(verifyCodeId: id, verifyCode: value);
+          if (epoch == account.sessionEpoch) await account.logout();
+          return;
+        }
         if (bind) {
           await account.authenticate(
             account.api.bindPhone(
@@ -725,7 +748,7 @@ class _AccountSettingsState extends State<_AccountSettings> {
         AideaButtonListItem(
           k.name,
           subtitle:
-              '•••• ${k.token.length > 4 ? k.token.substring(k.token.length - 4) : ""} · ${k.createdAt == null ? "创建时间未知" : DateFormat("yyyy-MM-dd").format(k.createdAt!.toLocal())}',
+              '•••• ${k.token.length > 4 ? k.token.substring(k.token.length - 4) : ""} · ${k.createdAt == null ? "创建时间未知" : DateFormat("yyyy-MM-dd").format(k.createdAt!.toLocal())} · 最近使用时间未提供',
           trailing: AideaIconButton(
             LucideIcons.trash2,
             tooltip: '删除',
@@ -897,7 +920,17 @@ class _AccountSettingsState extends State<_AccountSettings> {
                   '图片与预览 · ${(PaintingBinding.instance.imageCache.currentSizeBytes / 1048576).toStringAsFixed(1)} MB',
               trailing: AideaButton(
                 '清除',
-                onPressed: () {
+                onPressed: () async {
+                  if (await showAideaDialog(
+                            context,
+                            title: '清除缓存？',
+                            message: '清除图片和预览内存缓存。保留对话、原始附件和工作区文件。',
+                            confirm: '确认清除',
+                          ) !=
+                          true ||
+                      !context.mounted) {
+                    return;
+                  }
                   PaintingBinding.instance.imageCache.clear();
                   setState(() {});
                   AideaHudOverlay.of(context).show('已清除图片缓存');
@@ -926,11 +959,18 @@ class _AccountSettingsState extends State<_AccountSettings> {
             Text('故障诊断', style: context.type.heading),
             AideaButtonListItem(
               '错误日志',
-              subtitle: '本次启动 · 账户和会话',
+              subtitle: '本次运行 · 账户、会话与服务检查',
               chevron: true,
               onPressed: () {
                 final logs = [
                   ...account.errors,
+                  if (updateError != null) '检查更新失败',
+                  if (app.failedDirectories.value.isNotEmpty)
+                    '工作区授权异常 ${app.failedDirectories.value.length} 项',
+                  for (final item in latency.entries)
+                    if (item.value == '检查失败') '${item.key}检查失败',
+                  for (final server in app.settings.servers)
+                    if (app.settings.loginRequired(server.id)) 'MCP 服务器需要重新授权',
                   for (final info in app.agent.sessions)
                     if (app.agent.loaded(info.id)?.error != null)
                       '会话请求失败，请查看对应会话',
@@ -1029,9 +1069,11 @@ class _AccountSettingsState extends State<_AccountSettings> {
                   '修改昵称',
                   '修改密码',
                   if (user?.needBindPhone == true) '绑定手机号',
+                  '注销账号',
                 ])
                   AideaButtonListItem(
                     label,
+                    danger: label == '注销账号',
                     chevron: true,
                     onPressed: loading ? null : () => manage(label),
                   ),
@@ -1061,7 +1103,9 @@ class _AccountSettingsState extends State<_AccountSettings> {
               onPressed: loading ? null : rename,
             ),
           ] else if (action != null) ...[
-            if (action == '绑定手机号' || verification != null)
+            if (action == '注销账号')
+              const Text('注销不可恢复，请先验证当前账号。')
+            else if (action == '绑定手机号' || verification != null)
               AideaTextField(
                 controller: input,
                 label: action == '绑定手机号' ? '手机号' : '新密码',
@@ -1070,7 +1114,17 @@ class _AccountSettingsState extends State<_AccountSettings> {
                     !loading && (verification == null || action != '绑定手机号'),
               ),
             if (verification != null)
-              AideaTextField(controller: code, label: '验证码'),
+              AideaTextField(controller: code, label: '验证码', enabled: !loading),
+            if (action == '注销账号' && verification != null)
+              AideaButton(
+                '重新获取验证码',
+                onPressed: loading
+                    ? null
+                    : () {
+                        manage('注销账号');
+                        verifyAccount();
+                      },
+              ),
             AideaButton(
               verification == null ? '发送验证码' : '确认',
               onPressed: loading ? null : verifyAccount,
@@ -1155,6 +1209,7 @@ class _AccountSettingsState extends State<_AccountSettings> {
           if (user?.inviteCode case final String code when code.isNotEmpty)
             AideaButtonListItem(
               '邀请码',
+              subtitle: '服务未提供邀请人数',
               value: code,
               trailing: AideaIconButton(
                 LucideIcons.copy,

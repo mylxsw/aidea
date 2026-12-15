@@ -436,7 +436,21 @@ class _PreferencesState extends State<_Preferences> {
                 guard(context, () => s.save(reducedTransparency: v)),
           ),
         ),
-        const AideaButtonListItem('语言', value: '简体中文'),
+        AideaButtonListItem(
+          '语言',
+          subtitle: '当前界面仅提供简体中文',
+          trailing: AideaSegmentedControl(
+            style: AideaSegmentStyle.flat,
+            items: const {
+              LanguagePreference.system: '跟随系统',
+              LanguagePreference.chinese: '简体中文',
+              LanguagePreference.english: 'English',
+            },
+            value: s.language,
+            onChanged: (v) => guard(context, () => s.save(language: v)),
+          ),
+        ),
+
         AideaButtonListItem(
           '发送键',
           trailing: AideaSegmentedControl(

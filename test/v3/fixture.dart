@@ -30,6 +30,7 @@ class Fixture {
   late V3AppServices app;
   String get url => 'http://127.0.0.1:${server.port}';
   int deletedKeys = 0;
+  int destroyAttempts = 0;
   bool offline = false;
   List<Map<String, Object>>? modelResponse;
   Future<void> start({bool login = true}) async {
@@ -50,6 +51,11 @@ class Fixture {
       secrets: memory,
       apiBaseUrl: url,
       client: MockClient((r) async {
+        if (r.method == 'DELETE' && r.url.path == '/v1/users/destroy') {
+          expect(r.body, contains('code-id'));
+          expect(r.body, contains('123456'));
+          destroyAttempts++;
+        }
         if (r.method == 'DELETE' && r.url.path == '/v1/api-keys/1') {
           deletedKeys++;
         }

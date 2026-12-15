@@ -9,6 +9,8 @@ import '../capabilities/config.dart';
 import '../models/config.dart';
 import '../models/reasoning.dart';
 
+enum LanguagePreference { system, chinese, english }
+
 enum Appearance { system, light, dark }
 
 /// Serialize read-modify-write transactions and publish only after rename.
@@ -193,6 +195,9 @@ class V3SettingsStore extends ChangeNotifier {
   bool get showThinking => _data['showThinking'] ?? true;
   bool get completionAlerts => _data['completionAlerts'] ?? false;
   bool get reducedTransparency => _data['reducedTransparency'] ?? false;
+  LanguagePreference get language =>
+      LanguagePreference.values.asNameMap()[_data['language']] ??
+      LanguagePreference.system;
   Appearance get appearance =>
       Appearance.values.byName(_data['appearance'] ?? 'system');
   List<String> get recentWorkspaces =>
@@ -275,6 +280,7 @@ class V3SettingsStore extends ChangeNotifier {
   Future<void> resetPreferences() => _file.update((j) {
     for (final key in [
       'appearance',
+      'language',
       'modifierSend',
       'showThinking',
       'completionAlerts',
@@ -287,6 +293,7 @@ class V3SettingsStore extends ChangeNotifier {
 
   Future<void> save({
     Appearance? appearance,
+    LanguagePreference? language,
     bool? modifierSend,
     bool? showThinking,
     bool? completionAlerts,
@@ -327,6 +334,7 @@ class V3SettingsStore extends ChangeNotifier {
       'showThinking': ?showThinking,
       'completionAlerts': ?completionAlerts,
       'reducedTransparency': ?reducedTransparency,
+      'language': ?language?.name,
       if (appearance != null) 'appearance': appearance.name,
       'workspace': ?workspace,
       if (model != null) 'model': model.toJson(),
