@@ -27,14 +27,57 @@ AideaProvider provider(String id) => switch (id) {
             .firstOrNull ??
         AideaProvider.custom,
 };
+
+final _brands = <AideaProvider, RegExp>{
+  AideaProvider.qwen: RegExp(r'qwen|通义|千问'),
+  AideaProvider.deepSeek: RegExp(r'deep[-_ ]?seek|深度求索'),
+  AideaProvider.claude: RegExp(r'claude|anthropic'),
+  AideaProvider.gpt: RegExp(
+    r'\b(?:chat)?gpt(?![a-z])|openai|\bo[134](?:mini)?\b',
+  ),
+  AideaProvider.gemini: RegExp(r'gemini|google'),
+  AideaProvider.grok: RegExp(r'grok|\bx[. ]?ai\b'),
+  AideaProvider.kimi: RegExp(r'kimi|moonshot|月之暗面'),
+  AideaProvider.glm: RegExp(r'\b(?:chat)?glm(?![a-z])|zhipu|智谱'),
+  AideaProvider.doubao: RegExp(r'doubao|豆包'),
+  AideaProvider.miniMax: RegExp(r'minimax'),
+  AideaProvider.openRouter: RegExp(r'openrouter'),
+};
+
 AideaProvider modelMark(ModelDescriptor model) {
   if (!model.official) return provider(model.provider);
-  final name = (model.name ?? model.id).toLowerCase();
-  return AideaProvider.values.firstWhere(
-    (p) => name.startsWith(p.label.toLowerCase()),
-    orElse: () => AideaProvider.custom,
-  );
+  // Prefer the model family over a routing prefix such as openrouter:.
+  final parts = model.id.split(RegExp('[:/]'));
+  for (final value in [
+    parts.last,
+    ?model.name,
+    ?model.category,
+    ...parts.reversed.skip(1),
+  ]) {
+    final key = value.trim().toLowerCase().replaceAll('_', ' ');
+    // A distilled model can name another family later in the same ID.
+    AideaProvider? family;
+    var first = key.length;
+    for (final brand in _brands.entries) {
+      final match = brand.value.firstMatch(key);
+      if (match != null && match.start < first) {
+        first = match.start;
+        family = brand.key;
+      }
+    }
+    if (family != null) return family;
+  }
+  return AideaProvider.custom;
 }
+
+String _vendor(AideaProvider mark) => switch (mark) {
+  AideaProvider.gpt => 'OpenAI',
+  AideaProvider.claude => 'Anthropic',
+  AideaProvider.gemini => 'Google',
+  AideaProvider.grok => 'xAI',
+  AideaProvider.custom => '其他',
+  _ => mark.label,
+};
 
 class _Models extends StatelessWidget {
   const _Models(this.app, this.session, this.manage, {this.switching = false});
@@ -53,19 +96,22 @@ class _Models extends StatelessWidget {
       ),
     ];
     String key(ModelDescriptor m) => jsonEncode([m.provider, m.id]);
-    final options = [
-      for (final m in all)
-        AideaModelOption(
-          key(m),
-          m.name ?? m.id,
-          modelMark(m),
-          byok: !m.official,
-          vendor: m.official ? 'AIdea' : m.provider,
-          isDefault: s.model != null && key(s.model!) == key(m),
-          levels: m.reasoning.levels,
-          tools: m.reasoning.supportsTools,
-        ),
-    ];
+    final options = all.map((m) {
+      final mark = modelMark(m);
+      final profile = m.reasoning;
+      return AideaModelOption(
+        key(m),
+        m.name ?? m.id,
+        mark,
+        byok: !m.official,
+        vendor: m.official ? _vendor(mark) : m.provider,
+        vision: m.supportVision,
+        tag: m.tag,
+        isDefault: s.model != null && key(s.model!) == key(m),
+        levels: profile.levels,
+        tools: profile.supportsTools,
+      );
+    }).toList();
     final selected = options
         .where((o) => current != null && o.id == key(current))
         .firstOrNull;

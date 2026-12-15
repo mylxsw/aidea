@@ -63,11 +63,32 @@ enum ModelReasoning {
   AideaReasoning resolve(ThinkingLevel level) =>
       levels.where((r) => r.slot == level).firstOrNull ?? read(level.name);
 
-  static String keyOf(String value) =>
-      value.toLowerCase().split('/').last.replaceAll(RegExp('[^a-z0-9]'), '');
+  // Strip model tags before resolving colon-delimited gateway prefixes.
+  static final _tags = RegExp(r'(?::(?:free|online|[0-9]+(?:\.[0-9]+)?b))+$');
+
+  static String keyOf(String value) => value
+      .trim()
+      .toLowerCase()
+      .replaceFirst(_tags, '')
+      .split(RegExp('[:/]'))
+      .last
+      .replaceAll(RegExp('通义千问|通义|千问'), 'qwen')
+      .replaceAll(RegExp('[^a-z0-9]'), '');
 
   static ModelReasoning? identify(String value) {
     final key = keyOf(value);
+    // Catalog IDs may include a provider prefix and a dated snapshot.
+    if (key.startsWith('claudesonnet4') || key.startsWith('claudeopus4')) {
+      return standard;
+    }
+    if (key.startsWith('gpt41') ||
+        key.startsWith('qwen3') && key.contains('instruct')) {
+      return none;
+    }
+    if (key.startsWith('qwen3')) {
+      return key.contains('thinking') ? fixed : toggle;
+    }
+    if (RegExp(r'^gpt5(mini|nano)?20[0-9]{6}$').hasMatch(key)) return gpt5;
     return switch (key) {
       'dsr1' || 'deepseekr1' || 'deepseekreasoner' => deepSeekR1,
       'kimik2t' ||
@@ -81,7 +102,12 @@ enum ModelReasoning {
       'gpt4o' ||
       'gpt4omini' => none,
       'gpt5' || 'gpt5mini' || 'gpt5nano' => gpt5,
-      'geminipro' || 'gemini25pro' => requiredLevels,
+      'o1' ||
+      'o3' ||
+      'o3mini' ||
+      'o4mini' ||
+      'geminipro' ||
+      'gemini25pro' => requiredLevels,
       'claudehaiku' || 'claudehaiku55' => light,
       'dsv3' ||
       'deepseekv32' ||

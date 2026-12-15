@@ -30,6 +30,7 @@ class Fixture {
   late V3AppServices app;
   String get url => 'http://127.0.0.1:${server.port}';
   bool offline = false;
+  List<Map<String, Object>>? modelResponse;
   Future<void> start({bool login = true}) async {
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     if (login) await memory.write('account.session', 'test-login-secret');
@@ -82,11 +83,14 @@ class Fixture {
               'name': 'Sam',
               'token': 'test-login-secret',
             },
+            '/v2/models' when modelResponse != null => modelResponse,
             '/v2/models' => [
               {
                 'id': 'chat',
                 'name': 'Chat',
                 'category': 'chat',
+                'support_vision': true,
+                'tag': ' 推荐 ',
                 'is_chat': true,
                 'is_image': false,
               },
@@ -94,6 +98,7 @@ class Fixture {
             _ => {'id': 'code-id'},
           }),
           200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
         );
       }),
     );

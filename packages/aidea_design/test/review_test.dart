@@ -31,6 +31,70 @@ const byok = AideaModelOption(
 );
 
 void main() {
+  testWidgets('picker keeps static and adjustable segments aligned without selecting a placeholder', (
+    t,
+  ) async {
+    const empty = AideaModelOption('', '选择模型', AideaProvider.custom);
+    const plain = AideaModelOption('k2', 'Kimi K2', AideaProvider.kimi);
+    Size? size;
+    for (final model in [empty, plain, byok, hosted]) {
+      await t.pumpWidget(
+        _host(
+          AideaModelPicker(
+            model: model,
+            models: const [plain, hosted, byok],
+            onChanged: (_) => fail('unexpected change'),
+          ),
+        ),
+      );
+      await t.tap(find.byType(AideaModelPickerPill));
+      await t.pumpAndSettle();
+      final segment = find.byWidgetPredicate((w) => w is AideaSegmentedControl);
+      final control = t.widget<AideaSegmentedControl>(segment);
+      expect(control.expanded, isTrue);
+      expect(control.style, AideaSegmentStyle.flat);
+      if (model == hosted) {
+        expect(t.widget<AideaSegmentedControl<AideaReasoning>>(segment).onChanged, isNotNull);
+      } else {
+        expect(t.widget<AideaSegmentedControl<int>>(segment).onChanged, isNull);
+      }
+      size ??= t.getSize(segment);
+      expect(t.getSize(segment), size);
+      expect(find.byIcon(LucideIcons.gauge), findsOneWidget);
+      if (model == empty) {
+        expect(find.text('请先选择模型'), findsOneWidget);
+        expect(find.byIcon(LucideIcons.check), findsNothing);
+        final marks = find.descendant(
+          of: find.byType(AideaPopover),
+          matching: find.byType(AideaProviderMark),
+        );
+        final heights = <double>{};
+        for (final mark in marks.evaluate()) {
+          final row = find
+              .ancestor(of: find.byElementPredicate((e) => e == mark), matching: find.byType(Container))
+              .first;
+          heights.add(t.getSize(row).height);
+          expect((t.widget<Container>(row).decoration! as BoxDecoration).color, isNull);
+        }
+        expect(heights, hasLength(1));
+      }
+      if (model != hosted) {
+        await t.tap(
+          find.text(
+            model == empty
+                ? '未选择模型'
+                : model == plain
+                ? '不支持'
+                : '始终开启',
+          ),
+          warnIfMissed: false,
+        );
+      }
+      await t.tapAt(const Offset(799, 599));
+      await t.pumpAndSettle();
+    }
+  });
+
   test('prototype weights preserve exact levels and stable ties', () {
     const auto = AideaModelOption(
       'auto',

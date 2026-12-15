@@ -34,6 +34,9 @@ class ModelRouter {
   final V3SettingsStore settings;
   final SecretStore _store;
 
+  static String? _nonEmpty(String? value) =>
+      value == null || value.trim().isEmpty ? null : value.trim();
+
   Future<List<ModelDescriptor>> refreshCatalog() async {
     try {
       final list = await account.api.models();
@@ -42,10 +45,16 @@ class ModelRouter {
         if (!m.isChat || m.disabled) continue;
         final key = ('aidea', m.id);
         final previous = catalog[key];
+        // The server also lists recommended models under 最佳, in either order.
+        final category = _nonEmpty(m.category);
+        final prior = previous?.category;
         catalog[key] = ModelDescriptor(
           key.$1,
           key.$2,
           name: previous?.name ?? m.name,
+          category: prior == '最佳' ? category ?? prior : prior ?? category,
+          tag: previous?.tag ?? _nonEmpty(m.tag),
+          supportVision: m.supportVision || previous?.supportVision == true,
           recommended: m.recommend || previous?.recommended == true,
           supportReasoning:
               m.supportReasoning || previous?.supportReasoning == true,

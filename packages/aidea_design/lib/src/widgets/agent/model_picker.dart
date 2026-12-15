@@ -7,6 +7,7 @@ import '../controls/buttons.dart';
 import '../../foundation/action.dart';
 import '../../foundation/provider_mark.dart';
 import '../../theme/aidea_theme.dart';
+import '../../tokens/metrics.dart';
 import '../controls/selection.dart';
 import '../controls/text_field.dart';
 import '../overlays/presentation.dart';
@@ -97,8 +98,10 @@ class _MenuState extends State<_PickerMenu> {
   late List<AideaModelOption> results = all;
   // Only an explicit search or navigation creates a candidate to submit.
   int? highlighted;
+  bool pointerMoved = false;
 
   bool isCurrent(AideaModelOption m) =>
+      current.id.isNotEmpty &&
       m.byok == current.byok &&
       m.provider == current.provider &&
       m.group == current.group &&
@@ -196,11 +199,11 @@ class _MenuState extends State<_PickerMenu> {
         selected: selected,
         onPressed: () => choose(m),
         radius: BorderRadius.circular(12),
-        hoverColor: active ? Colors.transparent : t.colors.glassLens,
+        hoverColor: active || !pointerMoved ? Colors.transparent : t.colors.glassLens,
         child: Container(
           key: active ? highlightedKey : null,
           padding: EdgeInsets.symmetric(horizontal: 10, vertical: t.touch ? 10 : 7),
-          constraints: BoxConstraints(minHeight: t.touch ? 52 : 42),
+          constraints: BoxConstraints(minHeight: t.touch ? 64 : 52),
           decoration: BoxDecoration(
             color: active ? t.colors.glassLens : null,
             borderRadius: BorderRadius.circular(12),
@@ -216,7 +219,12 @@ class _MenuState extends State<_PickerMenu> {
                     Row(
                       children: [
                         Flexible(
-                          child: Text(m.name, style: t.typography.control, overflow: TextOverflow.ellipsis),
+                          child: Text(
+                            m.name,
+                            maxLines: 1,
+                            style: t.typography.control,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
                         if (m.isDefault)
                           Container(
@@ -264,38 +272,62 @@ class _MenuState extends State<_PickerMenu> {
       1 => '该模型始终思考',
       _ => '支持 $count 档',
     };
-    final thinking = Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      spacing: 8,
-      children: [
-        Row(
-          spacing: 8,
-          children: [
-            Text('思考级别', style: t.typography.control),
-            Expanded(
-              child: Text(
-                '${current.name} · $description',
-                style: t.typography.caption,
-                overflow: TextOverflow.ellipsis,
-                textAlign: TextAlign.end,
+    final empty = current.id.isEmpty;
+    final thinking = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 8,
+        children: [
+          Row(
+            spacing: 6,
+            children: [
+              Icon(LucideIcons.gauge, size: 14, color: t.colors.labelSecondary),
+              Text(
+                '思考级别',
+                style: t.typography.control.copyWith(
+                  fontSize: t.touch ? 13 : 12,
+                  color: t.colors.labelSecondary,
+                ),
               ),
-            ),
-          ],
-        ),
-        if (count < 2)
-          Center(child: Text(level?.label ?? '不支持', style: t.typography.caption))
-        else
-          AideaSegmentedControl(
-            items: {for (final l in current.levels) l: l.label},
-            value: level!,
-            expanded: true,
-            style: AideaSegmentStyle.flat,
-            onChanged: (v) {
-              setState(() => level = v);
-              widget.picker.onChanged((model: current, level: v));
-            },
+              Expanded(
+                child: Text(
+                  empty ? '请先选择模型' : '${current.name} · $description',
+                  maxLines: 1,
+                  style: t.typography.caption,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.end,
+                ),
+              ),
+            ],
           ),
-      ],
+          if (count < 2)
+            AideaSegmentedControl(
+              items: {
+                0: empty
+                    ? '未选择模型'
+                    : count == 1
+                    ? '始终开启'
+                    : '不支持',
+              },
+              value: 0,
+              expanded: true,
+              style: AideaSegmentStyle.flat,
+              onChanged: null,
+            )
+          else
+            AideaSegmentedControl(
+              items: {for (final l in current.levels) l: l.label},
+              value: level!,
+              expanded: true,
+              style: AideaSegmentStyle.flat,
+              onChanged: (v) {
+                setState(() => level = v);
+                widget.picker.onChanged((model: current, level: v));
+              },
+            ),
+        ],
+      ),
     );
     final phone = t.touch && MediaQuery.sizeOf(context).width < 640;
     return Column(
@@ -316,57 +348,66 @@ class _MenuState extends State<_PickerMenu> {
           },
           onSubmitted: (_) => submit(),
         ),
-        if (phone) thinking,
+        if (phone) ...[thinking, const Divider(height: 1)],
         ConstrainedBox(
-          constraints: const BoxConstraints(maxHeight: 330),
-          child: SingleChildScrollView(
-            primary: false,
-            child: Column(
-              children: [
-                if (results.isEmpty) Text('没有匹配的模型', style: t.typography.caption),
-                for (final (i, m) in results.indexed) ...[
-                  if (i == 0 || results[i - 1].byok != m.byok || results[i - 1].group != m.group)
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(10, 10, 10, 4),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              m.group,
-                              style: t.typography.caption,
-                              overflow: TextOverflow.ellipsis,
+          // Keep both footer actions inside the 500 px popover.
+          constraints: BoxConstraints(maxHeight: t.touch ? 260 : 300),
+          // A popover opening beneath a stationary cursor is not navigation.
+          child: MouseRegion(
+            onHover: pointerMoved ? null : (_) => setState(() => pointerMoved = true),
+            child: SingleChildScrollView(
+              primary: false,
+              child: Column(
+                children: [
+                  if (results.isEmpty) Text('没有匹配的模型', style: t.typography.caption),
+                  for (final (i, m) in results.indexed) ...[
+                    if (i == 0 || results[i - 1].byok != m.byok || results[i - 1].group != m.group)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(10, 10, 10, 4),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                m.group,
+                                style: t.typography.caption,
+                                overflow: TextOverflow.ellipsis,
+                              ),
                             ),
-                          ),
-                          Text(m.byok ? '自有 Key · BYOK' : 'AIdea · 智慧果', style: t.typography.caption),
-                        ],
+                            Text(m.byok ? '自有 Key · BYOK' : 'AIdea · 智慧果', style: t.typography.caption),
+                          ],
+                        ),
                       ),
-                    ),
-                  row(i, m),
+                    row(i, m),
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
         ),
         const Divider(height: 1),
-        if (!phone) thinking,
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Flexible(
-              child: AideaButton(
-                '管理模型与服务商',
-                leading: const Icon(LucideIcons.settings),
-                role: AideaButtonRole.text,
-                onPressed: widget.picker.onManage == null
-                    ? null
-                    : () {
-                        Navigator.pop(context);
-                        widget.picker.onManage!();
-                      },
+        if (!phone) ...[thinking, const Divider(height: 1)],
+        Padding(
+          padding: const EdgeInsets.only(right: 12),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Flexible(
+                child: AideaButton(
+                  '管理模型与服务商',
+                  size: AideaSize.small,
+                  leading: const Icon(LucideIcons.settings),
+                  role: AideaButtonRole.text,
+                  onPressed: widget.picker.onManage == null
+                      ? null
+                      : () {
+                          Navigator.pop(context);
+                          widget.picker.onManage!();
+                        },
+                ),
               ),
-            ),
-            Text('${widget.picker.models.length} 个可用', style: t.typography.caption),
-          ],
+              Text('${widget.picker.models.length} 个可用', style: t.typography.caption),
+            ],
+          ),
         ),
       ],
     );

@@ -12,11 +12,15 @@ class ModelDescriptor {
     this.provider,
     this.id, {
     this.name,
+    this.category,
+    this.tag,
+    this.supportVision = false,
     this.recommended = false,
     this.supportReasoning = false,
   });
   final String provider, id;
-  final String? name;
+  final String? name, category, tag;
+  final bool supportVision;
   final bool recommended, supportReasoning;
   ModelReasoning get reasoning =>
       ModelReasoning.identify(id) ??
@@ -27,6 +31,9 @@ class ModelDescriptor {
     'provider': provider,
     'id': id,
     'name': name,
+    'category': category,
+    'tag': tag,
+    'supportVision': supportVision,
     'recommended': recommended,
     'supportReasoning': supportReasoning,
   };
@@ -34,6 +41,9 @@ class ModelDescriptor {
     j['provider'],
     j['id'],
     name: j['name'],
+    category: j['category'],
+    tag: j['tag'],
+    supportVision: j['supportVision'] ?? false,
     recommended: j['recommended'] ?? false,
     supportReasoning: j['supportReasoning'] ?? false,
   );

@@ -156,7 +156,11 @@ while read -r line; do :; done
         await f.boot();
         expect(f.app.account.quota?.total, 42);
         f.offline = true;
-        expect((await f.app.models.refreshCatalog()).single.name, 'Chat');
+        final cached = (await f.app.models.refreshCatalog()).single;
+        expect(cached.name, 'Chat');
+        expect(cached.category, 'chat');
+        expect(cached.supportVision, isTrue);
+        expect(cached.tag, '推荐');
         await f.app.account.refresh();
         expect(f.app.account.error, isNotNull);
         expect(f.contents, isNot(contains('test-login-secret')));
