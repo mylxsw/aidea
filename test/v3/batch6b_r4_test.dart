@@ -236,7 +236,7 @@ void main() {
       expect(find.text('2 / 2'), findsOneWidget);
       expect(find.text('暖橙色 · 指标最低'), findsOneWidget);
 
-      await r2.tap(t, find.text('v2'));
+      await review.selectVersion(t, 'v2');
       expect(current(t).subtitle, 'v2 · 磁盘内容与记录版本一致');
       expect(find.text('B-1'), findsOneWidget);
       expect(t.widget<AideaDataTable>(find.byType(AideaDataTable)).startRow, 0);
@@ -470,6 +470,15 @@ void main() {
         Finder within(Finder matching) =>
             find.descendant(of: block, matching: matching);
         expect(within(find.text('rename_photos.py')), findsOneWidget);
+        final filename = t.widget<Text>(within(find.text('rename_photos.py')));
+        expect(filename.style!.fontFamily, 'Menlo');
+        expect(filename.style!.fontWeight, FontWeight.w600);
+        expect(filename.style!.fontSize, 12.5);
+        expect(
+          find.ancestor(of: block, matching: find.byType(AideaCard)),
+          findsNothing,
+        );
+
         expect(within(find.text('Python · 52 行')), findsOneWidget);
         final messenger =
             TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;

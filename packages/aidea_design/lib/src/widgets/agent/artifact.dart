@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../../foundation/action.dart';
 import '../../theme/aidea_theme.dart';
 import '../../tokens/colors.dart';
 import '../../tokens/metrics.dart';
@@ -107,6 +108,46 @@ class AideaArtifactHeader extends StatelessWidget {
                 ],
               );
       },
+    );
+  }
+}
+
+/// Compact metric selector for the artifact chart toolbar.
+class AideaArtifactMetricChip extends StatelessWidget {
+  const AideaArtifactMetricChip(this.label, {super.key, required this.selected, required this.onPressed});
+
+  final String label;
+  final bool selected;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.aidea;
+    final c = t.colors;
+    return AideaAction(
+      selected: selected,
+      onPressed: onPressed,
+      child: AnimatedContainer(
+        duration: t.motion.feedback,
+        constraints: const BoxConstraints(minHeight: 24),
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        decoration: BoxDecoration(
+          borderRadius: t.radii.pill,
+          color: selected ? c.label : c.fillSecondary,
+          border: selected ? null : Border.all(color: c.hairline, width: .5),
+        ),
+        child: Align(
+          widthFactor: 1,
+          child: Text(
+            label,
+            style: t.typography.caption.copyWith(
+              color: selected ? c.bg : c.label,
+              fontSize: 12,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

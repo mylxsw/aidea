@@ -322,8 +322,7 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('B'), findsOneWidget);
     expect(t.takeException(), isNull);
-    await t.tap(find.text('v1'));
-    await t.pumpAndSettle();
+    await review.selectVersion(t, 'v1');
     expect(table().startRow, 0);
     expect(table().highlightedRows, {0});
     await t.pumpWidget(const SizedBox());

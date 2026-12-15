@@ -430,6 +430,7 @@ class _CodeState extends State<AideaCodeBlock> {
       },
     );
     return Container(
+      clipBehavior: widget.filename == null ? Clip.none : Clip.antiAlias,
       decoration: BoxDecoration(
         color: c.code,
         borderRadius: BorderRadius.circular(14),
@@ -439,15 +440,25 @@ class _CodeState extends State<AideaCodeBlock> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(14, 6, 6, 6),
+          Container(
+            color: widget.filename == null ? null : c.page,
+            padding: widget.filename == null
+                ? const EdgeInsets.fromLTRB(14, 6, 6, 6)
+                : const EdgeInsets.fromLTRB(16, 8, 10, 8),
             child: Row(
               children: [
                 if (widget.filename case final filename?) ...[
                   Icon(LucideIcons.code, size: t.metrics.smallIcon),
                   const SizedBox(width: 8),
                   Expanded(
-                    child: Text(filename, style: t.typography.caption, overflow: TextOverflow.ellipsis),
+                    child: Text(
+                      filename,
+                      style: t.typography.mono.copyWith(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
                   const SizedBox(width: 8),
                   Text('${widget.language} · $lineCount 行', style: t.typography.caption),

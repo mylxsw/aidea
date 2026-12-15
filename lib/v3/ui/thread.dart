@@ -50,15 +50,8 @@ class _Thread extends StatelessWidget {
   final String id;
   final VoidCallback account, reauthenticate, start;
   final Widget models;
-  void openPreview(_Preview target) {
-    final current = preview;
-    if (current != null && current.matches(target)) {
-      if (current.answer == null) current.diskRefresh++;
-      onPreview(current);
-    } else {
-      onPreview(target);
-    }
-  }
+  void openPreview(_Preview target) =>
+      onPreview(preview?.reselect(target) ?? target);
 
   @override
   Widget build(BuildContext context) {

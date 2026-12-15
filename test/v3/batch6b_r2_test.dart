@@ -127,7 +127,9 @@ void main() {
       await tap(t, find.text('图表'));
     }
     final selected = t
-        .widgetList<AideaChip>(find.byType(AideaChip))
+        .widgetList<AideaArtifactMetricChip>(
+          find.byType(AideaArtifactMetricChip),
+        )
         .where((w) => w.selected && ['续航', '参考价 (¥)'].contains(w.label))
         .map((w) => w.label)
         .toList();
@@ -189,7 +191,7 @@ void main() {
         {'name': 'report.csv', 'body': csv},
         {'name': 'report.md', 'body': body},
       ]);
-      await tap(t, find.text('v1'));
+      await review.selectVersion(t, 'v1');
       expect(t.widget<AideaDataTable>(find.byType(AideaDataTable)).startRow, 0);
       expect(find.text('old-1'), findsOneWidget);
       await tap(t, find.text('图表'));

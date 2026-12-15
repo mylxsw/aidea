@@ -21,8 +21,13 @@ class _Preview {
     }
   }
 
-  bool matches(_Preview other) =>
-      path == other.path && version == other.version && answer == other.answer;
+  _Preview reselect(_Preview next) {
+    if (path != next.path || version != next.version || answer != next.answer) {
+      return next;
+    }
+    if (answer == null) diskRefresh++;
+    return this;
+  }
 }
 
 Future<void> exportMarkdown(BuildContext context, String name, String body) =>
@@ -469,9 +474,10 @@ class _ArtifactDataset extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final (chart: chart, page: requestedPage, metric: selectedMetric) = view;
+    final defaultMetric = _defaultMetric(table);
     final metric = table.metrics.containsKey(selectedMetric)
         ? selectedMetric
-        : _defaultMetric(table);
+        : defaultMetric;
     final values = table.metrics[metric];
     final category = table.headers.indexed
         .where((item) => !table.metrics.containsKey(item.$1))
@@ -501,11 +507,17 @@ class _ArtifactDataset extends StatelessWidget {
         ? series.order
         : List.generate(count, (i) => i);
     final visible = order.skip(first).take(_pageSize).toList();
-    final winners = {
-      if (values != null)
-        for (final (i, row) in visible.indexed)
-          if (values[row] == best) i,
-    };
+    // The table recommendation follows its default metric and source order.
+    final recommendations = table.metrics[defaultMetric];
+    final recommended = chart || recommendations == null
+        ? -1
+        : recommendations.indexOf(
+            recommendations.reduce(
+              _lowerBetterMetric(table.headers[defaultMetric!])
+                  ? math.min
+                  : math.max,
+            ),
+          );
 
     void change({bool? showChart, int? nextPage, int? column}) => onChanged((
       chart: showChart ?? chart,
@@ -517,12 +529,39 @@ class _ArtifactDataset extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: 12,
       children: [
-        if (title case final title?) Text(title, style: context.type.title),
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: 4,
+          children: [
+            Text('数据表', style: context.type.caption),
+            if (title case final title?)
+              Text(
+                title,
+                style: context.type.title.copyWith(
+                  fontFamily: 'Songti SC',
+                  fontFamilyFallback: const [
+                    'STSong',
+                    'Noto Serif SC',
+                    'Source Han Serif SC',
+                    'serif',
+                  ],
+                  fontSize: 26,
+                  height: 1.25,
+                  letterSpacing: .26,
+                ),
+              ),
+            Text(
+              '$count 行 · ${table.headers.length} 列',
+              style: context.type.caption,
+            ),
+          ],
+        ),
         if (values != null)
-          Wrap(
+          OverflowBar(
+            alignment: MainAxisAlignment.spaceBetween,
+            overflowAlignment: OverflowBarAlignment.end,
             spacing: 8,
-            runSpacing: 8,
-            crossAxisAlignment: WrapCrossAlignment.center,
+            overflowSpacing: 8,
             children: [
               AideaSegmentedControl<bool>(
                 items: const {false: '表格', true: '图表'},
@@ -531,14 +570,21 @@ class _ArtifactDataset extends StatelessWidget {
                 style: AideaSegmentStyle.flat,
               ),
               if (chart)
-                for (final column in table.metrics.keys)
-                  AideaChip(
-                    table.headers[column].isEmpty
-                        ? '第 ${column + 1} 列'
-                        : table.headers[column],
-                    selected: metric == column,
-                    onPressed: () => change(column: column),
-                  ),
+                Wrap(
+                  alignment: WrapAlignment.end,
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final column in table.metrics.keys)
+                      AideaArtifactMetricChip(
+                        table.headers[column].isEmpty
+                            ? '第 ${column + 1} 列'
+                            : table.headers[column],
+                        selected: metric == column,
+                        onPressed: () => change(column: column),
+                      ),
+                  ],
+                ),
             ],
           ),
         if (chart && values != null)
@@ -553,7 +599,7 @@ class _ArtifactDataset extends StatelessWidget {
               child: Column(
                 spacing: 10,
                 children: [
-                  for (final (i, row) in visible.indexed)
+                  for (final row in visible)
                     _DatasetBar(
                       category == null
                           ? '第 ${row + 1} 项'
@@ -564,7 +610,7 @@ class _ArtifactDataset extends StatelessWidget {
                       ),
                       position(values[row]),
                       zero: position(0),
-                      best: winners.contains(i),
+                      best: values[row] == best,
                     ),
                   if (visible.isNotEmpty)
                     Align(
@@ -585,7 +631,10 @@ class _ArtifactDataset extends StatelessWidget {
               data: table,
               startRow: first,
               rowCount: _pageSize,
-              highlightedRows: winners,
+              highlightedRows: {
+                if (recommended >= first && recommended < first + _pageSize)
+                  recommended - first,
+              },
               highlightLabel: '推荐',
             ),
           ),
@@ -760,13 +809,11 @@ class _ArtifactPreviewState extends State<_ArtifactPreview> {
   void didUpdateWidget(_ArtifactPreview oldWidget) {
     super.didUpdateWidget(oldWidget);
     final write = latestWrite;
-    final returningToDisk =
-        oldWidget.target.version != null && widget.target.version == null;
-    // A pinned version keeps its body but still compares it to the latest disk.
-    final reselected =
-        identical(widget.target, oldWidget.target) &&
+    final selectionChanged =
+        !identical(widget.target, oldWidget.target) ||
         widget.target.diskRefresh != observedDiskRefresh;
-    if (write != observedWrite || returningToDisk || reselected) {
+    // A pinned version keeps its body but still compares it to the latest disk.
+    if (write != observedWrite || selectionChanged) {
       disk = read();
     }
     observedWrite = write;
@@ -875,11 +922,13 @@ class _ArtifactPreviewState extends State<_ArtifactPreview> {
                 subtitle: file ? '$label · $status' : status,
                 versions: [...versions.keys, if (!match && file) diskLabel],
                 version: label,
-                onVersionChanged: (v) {
-                  if (v != label) {
-                    widget.select(_Preview.file(path, versions[v]));
-                  }
-                },
+                onVersionChanged: (v) => widget.select(
+                  widget.target.reselect(
+                    v == label
+                        ? widget.target
+                        : _Preview.file(path, versions[v]),
+                  ),
+                ),
                 copyTooltip: copyLabel,
                 onCopyMarkdown: body == null
                     ? null
@@ -921,54 +970,58 @@ class _ArtifactPreviewState extends State<_ArtifactPreview> {
                   primary: false,
                   padding: const EdgeInsets.only(bottom: 20),
                   children: [
-                    AideaCard(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        spacing: gap,
-                        children: [
-                          if (series != null && heading != null)
-                            Text(title, style: context.type.title),
-                          if (series != null) series.summary(context),
-                          if (dataset != null)
-                            _ArtifactDataset(
-                              dataset,
-                              title: dataset.title,
-                              view: widget.target.datasetView,
-                              onChanged: (value) => setState(
-                                () => widget.target.datasetView = value,
+                    if (body != null && body.isNotEmpty && language != null)
+                      AideaQuoteSelection(
+                        onQuote: widget.onQuote,
+                        child: AideaCodeBlock(
+                          body,
+                          language,
+                          lineNumbers: true,
+                          filename: p.basename(path),
+                        ),
+                      )
+                    else
+                      AideaCard(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          spacing: gap,
+                          children: [
+                            if (series != null && heading != null)
+                              Text(title, style: context.type.title),
+                            if (series != null) series.summary(context),
+                            if (dataset != null)
+                              _ArtifactDataset(
+                                dataset,
+                                title: dataset.title,
+                                view: widget.target.datasetView,
+                                onChanged: (value) => setState(
+                                  () => widget.target.datasetView = value,
+                                ),
+                                onQuote: widget.onQuote,
+                              )
+                            else if (body == null)
+                              Text(
+                                snapshot.hasError
+                                    ? '无法打开文件，请检查路径与权限'
+                                    : '仅预览 256 KB 以内的 UTF-8 文本',
+                              )
+                            else if (body.isEmpty)
+                              const Text('空文件')
+                            else if (markdown)
+                              AideaMarkdownBody(
+                                series != null && heading != null
+                                    ? body.substring(heading.end)
+                                    : body,
+                                onQuote: widget.onQuote,
+                              )
+                            else
+                              AideaQuoteSelection(
+                                onQuote: widget.onQuote,
+                                child: Text(body, style: context.type.mono),
                               ),
-                              onQuote: widget.onQuote,
-                            )
-                          else if (body == null)
-                            Text(
-                              snapshot.hasError
-                                  ? '无法打开文件，请检查路径与权限'
-                                  : '仅预览 256 KB 以内的 UTF-8 文本',
-                            )
-                          else if (body.isEmpty)
-                            const Text('空文件')
-                          else if (markdown)
-                            AideaMarkdownBody(
-                              series != null && heading != null
-                                  ? body.substring(heading.end)
-                                  : body,
-                              onQuote: widget.onQuote,
-                            )
-                          else
-                            AideaQuoteSelection(
-                              onQuote: widget.onQuote,
-                              child: language == null
-                                  ? Text(body, style: context.type.mono)
-                                  : AideaCodeBlock(
-                                      body,
-                                      language,
-                                      lineNumbers: true,
-                                      filename: p.basename(path),
-                                    ),
-                            ),
-                        ],
+                          ],
+                        ),
                       ),
-                    ),
                     Row(
                       children: [
                         AideaIconButton(

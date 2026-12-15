@@ -70,8 +70,7 @@ void main() {
     expect(find.text('第一版'), findsWidgets);
     final v1 = current().subtitle;
     final options = current().versions;
-    await t.tap(find.text('v2'));
-    await t.pumpAndSettle();
+    await review.selectVersion(t, 'v2');
     final v2 = current().subtitle;
     expect(current().version, 'v2');
     await t.pumpWidget(const SizedBox());
@@ -134,8 +133,7 @@ void main() {
     );
     final v1 = current().subtitle;
     final options = current().versions;
-    await t.tap(find.text('v2'));
-    await t.pumpAndSettle();
+    await review.selectVersion(t, 'v2');
     final v2 = current().subtitle;
     expect(current().version, 'v2');
     await t.pumpWidget(const SizedBox());
@@ -276,7 +274,7 @@ void main() {
     expect(find.text('2 / 2'), findsOneWidget);
     expect(find.text('A-31'), findsOneWidget);
     expect(find.text('暖橙色 · 指标最低'), findsOneWidget);
-    await r2.tap(t, find.text('v1'));
+    await review.selectVersion(t, 'v1');
     expect(find.text('older-1'), findsOneWidget);
     expect(find.text('1 / 2'), findsOneWidget);
     await t.pumpWidget(const SizedBox());
@@ -374,7 +372,7 @@ void main() {
       expect(find.text('2 / 2'), findsOneWidget);
       expect(find.text('暖橙色 · 指标最低'), findsOneWidget);
 
-      await r2.tap(t, find.text('v2'));
+      await review.selectVersion(t, 'v2');
       expect(current().subtitle, 'v2 · 磁盘内容与记录版本一致');
       expect(t.widget<AideaDataTable>(find.byType(AideaDataTable)).startRow, 0);
       expect(find.text('B-1'), findsOneWidget);
