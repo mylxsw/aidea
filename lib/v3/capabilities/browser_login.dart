@@ -20,8 +20,19 @@ class BrowserLogin {
   static const slackClient = String.fromEnvironment(
     'AIDEA_SLACK_OAUTH_CLIENT_ID',
   );
-  static bool get slackConfigured =>
-      slackIssuer.startsWith('https://') && slackClient.isNotEmpty;
+  static bool validBroker(String issuer, String client) {
+    final url = Uri.tryParse(issuer);
+    return url != null &&
+        url.scheme == 'https' &&
+        url.host.isNotEmpty &&
+        url.userInfo.isEmpty &&
+        !url.hasQuery &&
+        !url.hasFragment &&
+        (url.path.isEmpty || url.path == '/') &&
+        client.trim().isNotEmpty;
+  }
+
+  static bool get slackConfigured => validBroker(slackIssuer, slackClient);
 
   String nonce() {
     final rng = Random.secure();
@@ -58,8 +69,7 @@ class BrowserLogin {
   }) async {
     try {
       if (resource != notion && resource != slack) throw StateError('不支持此授权地址');
-      if (resource == slack &&
-          (!broker.startsWith('https://') || clientId.isEmpty)) {
+      if (resource == slack && !validBroker(broker, clientId)) {
         throw StateError('尚未配置 Slack 授权服务，请使用已授权的用户令牌');
       }
       final base = Uri.parse(

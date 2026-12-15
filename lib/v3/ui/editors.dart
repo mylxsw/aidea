@@ -973,16 +973,19 @@ class _EditorState extends State<_Editor> {
         AideaButton(
           editing ? '重新授权' : '浏览器登录',
           loading: login != null,
-          onPressed: authorize,
+          onPressed:
+              read('URL') == BrowserLogin.slack && !BrowserLogin.slackConfigured
+              ? null
+              : authorize,
         ),
         if (read('URL') == BrowserLogin.slack && !BrowserLogin.slackConfigured)
-          const Text('此构建未配置 Slack 授权服务，可填写已授权的用户令牌。'),
+          const Text('浏览器登录不可用。请联系管理员配置 Slack 客户端与授权代理，或填写已授权的用户令牌。'),
       ],
       if (!advanced && variables.isNotEmpty)
         Text(switch (preset) {
           'github' => '在 GitHub 开发者设置中创建仅授权所需仓库的个人访问令牌。',
           'notion' => '在浏览器选择 Notion 工作区并授权，返回后自动连接。',
-          'slack' => '授权 Slack 工作区后自动获取可用工具。',
+          'slack' when BrowserLogin.slackConfigured => '授权 Slack 工作区后自动获取可用工具。',
           _ => '连接成功后点击保存，凭据将存入本机钥匙串。',
         }, style: context.type.caption),
       if (!advanced && preset == 'filesystem' && arguments.isNotEmpty)
