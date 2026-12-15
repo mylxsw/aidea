@@ -39,6 +39,8 @@ class _EditorState extends State<_Editor> {
         s.customModels.where((m) => m.provider == old!.id).map((m) => m.id),
       );
       ids.addAll([...enabled, ...old!.inactive]);
+      manualIds.addAll(old!.manual.where(ids.contains));
+      discoveredAt = old;
       if (s.model?.provider == old!.id) selected = s.model?.id;
     }
     final defaults = {
@@ -106,6 +108,7 @@ class _EditorState extends State<_Editor> {
           }
         },
       );
+  ModelProviderConfig? discoveredAt;
   final manualIds = <String>{};
   late bool needsCheck = !editing;
 
@@ -244,6 +247,7 @@ class _EditorState extends State<_Editor> {
       displayName: optional('显示名称'),
       protocol: protocol,
       inactive: ids.difference(enabled).toList(),
+      manual: manualIds.toList(),
       endpointPath: optional('Endpoint Path'),
       thinkingBudget: budget == null ? null : int.parse(budget),
       includeStreamUsage: usage,
@@ -262,7 +266,14 @@ class _EditorState extends State<_Editor> {
       for (final c in fields.values) {
         c.clear();
       }
-      fields['ID']!.text = p.id;
+      var id = p.id;
+      if (id == 'custom') {
+        final used = s.providers.map((v) => v.id).toSet();
+        for (var n = 2; used.contains(id); n++) {
+          id = 'custom-$n';
+        }
+      }
+      fields['ID']!.text = id;
       fields['Base URL']!.text = p.baseUrl;
       preset = p.id;
       protocol = p.id == 'openai' ? Protocol.responses : p.protocol;
@@ -301,12 +312,46 @@ class _EditorState extends State<_Editor> {
       );
       if (!mounted) return;
       needsCheck = false;
-      if (editing) {
+      final same = discoveredAt?.sameEndpoint(next) == true;
+      discoveredAt = next;
+      if (editing && same) {
         added.addAll(found.where((id) => !ids.contains(id)));
       } else {
+        added.clear();
         final available = {...manualIds, ...found};
+        if (editing) {
+          // Changing back to the stored endpoint restores the saved toggles.
+          ids.retainAll(manualIds);
+          enabled.retainAll(manualIds);
+          if (old!.sameEndpoint(next)) {
+            final saved = s.customModels
+                .where((m) => m.provider == old!.id)
+                .map((m) => m.id);
+            ids.addAll([...saved, ...old!.inactive]);
+            enabled.addAll(saved);
+            available.addAll(ids);
+            if (s.model?.provider == old!.id) selected = s.model?.id;
+            added.addAll(found.where((id) => !ids.contains(id)));
+          } else {
+            final lostDefault =
+                s.model?.provider == old!.id && !enabled.contains(s.model!.id);
+            if (lostDefault) {
+              selected = found.contains(s.model!.id)
+                  ? s.model!.id
+                  : found.firstOrNull ?? enabled.firstOrNull;
+              if (selected != null) enabled.add(selected!);
+            } else if (enabled.isEmpty && found.isNotEmpty) {
+              enabled.add(found.first);
+            }
+          }
+        }
         enabled.addAll(
-          found.where((id) => !ids.contains(id) && recommended.contains(id)),
+          found.where(
+            (id) =>
+                !added.contains(id) &&
+                !ids.contains(id) &&
+                recommended.contains(id),
+          ),
         );
         ids.retainAll(available);
         enabled.retainAll(available);

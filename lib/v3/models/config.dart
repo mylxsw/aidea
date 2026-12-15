@@ -56,6 +56,7 @@ class ModelProviderConfig {
     this.baseUrl, {
     this.displayName,
     this.inactive = const [],
+    this.manual = const [],
     this.protocol = Protocol.chat,
     this.endpointPath,
     this.thinkingBudget,
@@ -63,7 +64,16 @@ class ModelProviderConfig {
   });
   final String id, baseUrl;
   final String? displayName;
-  final List<String> inactive;
+  final List<String> inactive, manual;
+
+  // Credentials are scoped by origin, but model discovery is scoped by path
+  // and protocol too. Keep the two identities separate.
+  bool sameEndpoint(ModelProviderConfig other) =>
+      baseUrl.replaceFirst(RegExp(r'/+$'), '') ==
+          other.baseUrl.replaceFirst(RegExp(r'/+$'), '') &&
+      protocol == other.protocol &&
+      endpointPath == other.endpointPath;
+
   bool get local =>
       const {'localhost', '127.0.0.1', '::1'}.contains(Uri.parse(baseUrl).host);
   static const highlights = {
@@ -100,6 +110,7 @@ class ModelProviderConfig {
       'id': id,
       'baseUrl': baseUrl,
       'displayName': ?displayName,
+      if (manual.isNotEmpty) 'manual': manual,
       if (inactive.isNotEmpty) 'inactive': inactive,
       'protocol': protocol.name,
       'endpointPath': endpointPath,
@@ -112,6 +123,7 @@ class ModelProviderConfig {
     j['id'],
     j['baseUrl'],
     displayName: j['displayName'],
+    manual: List<String>.from(j['manual'] ?? []),
     inactive: List<String>.from(j['inactive'] ?? []),
     protocol: Protocol.values.byName(j['protocol']),
     endpointPath: j['endpointPath'],
