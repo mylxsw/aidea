@@ -289,8 +289,9 @@ class V3SettingsStore extends ChangeNotifier {
       for (final p in providers)
         if (p.nonChat.isNotEmpty) p.id: p.nonChat.toSet(),
     };
-    return _list('customModels', ModelDescriptor.fromJson)
-      ..removeWhere((m) => blocked[m.provider]?.contains(m.id) == true);
+    return _list('customModels', ModelDescriptor.fromJson)..removeWhere(
+      (m) => knownNonChat(m.id) || blocked[m.provider]?.contains(m.id) == true,
+    );
   }
 
   Future<void> resetPreferences() => _file.update((j) {

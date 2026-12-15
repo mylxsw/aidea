@@ -29,12 +29,16 @@ class ModelUnavailable extends StateError {
   ModelUnavailable() : super('模型配置已变更，请重新选择模型');
 }
 
-typedef ChatDirectory = ({List<String> ids, Set<String> excluded});
+typedef ChatDirectory = ({
+  List<String> ids,
+  Set<String> excluded,
+  Set<String> confirmed,
+});
 
 /// A missing capability is normal for OpenAI-compatible catalogs. Explicit
 /// denials win even if the endpoint repeats an ID with inconsistent flags.
 ChatDirectory chatDirectory(List rows, {required bool gemini}) {
-  final ids = <String>{}, excluded = <String>{};
+  final ids = <String>{}, excluded = <String>{}, confirmed = <String>{};
   for (final row in rows.whereType<Map>()) {
     final raw = row[gemini ? 'name' : 'id'];
     if (raw is! String) continue;
@@ -43,7 +47,8 @@ ChatDirectory chatDirectory(List rows, {required bool gemini}) {
         : raw.trim();
     if (id.isEmpty) continue;
     final methods = row['supportedGenerationMethods'];
-    if (row['is_chat'] == false ||
+    if (knownNonChat(id) ||
+        row['is_chat'] == false ||
         row['is_chat'] == 0 ||
         row['is_chat'] == 'false' ||
         row['disabled'] == true ||
@@ -54,9 +59,19 @@ ChatDirectory chatDirectory(List rows, {required bool gemini}) {
       excluded.add(id);
     } else {
       ids.add(id);
+      if (row['is_chat'] == true ||
+          row['is_chat'] == 1 ||
+          row['is_chat'] == 'true' ||
+          (gemini && methods is List)) {
+        confirmed.add(id);
+      }
     }
   }
-  return (ids: ids.difference(excluded).toList(), excluded: excluded);
+  return (
+    ids: ids.difference(excluded).toList(),
+    excluded: excluded,
+    confirmed: confirmed.difference(excluded),
+  );
 }
 
 class ModelRouter {

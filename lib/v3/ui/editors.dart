@@ -38,7 +38,7 @@ class _EditorState extends State<_Editor> {
       enabled.addAll(
         s.customModels.where((m) => m.provider == old!.id).map((m) => m.id),
       );
-      ids.addAll([...enabled, ...old!.inactive]);
+      ids.addAll([...enabled, ...old!.inactive.where(old!.allowsChat)]);
       manualIds.addAll(old!.manual.where(ids.contains));
       legacyIds.addAll(
         (old!.legacy ?? ids)
@@ -83,7 +83,7 @@ class _EditorState extends State<_Editor> {
       return;
     }
     error = null;
-    if (nonChat.contains(id)) {
+    if (knownNonChat(id) || nonChat.contains(id)) {
       error = '该模型不支持对话';
       return;
     }
@@ -142,6 +142,8 @@ class _EditorState extends State<_Editor> {
   late final nonChat = {...?old?.nonChat};
   final manualIds = <String>{};
   final legacyIds = <String>{};
+  final disabledByUser = <String>{};
+  bool chooseDefault = false;
   late bool needsCheck = !editing;
 
   void invalidateConnection() {
@@ -179,7 +181,21 @@ class _EditorState extends State<_Editor> {
         old != null &&
         Uri.parse(old!.baseUrl).origin != Uri.parse(next.baseUrl).origin;
 
-    if (ids.isEmpty || (!editing && enabled.isEmpty)) {
+    if (chooseDefault && selected == null) {
+      throw StateError('原默认模型不可用，请先指定新的默认模型');
+    }
+    if (editing && enabled.isEmpty && nonChat.isNotEmpty) {
+      if (await showAideaDialog(
+            context,
+            title: '停用此服务商？',
+            message: '没有启用的对话模型。保存后保留连接配置，可重新同步或手动添加模型。',
+            confirm: '停用',
+          ) !=
+          true) {
+        throw StateError('未停用，原配置保持不变');
+      }
+      if (!mounted) return;
+    } else if (ids.isEmpty || (!editing && enabled.isEmpty)) {
       throw StateError('请至少选择一个模型');
     }
     final key = read('API Key');
@@ -376,17 +392,6 @@ class _EditorState extends State<_Editor> {
             available.addAll(ids);
             if (s.model?.provider == old!.id) selected = s.model?.id;
             added.addAll(found.where((id) => !ids.contains(id)));
-          } else {
-            final lostDefault =
-                s.model?.provider == old!.id && !enabled.contains(s.model!.id);
-            if (lostDefault) {
-              selected = found.contains(s.model!.id)
-                  ? s.model!.id
-                  : found.firstOrNull ?? enabled.firstOrNull;
-              if (selected != null) enabled.add(selected!);
-            } else if (enabled.isEmpty && found.isNotEmpty) {
-              enabled.add(found.first);
-            }
           }
         }
         enabled.addAll(
@@ -406,7 +411,40 @@ class _EditorState extends State<_Editor> {
         ..removeAll(nonChat);
       enabled.removeAll(nonChat);
       added.removeAll(nonChat);
-      if (nonChat.contains(selected)) selected = enabled.firstOrNull;
+      // Resolve only after filtering. A denial can invalidate even a retained
+      // manual default. Never infer preference from directory order.
+      enabled.removeAll(disabledByUser);
+      if (!enabled.contains(selected)) selected = null;
+      final previous = editing && s.model?.provider == old!.id
+          ? s.model?.id
+          : null;
+      final lost =
+          previous != null &&
+          !disabledByUser.contains(previous) &&
+          selected == null;
+      chooseDefault = false;
+      if (lost || (editing && !same && enabled.isEmpty)) {
+        final candidates = found
+            .where(
+              (id) =>
+                  !disabledByUser.contains(id) &&
+                  !(old?.inactive.contains(id) ?? false),
+            )
+            .toSet();
+        final confirmed = candidates.intersection(directory.confirmed);
+        final pool = confirmed.isNotEmpty ? confirmed : candidates;
+        final fallback = lost && candidates.contains(previous)
+            ? previous
+            : pool.length == 1
+            ? pool.single
+            : null;
+        if (fallback != null) {
+          enabled.add(fallback);
+          if (lost) selected = fallback;
+        } else if (lost && (pool.isNotEmpty || enabled.isNotEmpty)) {
+          chooseDefault = true;
+        }
+      }
       result =
           '连接成功 · ${timer.elapsedMilliseconds} ms · 发现 ${found.length} 个模型'
           '${directory.excluded.isEmpty ? '' : ' · 已隐藏 ${directory.excluded.length} 个非对话模型'}';
@@ -547,6 +585,7 @@ class _EditorState extends State<_Editor> {
         ),
       if (editing || !needsCheck || manualIds.isNotEmpty) ...[
         Text('③  选择模型 · 已选 ${enabled.length} 个', style: context.type.heading),
+        if (chooseDefault && selected == null) const Text('原默认模型不可用，请指定新的默认模型'),
         if (ids.isNotEmpty) ...[
           AideaTextField(
             placeholder: '搜索 ${ids.length} 个模型',
@@ -557,14 +596,13 @@ class _EditorState extends State<_Editor> {
             children: [
               AideaButton(
                 '全选推荐',
-                onPressed: () => setState(
-                  () => enabled.addAll(
-                    ids.where(
-                      (id) =>
-                          recommended.contains(id) && !legacyIds.contains(id),
-                    ),
-                  ),
-                ),
+                onPressed: () => setState(() {
+                  final picks = ids.where(
+                    (id) => recommended.contains(id) && !legacyIds.contains(id),
+                  );
+                  disabledByUser.removeAll(picks);
+                  enabled.addAll(picks);
+                }),
               ),
               AideaChip(
                 '仅看推荐',
@@ -605,6 +643,7 @@ class _EditorState extends State<_Editor> {
                           role: AideaButtonRole.text,
                           size: AideaSize.small,
                           onPressed: () => setState(() {
+                            disabledByUser.remove(id);
                             selected = id;
                             enabled.add(id);
                           }),
@@ -613,8 +652,10 @@ class _EditorState extends State<_Editor> {
                           value: enabled.contains(id),
                           onChanged: (v) => setState(() {
                             if (v) {
+                              disabledByUser.remove(id);
                               enabled.add(id);
                             } else {
+                              disabledByUser.add(id);
                               enabled.remove(id);
                               if (selected == id) selected = null;
                             }

@@ -5,6 +5,24 @@ import 'package:flutter_agent_harness/http_transport.dart'
 
 import 'reasoning.dart';
 
+// Match canonical product IDs only. Private aliases may include these words.
+bool knownNonChat(String id) => const {
+  'text-embedding-ada-002',
+  'text-embedding-3-small',
+  'text-embedding-3-large',
+  'text-embedding-004',
+  'gemini-embedding-001',
+  'embedding-001',
+  'whisper-1',
+  'tts-1',
+  'tts-1-hd',
+  'dall-e-2',
+  'dall-e-3',
+  'gpt-image-1',
+  'omni-moderation-latest',
+  'text-moderation-latest',
+}.contains(id.trim().toLowerCase().split('/').last);
+
 enum Protocol { chat, responses, anthropic, gemini }
 
 class ModelDescriptor {
@@ -67,7 +85,8 @@ class ModelProviderConfig {
   final String id, baseUrl;
   final String? displayName;
   final List<String> inactive, manual, nonChat;
-  bool allowsChat(String model) => !nonChat.contains(model);
+  bool allowsChat(String model) =>
+      !knownNonChat(model) && !nonChat.contains(model);
 
   // Null means the configuration predates model provenance. Keep it null
   // until the editor can reconcile the separately stored active model IDs.
