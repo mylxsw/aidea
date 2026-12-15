@@ -508,6 +508,7 @@ void main() {
       // Simulate an interruption before the reply commit. A peer that never
       // opens X still has to render every other conversation.
       await f.app.agent.prepareReplyRoute(x, edit, ThinkingLevel.off);
+      final ordinary = await f.app.agent.create('Unprepared');
       final y = await f.app.agent.create('Y');
       final peer = await openReplyPeer(f);
       addTearDown(peer.dispose);
@@ -529,6 +530,7 @@ void main() {
       }
 
       await f.app.agent.delete(x);
+      await f.app.agent.delete(ordinary);
       expect(peer.agent.sessions.map((row) => row.id), [y]);
       final created = await peer.agent.create('新对话');
       expect(

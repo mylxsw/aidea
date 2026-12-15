@@ -102,6 +102,11 @@ class AgentService extends ChangeNotifier {
   }
 
   SessionInfo? _sidebarSession(Json row) {
+    final id = row['id'] as String;
+    if (!Directory(p.join(_store.directory.path, id)).existsSync() &&
+        _removedFromSidebarIndex(id)) {
+      return null;
+    }
     try {
       return SessionInfo(_visibleRoute(row), router.settings);
     } on FileSystemException catch (error) {
@@ -115,6 +120,12 @@ class AgentService extends ChangeNotifier {
   }
 
   SessionInfo? _unreadableSidebarRoute(Json row, Object error) {
+    if (_removedFromSidebarIndex(row['id'] as String)) return null;
+    debugPrint('Could not resolve the route for chat ${row['id']}: $error');
+    return SessionInfo(row, router.settings);
+  }
+
+  bool _removedFromSidebarIndex(String id) {
     // A peer removes the index row before deleting its journal. Check the
     // committed index without notifying listeners from a widget build.
     try {
@@ -125,14 +136,13 @@ class AgentService extends ChangeNotifier {
                 ).readAsStringSync(),
               )
               as Json;
-      if (!committed.containsKey(row['id'])) return null;
-    } on FileSystemException catch (indexError) {
-      debugPrint('Could not read the chat index: $indexError');
-    } on FormatException catch (indexError) {
-      debugPrint('Could not read the chat index: $indexError');
+      return !committed.containsKey(id);
+    } on FileSystemException catch (error) {
+      debugPrint('Could not read the chat index: $error');
+    } on FormatException catch (error) {
+      debugPrint('Could not read the chat index: $error');
     }
-    debugPrint('Could not resolve the route for chat ${row['id']}: $error');
-    return SessionInfo(row, router.settings);
+    return false;
   }
 
   Json _requireSession(Json index, String id) {
