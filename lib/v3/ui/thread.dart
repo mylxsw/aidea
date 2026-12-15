@@ -998,7 +998,11 @@ double taskProgress(AgentSession session) {
       .where((e) => e.toolCallId != null)
       .toList()
       .reversed;
-  return AideaTaskStep.overallProgress(taskSteps(events, c.status));
+  final steps = taskSteps(events, c.status);
+  // A final model response is still outstanding after the last tool.
+  return AideaTaskStep.overallProgress(steps) *
+      steps.length /
+      (steps.length + 1);
 }
 
 List<AideaTaskStep> taskSteps(Iterable<TimelineEntry> entries, String? status) {

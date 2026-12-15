@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:ffi' as ffi;
 import 'dart:io';
@@ -37,9 +38,40 @@ bool _canUseWorkspace(String path) {
   return (mode & read) != 0 && (mode & write) != 0 && (mode & search) != 0;
 }
 
+class TaskPlan {
+  const TaskPlan(this.request, this.next, [this.remaining]);
+  final String request;
+  final DateTime next;
+  final Duration? remaining;
+  bool get paused => remaining != null;
+  Json get json => {
+    'request': request,
+    'next': next.millisecondsSinceEpoch,
+    'left': ?remaining?.inMilliseconds,
+  };
+  static TaskPlan? read(dynamic value) {
+    if (value case {
+      'request': String request,
+      'next': int ms,
+      'left': int left,
+    }) {
+      return TaskPlan(
+        request,
+        DateTime.fromMillisecondsSinceEpoch(ms),
+        Duration(milliseconds: left),
+      );
+    }
+    if (value case {'request': String request, 'next': int ms}) {
+      return TaskPlan(request, DateTime.fromMillisecondsSinceEpoch(ms));
+    }
+    return null;
+  }
+}
+
 class SessionInfo {
   SessionInfo(Json j, V3SettingsStore settings)
     : id = j['id'],
+      plan = TaskPlan.read(j['plan']),
       title = j['title'],
       workspace = j['workspace'],
       pinned = j['pinned'] ?? false,
@@ -48,6 +80,7 @@ class SessionInfo {
       createdAt = DateTime.tryParse(j['createdAt'] ?? '')?.toLocal() {
     thinking = settings.profile(model).read(j['thinking']).slot;
   }
+  final TaskPlan? plan;
   final String id, title, workspace;
   final bool pinned, archived;
   final ModelDescriptor model;
@@ -432,7 +465,25 @@ class AgentService extends ChangeNotifier {
           return (meta.model, meta.thinking);
         },
       );
-      session.addListener(notifyListeners);
+      String? heldRequest;
+      session.addListener(() {
+        if (session.held) {
+          heldRequest = session.requestId;
+        } else if (heldRequest != null &&
+            !_closed &&
+            !_deleting.containsKey(id)) {
+          final plan = TaskPlan.read(_index.data[id]?['plan']);
+          if (plan != null && plan.request == heldRequest) {
+            unawaited(
+              clearPlan(id, plan).catchError((Object error) {
+                debugPrint('Could not clear task plan: $error');
+              }),
+            );
+          }
+          heldRequest = null;
+        }
+        notifyListeners();
+      });
       return (session: session, ready: session.restore(meta.model.official));
     });
     try {
@@ -529,6 +580,61 @@ class AgentService extends ChangeNotifier {
       answer: answer,
     );
   }
+
+  // A plan can release only its original in-process response. Persist the
+  // deadline for display after restart, never a prompt to be re-submitted.
+  Future<void> schedule(String id, Duration delay) async {
+    final session = loaded(id);
+    final request = session?.requestId;
+    if (session == null || request == null || !session.canHold) return;
+    final plan = TaskPlan(request, DateTime.now().add(delay));
+    session.hold();
+    try {
+      await _index.update((j) {
+        if (session.requestId != request || !session.held) {
+          throw StateError('任务已结束');
+        }
+        _requireSession(j, id)['plan'] = plan.json;
+      });
+    } catch (_) {
+      if (session.requestId == request) session.continueTurn();
+      rethrow;
+    }
+    if (session.requestId != request || !session.held) {
+      await clearPlan(id, plan);
+      return;
+    }
+    session.hold(resumeAfter: plan.next.difference(DateTime.now()));
+  }
+
+  Future<void> togglePlan(String id, TaskPlan plan) async {
+    final now = DateTime.now();
+    final left = plan.remaining;
+    final next = left == null
+        ? TaskPlan(plan.request, plan.next, plan.next.difference(now))
+        : TaskPlan(plan.request, now.add(left));
+    if (left == null && !plan.next.isAfter(now)) return;
+    await _index.update((j) {
+      final row = _requireSession(j, id);
+      if (!mapEquals(row['plan'] as Json?, plan.json)) {
+        throw StateError('计划已变化');
+      }
+      row['plan'] = next.json;
+    });
+    final session = loaded(id);
+    if (session != null && session.requestId == plan.request && session.held) {
+      session.hold(
+        resumeAfter: next.paused ? null : next.next.difference(DateTime.now()),
+      );
+    }
+  }
+
+  Future<void> clearPlan(String id, TaskPlan plan) => _index.update((j) {
+    final row = j[id];
+    if (row is Json && TaskPlan.read(row['plan'])?.request == plan.request) {
+      row.remove('plan');
+    }
+  });
 
   Future<void> delete(String id) {
     if (_closed) return Future.error(StateError('服务已关闭'));

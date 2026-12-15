@@ -1,6 +1,6 @@
 part of 'desktop.dart';
 
-typedef _Task = ({String prompt, AideaTaskStatus status});
+typedef _Task = ({String? request, String prompt, AideaTaskStatus status});
 
 List<_Task> _runs(Iterable<Map<String, dynamic>> events) {
   final tasks = <String, _Task>{};
@@ -21,7 +21,11 @@ List<_Task> _runs(Iterable<Map<String, dynamic>> events) {
     final prompt = message is String
         ? _attachmentMessage(message)?.text ?? message
         : '';
-    tasks[id] = (prompt: tasks[id]?.prompt ?? prompt, status: status);
+    tasks[id] = (
+      request: tasks[id]?.request ?? e['requestId'] as String?,
+      prompt: tasks[id]?.prompt ?? prompt,
+      status: status,
+    );
   }
   return tasks.values.toList();
 }
@@ -87,9 +91,60 @@ class _TasksState extends State<_Tasks> {
             (runs.isEmpty ||
                 runs.last.status == AideaTaskStatus.done ||
                 runs.last.status == AideaTaskStatus.failed)) {
-          runs.add((prompt: '', status: active));
+          runs.add((request: live?.requestId, prompt: '', status: active));
+        }
+        final plan = info.plan;
+        final attached =
+            plan != null &&
+            live != null &&
+            live.held &&
+            live.requestId == plan.request;
+        if (plan != null && matches(AideaTaskStatus.queued)) {
+          final expired = !plan.paused && !plan.next.isAfter(DateTime.now());
+          final when = plan.paused
+              ? '已暂停 · 剩余 ${(plan.remaining!.inSeconds / 60).ceil()} 分钟'
+              : expired
+              ? '已到期'
+              : '下次 ${DateFormat("MM-dd HH:mm").format(plan.next)}';
+          (groups[AideaTaskStatus.queued] ??= []).add(
+            AideaButtonListItem(
+              info.title,
+              leading: const Icon(LucideIcons.clock),
+              subtitle: '$when · ${attached ? "继续响应" : "连接已结束，不重发"}',
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (!expired)
+                    AideaButton(
+                      plan.paused ? '恢复计划' : '暂停计划',
+                      size: AideaSize.small,
+                      onPressed: () => guard(
+                        context,
+                        () => widget.agent.togglePlan(info.id, plan),
+                      ),
+                    ),
+                  AideaButton(
+                    attached ? '立即继续' : '移除计划',
+                    size: AideaSize.small,
+                    onPressed: () => guard(context, () async {
+                      if (attached && live.requestId == plan.request) {
+                        live.continueTurn();
+                      } else {
+                        await widget.agent.clearPlan(info.id, plan);
+                      }
+                    }),
+                  ),
+                ],
+              ),
+              onPressed: () => widget.select(info.id),
+            ),
+          );
         }
         for (final (i, run) in runs.reversed.indexed) {
+          if (plan != null &&
+              (run.request == plan.request || i == 0 && attached)) {
+            continue;
+          }
           final status = i == 0 && active != null
               ? active
               : run.status == AideaTaskStatus.running &&
@@ -117,7 +172,9 @@ class _TasksState extends State<_Tasks> {
                   live.conversation.status,
                 )
               : const <AideaTaskStep>[];
-          final step = steps.lastOrNull?.title ?? '生成回复';
+          final step = steps.lastOrNull?.status == AideaTaskStatus.running
+              ? steps.last.title
+              : '生成回复';
           final detail = switch (status) {
             AideaTaskStatus.waitingConfirm => toolSummary(
               live!.approvals.first.proposal,
@@ -125,7 +182,7 @@ class _TasksState extends State<_Tasks> {
             AideaTaskStatus.queued =>
               '${DateFormat("HH:mm").format(live!.scheduled!)} 继续 · 限本次运行',
             AideaTaskStatus.running =>
-              steps.isEmpty
+              step == '生成回复'
                   ? step
                   : '$step · ${((progress ?? 0) * 100).round()}%',
             AideaTaskStatus.paused =>
@@ -160,7 +217,7 @@ class _TasksState extends State<_Tasks> {
                             spacing: gap,
                             children: [
                               const Text('暂停接收模型输出并定时继续'),
-                              const Text('仅本次运行有效，已启动的工具会继续执行。'),
+                              const Text('退出后仅保留计划，不重发请求。已启动的工具会继续执行。'),
                               for (final n in [1, 5, 15])
                                 AideaButton(
                                   '$n 分钟后继续',
@@ -170,10 +227,16 @@ class _TasksState extends State<_Tasks> {
                           ),
                         );
                         if (delay != null &&
-                            mounted &&
+                            context.mounted &&
                             live.canHold &&
                             live.requestId == request) {
-                          live.hold(resumeAfter: Duration(minutes: delay));
+                          await guard(
+                            context,
+                            () => widget.agent.schedule(
+                              info.id,
+                              Duration(minutes: delay),
+                            ),
+                          );
                         }
                       },
                     ),

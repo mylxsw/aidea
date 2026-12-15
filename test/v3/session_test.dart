@@ -56,6 +56,67 @@ void main() {
     id = await f.app.agent.create('First');
     s = await f.app.agent.open(id);
   });
+  for (final restart in [false, true]) {
+    test(
+      'pause and restore a scheduled response once, restart=$restart',
+      () async {
+        final received = Completer<void>();
+        var count = 0;
+        f.server.listen((r) async {
+          count++;
+          await r.drain<void>();
+          received.complete();
+          await Future<void>.delayed(const Duration(milliseconds: 80));
+          await reply(r.response);
+        });
+        final agent = f.app.agent;
+        final outcome = agent.send(id, 'timed response');
+        await received.future;
+        await agent.schedule(
+          id,
+          restart
+              ? const Duration(minutes: 5)
+              : const Duration(milliseconds: 400),
+        );
+        await agent.togglePlan(id, agent.info(id).plan!);
+        expect(s.scheduled, isNull);
+        expect(s.held, isTrue);
+        expect(agent.info(id).plan!.paused, isTrue);
+        await Future<void>.delayed(const Duration(milliseconds: 450));
+        expect(s.busy, isTrue);
+        await agent.togglePlan(id, agent.info(id).plan!);
+        final deadline = agent.info(id).plan!.next;
+        expect(s.scheduled, isNotNull);
+        if (restart) {
+          await f.app.dispose();
+          await outcome;
+          await f.boot();
+          final restored = f.app.agent;
+          final plan = restored.info(id).plan!;
+          expect(plan.next, deadline);
+          await restored.togglePlan(id, plan);
+          expect(restored.info(id).plan!.paused, isTrue);
+          await restored.clearPlan(id, plan);
+          expect(restored.info(id).plan, isNull);
+        } else {
+          expect((await outcome)?.status, 'completed');
+          // Journal completion and index writes are separate transactions.
+          final cleared = Completer<void>();
+          void check() {
+            if (!cleared.isCompleted && agent.info(id).plan == null)
+              cleared.complete();
+          }
+
+          agent.addListener(check);
+          check();
+          await cleared.future.timeout(const Duration(seconds: 3));
+          agent.removeListener(check);
+          expect(agent.info(id).plan, isNull);
+        }
+        expect(count, 1);
+      },
+    );
+  }
   test(
     'timed pause holds provider response without resending the turn',
     () async {
