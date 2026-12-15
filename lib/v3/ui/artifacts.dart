@@ -24,6 +24,16 @@ class _Preview {
     return session.conversation.replyBody(scope.runId);
   }
 
+  String? readReply(AgentSession session, String workspace) {
+    final scope = reply;
+    if (scope == null ||
+        scope.session != session ||
+        scope.workspace != workspace) {
+      return null;
+    }
+    return session.readVisibleReply(workspace, scope.runId);
+  }
+
   final ArtifactVersion? version;
   int diskRefresh = 0;
   _DatasetView datasetView = (chart: false, page: 0, metric: null);
@@ -947,10 +957,18 @@ class _ArtifactPreviewState extends State<_ArtifactPreview> {
           final body = file
               ? version?.body ?? data?.body
               : widget.target.replyBody(widget.session, widget.root);
-          bool stillVisible() =>
-              mounted &&
-              (file ||
-                  widget.target.replyBody(widget.session, widget.root) == body);
+          String? currentBody() {
+            if (!mounted) return null;
+            if (file) return body;
+            // A callback retained from an old local view is no longer active.
+            final target = widget.target;
+            if (target.replyBody(widget.session, widget.root) != body) {
+              return null;
+            }
+            final current = target.readReply(widget.session, widget.root);
+            return mounted && identical(target, widget.target) ? current : null;
+          }
+
           if (file) {
             widget.target.syncDisplayedRevision(
               version ?? (match ? history.last : null),
@@ -1009,12 +1027,13 @@ class _ArtifactPreviewState extends State<_ArtifactPreview> {
                 onCopyMarkdown: body == null
                     ? null
                     : () => guard(context, () async {
-                        if (!stillVisible()) return;
+                        final current = currentBody();
+                        if (!context.mounted || current == null) return;
                         await Clipboard.setData(
                           ClipboardData(
                             text: markdown
-                                ? body
-                                : dataset?.toMarkdown() ?? body,
+                                ? current
+                                : dataset?.toMarkdown() ?? current,
                           ),
                         );
                         if (context.mounted) {
@@ -1024,33 +1043,41 @@ class _ArtifactPreviewState extends State<_ArtifactPreview> {
                 exportFormats: dataset == null
                     ? const {}
                     : {
-                        'CSV': () {
-                          if (!stillVisible()) return;
-                          _exportText(
-                            context,
-                            p.setExtension(path, '.csv'),
-                            markdown ? dataset.toCsv() : body!,
-                          );
-                        },
-                        'Markdown': () {
-                          if (!stillVisible()) return;
-                          exportMarkdown(
+                        'CSV': () => guard(context, () async {
+                          final current = currentBody();
+                          if (!context.mounted || current == null) return;
+                          final csv = file
+                              ? (markdown ? dataset.toCsv() : current)
+                              : parseArtifactTable(path, current)?.toCsv();
+                          if (csv != null) {
+                            await _exportText(
+                              context,
+                              p.setExtension(path, '.csv'),
+                              csv,
+                            );
+                          }
+                        }),
+                        'Markdown': () => guard(context, () async {
+                          final current = currentBody();
+                          if (!context.mounted || current == null) return;
+                          await exportMarkdown(
                             context,
                             path,
-                            markdown ? body! : dataset.toMarkdown(),
+                            markdown ? current : dataset.toMarkdown(),
                           );
-                        },
+                        }),
                       },
                 onExport: body == null || dataset != null
                     ? null
-                    : () {
-                        if (!stillVisible()) return;
+                    : () => guard(context, () async {
+                        final current = currentBody();
+                        if (!context.mounted || current == null) return;
                         if (markdown) {
-                          exportMarkdown(context, path, body);
+                          await exportMarkdown(context, path, current);
                         } else {
-                          _exportText(context, path, body);
+                          await _exportText(context, path, current);
                         }
-                      },
+                      }),
                 onClose: widget.close,
               ),
               Expanded(

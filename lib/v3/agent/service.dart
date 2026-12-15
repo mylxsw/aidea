@@ -3,6 +3,7 @@ import 'dart:ffi' as ffi;
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_agent_harness/harness.dart';
+import 'package:flutter_agent_harness/session.dart' show Session;
 import 'package:path/path.dart' as p;
 import '../capabilities/service.dart';
 import '../models/config.dart';
@@ -94,7 +95,7 @@ class AgentService extends ChangeNotifier {
   List<SessionInfo> get sessions {
     final items = _index.data.values
         .whereType<Json>()
-        .map((j) => SessionInfo(j, router.settings))
+        .map((j) => SessionInfo(_visibleRoute(j), router.settings))
         .toList();
     return [...items.where((s) => s.pinned), ...items.where((s) => !s.pinned)];
   }
@@ -105,8 +106,63 @@ class AgentService extends ChangeNotifier {
     return row;
   }
 
-  SessionInfo info(String id) =>
-      SessionInfo(_requireSession(_index.data, id), router.settings);
+  final _confirmedRoutes = <String, String>{};
+
+  Json _visibleRoute(Json row) {
+    final prepared = row['replyRoute'];
+    if (prepared is! Json || prepared['binding'] is! String) return row;
+    final binding = prepared['binding'] as String;
+    final id = row['id'] as String;
+    final session = _sessions[id]?.session;
+    final workspace = row['workspace'] as String;
+    final committed =
+        _confirmedRoutes[id] == binding ||
+        (session?.workspace.path == workspace
+            ? session!.hasReplyRouteCommit(binding)
+            : Session.history(
+                _resolveJournal(id, _journals(row)[workspace]).$2,
+              ).any(
+                (event) =>
+                    event['type'] == 'replyRegenerated' &&
+                    event['model'] == binding,
+              ));
+    if (!committed) return row;
+    _confirmedRoutes[id] = binding;
+    return {
+      ...row,
+      'model': prepared['model'],
+      'thinking': prepared['thinking'],
+    };
+  }
+
+  Json _settleRoute(Json row) => {..._visibleRoute(row)}..remove('replyRoute');
+
+  SessionInfo info(String id) => SessionInfo(
+    _visibleRoute(_requireSession(_index.data, id)),
+    router.settings,
+  );
+
+  // Called under the logical session lock. The index holds both routes until
+  // the matching Harness event commits the reply and selects the new route.
+  Future<void> prepareReplyRoute(
+    String id,
+    ReplyHistoryEdit edit,
+    ThinkingLevel thinking,
+  ) => _index.update((j) {
+    final row = _requireSession(j, id);
+    if (row['workspace'] != edit.expected.workspace) {
+      throw StateError('工作区已在其他窗口更改，请重新打开对话');
+    }
+    final model = edit.model!;
+    j[id] = {
+      ..._settleRoute(row),
+      'replyRoute': {
+        'binding': edit.modelBinding,
+        'model': model,
+        'thinking': router.settings.profile(model).resolve(thinking).name,
+      },
+    };
+  });
 
   Future<String> create(
     String title, {
@@ -214,7 +270,11 @@ class AgentService extends ChangeNotifier {
                 _deleting.containsKey(id)) {
               throw StateError('会话已更改，请重试');
             }
-            j[id] = {...old, 'workspace': path, 'journals': journals};
+            j[id] = {
+              ..._settleRoute(old),
+              'workspace': path,
+              'journals': journals,
+            };
           },
           onCommitted: () {
             created = null;
@@ -237,8 +297,10 @@ class AgentService extends ChangeNotifier {
     ThinkingLevel? thinking,
   }) async {
     if (_closed || _deleting.containsKey(id)) throw StateError('会话已关闭');
-    await _index.update((j) {
-      final old = _requireSession(j, id);
+    final changesRoute = model != null || thinking != null;
+    Future<void> update() => _index.update((j) {
+      final row = _requireSession(j, id);
+      final old = changesRoute ? _settleRoute(row) : row;
       final previous = ModelDescriptor.fromJson(old['model']);
       final profile = router.settings.profile(model ?? previous);
       j[id] = {
@@ -247,7 +309,7 @@ class AgentService extends ChangeNotifier {
         'pinned': ?pinned,
         'archived': ?archived,
         'model': ?model,
-        if (thinking != null || model != null)
+        if (changesRoute)
           'thinking':
               (thinking == null
                       ? profile.switchFrom(
@@ -258,6 +320,18 @@ class AgentService extends ChangeNotifier {
                   .name,
       };
     });
+    final loadedSession = loaded(id);
+    // A pending reply route in an unopened peer also needs to be reconciled
+    // from its journal before applying a manual route change.
+    if (changesRoute) _index.refresh();
+    if (changesRoute &&
+        (loadedSession != null ||
+            _requireSession(_index.data, id).containsKey('replyRoute'))) {
+      final session = loadedSession ?? await open(id);
+      await session.withCurrentHistory(update);
+    } else {
+      await update();
+    }
   }
 
   Future<AgentSession> open(String id) async {
@@ -283,7 +357,12 @@ class AgentService extends ChangeNotifier {
         lockDirectory: _store.resolveId(id),
         currentWorkspace: () {
           _index.refresh();
-          return info(id).workspace;
+          return _requireSession(_index.data, id)['workspace'] as String;
+        },
+        currentRoute: () {
+          router.settings.refresh();
+          final meta = info(id);
+          return (meta.model, meta.thinking);
         },
       );
       session.addListener(notifyListeners);
@@ -311,8 +390,14 @@ class AgentService extends ChangeNotifier {
     final path = info(id).workspace;
     Future<void> selectJournal([VoidCallback? apply]) => _index.update(
       (j) {
-        if (_requireSession(j, id)['workspace'] != path) {
+        final row = _requireSession(j, id);
+        if (row['workspace'] != path) {
           throw StateError('工作区已在其他窗口更改，请重新打开对话');
+        }
+        if (!session.busy &&
+            session.workspace.path == path &&
+            row.containsKey('replyRoute')) {
+          j[id] = _settleRoute(row);
         }
         j['selected'] = id;
       },
@@ -331,8 +416,10 @@ class AgentService extends ChangeNotifier {
         selectJournal,
         reload: true,
       );
-    } else {
+    } else if (session.busy) {
       await selectJournal();
+    } else {
+      await session.withCurrentHistory(selectJournal);
     }
     return session;
   }

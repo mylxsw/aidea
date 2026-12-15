@@ -2,14 +2,20 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:aidea_design/aidea_design.dart';
+import 'package:aidea_design/src/foundation/action.dart' show AideaAction;
+import 'package:askaide/v3/agent/session.dart';
 import 'package:askaide/v3/app/services.dart';
 import 'package:askaide/v3/models/config.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:flutter_agent_harness/harness.dart' show ThinkingLevel;
+import 'package:flutter_agent_harness/harness.dart'
+    show Cancellation, DurableSession, SessionStore, ThinkingLevel, newId;
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
 import 'fixture.dart';
+import 'review_r2_test.dart' show io;
 import 'review_regression_test.dart' as host;
 
 class _LoopbackModel {
@@ -90,8 +96,15 @@ Future<V3AppServices> _peer(Fixture f) => V3AppServices.bootstrap(
   ),
 );
 
+// Widget tests install a fake HTTP client for their binding. The durable
+// cases in this file still need their actual loopback transport.
+void durableTest(String name, Future<void> Function() body) => test(
+  name,
+  () => HttpOverrides.runWithHttpOverrides(body, host.LocalHttp()),
+);
+
 void main() {
-  test(
+  durableTest(
     'durable reply edits use the selected model and replay into later context',
     () async {
       final (f, server) = await _fixture();
@@ -218,7 +231,7 @@ void main() {
     },
   );
 
-  test(
+  durableTest(
     'provider failure, cancellation and a tool proposal preserve the old answer without file effects',
     () async {
       final (f, server) = await _fixture();
@@ -266,7 +279,7 @@ void main() {
       expect(server.requests.last['tools'] as List? ?? [], isEmpty);
     },
   );
-  test(
+  durableTest(
     'only the winning model switch persists and ordinary retry keeps its reply model',
     () async {
       final (f, server) = await _fixture();
@@ -339,4 +352,137 @@ void main() {
       expect(server.requests.last['model'], winner);
     },
   );
+  for (final commitReply in [false, true]) {
+    durableTest(
+      'recovers the route only if the prepared reply committed ($commitReply)',
+      () async {
+        final (f, server) = await _fixture();
+        const chat = ModelDescriptor('aidea', 'chat', supportReasoning: true);
+        const next = ModelDescriptor('aidea', 'second', name: 'Qwen3 Thinking');
+        await f.app.settings.save(model: chat, catalog: [chat, next]);
+        final id = await f.app.agent.create(
+          '恢复模型',
+          thinking: ThinkingLevel.high,
+        );
+        final session = await f.app.agent.open(id);
+        await f.app.agent.send(id, 'first');
+        final first = session.conversation.messages.last;
+        final edit = ReplyHistoryEdit.regenerate(
+          operationId: newId(),
+          expected: session.replyHistoryRevision!,
+          runId: first.runId,
+          model: next,
+        );
+        await f.app.agent.prepareReplyRoute(id, edit, ThinkingLevel.medium);
+        expect(f.app.agent.info(id).model.id, chat.id);
+        if (commitReply) {
+          // Simulate exiting after the journal commit but before publishing a
+          // new projection or selecting the chat again.
+          final store = SessionStore(Directory('${f.support.path}/sessions'));
+          final journal = DurableSession(store.resolveId(id), store: store);
+          try {
+            await journal.regenerate(
+              runId: first.runId,
+              expectedSequence: edit.expected.sequence,
+              client: await f.app.models.client(next, ThinkingLevel.medium),
+              cancel: Cancellation(),
+              model: edit.modelBinding,
+            );
+          } finally {
+            await journal.close();
+          }
+        }
+        await f.app.dispose();
+        await f.boot();
+        final expectedModel = commitReply ? next : chat;
+        final expectedThinking = commitReply
+            ? ThinkingLevel.medium
+            : ThinkingLevel.high;
+        expect(f.app.agent.info(id).model.id, expectedModel.id);
+        expect(f.app.agent.info(id).thinking, expectedThinking);
+        final restored = await f.app.agent.open(id);
+        final answer = commitReply ? 'answer-2' : first.text;
+        expect(restored.conversation.replyBody(first.runId), answer);
+        await f.app.agent.send(id, 'next');
+        expect(server.requests.last['model'], expectedModel.id);
+        expect(server.requests.last['reasoning_effort'], expectedThinking.name);
+        expect(_inputs(server.requests.last), ['first', answer, 'next']);
+      },
+    );
+  }
+  for (final expired in [false, true]) {
+    testWidgets(
+      'a peer model switch preserves the existing draft (route expired: $expired)',
+      (t) async {
+        late Fixture f;
+        late _LoopbackModel server;
+        late AgentSession session;
+        late String id;
+        await io(t, () async {
+          (f, server) = await _fixture();
+          final provider = f.app.settings.providers.single;
+          await f.app.models.credentials(
+            provider,
+            key: 'fixture-local-provider-key',
+          );
+          id = await f.app.agent.create('跨窗口草稿');
+          session = await f.app.agent.open(id);
+          await f.app.agent.send(id, 'first');
+        });
+        await host.mount(t, f);
+        AideaComposer composer() =>
+            t.widget<AideaComposer>(find.byType(AideaComposer));
+        composer().controller!.text = 'typed before the peer switch';
+        await t.pump();
+        late V3AppServices peer;
+        await io(t, () async {
+          peer = await _peer(f);
+          final other = await peer.agent.open(id);
+          expect(
+            await peer.regenerateReply(
+              id,
+              other.replyHistoryRevision!,
+              other.conversation.messages.last.runId,
+              host.custom,
+            ),
+            isTrue,
+          );
+          if (expired) await peer.settings.save(customModels: []);
+        });
+        addTearDown(peer.dispose);
+        expect(composer().controller!.text, 'typed before the peer switch');
+        await io(t, () async {
+          await t.tap(
+            find.byWidgetPredicate((w) => w is AideaAction && w.label == '发送'),
+          );
+          await t.pump();
+        });
+        final invalid = find.text('模型配置已变更，请重新选择模型');
+        await host.flush(
+          t,
+          () =>
+              !session.busy &&
+              (expired
+                  ? invalid.evaluate().isNotEmpty
+                  : server.requests.length == 3),
+        );
+        expect(f.app.agent.info(id).model.id, host.custom.id);
+        if (expired) {
+          expect(server.requests, hasLength(2));
+          expect(composer().controller!.text, 'typed before the peer switch');
+          expect(session.conversation.messages.last.text, 'answer-2');
+        } else {
+          expect(composer().controller!.text, isEmpty);
+          expect(server.requests.last['model'], host.custom.id);
+          expect(_inputs(server.requests.last), [
+            'first',
+            'answer-2',
+            'typed before the peer switch',
+          ]);
+        }
+        await t.pumpWidget(const SizedBox());
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+    );
+  }
 }

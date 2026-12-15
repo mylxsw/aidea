@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -41,7 +40,6 @@ class _DurableReplyHistoryWriter implements ReplyHistoryWriter {
     String? deleteOperationId;
     switch (edit.action) {
       case ReplyHistoryAction.regenerate:
-        final model = edit.model!;
         try {
           await session.regenerate(
             runId: edit.target,
@@ -50,7 +48,7 @@ class _DurableReplyHistoryWriter implements ReplyHistoryWriter {
             cancel: cancel,
             // The client selects the wire model. Retain the host binding
             // when several configured providers use the same model ID.
-            model: jsonEncode([model.provider, model.id]),
+            model: edit.modelBinding,
           );
         } on ModelError catch (e) {
           if (cancel.cancelled || e.kind == 'cancelled') return null;
@@ -159,6 +157,7 @@ class V3AppServices {
       writer,
       edit,
       () {
+        settings.refresh();
         final info = agent.info(id);
         final model = edit.model;
         if (!adoptModel || model == null) return info.thinking;
@@ -168,8 +167,8 @@ class V3AppServices {
             .switchFrom(previous, previous.resolve(info.thinking).name)
             .slot;
       },
-      onRegenerated: adoptModel && edit.model != null
-          ? (thinking) => agent.edit(id, model: edit.model, thinking: thinking)
+      prepareRoute: adoptModel && edit.model != null
+          ? (thinking) => agent.prepareReplyRoute(id, edit, thinking)
           : null,
     );
   }

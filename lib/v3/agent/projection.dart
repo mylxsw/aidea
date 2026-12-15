@@ -233,7 +233,12 @@ class Conversation extends ChangeNotifier {
         }
       }
       final model = switch (pair) {
-        [String provider, String id] => {'provider': provider, 'model': id},
+        [String provider, String id] ||
+        [
+          String provider,
+          String id,
+          String _,
+        ] => {'provider': provider, 'model': id},
         _ => null,
       };
       _thoughts.removeWhere((_, thought) => thought.runId == runId);

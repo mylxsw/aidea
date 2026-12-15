@@ -202,14 +202,10 @@ class _Thread extends StatelessWidget {
     final idle = !session.busy && session.conversation.status != 'paused';
     final canPrompt = idle && last;
     final reply = _Preview.answer(session, m.runId);
-    String? visibleBody() => reply.replyBody(session, session.workspace.path);
-    void previewAnswer() {
-      if (visibleBody() != null) openPreview(reply);
-    }
-
+    String? visibleBody() => reply.readReply(session, session.workspace.path);
     Future<void> copyAnswer() => guard(context, () async {
       final body = visibleBody();
-      if (body == null) return;
+      if (!context.mounted || body == null) return;
       await Clipboard.setData(ClipboardData(text: body));
       if (context.mounted) AideaHudOverlay.of(context).show('已复制');
     });
@@ -284,7 +280,7 @@ class _Thread extends StatelessWidget {
                 AideaMenuEntry(
                   candidate.name ?? candidate.id,
                   value: 'retry:$index',
-                  icon: LucideIcons.rotateCcw,
+                  leading: AideaProviderMark(modelMark(candidate), size: 16),
                   disabled: !canEdit,
                 ),
               const AideaMenuEntry.divider(),
@@ -336,11 +332,16 @@ class _Thread extends StatelessWidget {
           await copyAnswer();
           return;
         }
-        if (action == 'preview') previewAnswer();
-        final body = visibleBody();
-        if (body == null) return;
-        if (action == 'export') exportMarkdown(context, reply.path, body);
-        if (action == 'quote') onQuote(body);
+        if (action == null) return;
+        await guard(context, () async {
+          final body = visibleBody();
+          if (!context.mounted || body == null) return;
+          if (action == 'preview') openPreview(reply);
+          if (action == 'export') {
+            await exportMarkdown(context, reply.path, body);
+          }
+          if (action == 'quote') onQuote(body);
+        });
       },
       suggestions: {
         if (canPrompt)
