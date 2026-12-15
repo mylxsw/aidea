@@ -54,12 +54,31 @@ class ModelProviderConfig {
   const ModelProviderConfig(
     this.id,
     this.baseUrl, {
+    this.displayName,
+    this.inactive = const [],
     this.protocol = Protocol.chat,
     this.endpointPath,
     this.thinkingBudget,
     this.includeStreamUsage = true,
   });
   final String id, baseUrl;
+  final String? displayName;
+  final List<String> inactive;
+  bool get local =>
+      const {'localhost', '127.0.0.1', '::1'}.contains(Uri.parse(baseUrl).host);
+  static const highlights = {
+    'openai': ['gpt-5', 'gpt-5-mini', 'gpt-4.1'],
+    'openai-responses': ['gpt-5', 'gpt-5-mini'],
+    'anthropic': ['claude-sonnet-4-20250514', 'claude-opus-4-20250514'],
+    'gemini': ['gemini-2.5-pro', 'gemini-2.5-flash'],
+    'openrouter': ['openai/gpt-5', 'anthropic/claude-sonnet-4'],
+    'deepseek': ['deepseek-chat', 'deepseek-reasoner'],
+    'qwen': ['qwen-max', 'qwen-plus'],
+    'kimi': ['kimi-k2-0711-preview'],
+    'glm': ['glm-4.6'],
+    'doubao': ['doubao-seed-1-6-250615'],
+    'minimax': ['MiniMax-M2'],
+  };
   final Protocol protocol;
   final String? endpointPath;
   final int? thinkingBudget;
@@ -80,6 +99,8 @@ class ModelProviderConfig {
     return {
       'id': id,
       'baseUrl': baseUrl,
+      'displayName': ?displayName,
+      if (inactive.isNotEmpty) 'inactive': inactive,
       'protocol': protocol.name,
       'endpointPath': endpointPath,
       'thinkingBudget': thinkingBudget,
@@ -90,6 +111,8 @@ class ModelProviderConfig {
   factory ModelProviderConfig.fromJson(Json j) => ModelProviderConfig(
     j['id'],
     j['baseUrl'],
+    displayName: j['displayName'],
+    inactive: List<String>.from(j['inactive'] ?? []),
     protocol: Protocol.values.byName(j['protocol']),
     endpointPath: j['endpointPath'],
     thinkingBudget: j['thinkingBudget'],

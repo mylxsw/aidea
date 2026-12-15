@@ -104,7 +104,10 @@ class _Models extends StatelessWidget {
         m.name ?? m.id,
         mark,
         byok: !m.official,
-        vendor: m.official ? _vendor(mark) : m.provider,
+        vendor: m.official
+            ? _vendor(mark)
+            : s.providers.firstWhere((p) => p.id == m.provider).displayName ??
+                  m.provider,
         vision: m.supportVision,
         tag: m.tag,
         isDefault: s.model != null && key(s.model!) == key(m),
@@ -181,7 +184,7 @@ class _PreferencesState extends State<_Preferences> {
   String? get workspace => widget.workspace ?? s.workspace;
   static const tabs = {
     '通用与外观': LucideIcons.slidersHorizontal,
-    '模型供应商': LucideIcons.network,
+    '模型与服务商': LucideIcons.network,
     '本地工具': LucideIcons.wrench,
     'Skills': LucideIcons.sparkles,
     'MCP 服务器': LucideIcons.server,
@@ -452,8 +455,8 @@ class _PreferencesState extends State<_Preferences> {
       ),
     ),
     AideaSection(
-      title: '自配模型 · BYOK',
-      trailing: AideaButton('添加供应商', onPressed: () => editProvider()),
+      title: '自配服务商',
+      trailing: AideaButton('添加服务商', onPressed: () => editProvider()),
       child: Column(
         spacing: gap,
         children: [
@@ -461,11 +464,8 @@ class _PreferencesState extends State<_Preferences> {
             AideaGroupedSurface(
               children: [
                 AideaButtonListItem(
-                  p.id,
-                  leading: AideaSettingIcon(
-                    LucideIcons.keyRound,
-                    color: context.colors.accentFill,
-                  ),
+                  p.displayName ?? p.id,
+                  leading: AideaProviderMark(provider(p.id)),
                   subtitle: p.baseUrl,
                   chevron: true,
                   onPressed: () => editProvider(p),
@@ -634,7 +634,7 @@ class _PreferencesState extends State<_Preferences> {
   Future<void> editServer([McpServer? server]) async {
     await modal<void>(
       context,
-      _Editor(app, mcp: true, server: server),
+      _Editor(app, mcp: true, server: server, workspace: workspace),
       width: 520,
     );
     if (mounted) setState(() => results.remove(server?.id));

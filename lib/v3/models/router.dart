@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:convert';
 import 'package:aidea_design/reasoning.dart';
 import 'package:flutter_agent_harness/harness.dart';
@@ -76,6 +77,95 @@ class ModelRouter {
     Map<String, String> headers = const {},
   }) => _store.write(_slot(p), jsonEncode({'key': key, 'headers': headers}));
   Future<void> forget(ModelProviderConfig p) => _store.delete(_slot(p));
+
+  Future<List<String>> discover(
+    ModelProviderConfig p, {
+    String key = '',
+    Map<String, String> headers = const {},
+    bool reuse = false,
+  }) async {
+    p.transport();
+    if (reuse && key.isEmpty && headers.isEmpty) {
+      final saved = await _store.read(_slot(p));
+      if (saved != null) {
+        final auth = jsonDecode(saved);
+        key = auth['key'];
+        headers = Map<String, String>.from(auth['headers']);
+      }
+    }
+    if (key.isEmpty && !p.local) throw StateError('请填写 API Key');
+    final base = Uri.parse(p.baseUrl);
+    final path = base.path.replaceFirst(RegExp(r'/+$'), '');
+    final suffix = p.protocol == Protocol.anthropic && !path.endsWith('/v1')
+        ? '/v1/models'
+        : '/models';
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
+    Future<List<String>> fetch() async {
+      final request = await client.getUrl(base.replace(path: path + suffix));
+      request.followRedirects = false;
+      headers.forEach((k, v) => request.headers.set(k, v));
+      switch (p.protocol) {
+        case Protocol.anthropic:
+          request.headers.set('x-api-key', key);
+          request.headers.set('anthropic-version', '2023-06-01');
+        case Protocol.gemini:
+          request.headers.set('x-goog-api-key', key);
+        default:
+          if (key.isNotEmpty) {
+            request.headers.set('Authorization', 'Bearer $key');
+          }
+      }
+      final response = await request.close();
+      if (response.statusCode != 200) {
+        throw StateError('连接失败 · HTTP ${response.statusCode}');
+      }
+      final bytes = <int>[];
+      await for (final chunk in response) {
+        if (bytes.length + chunk.length > 8 * 1024 * 1024) {
+          throw StateError('模型列表过大');
+        }
+        bytes.addAll(chunk);
+      }
+      final body = jsonDecode(utf8.decode(bytes));
+      final gemini = p.protocol == Protocol.gemini;
+      final rows = body[gemini ? 'models' : 'data'] as List;
+      return {
+        for (final row in rows.whereType<Map>())
+          if (row[gemini ? 'name' : 'id'] case final String id
+              when id.trim().isNotEmpty)
+            gemini ? id.replaceFirst(RegExp(r'^models/'), '') : id,
+      }.toList();
+    }
+
+    try {
+      return await fetch().timeout(const Duration(seconds: 15));
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  Future<void> saveProvider(
+    ModelProviderConfig next, {
+    required String key,
+    required Map<String, String> headers,
+    required bool replace,
+    required Future<void> Function() persist,
+  }) async {
+    if (!replace) return persist();
+    final slot = _slot(next);
+    final previous = await _store.read(slot);
+    await credentials(next, key: key, headers: headers);
+    try {
+      await persist();
+    } catch (_) {
+      if (previous == null) {
+        await _store.delete(slot);
+      } else {
+        await _store.write(slot, previous);
+      }
+      rethrow;
+    }
+  }
 
   ModelProviderConfig? requireAvailable(
     ModelDescriptor model, {
