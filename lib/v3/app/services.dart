@@ -88,11 +88,40 @@ class V3AppServices {
   }
 
   final failedDirectories = ValueNotifier<List<String>>(const []);
+  String? _candidate;
+  Future<void> useWorkspace(String? id, String path) async {
+    if (_candidate != null) throw StateError('正在切换工作区');
+    _candidate = path;
+    try {
+      if (_native) {
+        await syncDirectories();
+        if (failedDirectories.value.contains(path) ||
+            await MacSecretStore.channel.invokeMethod<bool>(
+                  'workspaceAccess',
+                  path,
+                ) !=
+                true) {
+          throw StateError('请重新选择文件夹以授权访问');
+        }
+      }
+      final root = Directory(path);
+      if (id == null) {
+        await settings.save(workspace: agent.validateWorkspace(root));
+      } else {
+        await agent.changeWorkspace(id, root);
+      }
+    } finally {
+      _candidate = null;
+      if (_native && _closing == null) await syncDirectories();
+    }
+  }
+
   int _syncSequence = 0;
   Future<void> syncDirectories() async {
     final sequence = ++_syncSequence;
     final paths = {
       ?settings.workspace,
+      ?_candidate,
       ...settings.skillDirectories,
       if (agent.selected case final String id) agent.info(id).workspace,
       ...agent.busyWorkspaces,

@@ -109,6 +109,7 @@ class AideaConversationRow extends StatefulWidget {
     this.progress,
     this.selected = false,
     this.menuOpen = false,
+    this.moreKey,
     this.moreTooltip = '更多',
   });
   final String title;
@@ -118,6 +119,7 @@ class AideaConversationRow extends StatefulWidget {
   final double? progress;
   final bool selected, menuOpen;
   final String moreTooltip;
+  final Key? moreKey;
   @override
   State<AideaConversationRow> createState() => _ConversationRowState();
 }
@@ -163,6 +165,7 @@ class _ConversationRowState extends State<AideaConversationRow> {
                     widthFactor: more ? 1 : 0,
                     child: AideaIconButton(
                       LucideIcons.ellipsis,
+                      key: widget.moreKey,
                       tooltip: widget.moreTooltip,
                       size: AideaSize.small,
                       onPressed: widget.onMore,
@@ -345,6 +348,7 @@ class AideaAppShell extends StatefulWidget {
     this.inspectorVisible = false,
     this.onTasks,
     this.tasksKey,
+    this.moreKey,
     this.taskProgress,
     this.taskCount = 0,
     this.onMore,
@@ -368,7 +372,7 @@ class AideaAppShell extends StatefulWidget {
   final double? inspectorFraction;
   final bool sidebarVisible, inspectorVisible;
   final VoidCallback? onTasks, onMore;
-  final Key? tasksKey;
+  final Key? tasksKey, moreKey;
   final double? taskProgress;
   final int taskCount;
 
@@ -575,7 +579,12 @@ class AideaAppShellState extends State<AideaAppShell> {
                   onPressed: toggleInspector,
                 ),
               if (widget.onMore != null)
-                AideaIconButton(LucideIcons.ellipsis, tooltip: '更多', onPressed: widget.onMore),
+                AideaIconButton(
+                  LucideIcons.ellipsis,
+                  key: widget.moreKey,
+                  tooltip: '更多',
+                  onPressed: widget.onMore,
+                ),
             ],
           ),
         ),
@@ -587,7 +596,7 @@ class AideaAppShellState extends State<AideaAppShell> {
               child: Container(
                 constraints: const BoxConstraints(minWidth: 15, minHeight: 15),
                 padding: const EdgeInsets.symmetric(horizontal: 3),
-                decoration: BoxDecoration(color: t.colors.accentFill, borderRadius: t.radii.pill),
+                decoration: BoxDecoration(color: t.colors.critical, borderRadius: t.radii.pill),
                 child: Text(
                   widget.taskCount > 99 ? '99+' : '${widget.taskCount}',
                   textAlign: TextAlign.center,

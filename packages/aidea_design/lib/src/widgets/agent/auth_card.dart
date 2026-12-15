@@ -9,7 +9,7 @@ import '../../tokens/metrics.dart';
 import '../controls/buttons.dart';
 import '../controls/selection.dart';
 import '../controls/text_field.dart';
-import '../surface/materials.dart';
+import '../overlays/presentation.dart';
 
 enum AideaAuthMode { account, verify, signup, reset }
 
@@ -24,6 +24,7 @@ class AideaAuthCard extends StatefulWidget {
     required this.onSubmit,
     required this.onSendCode,
     this.onApple,
+    this.socialUnavailable = false,
     this.onWechat,
     this.onTerms,
     this.onPrivacy,
@@ -42,7 +43,7 @@ class AideaAuthCard extends StatefulWidget {
   final VoidCallback? onApple, onWechat;
   final VoidCallback? onTerms, onPrivacy;
   final String? error;
-  final bool newAccount, busy;
+  final bool newAccount, busy, socialUnavailable;
   @override
   State<AideaAuthCard> createState() => _AuthState();
 }
@@ -56,7 +57,10 @@ class _AuthState extends State<AideaAuthCard> {
   void didUpdateWidget(AideaAuthCard oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.mode != widget.mode) resetFields();
-    if (oldWidget.busy && !widget.busy) submitGuard?.cancel();
+    if (oldWidget.busy && !widget.busy) {
+      submitGuard?.cancel();
+      if (widget.error != null && widget.error != oldWidget.error) resetCountdown();
+    }
   }
 
   final account = TextEditingController(),
@@ -91,7 +95,13 @@ class _AuthState extends State<AideaAuthCard> {
     widget.onModeChanged?.call(next);
   }
 
+  void resetCountdown() {
+    countdown?.cancel();
+    seconds = 0;
+  }
+
   void resetFields() {
+    resetCountdown();
     submitGuard?.cancel();
     error = null;
     usePassword = false;
@@ -178,7 +188,10 @@ class _AuthState extends State<AideaAuthCard> {
         label: label,
         disabled: widget.busy,
         onPressed: () {
-          if (consent()) action();
+          if (widget.socialUnavailable || consent()) {
+            setState(() => error = null);
+            action();
+          }
         },
         child: Container(
           width: 46,
@@ -220,8 +233,12 @@ class _AuthState extends State<AideaAuthCard> {
           mainAxisSize: MainAxisSize.min,
           spacing: 20,
           children: [
-            if (phone) hero,
-            AideaGlassSurface(
+            if (phone && first)
+              ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 240),
+                child: Center(child: hero),
+              ),
+            AideaOverlaySurface(
               tier: AideaGlassTier.thick,
               radius: phone
                   ? const BorderRadius.vertical(top: Radius.circular(38), bottom: Radius.circular(46))
@@ -267,7 +284,11 @@ class _AuthState extends State<AideaAuthCard> {
                       leading: const Icon(LucideIcons.user),
                       hint: first ? '未注册的账号验证后将自动注册' : null,
                       onSubmitted: first ? (_) => submit() : null,
-                      onChanged: (_) => code.clear(),
+                      onChanged: (_) => setState(() {
+                        resetCountdown();
+                        code.clear();
+                        error = null;
+                      }),
                     )
                   else ...[
                     Container(
@@ -286,7 +307,15 @@ class _AuthState extends State<AideaAuthCard> {
                               overflow: TextOverflow.ellipsis,
                             ),
                           ),
-                          link('更换', () => go(AideaAuthMode.account)),
+                          link(
+                            '更换',
+                            widget.busy
+                                ? null
+                                : () {
+                                    account.clear();
+                                    go(AideaAuthMode.account);
+                                  },
+                          ),
                         ],
                       ),
                     ),
@@ -299,7 +328,10 @@ class _AuthState extends State<AideaAuthCard> {
                         style: AideaSegmentStyle.flat,
                         expanded: true,
                         onChanged: (v) => setState(() {
+                          if (widget.busy) return;
                           usePassword = v;
+                          password.clear();
+                          code.clear();
                           error = null;
                         }),
                       ),
@@ -308,6 +340,8 @@ class _AuthState extends State<AideaAuthCard> {
                     AideaTextField(
                       key: const ValueKey('code'),
                       controller: code,
+                      enabled: !widget.busy,
+                      leading: const Icon(LucideIcons.shieldCheck),
                       placeholder: '验证码',
                       onSubmitted: (_) => submit(),
                       trailing: link(
@@ -319,6 +353,8 @@ class _AuthState extends State<AideaAuthCard> {
                     AideaTextField(
                       key: const ValueKey('password'),
                       controller: password,
+                      enabled: !widget.busy,
+                      leading: const Icon(LucideIcons.lockKeyhole),
                       placeholder: verify
                           ? '密码'
                           : signup
@@ -329,7 +365,13 @@ class _AuthState extends State<AideaAuthCard> {
                       onSubmitted: (_) => submit(),
                     ),
                   if (signup || verify && widget.newAccount)
-                    AideaTextField(controller: invite, placeholder: '邀请码（选填）', onSubmitted: (_) => submit()),
+                    AideaTextField(
+                      controller: invite,
+                      enabled: !widget.busy,
+                      leading: const Icon(LucideIcons.ticket),
+                      placeholder: '邀请码（选填）',
+                      onSubmitted: (_) => submit(),
+                    ),
                   AideaButton(
                     first
                         ? '继续'

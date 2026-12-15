@@ -44,13 +44,18 @@ class AgentSession extends ChangeNotifier {
   AgentSession(
     Directory dir,
     SessionStore store,
-    this.workspace,
+    Directory workspace,
     this.router,
-    this.capabilities,
-  ) : _directory = dir.resolveSymbolicLinksSync() {
+    this.capabilities, {
+    Directory? lockDirectory,
+    this.currentWorkspace,
+  }) : _workspace = workspace,
+       _directory = (lockDirectory ?? dir).resolveSymbolicLinksSync() {
     _session = DurableSession(dir, store: store, redactJournal: _redact);
   }
-  late final DurableSession _session;
+  late DurableSession _session;
+  final String Function()? currentWorkspace;
+  bool _switching = false;
   final String _directory;
 
   final _operations = <Cancellation, Completer<void>>{};
@@ -63,7 +68,12 @@ class AgentSession extends ChangeNotifier {
     final done = _operations[token] = Completer<void>();
     try {
       return await SessionLock.run(_directory, () async {
-        final marker = AtomicJson(File('$_directory/retry.json'));
+        if (currentWorkspace != null && currentWorkspace!() != workspace.path) {
+          throw StateError('工作区已在其他窗口更改，请重新打开对话');
+        }
+        final marker = AtomicJson(
+          File('${_session.directory.path}/retry.json'),
+        );
         try {
           return await action(marker);
         } finally {
@@ -134,7 +144,55 @@ class AgentSession extends ChangeNotifier {
     conversation.restore(history, official: official);
   }
 
-  final Directory workspace;
+  Directory _workspace;
+  Directory get workspace => _workspace;
+
+  // Harness binds the file root permanently in sessionCreated. Keep one
+  // journal per root, sharing the logical chat lock, never rewrite history.
+  Future<void> switchJournal(
+    Directory root,
+    SessionStore store,
+    Directory Function() resolve,
+    Future<void> Function(VoidCallback) commit,
+  ) async {
+    if (_switching || busy || approvals.isNotEmpty) {
+      throw StateError('任务进行中，无法切换工作区');
+    }
+    _switching = true;
+    try {
+      await _exclusive((marker) async {
+        if ((await _session.read()).pause != null) {
+          throw StateError('请先完成或取消暂停的任务');
+        }
+        final next = DurableSession(
+          resolve(),
+          store: store,
+          redactJournal: _redact,
+        );
+        final previous = _session;
+        try {
+          final history = await next.read();
+          if (history.workspace != root.path || history.pause != null) {
+            throw StateError('目标工作区状态异常');
+          }
+          if (_closed) throw StateError('会话已关闭');
+          await commit(() {
+            _workspace = root;
+            _session = next;
+            _failure = null;
+            _draftHead = null;
+            error = null;
+            _project(history, _official);
+          });
+        } finally {
+          await (identical(_session, next) ? previous : next).close();
+        }
+      });
+    } finally {
+      _switching = false;
+    }
+  }
+
   final ModelRouter router;
   final CapabilityService capabilities;
   final conversation = Conversation();
@@ -313,7 +371,7 @@ class AgentSession extends ChangeNotifier {
     bool resume = false,
     QuestionAnswer? answer,
   }) async {
-    if (_closed || busy) throw StateError('会话正忙或已关闭');
+    if (_closed || busy || _switching) throw StateError('会话正忙或已关闭');
     final target = _pause;
     final waiting = _queued = Cancellation();
     try {

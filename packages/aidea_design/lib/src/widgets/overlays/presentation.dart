@@ -1,6 +1,8 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../foundation/glass_fade.dart';
 import '../../theme/aidea_theme.dart';
@@ -53,9 +55,22 @@ Future<T?> _present<T>(BuildContext context, WidgetBuilder builder, {bool sheet 
       ? theme.motion.ms(220)
       : theme.motion.toggle;
   final captured = InheritedTheme.capture(from: context, to: Navigator.of(context).context);
+  Widget page(BuildContext context) {
+    if (!anchored) return builder(context);
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.escape): () {
+          if (ModalRoute.isCurrentOf(context) == true) Navigator.pop(context);
+        },
+      },
+      child: Focus(autofocus: true, skipTraversal: true, child: builder(context)),
+    );
+  }
+
   return showGeneralDialog<T>(
     context: context,
     useRootNavigator: false,
+    requestFocus: true,
     barrierDismissible: true,
     barrierLabel: '关闭',
     barrierColor: anchored ? Colors.transparent : theme.colors.scrim,
@@ -68,7 +83,7 @@ Future<T?> _present<T>(BuildContext context, WidgetBuilder builder, {bool sheet 
           child: SafeArea(
             child: Padding(
               padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
-              child: Builder(builder: builder),
+              child: Builder(builder: page),
             ),
           ),
         ),
@@ -121,6 +136,46 @@ Future<T?> showAideaSheet<T>(
   ),
   sheet: true,
 );
+
+/// Draw inside the glass so its rim follows the same fade as the content.
+class AideaOverlaySurface extends StatelessWidget {
+  const AideaOverlaySurface({
+    super.key,
+    required this.child,
+    this.radius,
+    this.padding = EdgeInsets.zero,
+    this.tier = AideaGlassTier.thick,
+  });
+  final Widget child;
+  final BorderRadius? radius;
+  final EdgeInsetsGeometry padding;
+  final AideaGlassTier tier;
+  @override
+  Widget build(BuildContext context) {
+    final shape = radius ?? BorderRadius.circular(context.aidea.radii.multi);
+    final content = Padding(padding: padding, child: child);
+    return AideaGlassSurface(
+      tier: tier,
+      radius: shape,
+      child: context.colors.isDark
+          ? DecoratedBox(
+              position: DecorationPosition.foreground,
+              decoration: BoxDecoration(
+                borderRadius: shape,
+                border: Border.all(color: Colors.white.withValues(alpha: .13)),
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [Colors.white.withValues(alpha: .09), Colors.transparent],
+                  stops: const [0, .08],
+                ),
+              ),
+              child: content,
+            )
+          : content,
+    );
+  }
+}
 
 class AideaSheet extends StatefulWidget {
   const AideaSheet({
@@ -197,7 +252,7 @@ class _SheetState extends State<AideaSheet> {
             transform: Matrix4.translationValues(0, drag <= 60 ? drag : 60 + (drag - 60) * .58, 0),
             child: SizedBox(
               width: compact ? double.infinity : widget.width,
-              child: AideaGlassSurface(
+              child: AideaOverlaySurface(
                 tier: AideaGlassTier.thick,
                 radius: radius,
                 child: Column(
@@ -288,7 +343,7 @@ class AideaDialog extends StatelessWidget {
         padding: const EdgeInsets.all(12),
         child: SizedBox(
           width: 300,
-          child: AideaGlassSurface(
+          child: AideaOverlaySurface(
             tier: AideaGlassTier.thick,
             radius: BorderRadius.circular(context.aidea.touch ? 30 : 22),
             child: SingleChildScrollView(
@@ -331,13 +386,13 @@ class AideaMenuEntry<T> {
     required this.value,
     this.icon,
     this.shortcut,
+    this.subtitle,
     this.checked = false,
     this.danger = false,
     this.disabled = false,
   }) : divider = false;
-  const AideaMenuEntry.header(this.label)
+  const AideaMenuEntry.header(this.label, {this.subtitle, this.icon})
     : value = null,
-      icon = null,
       shortcut = null,
       checked = false,
       danger = false,
@@ -345,6 +400,7 @@ class AideaMenuEntry<T> {
       divider = false;
   const AideaMenuEntry.divider()
     : label = '',
+      subtitle = null,
       value = null,
       icon = null,
       shortcut = null,
@@ -355,7 +411,7 @@ class AideaMenuEntry<T> {
   final String label;
   final T? value;
   final IconData? icon;
-  final String? shortcut;
+  final String? shortcut, subtitle;
   final bool checked, danger, disabled, divider;
 }
 
@@ -364,7 +420,7 @@ class AideaMenu<T> extends StatelessWidget {
   final List<AideaMenuEntry<T>> items;
   final ValueChanged<T> onSelected;
   @override
-  Widget build(BuildContext context) => AideaGlassSurface(
+  Widget build(BuildContext context) => AideaOverlaySurface(
     tier: AideaGlassTier.thick,
     radius: BorderRadius.circular(context.aidea.radii.menu),
     child: SingleChildScrollView(
@@ -379,18 +435,56 @@ class AideaMenu<T> extends StatelessWidget {
             else if (e.value == null)
               Padding(
                 padding: const EdgeInsets.fromLTRB(10, 6, 10, 4),
-                child: Text(
-                  e.label,
-                  style: context.type.caption.copyWith(
-                    fontWeight: FontWeight.w600,
-                    fontSize: context.aidea.touch ? 13 : 11,
-                  ),
-                ),
+                child: e.subtitle != null
+                    ? Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        spacing: 10,
+                        children: [
+                          if (e.icon != null)
+                            Container(
+                              width: 30,
+                              height: 30,
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(8),
+                                color: context.colors.blue.withValues(alpha: .16),
+                              ),
+                              child: Icon(e.icon, color: context.colors.blue, size: 17),
+                            ),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  e.label,
+                                  style: context.type.control,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                SelectableText(
+                                  e.subtitle!,
+                                  style: context.type.caption.copyWith(
+                                    fontFamily: 'monospace',
+                                    color: context.colors.labelSecondary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      )
+                    : Text(
+                        e.label,
+                        style: context.type.caption.copyWith(
+                          fontWeight: FontWeight.w600,
+                          fontSize: context.aidea.touch ? 13 : 11,
+                        ),
+                      ),
               )
             else
               AideaButtonListItem(
                 e.label,
-                leading: e.icon == null ? null : Icon(e.icon),
+                subtitle: e.subtitle,
+                leading: Icon(e.icon ?? LucideIcons.circle),
                 trailing: e.shortcut == null ? null : AideaKeycap(e.shortcut!),
                 danger: e.danger,
                 disabled: e.disabled,
@@ -407,7 +501,7 @@ class AideaPopover extends StatelessWidget {
   const AideaPopover({super.key, required this.child});
   final Widget child;
   @override
-  Widget build(BuildContext context) => AideaGlassSurface(
+  Widget build(BuildContext context) => AideaOverlaySurface(
     tier: AideaGlassTier.thick,
     child: ConstrainedBox(
       constraints: const BoxConstraints(maxHeight: 500),
@@ -420,34 +514,53 @@ Future<T?> showAideaMenu<T>(
   BuildContext anchor, {
   required List<AideaMenuEntry<T>> items,
   double width = 220,
+  bool? alignRight,
 }) => _anchored<T>(
   anchor,
   width,
-  (context) => AideaMenu<T>(items: items, onSelected: (v) => Navigator.of(context).pop(v)),
+  (context) => AideaMenu<T>(
+    items: items,
+    onSelected: (v) {
+      if (ModalRoute.isCurrentOf(context) == true) Navigator.of(context).pop(v);
+    },
+  ),
+  alignRight: alignRight,
 );
-Future<T?> showAideaPopover<T>(BuildContext anchor, {required WidgetBuilder builder, double width = 360}) =>
-    _anchored<T>(anchor, width, (context) => AideaPopover(child: Builder(builder: builder)));
+Future<T?> showAideaPopover<T>(
+  BuildContext anchor, {
+  required WidgetBuilder builder,
+  double width = 360,
+  bool? alignRight,
+}) => _anchored<T>(
+  anchor,
+  width,
+  (context) => AideaPopover(child: Builder(builder: builder)),
+  alignRight: alignRight,
+);
 
-Future<T?> _anchored<T>(BuildContext anchor, double width, WidgetBuilder builder) {
+Future<T?> _anchored<T>(BuildContext anchor, double width, WidgetBuilder builder, {bool? alignRight}) {
   final box = anchor.findRenderObject()! as RenderBox;
   final overlay = Navigator.of(anchor).overlay!.context.findRenderObject()!;
   final rect = box.localToGlobal(Offset.zero, ancestor: overlay) & box.size;
   final padding = MediaQuery.paddingOf(anchor);
+  final right = alignRight ?? rect.center.dx > overlay.paintBounds.center.dx;
+  final above = rect.center.dy > overlay.paintBounds.center.dy;
   return _present<T>(
     anchor,
     (context) => CustomSingleChildLayout(
-      delegate: _Placement(rect.shift(Offset(-padding.left, -padding.top)), width),
+      delegate: _Placement(rect.shift(Offset(-padding.left, -padding.top)), width, right, above),
       child: Builder(builder: builder),
     ),
     origin: Alignment(
-      (rect.left / overlay.paintBounds.width * 2 - 1).clamp(-1.0, 1.0),
-      (rect.bottom / overlay.paintBounds.height * 2 - 1).clamp(-1.0, 1.0),
+      ((right ? rect.right : rect.left) / overlay.paintBounds.width * 2 - 1).clamp(-1.0, 1.0),
+      ((above ? rect.top : rect.bottom) / overlay.paintBounds.height * 2 - 1).clamp(-1.0, 1.0),
     ),
   );
 }
 
 class _Placement extends SingleChildLayoutDelegate {
-  const _Placement(this.anchor, this.width);
+  const _Placement(this.anchor, this.width, this.right, this.above);
+  final bool right, above;
   final Rect anchor;
   final double width;
   @override
@@ -462,15 +575,22 @@ class _Placement extends SingleChildLayoutDelegate {
 
   @override
   Offset getPositionForChild(Size size, Size childSize) {
-    final y = anchor.bottom + 8 + childSize.height <= size.height - 10
+    final y = !above && anchor.bottom + 8 + childSize.height <= size.height - 10
         ? anchor.bottom + 8
         : anchor.top - 8 - childSize.height;
     return Offset(
-      anchor.left.clamp(10, math.max(10.0, size.width - childSize.width - 10)),
+      (right ? anchor.right - childSize.width : anchor.left).clamp(
+        10,
+        math.max(10.0, size.width - childSize.width - 10),
+      ),
       y.clamp(10, math.max(10.0, size.height - childSize.height - 10)),
     );
   }
 
   @override
-  bool shouldRelayout(_Placement oldDelegate) => anchor != oldDelegate.anchor || width != oldDelegate.width;
+  bool shouldRelayout(_Placement oldDelegate) =>
+      anchor != oldDelegate.anchor ||
+      width != oldDelegate.width ||
+      right != oldDelegate.right ||
+      above != oldDelegate.above;
 }

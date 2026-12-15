@@ -51,8 +51,7 @@ class AgentService extends ChangeNotifier {
   // The task list only needs journal summaries. Opening every session would
   // acquire locks, register listeners and start expiry timers for old chats.
   Future<List<Json>> taskEvents(String id) async {
-    _requireSession(_index.data, id);
-    final rows = await FileSessionRepository(_store.resolveId(id)).history();
+    final rows = await FileSessionRepository(_journal(id)).history();
     return rows
         .where(
           (row) => const {
@@ -95,13 +94,7 @@ class AgentService extends ChangeNotifier {
         workspace ??
         Directory(settings.workspace ?? (throw StateError('请选择工作区')));
     final chosen = model ?? settings.model ?? (throw StateError('请选择模型'));
-    final canonical = root.resolveSymbolicLinksSync();
-    final privateRoot = capabilities.support.resolveSymbolicLinksSync();
-    if (p.equals(canonical, privateRoot) ||
-        p.isWithin(canonical, privateRoot) ||
-        p.isWithin(privateRoot, canonical)) {
-      throw StateError('工作区不能与应用私有目录重叠');
-    }
+    final canonical = validateWorkspace(root);
     final dir = _store.create(root);
     final id = p.basename(dir.path);
     await _index.update((j) {
@@ -117,6 +110,83 @@ class AgentService extends ChangeNotifier {
       j['selected'] = id;
     });
     return id;
+  }
+
+  String validateWorkspace(Directory root) {
+    if (!root.existsSync()) throw StateError('工作区不可用，请重新选择文件夹');
+    final canonical = root.resolveSymbolicLinksSync();
+    final privateRoot = capabilities.support.resolveSymbolicLinksSync();
+    if (p.equals(canonical, privateRoot) ||
+        p.isWithin(canonical, privateRoot) ||
+        p.isWithin(privateRoot, canonical)) {
+      throw StateError('工作区不能与应用私有目录重叠');
+    }
+    return canonical;
+  }
+
+  SessionStore _nested(String id) =>
+      SessionStore(Directory(p.join(_store.resolveId(id).path, 'workspaces')));
+
+  Directory _journal(String id) {
+    final row = _requireSession(_index.data, id);
+    final key = row['journals']?[row['workspace']] as String?;
+    return key == null ? _store.resolveId(id) : _nested(id).resolveId(key);
+  }
+
+  Future<void> changeWorkspace(String id, Directory directory) async {
+    final path = validateWorkspace(directory);
+    final root = Directory(path);
+    final session = await open(id);
+    if (session.busy || session.approvals.isNotEmpty) {
+      throw StateError('任务进行中，无法切换工作区');
+    }
+    final previous = session.workspace.path;
+    await root.list(followLinks: false).take(1).drain<void>();
+    if (session.workspace.path != previous ||
+        root.resolveSymbolicLinksSync() != path) {
+      throw StateError('工作区已更改，请重新选择');
+    }
+    if (previous == path) return;
+    final nested = _nested(id);
+    // The original journal lives at the logical session root (null).
+    // Journals for other roots stay beneath it for atomic chat deletion.
+    final journals = Map<String, String?>.from(
+      _requireSession(_index.data, id)['journals'] ?? {previous: null},
+    );
+    Directory? created;
+    try {
+      await session.switchJournal(
+        root,
+        journals.containsKey(path) && journals[path] == null ? _store : nested,
+        () {
+          if (journals.containsKey(path)) {
+            final key = journals[path];
+            return key == null ? _store.resolveId(id) : nested.resolveId(key);
+          }
+          final dir = created = nested.create(root);
+          journals[path] = p.basename(dir.path);
+          return dir;
+        },
+        (apply) => _index.update(
+          (j) {
+            final old = _requireSession(j, id);
+            if (old['workspace'] != previous ||
+                _closed ||
+                _deleting.containsKey(id)) {
+              throw StateError('会话已更改，请重试');
+            }
+            j[id] = {...old, 'workspace': path, 'journals': journals};
+          },
+          onCommitted: () {
+            created = null;
+            apply();
+          },
+        ),
+      );
+    } finally {
+      await created?.delete(recursive: true);
+    }
+    await router.settings.rememberWorkspace(path, previous: previous);
   }
 
   Future<void> edit(
@@ -158,7 +228,7 @@ class AgentService extends ChangeNotifier {
     final entry = _sessions.putIfAbsent(id, () {
       final Directory directory;
       try {
-        directory = _store.resolveId(id);
+        directory = _journal(id);
       } on StateError {
         // Another process may have removed an unopened session.
         _index.refresh();
@@ -167,10 +237,15 @@ class AgentService extends ChangeNotifier {
       }
       final session = AgentSession(
         directory,
-        _store,
+        p.basename(directory.path) == id ? _store : _nested(id),
         Directory(meta.workspace),
         router,
         capabilities,
+        lockDirectory: _store.resolveId(id),
+        currentWorkspace: () {
+          _index.refresh();
+          return info(id).workspace;
+        },
       );
       session.addListener(notifyListeners);
       return (session: session, ready: session.restore(meta.model.official));
