@@ -3,8 +3,12 @@ ipa:
 	flutter build ipa --no-tree-shake-icons --release 
 	open build/ios/ipa
 
+ifeq ($(shell uname -s),Darwin)
+DEVICE ?= macos
+endif
+
 run:
-	flutter run --release 
+	flutter run --release $(if $(DEVICE),-d "$(DEVICE)")
 
 build-all: build-android ipa build-dmg
 	rm -fr build/release 
@@ -20,9 +24,13 @@ build-android:
 build-and-sync-android: build-android 
 	mv build/app/outputs/flutter-apk/app-release.apk /Users/mylxsw/ResilioSync/ResilioSync/临时文件/aidea-release.apk
 
+build-macos: MACOS_APP := build/macos/Build/Products/Release/AIdea.app
+build-macos: MACOS_SIGN := codesign -f -o runtime --timestamp -s "Developer ID Application: YIYAO  GUAN (N95437SZ2A)"
 build-macos:
 	flutter build macos --no-tree-shake-icons --release
-	codesign -f -s "Developer ID Application: YIYAO  GUAN (N95437SZ2A)" build/macos/Build/Products/Release/AIdea.app
+	$(MACOS_SIGN) "$(MACOS_APP)/Contents/Frameworks/App.framework"
+	$(MACOS_SIGN) "$(MACOS_APP)/Contents/Frameworks/FlutterMacOS.framework"
+	$(MACOS_SIGN) --entitlements macos/Runner/Release.entitlements "$(MACOS_APP)"
 
 build-appimage:
 	flutter build linux --no-tree-shake-icons --release 
