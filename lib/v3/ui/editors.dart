@@ -741,7 +741,7 @@ class _EditorState extends State<_Editor> {
       for (final i in variables)
         if (read('值 $i').isNotEmpty) read('变量 $i'): read('值 $i'),
     };
-    if ((s.loginRequired(id) ||
+    if ((s.loginRequired(next.id) ||
             values.isNotEmpty ||
             jsonEncode(next.source) != jsonEncode(server?.source)) &&
         values.length != variables.length) {
