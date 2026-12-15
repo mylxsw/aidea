@@ -4,18 +4,45 @@ import FlutterMacOS
 
 class MainFlutterWindow: NSWindow {
 
-  // Full-size content keeps AppKit's traffic lights on a shorter title bar.
-  // Move the container, not the controls, to preserve hit testing and spacing.
   override func update() {
     super.update()
     guard !styleMask.contains(.fullScreen),
           let close = standardWindowButton(.closeButton),
-          let bar = close.superview?.superview, let parent = bar.superview else { return }
-    let center = close.convert(close.bounds, to: parent).midY
-    let target = parent.isFlipped ? parent.bounds.minY + 28 : parent.bounds.maxY - 28
-    if abs(center - target) > 0.1 {
-      bar.setFrameOrigin(NSPoint(x: bar.frame.minX, y: bar.frame.minY + target - center))
+          let minimize = standardWindowButton(.miniaturizeButton),
+          let zoom = standardWindowButton(.zoomButton),
+          let title = close.superview, minimize.superview === title, zoom.superview === title,
+          let bar = title.superview, let parent = bar.superview else { return }
+
+    // The sidebar starts at (8, 8), with a 40 pt header and two 8 pt left insets.
+    // Measure in window coordinates after AppKit lays out the title bar.
+    let rect = close.convert(close.bounds, to: nil)
+    let dy = frame.height - 28 - rect.midY
+    if abs(dy) > 0.1 {
+      // Keep the buttons inside their hit-tested title bar, including on flipped hosts.
+      bar.setFrameOrigin(NSPoint(x: bar.frame.minX, y: bar.frame.minY + (parent.isFlipped ? -dy : dy)))
     }
+    let dx = 24 - rect.minX
+    if abs(dx) > 0.1 {
+      // Preserve native spacing and the full width of the window drag region.
+      for button in [close, minimize, zoom] {
+        button.setFrameOrigin(NSPoint(x: button.frame.minX + dx, y: button.frame.minY))
+      }
+    }
+  }
+
+  private func dragWindow(from start: [Double]?) {
+    guard !styleMask.contains(.fullScreen), isMovable,
+          let event = NSApp.currentEvent, event.window === self,
+          event.type == .leftMouseDown || event.type == .leftMouseDragged else { return }
+    // The first drag event can arrive before Flutter finishes hit testing.
+    // Account for that displacement before handing the rest to AppKit.
+    if event.type == .leftMouseDragged, let start, start.count == 2 {
+      let point = event.locationInWindow
+      setFrameOrigin(NSPoint(x: frame.minX + point.x - start[0],
+                             y: frame.minY + point.y - (frame.height - start[1])))
+    }
+    // A short drag may already have ended while the channel call was in flight.
+    if NSEvent.pressedMouseButtons & 1 != 0 { performDrag(with: event) }
   }
 
   override func awakeFromNib() {
@@ -32,7 +59,14 @@ class MainFlutterWindow: NSWindow {
     RegisterGeneratedPlugins(registry: flutterViewController)
     let channel = FlutterMethodChannel(name: "cc.aicode.aidea/v3",
                                       binaryMessenger: flutterViewController.engine.binaryMessenger)
-    channel.setMethodCallHandler(handleStorage)
+    channel.setMethodCallHandler { [weak self] call, result in
+      if call.method == "dragWindow" {
+        self?.dragWindow(from: call.arguments as? [Double])
+        result(nil)
+        return
+      }
+      handleStorage(call, result: result)
+    }
 
     super.awakeFromNib()
   }

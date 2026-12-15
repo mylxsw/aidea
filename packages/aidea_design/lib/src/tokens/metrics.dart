@@ -29,7 +29,8 @@ enum AideaViewportClass {
 }
 
 abstract final class AideaSpacing {
-  static const double macWindowControls = 84;
+  // Native controls start at x=24 and end at x=84 on macOS 27.
+  static const double macWindowControls = 100;
   static const double sidebarIcon = 30, messageMaxWidth = 700;
   static const double attachmentGap = 6, messageInset = 28, sidebarToolbar = 40;
   static const double s1 = 4, s2 = 8, s3 = 12, s4 = 16, s5 = 20, s6 = 24, s8 = 32;

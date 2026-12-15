@@ -64,7 +64,7 @@ void main() {
               ),
             );
             await ui.mount(t, f);
-            await io(t, () => t.tap(find.byType(AideaChip).first));
+            await io(t, () => t.tap(find.byType(AideaWorkspacePill)));
             await ui.flush(t, () => f.app.settings.workspace == picked);
             AideaComposer composer() =>
                 t.widget<AideaComposer>(find.byType(AideaComposer));

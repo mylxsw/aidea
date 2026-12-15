@@ -46,9 +46,8 @@ Future<T?> modal<T>(
   Widget content, {
   double width = 440,
   EdgeInsets padding = inset,
-}) => showDialog<T>(
+}) => showAideaGlassDialog<T>(
   context: context,
-  barrierColor: context.colors.scrim,
   builder: (c) => Dialog(
     backgroundColor: Colors.transparent,
     elevation: 0,
@@ -904,6 +903,12 @@ class _DesktopState extends State<Desktop> {
             onNewConversation: start,
             inspectorFraction: s == null ? .26 : .46,
             wrapToolbar: false,
+            onWindowDrag: Theme.of(context).platform == TargetPlatform.macOS
+                ? (point) => MacSecretStore.channel.invokeMethod<void>(
+                    'dragWindow',
+                    [point.dx, point.dy],
+                  )
+                : null,
             extendBody: !allTasks && (s == null || meta == null),
             toolbar: allTasks
                 ? null
@@ -912,17 +917,12 @@ class _DesktopState extends State<Desktop> {
                     children: [
                       Flexible(child: _Models(app, meta, () => preferences(1))),
                       Flexible(
-                        child: Tooltip(
-                          message: workspace == null
+                        child: AideaWorkspacePill(
+                          workspace == null ? '选择工作区' : p.basename(workspace!),
+                          tooltip: workspace == null
                               ? '选择工作区'
                               : displayPath(workspace!),
-                          child: AideaChip(
-                            workspace == null
-                                ? '选择工作区'
-                                : p.basename(workspace!),
-                            leading: const Icon(LucideIcons.folder),
-                            onPressed: workspaceAction,
-                          ),
+                          onPressed: workspaceAction,
                         ),
                       ),
                     ],

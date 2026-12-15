@@ -7,6 +7,7 @@ import '../../tokens/metrics.dart';
 import '../../foundation/action.dart';
 import '../../foundation/provider_mark.dart';
 import '../surface/materials.dart';
+import '../layout/layout.dart';
 import '../controls/buttons.dart';
 
 class AideaModelPickerPill extends StatelessWidget {
@@ -22,33 +23,70 @@ class AideaModelPickerPill extends StatelessWidget {
   final String? thinking;
   final VoidCallback onPressed;
   @override
+  Widget build(BuildContext context) => _ToolbarPill(
+    leading: AideaProviderMark(provider),
+    label: model,
+    thinking: thinking,
+    dropdown: true,
+    onPressed: onPressed,
+  );
+}
+
+class AideaWorkspacePill extends StatelessWidget {
+  const AideaWorkspacePill(this.label, {super.key, required this.tooltip, required this.onPressed});
+  final String label, tooltip;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) => Tooltip(
+    message: tooltip,
+    child: _ToolbarPill(
+      leading: Icon(LucideIcons.folder, size: context.aidea.touch ? 24 : 20),
+      label: label,
+      onPressed: onPressed,
+    ),
+  );
+}
+
+class _ToolbarPill extends StatelessWidget {
+  const _ToolbarPill({
+    required this.leading,
+    required this.label,
+    this.thinking,
+    this.dropdown = false,
+    required this.onPressed,
+  });
+  final Widget leading;
+  final String label;
+  final String? thinking;
+  final bool dropdown;
+  final VoidCallback onPressed;
+
+  @override
   Widget build(BuildContext context) {
     final t = context.aidea;
-    return AideaGlassSurface(
-      radius: t.radii.pill,
-      padding: const EdgeInsets.all(3),
-      child: AideaAction(
-        onPressed: onPressed,
+    return AideaAction(
+      onPressed: onPressed,
+      child: AideaFloatingToolbar(
         child: Container(
-          constraints: BoxConstraints(maxWidth: 280, minHeight: t.metrics.control),
+          height: t.metrics.control,
+          constraints: const BoxConstraints(maxWidth: 280),
           padding: const EdgeInsets.fromLTRB(6, 0, 10, 0),
           child: LayoutBuilder(
             builder: (context, box) {
               // Keep the picker usable when both tool groups occupy a phone toolbar.
-              if (box.maxWidth < 84) {
-                return Tooltip(
-                  message: model,
-                  child: Center(widthFactor: 1, child: AideaProviderMark(provider)),
-                );
+              if (box.maxWidth < (dropdown ? 84 : 52)) {
+                final icon = Center(widthFactor: 1, child: leading);
+                return dropdown ? Tooltip(message: label, child: icon) : icon;
               }
               return Row(
                 mainAxisSize: MainAxisSize.min,
                 spacing: 7,
                 children: [
-                  AideaProviderMark(provider),
+                  leading,
                   Flexible(
                     child: Text(
-                      model,
+                      label,
                       style: t.typography.control,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -67,7 +105,8 @@ class AideaModelPickerPill extends StatelessWidget {
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
-                  Icon(LucideIcons.chevronDown, color: t.colors.labelTertiary, size: t.touch ? 14 : 12),
+                  if (dropdown)
+                    Icon(LucideIcons.chevronDown, color: t.colors.labelTertiary, size: t.touch ? 14 : 12),
                 ],
               );
             },

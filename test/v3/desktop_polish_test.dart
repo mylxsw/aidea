@@ -1,5 +1,6 @@
 import 'package:aidea_design/aidea_design.dart';
 import 'package:askaide/v3/models/config.dart';
+import 'package:askaide/v3/security/secret_store.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/gestures.dart';
 import 'package:askaide/v3/capabilities/config.dart';
@@ -11,6 +12,44 @@ import 'review_r2_test.dart' show io;
 import 'review_regression_test.dart' as ui;
 
 void main() {
+  testWidgets('macOS toolbar sends window coordinates only from empty space', (
+    t,
+  ) async {
+    final f = Fixture();
+    await io(t, () => ui.start(f, signedIn: false));
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final starts = <Object?>[];
+    messenger.setMockMethodCallHandler(MacSecretStore.channel, (call) async {
+      if (call.method == 'dragWindow') starts.add(call.arguments);
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(MacSecretStore.channel, null),
+    );
+    await ui.mount(t, f);
+    await t.tapAt(const Offset(840, 28));
+    await t.tap(find.byTooltip('任务'));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 80));
+    final filter = find.descendant(
+      of: find.byType(AideaPopover),
+      matching: find.byType(BackdropFilter),
+    );
+    expect(filter, findsOneWidget);
+    expect(
+      find.ancestor(of: filter, matching: find.byType(FadeTransition)),
+      findsNothing,
+    );
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip('关闭'));
+    await t.pumpAndSettle();
+    expect(starts, [
+      [840.0, 28.0],
+    ]);
+    await t.pumpWidget(const SizedBox());
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
   testWidgets(
     'desktop geometry and reasoning stay in sync across both pickers',
     (t) async {
@@ -36,7 +75,21 @@ void main() {
         const Rect.fromLTWH(8, 8, 236, 804),
       );
       expect(t.getCenter(find.byTooltip('收起侧栏')).dy, 28);
-      expect(t.getCenter(find.byType(AideaModelPickerPill)).dy, 28);
+      for (final pill in [
+        find.byType(AideaModelPickerPill),
+        find.byType(AideaWorkspacePill),
+        find.ancestor(
+          of: find.byTooltip('任务'),
+          matching: find.byType(AideaFloatingToolbar),
+        ),
+      ]) {
+        expect(t.getCenter(pill).dy, 28);
+        expect(t.getSize(pill).height, 36);
+        expect(
+          find.descendant(of: pill, matching: find.byType(AideaGlassSurface)),
+          findsOneWidget,
+        );
+      }
       expect(
         t.getRect(find.byType(AideaTextField)),
         const Rect.fromLTWH(20, 96, 212, 30),

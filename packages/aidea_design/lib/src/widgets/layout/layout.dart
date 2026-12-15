@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart' show kPrimaryMouseButton;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -332,6 +333,7 @@ class AideaAppShell extends StatefulWidget {
     this.sidebar,
     this.toolbar,
     this.wrapToolbar = true,
+    this.onWindowDrag,
     this.extendBody = false,
     this.dock,
     this.inspector,
@@ -353,6 +355,9 @@ class AideaAppShell extends StatefulWidget {
 
   /// Set to false for a toolbar composed of separate glass capsules.
   final bool wrapToolbar;
+
+  /// Starts a native window drag only on unoccupied toolbar space.
+  final ValueChanged<Offset>? onWindowDrag;
 
   /// Custom scroll containers can opt in and consume MediaQuery padding.
   /// Page containers and scroll views already extend behind the chrome.
@@ -515,6 +520,27 @@ class AideaAppShellState extends State<AideaAppShell> {
       ),
     ),
   );
+
+  Widget _toolbar(Widget content) {
+    final child = _measure(_toolsKey, content);
+    final drag = widget.onWindowDrag;
+    if (drag == null) return child;
+    return Stack(
+      fit: StackFit.passthrough,
+      children: [
+        Positioned.fill(
+          child: Listener(
+            behavior: HitTestBehavior.opaque,
+            onPointerDown: (event) {
+              if (event.buttons == kPrimaryMouseButton) drag(event.position);
+            },
+          ),
+        ),
+        child,
+      ],
+    );
+  }
+
   Widget _trailingTools(AideaThemeData t, bool split, bool inspect) => TextFieldTapRegion(
     enabled: !split,
     child: Stack(
@@ -679,8 +705,7 @@ class AideaAppShellState extends State<AideaAppShell> {
                       left: 0,
                       right: 0,
                       top: 0,
-                      child: _measure(
-                        _toolsKey,
+                      child: _toolbar(
                         Padding(
                           padding: EdgeInsets.fromLTRB(
                             widget.sidebarHasToggle && wide && _pinned

@@ -99,7 +99,7 @@ void main() {
       Future<void> choose(String path) async {
         picked = path;
         await io(t, () async {
-          await t.tap(find.byType(AideaChip).first);
+          await t.tap(find.byType(AideaWorkspacePill));
         });
         await ui.flush(t, () => f.app.settings.workspace == path);
       }

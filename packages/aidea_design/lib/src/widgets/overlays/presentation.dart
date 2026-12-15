@@ -2,12 +2,47 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../../foundation/glass_fade.dart';
 import '../../theme/aidea_theme.dart';
 import '../../tokens/metrics.dart';
 import '../surface/materials.dart';
 import '../controls/buttons.dart';
 import '../controls/lists.dart';
 import '../controls/indicators.dart';
+
+/// Retain Material dialog focus, insets and barrier behavior for custom glass dialogs.
+Future<T?> showAideaGlassDialog<T>({required BuildContext context, required WidgetBuilder builder}) {
+  final navigator = Navigator.of(context, rootNavigator: true);
+  return navigator.push(
+    _GlassDialogRoute<T>(
+      context: context,
+      builder: builder,
+      barrierColor: context.colors.scrim,
+      themes: InheritedTheme.capture(from: context, to: navigator.context),
+    ),
+  );
+}
+
+class _GlassDialogRoute<T> extends DialogRoute<T> {
+  _GlassDialogRoute({required super.context, required super.builder, super.barrierColor, super.themes});
+
+  @override
+  Widget buildTransitions(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) {
+    if (Theme.of(context).platform != TargetPlatform.macOS) {
+      return super.buildTransitions(context, animation, secondaryAnimation, child);
+    }
+    final progress = animation.drive(CurveTween(curve: Curves.easeOut));
+    return GlassFade(
+      opacity: progress,
+      child: ScaleTransition(scale: Tween(begin: .96, end: 1.0).animate(progress), child: child),
+    );
+  }
+}
 
 Future<T?> _present<T>(BuildContext context, WidgetBuilder builder, {bool sheet = false, Alignment? origin}) {
   final theme = context.aidea;
@@ -51,7 +86,7 @@ Future<T?> _present<T>(BuildContext context, WidgetBuilder builder, {bool sheet 
           child: child,
         );
       }
-      return FadeTransition(
+      return GlassFade.transition(
         opacity: animation,
         child: ScaleTransition(
           alignment: origin ?? Alignment.center,

@@ -2,6 +2,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
+import '../../foundation/glass_fade.dart';
 import '../../foundation/glass_scope.dart';
 import '../../foundation/action.dart';
 import '../../theme/aidea_theme.dart';
@@ -23,10 +24,10 @@ class AideaGlassSurface extends StatelessWidget {
   final Widget child;
 
   // CSS saturate(190%) on the sampled backdrop only. Never filter foreground text.
-  static ui.ImageFilter _filter(double sigma) {
+  static ui.ImageFilter _filter(double sigma, [double opacity = 1]) {
     const s = AideaGlassSpec.saturation, r = .213 * (1 - s), g = .715 * (1 - s), b = .072 * (1 - s);
     return ui.ImageFilter.compose(
-      outer: const ColorFilter.matrix([
+      outer: ColorFilter.matrix([
         r + s,
         g,
         b,
@@ -45,7 +46,7 @@ class AideaGlassSurface extends StatelessWidget {
         0,
         0,
         0,
-        1,
+        opacity,
         0,
       ]),
       inner: ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma, tileMode: TileMode.clamp),
@@ -70,16 +71,19 @@ class AideaGlassSurface extends StatelessWidget {
         child: Padding(padding: padding, child: child),
       ),
     );
-    if (!nested && !t.reducedTransparency) {
+    final fade = nested ? null : GlassFade.of(context);
+    final blur = !nested && !t.reducedTransparency;
+    if (blur && fade == null) {
       body = BackdropFilter(filter: _filters[tier]!, child: body);
     }
-    final clip = oval ? ClipOval(child: body) : ClipRRect(borderRadius: shape, child: body);
+    Widget clip(Widget content) =>
+        oval ? ClipOval(child: content) : ClipRRect(borderRadius: shape, child: content);
     final edge = nested
         ? Colors.transparent
         : t.reducedTransparency
         ? c.glassSolidEdge
         : c.glassEdge;
-    return CustomPaint(
+    final surface = CustomPaint(
       painter: nested ? null : _GlassShadow(oval, shape, spec),
       foregroundPainter: _Rim(
         oval,
@@ -88,7 +92,28 @@ class AideaGlassSurface extends StatelessWidget {
         nested || tier == AideaGlassTier.clear ? Colors.transparent : c.glassRimSecondary,
         edge,
       ),
-      child: clip,
+      child: clip(body),
+    );
+    if (fade == null) return surface;
+    return Stack(
+      fit: StackFit.passthrough,
+      clipBehavior: Clip.none,
+      children: [
+        if (blur)
+          Positioned.fill(
+            child: clip(
+              AnimatedBuilder(
+                animation: fade,
+                builder: (_, _) => BackdropFilter(
+                  // Blend the sampled backdrop in with the same curve as the rim and tint.
+                  filter: fade.value == 1 ? _filters[tier]! : _filter(spec.blur, fade.value),
+                  child: const SizedBox.expand(),
+                ),
+              ),
+            ),
+          ),
+        FadeTransition(opacity: fade, child: surface),
+      ],
     );
   }
 }
