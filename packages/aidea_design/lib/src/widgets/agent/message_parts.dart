@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../foundation/action.dart';
+import '../../foundation/glass_fade.dart';
 import '../../foundation/provider_mark.dart';
 import '../../theme/aidea_theme.dart';
 import '../controls/buttons.dart';
@@ -301,7 +302,7 @@ Future<T?> showAideaTrailingMenu<T>(BuildContext anchor, {required List<AideaMen
         ),
       ),
     ),
-    transitionBuilder: (context, animation, _, child) => FadeTransition(
+    transitionBuilder: (context, animation, _, child) => GlassFade.transition(
       opacity: animation,
       child: ScaleTransition(
         alignment: Alignment(

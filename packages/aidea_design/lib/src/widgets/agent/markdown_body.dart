@@ -366,17 +366,67 @@ class AideaCodeBlock extends StatefulWidget {
   State<AideaCodeBlock> createState() => _CodeState();
 }
 
+const _codeStringsAndComments =
+    r'''//[^\n]*|#[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|''';
+const _codeKeywordsAndNumbers =
+    r'\b(?:async|await|import|from|return|const|let|var|final|void|def|class|if|else|for|while|function|func|int|String|true|false|null|print|\d+(?:\.\d+)?)\b';
+const _functionCall = r'|(\b[A-Za-z_]\w*)(?=[ \t]*\()';
+final _markdownTokens = RegExp(_codeStringsAndComments + _codeKeywordsAndNumbers);
+final _sourceTokens = RegExp(
+  _markdownTokens.pattern
+  + r'|\b(?:in|elif|with|as|not|and|or|None|True|False|try|except|raise|continue|break|lambda|pass)\b'
+  + _functionCall,
+);
+const _pythonDocStrings =
+    r'"""[\s\S]*?(?:"""|$)|'
+    r"'{3}[\s\S]*?(?:'{3}|$)|";
+final _pythonTokens = RegExp(
+  '$_pythonDocStrings$_codeStringsAndComments'
+  r'\b(?:import|from|def|return|for|in|if|elif|else|with|as|not|and|or|None|True|False|try|except|raise|continue|break|lambda|while|class|pass|const|let|function|await|async|\d+(?:\.\d+)?)\b'
+  '$_functionCall',
+);
+
+/// Source and confirmation previews share the Python palette and preserve the raw text.
+TextSpan aideaPythonCodeSpan(BuildContext context, String source) =>
+    _highlightCode(context, source, tokens: _pythonTokens, sourcePreview: true);
+
+TextSpan _highlightCode(
+  BuildContext context,
+  String source, {
+  required RegExp tokens,
+  required bool sourcePreview,
+}) {
+  final c = context.colors;
+  final spans = <TextSpan>[];
+  var end = 0;
+  for (final match in tokens.allMatches(source)) {
+    if (match.start > end) {
+      spans.add(TextSpan(text: source.substring(end, match.start)));
+    }
+    final token = match[0]!;
+    final comment = token.startsWith('/') || token.startsWith('#');
+    final color = switch (token[0]) {
+      '/' || '#' => sourcePreview ? c.labelTertiary : c.labelSecondary,
+      '"' || "'" => c.isDark ? const Color(0xFFFF8A70) : const Color(0xFFB8401B),
+      _ when double.tryParse(token) != null =>
+        c.isDark ? const Color(0xFFD9C97C) : (sourcePreview ? const Color(0xFF1C5FCF) : c.blue),
+      _ when sourcePreview && match[1] != null =>
+        c.isDark ? const Color(0xFF6BD1C6) : const Color(0xFF2F7D86),
+      _ => c.isDark ? const Color(0xFFFF7AB2) : (sourcePreview ? const Color(0xFFAD3DA4) : c.purple),
+    };
+    spans.add(TextSpan(
+      text: token,
+      style: TextStyle(color: color, fontStyle: sourcePreview && comment ? FontStyle.italic : null),
+    ));
+    end = match.end;
+  }
+  if (end < source.length) spans.add(TextSpan(text: source.substring(end)));
+  return TextSpan(children: spans);
+}
+
 class _CodeState extends State<AideaCodeBlock> {
   Timer? reset;
   String label = '复制';
-  static final tokens = RegExp(
-    r'''//[^\n]*|#[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\b(?:async|await|import|from|return|const|let|var|final|void|def|class|if|else|for|while|function|func|int|String|true|false|null|print|\d+(?:\.\d+)?)\b''',
-  );
-  static final sourceTokens = RegExp(
-    '${tokens.pattern}'
-    r'|\b(?:in|elif|with|as|not|and|or|None|True|False|try|except|raise|continue|break|lambda|pass)\b'
-    r'|(\b[A-Za-z_]\w*)(?=[ \t]*\()',
-  );
 
   @override
   void dispose() {
@@ -410,42 +460,19 @@ class _CodeState extends State<AideaCodeBlock> {
   @override
   Widget build(BuildContext context) {
     final t = context.aidea, c = t.colors;
-    final spans = <InlineSpan>[];
     final lineCount = '\n'.allMatches(widget.source).length + 1;
     final sourcePreview = widget.filename != null;
     final codeStyle = sourcePreview
         ? t.typography.mono.copyWith(fontSize: 12, height: 1.7)
         : t.typography.mono;
-    widget.source.splitMapJoin(
-      sourcePreview ? sourceTokens : tokens,
-      onMatch: (match) {
-        final token = match[0]!;
-        final comment = token.startsWith('/') || token.startsWith('#');
-        final color = switch (token[0]) {
-          '/' || '#' => sourcePreview ? c.labelTertiary : c.labelSecondary,
-          '"' || "'" => c.isDark ? const Color(0xFFFF8A70) : const Color(0xFFB8401B),
-          _ when double.tryParse(token) != null =>
-            c.isDark ? const Color(0xFFD9C97C) : (sourcePreview ? const Color(0xFF1C5FCF) : c.blue),
-          _ when sourcePreview && match[1] != null =>
-            c.isDark ? const Color(0xFF6BD1C6) : const Color(0xFF2F7D86),
-          _ => c.isDark ? const Color(0xFFFF7AB2) : (sourcePreview ? const Color(0xFFAD3DA4) : c.purple),
-        };
-        spans.add(
-          TextSpan(
-            text: token,
-            style: TextStyle(
-              color: color,
-              fontStyle: sourcePreview && comment ? FontStyle.italic : null,
-            ),
-          ),
-        );
-        return '';
-      },
-      onNonMatch: (s) {
-        spans.add(TextSpan(text: s));
-        return '';
-      },
-    );
+    final highlighted = sourcePreview && widget.language == 'Python'
+        ? aideaPythonCodeSpan(context, widget.source)
+        : _highlightCode(
+            context,
+            widget.source,
+            tokens: sourcePreview ? _sourceTokens : _markdownTokens,
+            sourcePreview: sourcePreview,
+          );
     return Container(
       clipBehavior: widget.filename == null ? Clip.none : Clip.antiAlias,
       decoration: BoxDecoration(
@@ -522,7 +549,7 @@ class _CodeState extends State<AideaCodeBlock> {
                       ),
                     ),
                   ),
-                Text.rich(TextSpan(children: spans), style: codeStyle),
+                Text.rich(highlighted, style: codeStyle),
               ],
             ),
           ),

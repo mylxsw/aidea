@@ -184,6 +184,10 @@ class _Thread extends StatelessWidget {
     final idle = !session.busy && session.conversation.status != 'paused';
     final canPrompt = idle && last;
     void previewAnswer() => openPreview(_Preview.answer(m));
+    Future<void> copyAnswer() => guard(context, () async {
+      await Clipboard.setData(ClipboardData(text: m.text));
+      if (context.mounted) AideaHudOverlay.of(context).show('已复制');
+    });
     return AideaMessageActions(
       alwaysVisible: last,
       meta: origin == null
@@ -195,10 +199,7 @@ class _Thread extends StatelessWidget {
               cost: cost is int && cost >= 0 ? cost : null,
             ),
       actions: {
-        AideaMessageAction.copy: () => guard(context, () async {
-          await Clipboard.setData(ClipboardData(text: m.text));
-          if (context.mounted) AideaHudOverlay.of(context).show('已复制');
-        }),
+        AideaMessageAction.copy: copyAnswer,
         if (idle && prompt != null && !events.any((e) => e.toolCallId != null))
           AideaMessageAction.retry: () => guard(context, () async {
             if (await showAideaDialog(
@@ -219,6 +220,11 @@ class _Thread extends StatelessWidget {
           anchor,
           items: [
             const AideaMenuEntry(
+              '复制为 Markdown',
+              icon: LucideIcons.copy,
+              value: 'copy',
+            ),
+            const AideaMenuEntry(
               '预览回复',
               icon: LucideIcons.panelRight,
               value: 'preview',
@@ -237,6 +243,10 @@ class _Thread extends StatelessWidget {
           ],
         );
         if (!context.mounted) return;
+        if (action == 'copy') {
+          await copyAnswer();
+          return;
+        }
         if (action == 'preview') previewAnswer();
         if (action == 'export') exportMarkdown(context, 'AIdea.md', m.text);
         if (action == 'quote') onQuote(m.text);
@@ -479,6 +489,10 @@ class _Thread extends StatelessWidget {
       tool: toolDisplayName(name),
       details: details,
       longContent: longContent,
+      highlightPythonContent:
+          name == 'write_file' &&
+          arguments['path'] is String &&
+          _sourceLanguage(arguments['path'] as String) == 'Python',
       command: command,
       sessionScopeDetails: scopeDetails,
       impact: impact,

@@ -9,6 +9,7 @@ import '../controls/indicators.dart';
 import '../controls/buttons.dart';
 import '../controls/selection.dart';
 import '../surface/materials.dart';
+import 'markdown_body.dart' show aideaPythonCodeSpan;
 
 enum AideaTaskStatus {
   running('进行中'),
@@ -372,6 +373,7 @@ class AideaConfirmCard extends StatefulWidget {
     required this.onDecision,
     this.detailColors = const {},
     this.longContent = const {},
+    this.highlightPythonContent = false,
     this.command,
     this.sessionScopeDetails,
     this.impact,
@@ -385,6 +387,7 @@ class AideaConfirmCard extends StatefulWidget {
   final String? tool, safetyNote;
   final VoidCallback? onApproveSession;
   final Map<String, String> details, longContent;
+  final bool highlightPythonContent;
   final String? command, sessionScopeDetails, impact, undo;
   final Map<String, Color> detailColors;
   final ValueChanged<AideaDecision> onDecision;
@@ -509,7 +512,12 @@ class _ConfirmCardState extends State<AideaConfirmCard> {
                 ),
               ),
             for (final entry in widget.longContent.entries)
-              _ApprovalArgument(key: ValueKey(entry.key), label: entry.key, value: entry.value),
+              _ApprovalArgument(
+                key: ValueKey(entry.key),
+                label: entry.key,
+                value: entry.value,
+                highlightPython: widget.highlightPythonContent,
+              ),
             if (widget.sessionScopeDetails case final scope?)
               _ApprovalArgument(label: '本会话放行范围', value: scope, expandLabel: '展开完整放行范围'),
             if (widget.command case final command?)
@@ -557,10 +565,11 @@ class _ApprovalArgument extends StatefulWidget {
     required this.value,
     this.command = false,
     this.expandLabel,
+    this.highlightPython = false,
   });
   final String label, value;
   final String? expandLabel;
-  final bool command;
+  final bool command, highlightPython;
   @override
   State<_ApprovalArgument> createState() => _ApprovalArgumentState();
 }
@@ -583,20 +592,25 @@ class _ApprovalArgumentState extends State<_ApprovalArgument> {
       builder: (context, box) {
         final style = t.typography.mono.copyWith(height: 1.6);
         final maxLines = widget.command ? 1 : 4;
+        final previewSpan = widget.highlightPython
+            ? aideaPythonCodeSpan(context, preview)
+            : TextSpan(text: preview);
         final painter = TextPainter(
-          text: TextSpan(text: preview, style: style),
+          text: TextSpan(style: style, children: [previewSpan]),
           textDirection: Directionality.of(context),
           textScaler: MediaQuery.textScalerOf(context),
           maxLines: maxLines,
         )..layout(maxWidth: (box.maxWidth - 24).clamp(0.0, double.infinity));
         final foldable = widget.expandLabel != null || lines.length > maxLines || painter.didExceedMaxLines;
         painter.dispose();
-        final text = Text(
-          preview,
-          maxLines: maxLines,
-          overflow: widget.command ? TextOverflow.ellipsis : TextOverflow.clip,
-          style: style,
-        );
+        final text = widget.highlightPython
+            ? Text.rich(previewSpan, maxLines: maxLines, overflow: TextOverflow.clip, style: style)
+            : Text(
+                preview,
+                maxLines: maxLines,
+                overflow: widget.command ? TextOverflow.ellipsis : TextOverflow.clip,
+                style: style,
+              );
         return DecoratedBox(
           decoration: BoxDecoration(
             color: c.code,
@@ -619,7 +633,9 @@ class _ApprovalArgumentState extends State<_ApprovalArgument> {
                           constraints: const BoxConstraints(maxHeight: 240),
                           child: SingleChildScrollView(
                             primary: false,
-                            child: SelectableText(widget.value, style: style),
+                            child: widget.highlightPython
+                                ? SelectableText.rich(aideaPythonCodeSpan(context, widget.value), style: style)
+                                : SelectableText(widget.value, style: style),
                           ),
                         )
                       : widget.command
