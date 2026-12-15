@@ -191,6 +191,12 @@ private func handleStorage(_ call: FlutterMethodCall, result: @escaping FlutterR
     result(nil)
     return
   }
+  if call.method == "openMcpLogin", let address = call.arguments as? String,
+     let url = URL(string: address), url.scheme == "https", url.path == "/authorize",
+     url.user == nil, url.password == nil, url.host != nil {
+    result(NSWorkspace.shared.open(url))
+    return
+  }
   if call.method == "legal", let page = call.arguments as? String,
      ["terms-user", "privacy-policy"].contains(page),
      let url = URL(string: "https://ai.aicode.cc/\(page).html") {

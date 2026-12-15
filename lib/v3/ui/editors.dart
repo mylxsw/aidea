@@ -64,6 +64,7 @@ class _EditorState extends State<_Editor> {
 
   @override
   void dispose() {
+    login?.cancel();
     for (final c in fields.values) {
       c.dispose();
     }
@@ -664,16 +665,16 @@ class _EditorState extends State<_Editor> {
       'notion' => const McpServer(
         'notion',
         McpType.streamableHttp,
-        url: 'https://mcp.notion.com/mcp',
+        url: BrowserLogin.notion,
         secretEnv: ['NOTION_TOKEN'],
         headers: {'Authorization': r'Bearer ${NOTION_TOKEN}'},
       ),
       'slack' => const McpServer(
         'slack',
-        McpType.stdio,
-        command: 'npx',
-        args: ['-y', '@modelcontextprotocol/server-slack'],
-        secretEnv: ['SLACK_BOT_TOKEN', 'SLACK_TEAM_ID'],
+        McpType.streamableHttp,
+        url: BrowserLogin.slack,
+        secretEnv: ['SLACK_TOKEN'],
+        headers: {'Authorization': r'Bearer ${SLACK_TOKEN}'},
       ),
       'filesystem' => McpServer(
         key,
@@ -761,6 +762,47 @@ class _EditorState extends State<_Editor> {
       throw StateError('请先连接服务器');
     }
     await app.capabilities.saveDraft(next, values);
+  }
+
+  BrowserLogin? login;
+  bool get browserSupported {
+    if (type != McpType.streamableHttp ||
+        variables.length != 1 ||
+        headers.length != 1)
+      return false;
+    final url = read('URL');
+    final key = read('变量 ${variables.single}');
+    return (url == BrowserLogin.notion || url == BrowserLogin.slack) &&
+        read('名称 ${headers.single}') == 'Authorization' &&
+        read('引用 ${headers.single}') == 'Bearer \${$key}';
+  }
+
+  Future<void> authorize() async {
+    if (!browserSupported || busy) return;
+    final attempt = login = BrowserLogin();
+    setState(() {
+      busy = true;
+      error = null;
+    });
+    try {
+      final value = await attempt.login(
+        read('URL'),
+        (url) async =>
+            await MacSecretStore.channel.invokeMethod<bool>(
+              'openMcpLogin',
+              url.toString(),
+            ) ??
+            false,
+      );
+      if (!mounted || value == null) return;
+      assign('值 ${variables.single}', value);
+      await discoverTools();
+    } catch (e) {
+      error = e is StateError ? e.message : '登录未完成，请检查网络后重试';
+    } finally {
+      login = null;
+      if (mounted) setState(() => busy = false);
+    }
   }
 
   Future<void> discoverTools() async {
@@ -903,11 +945,20 @@ class _EditorState extends State<_Editor> {
             : AideaButton('更换', onPressed: () => setState(() => preset = null)),
       ),
       Text('②  连接', style: context.type.heading),
+      if (browserSupported) ...[
+        AideaButton(
+          editing ? '重新授权' : '浏览器登录',
+          loading: login != null,
+          onPressed: authorize,
+        ),
+        if (read('URL') == BrowserLogin.slack && !BrowserLogin.slackConfigured)
+          const Text('此构建未配置 Slack 授权服务，可填写已授权的用户令牌。'),
+      ],
       if (!advanced && variables.isNotEmpty)
         Text(switch (preset) {
           'github' => '在 GitHub 开发者设置中创建仅授权所需仓库的个人访问令牌。',
-          'notion' => '请使用已获授权的访问令牌，当前连接器不支持浏览器登录。',
-          'slack' => '在 Slack 应用设置中授权工作区，填写机器人令牌和团队 ID。',
+          'notion' => '在浏览器选择 Notion 工作区并授权，返回后自动连接。',
+          'slack' => '授权 Slack 工作区后自动获取可用工具。',
           _ => '连接成功后点击保存，凭据将存入本机钥匙串。',
         }, style: context.type.caption),
       if (!advanced && preset == 'filesystem' && arguments.isNotEmpty)
@@ -926,7 +977,10 @@ class _EditorState extends State<_Editor> {
             }
           },
         ),
-      if (!advanced)
+      if (!advanced &&
+          (!browserSupported ||
+              read('URL') == BrowserLogin.slack &&
+                  !BrowserLogin.slackConfigured))
         for (final i in variables)
           field('值 $i', hint: read('变量 $i'), secret: true),
       AideaButtonListItem(

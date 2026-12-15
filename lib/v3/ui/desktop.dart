@@ -12,6 +12,7 @@ import '../agent/service.dart';
 import '../agent/session.dart';
 import '../agent/projection.dart';
 import '../app/services.dart';
+import '../capabilities/browser_login.dart';
 import '../capabilities/config.dart';
 import '../capabilities/service.dart';
 import '../models/config.dart';
