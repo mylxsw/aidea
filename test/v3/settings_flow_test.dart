@@ -209,6 +209,7 @@ void main() {
       );
       await ui.flush(t, () => find.text('查看 Skill').evaluate().isNotEmpty);
       await tap('查看 Skill');
+      await ui.flush(t, () => find.text('编辑 Skill').evaluate().isNotEmpty);
       expect(find.text('编辑 Skill'), findsOneWidget);
       await tap('添加步骤');
       await t.enterText(find.byType(EditableText).last, '复核');

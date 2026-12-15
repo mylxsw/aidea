@@ -364,7 +364,7 @@ class _AccountState extends State<_Account> {
 }
 
 class _AccountSettings extends StatefulWidget {
-  const _AccountSettings(this.app, this.tab, this.byok);
+  const _AccountSettings(this.app, this.tab, this.byok, {super.key});
   final V3AppServices app;
   final int tab;
   final VoidCallback byok;
@@ -375,11 +375,83 @@ class _AccountSettings extends StatefulWidget {
 class _AccountSettingsState extends State<_AccountSettings> {
   late final account = widget.app.account;
   final name = TextEditingController();
+  final input = TextEditingController(), code = TextEditingController();
+  bool creating = false, managing = false;
+  String? action, verification;
+
+  void manage(String? next) => setState(() {
+    managing = true;
+    rows = [];
+    error = action = verification = null;
+    input.clear();
+    code.clear();
+    action = next;
+  });
+
+  void notifications([int start = 0]) => load(() async {
+    final page = await account.notifications(startId: start);
+    return [
+      if (page.data.isEmpty) const Text('暂无通知'),
+      for (final item in page.data)
+        AideaButtonListItem(item.title, subtitle: item.content),
+      if (page.data.length == page.perPage && page.lastId != start)
+        AideaButton('下一页', onPressed: () => notifications(page.lastId)),
+    ];
+  });
+
+  Future<void> verifyAccount() async {
+    final bind = action == '绑定手机号';
+    final target = input.text.trim();
+    final id = verification;
+    if ((bind && target.isEmpty) ||
+        (id != null && (code.text.trim().isEmpty || target.isEmpty))) {
+      setState(() => error = '请填写完整信息');
+      return;
+    }
+    setState(() {
+      loading = true;
+      error = null;
+    });
+    try {
+      if (id == null) {
+        verification = bind
+            ? await account.api.sendBindPhoneCode(target)
+            : await account.api.sendResetPasswordCodeForSignedUser();
+      } else {
+        if (bind) {
+          await account.authenticate(
+            account.api.bindPhone(
+              username: target,
+              verifyCodeId: id,
+              verifyCode: code.text.trim(),
+            ),
+          );
+        } else {
+          await account.api.resetPasswordByCodeSignedUser(
+            password: input.text,
+            verifyCodeId: id,
+            verifyCode: code.text.trim(),
+          );
+        }
+        if (mounted) {
+          manage(null);
+          AideaHudOverlay.of(context).show('已更新');
+        }
+      }
+    } catch (_) {
+      error = '操作失败，请检查输入和网络';
+    } finally {
+      if (mounted) setState(() => loading = false);
+    }
+  }
+
   List<Widget> rows = [];
   bool loading = false;
   String? error;
   @override
   void dispose() {
+    input.dispose();
+    code.dispose();
     name.dispose();
     super.dispose();
   }
@@ -414,14 +486,45 @@ class _AccountSettingsState extends State<_AccountSettings> {
     final days = await account.usage()
       ..sort((a, b) => dateKey(a.date).compareTo(dateKey(b.date)));
     if (days.isEmpty) return [const Text('暂无使用记录')];
+    final recent = days.reversed.take(7).toList().reversed;
+    final peak = recent.fold<int>(1, (max, d) => math.max(max, d.used));
     return [
       if (days.length > 1)
         AideaCard(
-          child: AideaLineChart(
-            label: '智慧果消耗',
-            points: [for (final d in days) (d.date, d.used.toDouble())],
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: gap,
+            children: [
+              const Text('近 7 天消耗'),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  for (final day in recent)
+                    Expanded(
+                      child: Column(
+                        children: [
+                          Text('${day.used}', style: context.type.caption),
+                          Container(
+                            width: 22,
+                            height: math.max(2.0, day.used * 72 / peak),
+                            decoration: BoxDecoration(
+                              color: context.colors.accentFill,
+                              borderRadius: BorderRadius.circular(5),
+                            ),
+                          ),
+                          Text(
+                            day.date.split('-').last,
+                            style: context.type.caption,
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ],
           ),
         ),
+      const Text('支出 · 按日查看'),
       AideaGroupedSurface(
         children: [
           for (final d in days.reversed)
@@ -440,8 +543,9 @@ class _AccountSettingsState extends State<_AccountSettings> {
     return [
       AideaButton('返回统计', onPressed: usage),
       Text(day),
+      if (items.isEmpty) const Text('暂无消费明细'),
       for (final d in items.take(20))
-        AideaButtonListItem(d.type, subtitle: d.createdAt, value: '${d.used}'),
+        AideaButtonListItem(d.type, subtitle: d.createdAt, value: '${-d.used}'),
       if (offset > 0)
         AideaButton('上一页', onPressed: () => detail(day, offset - 20)),
       if (items.length > 20)
@@ -487,6 +591,7 @@ class _AccountSettingsState extends State<_AccountSettings> {
       final token = await account.api.createAPIKey(name: title);
       if (!mounted) return;
       name.clear();
+      creating = false;
       await modal<void>(
         context,
         Column(
@@ -519,7 +624,38 @@ class _AccountSettingsState extends State<_AccountSettings> {
     if (widget.tab == 9) {
       return AideaGroupedSurface(
         children: [
-          const AideaButtonListItem('AIdea', subtitle: 'Personal Agent · V3'),
+          AideaButtonListItem(
+            'AIdea',
+            leading: AideaSettingIcon(
+              LucideIcons.sparkles,
+              color: context.colors.accentFill,
+            ),
+            subtitle: 'Personal Agent · V3 · ${account.api.version}',
+          ),
+          for (final e in {
+            '用户协议': 'terms-user',
+            '隐私政策': 'privacy-policy',
+          }.entries)
+            AideaButtonListItem(
+              e.key,
+              chevron: true,
+              onPressed: () => guard(context, () async {
+                await MacSecretStore.channel.invokeMethod<bool>(
+                  'legal',
+                  e.value,
+                );
+              }),
+            ),
+          AideaButtonListItem(
+            '开源许可',
+            chevron: true,
+            onPressed: () => showLicensePage(
+              context: context,
+              applicationName: 'AIdea',
+              applicationVersion: account.api.version,
+            ),
+          ),
+
           AideaButtonListItem('运行平台', value: Platform.operatingSystem),
         ],
       );
@@ -532,6 +668,25 @@ class _AccountSettingsState extends State<_AccountSettings> {
           crossAxisAlignment: CrossAxisAlignment.start,
           spacing: gap,
           children: [
+            AideaButtonListItem(
+              '账户服务',
+              subtitle: account.signedIn ? (account.error ?? '已登录') : '未登录',
+              trailing: account.signedIn
+                  ? AideaButton('刷新', onPressed: account.refresh)
+                  : null,
+            ),
+            AideaButtonListItem(
+              '本地模型目录',
+              value: '${app.settings.catalog.length} 个',
+              trailing: account.signedIn
+                  ? AideaButton(
+                      '更新目录',
+                      onPressed: () => guard(context, () async {
+                        await app.models.refreshCatalog();
+                      }),
+                    )
+                  : null,
+            ),
             SelectableText(report),
             AideaButton(
               '复制诊断信息',
@@ -563,19 +718,87 @@ class _AccountSettingsState extends State<_AccountSettings> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: gap,
       children: [
-        if (widget.tab == 5)
+        if (widget.tab == 5 && managing) ...[
+          AideaButton(
+            '返回账户',
+            onPressed: loading
+                ? null
+                : () => setState(() {
+                    managing = false;
+                    rows = [];
+                    input.clear();
+                    code.clear();
+                  }),
+          ),
+          AideaSection(
+            title: '安全',
+            child: AideaGroupedSurface(
+              children: [
+                for (final label in [
+                  '修改密码',
+                  if (user?.needBindPhone == true) '绑定手机号',
+                ])
+                  AideaButtonListItem(
+                    label,
+                    chevron: true,
+                    onPressed: loading ? null : () => manage(label),
+                  ),
+                AideaButtonListItem(
+                  '系统通知',
+                  chevron: true,
+                  onPressed: loading
+                      ? null
+                      : () {
+                          manage(null);
+                          notifications();
+                        },
+                ),
+              ],
+            ),
+          ),
+          if (action != null) ...[
+            if (action == '绑定手机号' || verification != null)
+              AideaTextField(
+                controller: input,
+                label: action == '绑定手机号' ? '手机号' : '新密码',
+                obscureText: action != '绑定手机号',
+                enabled:
+                    !loading && (verification == null || action != '绑定手机号'),
+              ),
+            if (verification != null)
+              AideaTextField(controller: code, label: '验证码'),
+            AideaButton(
+              verification == null ? '发送验证码' : '确认',
+              onPressed: loading ? null : verifyAccount,
+            ),
+          ],
+        ],
+        if (widget.tab == 5 && !managing)
           AideaGroupedSurface(
             children: [
               AideaButtonListItem(
                 user?.displayName() ?? 'AIdea',
-                subtitle: '已登录',
+                subtitle: '已登录 · ID ${user?.id ?? 0}',
                 chevron: true,
-                onPressed: profile,
+                onPressed: () => manage(null),
+              ),
+              AideaButtonListItem(
+                '手机号',
+                value: user?.needBindPhone == false ? '已绑定' : '未绑定',
+                onPressed: () =>
+                    manage(user?.needBindPhone == true ? '绑定手机号' : null),
+              ),
+              AideaButtonListItem(
+                '邮箱',
+                value: user?.email?.isNotEmpty == true ? '已绑定' : '未绑定',
               ),
               AideaButtonListItem(
                 '系统通知与账户管理',
                 chevron: true,
-                onPressed: profile,
+                onPressed: () {
+                  manage(null);
+                  notifications();
+                },
               ),
               AideaButtonListItem(
                 '退出登录',
@@ -600,6 +823,27 @@ class _AccountSettingsState extends State<_AccountSettings> {
             onBuy: profile,
             onHistory: usage,
           ),
+          if (account.user?.quota case final daily?)
+            AideaButtonListItem(
+              '每日免费额度',
+              value: '${daily.rest} / ${daily.quota}',
+            ),
+          if (account.quota?.details.isNotEmpty == true)
+            AideaSection(
+              title: '收入 · 已获额度',
+              child: AideaGroupedSurface(
+                children: [
+                  for (final entry in account.quota!.details)
+                    AideaButtonListItem(
+                      entry.note ?? '智慧果',
+                      subtitle: DateFormat(
+                        'yyyy-MM-dd',
+                      ).format(entry.createdAt),
+                      value: '+${entry.quota}',
+                    ),
+                ],
+              ),
+            ),
           if (user?.inviteCode case final String code when code.isNotEmpty)
             AideaButtonListItem(
               '邀请码',
@@ -620,12 +864,18 @@ class _AccountSettingsState extends State<_AccountSettings> {
           ),
         ],
         if (widget.tab == 7) ...[
-          AideaTextField(controller: name, placeholder: 'API Key 名称'),
+          const Text('用于从其他应用调用 AIdea 服务。密钥仅在创建时完整显示，请妥善保存。'),
+          if (creating)
+            AideaTextField(controller: name, placeholder: 'API Key 名称'),
           Row(
             children: [
               AideaButton(
-                '创建 API Key',
-                onPressed: loading ? null : () => guard(context, create),
+                creating ? '创建 API Key' : '新建 API Key',
+                onPressed: loading
+                    ? null
+                    : () => creating
+                          ? guard(context, create)
+                          : setState(() => creating = true),
               ),
               const Spacer(),
               AideaButton('刷新', onPressed: keys),

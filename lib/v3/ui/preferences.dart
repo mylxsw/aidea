@@ -367,7 +367,14 @@ class _PreferencesState extends State<_Preferences> {
     2 => tools(),
     3 => skillPage(),
     4 => mcp(),
-    _ => [_AccountSettings(app, tab, () => change(1))],
+    _ => [
+      _AccountSettings(
+        app,
+        tab,
+        () => change(1),
+        key: ValueKey((tab, app.account.signedIn, app.account.user?.user.id)),
+      ),
+    ],
   };
   Widget directory() => AideaButtonListItem(
     '默认工作区',
