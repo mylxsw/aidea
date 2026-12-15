@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:askaide/v3/app/services.dart';
 import 'package:askaide/v3/security/secret_store.dart';
@@ -8,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'fixture.dart';
 import 'review_r2_test.dart' show io;
 import 'review_regression_test.dart' as ui;
+import 'session_test.dart' show reply;
 
 /// Wait for the picker transaction, even when an alias resolves to the
 /// already selected folder. A first send may still own the busy state.
@@ -45,9 +47,14 @@ class _NativeFixture extends Fixture {
 }
 
 void main() {
-  for (final peerSelectsOtherChat in [false, true]) {
+  for (final (peerSelectsOtherChat, destination) in [
+    (false, 'Other'),
+    (true, 'Other'),
+    (true, '任务'),
+    (true, '查看全部'),
+  ]) {
     testWidgets(
-      'a new workspace stays active after picker, peer selected another chat=$peerSelectsOtherChat',
+      'workspace access until navigating to $destination, peer selected another chat=$peerSelectsOtherChat',
       (t) async {
         final f = _NativeFixture();
         final a = f.work.resolveSymbolicLinksSync();
@@ -56,6 +63,7 @@ void main() {
         )..createSync()).resolveSymbolicLinksSync();
         Set<String> active = {};
         bool? opened;
+        var picks = 0;
         final channel =
             TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
         channel.setMockMethodCallHandler(MacSecretStore.channel, (call) async {
@@ -63,6 +71,7 @@ void main() {
             case 'support':
               return f.root.path;
             case 'directory':
+              picks++;
               return b;
             case 'directories':
               // MainFlutterWindow.swift:87-117 removes roots absent from this set.
@@ -131,16 +140,111 @@ void main() {
         expect(opened, isTrue);
         expect(find.text('无法打开文件夹'), findsNothing);
         expect(f.app.agent.selected, peerSelectsOtherChat ? y : x);
-        // Leaving X must release B again. Keeping every loaded chat active
-        // would pass the Finder check but leak the old scope.
-        await io(t, () => t.tap(find.text('Other').first));
+        final index = File('${f.root.path}/AIdea/V3/index.json');
+        final before = index.readAsBytesSync();
+        if (destination == '查看全部') {
+          await io(t, () => t.tap(find.byTooltip('任务')));
+          await t.pumpAndSettle();
+          expect(active, contains(b));
+          await io(t, () => t.tap(find.text('查看全部')));
+        } else {
+          await io(t, () => t.tap(find.text(destination).first));
+        }
         await ui.flush(t, () => !active.contains(b));
         expect(active, contains(a));
+        if (destination != 'Other') {
+          expect(find.byType(AideaComposer), findsNothing);
+          await io(t, f.app.syncDirectories);
+          expect(active, unorderedEquals([a]));
+          await t.tap(
+            find
+                .descendant(
+                  of: find.byType(AideaSidebar),
+                  matching: find.byType(TextField),
+                )
+                .first,
+          );
+          await t.pumpAndSettle();
+          await io(t, () async {
+            await t.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+            await t.sendKeyEvent(LogicalKeyboardKey.keyO);
+            await t.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+          });
+          await t.pumpAndSettle();
+          expect(picks, 1);
+          expect(index.readAsBytesSync(), before);
+          expect(f.app.agent.loaded(x)!.workspace.path, b);
+          await io(t, () => t.tap(find.text('Visible').first));
+          await ui.flush(t, () => active.contains(b));
+          expect(
+            t.widget<AideaWorkspacePill>(find.byType(AideaWorkspacePill)).label,
+            'B',
+          );
+        }
         await t.pumpWidget(const SizedBox());
       },
       variant: TargetPlatformVariant.only(TargetPlatform.macOS),
     );
   }
+
+  testWidgets(
+    'tasks keep skill and default roots, and busy roots until completion',
+    (t) async {
+      final f = Fixture();
+      late Completer<void> release;
+      late String busyRoot, skill, id;
+      late Future<void> pending;
+      await io(t, () async {
+        await ui.start(f);
+        skill = (Directory('${f.root.path}/skills')..createSync()).path;
+        await f.app.settings.save(skillDirectories: [skill]);
+        final folder = Directory('${f.root.path}/running')..createSync();
+        busyRoot = folder.resolveSymbolicLinksSync();
+        id = await f.app.agent.create('Running', workspace: folder);
+      });
+      await ui.mount(t, f);
+      await io(t, () async {
+        final entered = Completer<void>();
+        release = Completer<void>();
+        f.server.listen((r) async {
+          await r.drain<void>();
+          entered.complete();
+          await release.future;
+          await reply(r.response);
+        });
+        pending = f.app.agent.send(id, 'task').then((result) {
+          expect(result?.status, 'completed');
+        });
+        await entered.future.timeout(const Duration(seconds: 10));
+      });
+      final channel =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      var active = <String>[];
+      channel.setMockMethodCallHandler(MacSecretStore.channel, (call) async {
+        if (call.method != 'directories') return null;
+        active = (call.arguments as List).cast<String>();
+        return <String>[];
+      });
+      addTearDown(
+        () => channel.setMockMethodCallHandler(MacSecretStore.channel, null),
+      );
+      try {
+        await io(t, () => t.tap(find.widgetWithText(AideaNavItem, '任务')));
+        await t.pump();
+        await t.pump(const Duration(milliseconds: 400));
+        expect(find.byType(AideaComposer), findsNothing);
+        await io(t, f.app.syncDirectories);
+        expect(active, unorderedEquals([f.work.path, skill, busyRoot]));
+      } finally {
+        release.complete();
+        await io(t, () => pending);
+      }
+      await io(t, f.app.syncDirectories);
+      expect(active, unorderedEquals([f.work.path, skill]));
+      await t.pumpWidget(const SizedBox());
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
 
   test(
     'owner without write access cannot change the workspace index',

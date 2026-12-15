@@ -495,7 +495,7 @@ class _DesktopState extends State<Desktop> {
   );
   void account() => showAccount(context, app, () => preferences(1));
   Future<void> directory([String? recent]) => guard(context, () async {
-    if (switching) return;
+    if (allTasks || switching) return;
     final ticket = selection;
     final id = current, old = workspace;
     final dir = recent ?? await choose();
@@ -796,6 +796,8 @@ class _DesktopState extends State<Desktop> {
     setState(() {
       resetPanel();
       allTasks = true;
+      // Keep the editor bound to its draft, but the chat is no longer visible.
+      app.showSession(null);
     });
   }
 
@@ -1074,10 +1076,10 @@ class _DesktopState extends State<Desktop> {
 
             WidgetsBinding.instance.addPostFrameCallback(focusSearch);
           },
-          if (desktopPlatform)
+          if (!allTasks && desktopPlatform)
             const SingleActivator(LogicalKeyboardKey.keyO, meta: true):
                 directory,
-          if (Theme.of(context).platform == TargetPlatform.windows)
+          if (!allTasks && Theme.of(context).platform == TargetPlatform.windows)
             const SingleActivator(LogicalKeyboardKey.keyO, control: true):
                 directory,
           const SingleActivator(LogicalKeyboardKey.comma, meta: true):
