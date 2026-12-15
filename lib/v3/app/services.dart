@@ -6,6 +6,7 @@ import 'package:flutter_agent_harness/http_io.dart';
 import 'package:path/path.dart' as p;
 import '../account/controller.dart';
 import '../agent/service.dart';
+import '../agent/session.dart';
 import '../capabilities/service.dart';
 import '../models/router.dart';
 import '../security/secret_store.dart';
@@ -80,6 +81,10 @@ class V3AppServices {
       agent,
     );
     if (services._native) {
+      // The index is shared. Only use its selection to restore this window.
+      if (agent.selected case final id?) {
+        services._restoringWorkspace = agent.info(id).workspace;
+      }
       await services.syncDirectories();
       settings.addListener(services.syncDirectories);
       agent.addListener(services.syncDirectories);
@@ -88,13 +93,52 @@ class V3AppServices {
   }
 
   final failedDirectories = ValueNotifier<List<String>>(const []);
+  String? _candidate;
+  Future<void> useWorkspace(String? id, String path) async {
+    if (_candidate != null) throw StateError('正在切换工作区');
+    _candidate = path;
+    try {
+      if (_native) {
+        await syncDirectories();
+        if (failedDirectories.value.contains(path) ||
+            await MacSecretStore.channel.invokeMethod<bool>(
+                  'workspaceAccess',
+                  path,
+                ) !=
+                true) {
+          throw StateError('请重新选择文件夹以授权访问');
+        }
+      }
+      final root = Directory(path);
+      if (id == null) {
+        await settings.save(workspace: agent.validateWorkspace(root));
+      } else {
+        await agent.changeWorkspace(id, root);
+      }
+    } finally {
+      _candidate = null;
+      if (_native && _closing == null) await syncDirectories();
+    }
+  }
+
+  String? _restoringWorkspace;
+  AgentSession? _visibleSession;
+
+  void showSession(AgentSession? session) {
+    _restoringWorkspace = null;
+    _visibleSession = session;
+    if (_native && _closing == null) syncDirectories();
+  }
+
   int _syncSequence = 0;
   Future<void> syncDirectories() async {
     final sequence = ++_syncSequence;
     final paths = {
       ?settings.workspace,
+      ?_candidate,
       ...settings.skillDirectories,
-      if (agent.selected case final String id) agent.info(id).workspace,
+      ?_restoringWorkspace,
+      ?_visibleSession?.workspace.path,
       ...agent.busyWorkspaces,
     }.toList();
     List<String> failures;

@@ -166,6 +166,21 @@ class V3SettingsStore extends ChangeNotifier {
   bool get reducedTransparency => _data['reducedTransparency'] ?? false;
   Appearance get appearance =>
       Appearance.values.byName(_data['appearance'] ?? 'system');
+  List<String> get recentWorkspaces =>
+      List<String>.from(_data['recentWorkspaces'] ?? const []);
+  void _remember(Json data, String path) {
+    final recent = List<String>.from(data['recentWorkspaces'] ?? const []);
+    data['recentWorkspaces'] = {path, ...recent}.take(8).toList();
+  }
+
+  Future<void> rememberWorkspace(
+    String canonical, {
+    required String previous,
+  }) => _file.update((data) {
+    _remember(data, previous);
+    _remember(data, canonical);
+  });
+
   String? get workspace => _data['workspace'];
   ModelDescriptor? get model =>
       _data['model'] == null ? null : ModelDescriptor.fromJson(_data['model']);
@@ -227,6 +242,13 @@ class V3SettingsStore extends ChangeNotifier {
     List<ModelDescriptor>? catalog,
     List<ModelDescriptor>? customModels,
   }) => _file.update((j) {
+    if (workspace != null) {
+      try {
+        _remember(j, Directory(workspace).resolveSymbolicLinksSync());
+      } on FileSystemException {
+        // A missing default can still be reauthorized later.
+      }
+    }
     final previous = model != null && j['model'] != null
         ? _profile(ModelDescriptor.fromJson(j['model']), j)
         : null;

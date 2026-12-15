@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../foundation/glass_fade.dart';
+import '../../foundation/glass_scope.dart';
 import '../../theme/aidea_theme.dart';
 import '../surface/materials.dart';
 
@@ -65,12 +66,15 @@ class AideaHudOverlay extends StatelessWidget {
   final AideaHudController controller;
   static Widget _transition(Widget child, Animation<double> progress) {
     final spring = progress.drive(CurveTween(curve: const Cubic(.3, 1.3, .5, 1)));
-    return GlassFade.transition(
-      opacity: progress,
-      child: SlideTransition(
-        position: Tween(begin: const Offset(0, -.35), end: Offset.zero).animate(spring),
-        child: ScaleTransition(scale: Tween(begin: .96, end: 1.0).animate(spring), child: child),
-      ),
+    final motion = SlideTransition(
+      position: Tween(begin: const Offset(0, -.35), end: Offset.zero).animate(spring),
+      child: ScaleTransition(scale: Tween(begin: .96, end: 1.0).animate(spring), child: child),
+    );
+    // Nested glass has no backdrop filter and ignores the outer GlassFade.
+    return Builder(
+      builder: (context) => AideaGlassScope.of(context)
+          ? FadeTransition(opacity: progress, child: motion)
+          : GlassFade.transition(opacity: progress, child: motion),
     );
   }
 

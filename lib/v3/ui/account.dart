@@ -42,6 +42,9 @@ class _AccountState extends State<_Account> {
     }
   }
 
+  void unavailable(String provider) => setState(() {
+    error = '$provider登录尚未配置，请使用手机号或邮箱，通过验证码或密码登录。';
+  });
   void sendCode(String name, AideaAuthMode value) => run(() async {
     final type = name.contains('@') ? 'email' : 'sms';
     codeId = null;
@@ -190,6 +193,46 @@ class _AccountState extends State<_Account> {
     listenable: account,
     builder: (context, _) {
       if (!account.signedIn || widget.reauth) {
+        final card = AideaAuthCard(
+          mode: mode,
+          newAccount: newAccount,
+          busy: busy,
+          error: error ?? account.error,
+          socialUnavailable: true,
+          onApple: () => unavailable('Apple '),
+          onWechat: () => unavailable('微信'),
+          onSubmit: submit,
+          onSendCode: sendCode,
+          onModeChanged: (v) => setState(() {
+            mode = v;
+            codeId = recipient = null;
+            error = null;
+            newAccount = false;
+          }),
+          onTerms: () => legal('terms-user'),
+          onPrivacy: () => legal('privacy-policy'),
+        );
+        if (widget.reauth) {
+          return Dialog(
+            backgroundColor: Colors.transparent,
+            elevation: 0,
+            insetPadding: inset,
+            child: SingleChildScrollView(
+              child: Stack(
+                children: [
+                  card,
+                  Positioned(
+                    top: gap,
+                    right: gap,
+                    child: AideaIconButton.close(
+                      onPressed: () => Navigator.pop(context),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        }
         return Material(
           color: Colors.transparent,
           child: AideaAuthBackground(
@@ -203,22 +246,7 @@ class _AccountState extends State<_Account> {
                         mainAxisSize: MainAxisSize.min,
                         spacing: gap,
                         children: [
-                          AideaAuthCard(
-                            mode: mode,
-                            newAccount: newAccount,
-                            busy: busy,
-                            error: error ?? account.error,
-                            onSubmit: submit,
-                            onSendCode: sendCode,
-                            onModeChanged: (v) => setState(() {
-                              mode = v;
-                              codeId = null;
-                              error = null;
-                              newAccount = false;
-                            }),
-                            onTerms: () => legal('terms-user'),
-                            onPrivacy: () => legal('privacy-policy'),
-                          ),
+                          card,
                           AideaButton(
                             '使用自配模型',
                             onPressed: () {
@@ -250,7 +278,7 @@ class _AccountState extends State<_Account> {
         elevation: 0,
         child: SizedBox(
           width: 480,
-          child: AideaGlassSurface(
+          child: AideaOverlaySurface(
             tier: AideaGlassTier.thick,
             radius: BorderRadius.circular(context.aidea.radii.sheet),
             padding: inset,
