@@ -205,7 +205,7 @@ class _FileCard extends StatelessWidget {
 }
 
 bool _lowerBetterMetric(String title) => RegExp(
-  r'价格|重量|成本|延迟|耗时|price|cost|weight|latency|duration',
+  r'参考价|价格|重量|成本|延迟|耗时|price|cost|weight|latency|duration',
   caseSensitive: false,
 ).hasMatch(title);
 
@@ -388,30 +388,37 @@ bool _isTimeSeries(AideaTableData table) => {
   'time',
 }.contains(table.headers.first.toLowerCase());
 
-class _ArtifactDataset extends StatefulWidget {
-  const _ArtifactDataset(this.table, {this.title, super.key});
+typedef _DatasetView = ({bool chart, int page, int? metric});
+
+class _ArtifactDataset extends StatelessWidget {
+  const _ArtifactDataset(
+    this.table, {
+    this.title,
+    required this.view,
+    required this.onChanged,
+    required this.onQuote,
+  });
+
   final AideaTableData table;
   final String? title;
-  @override
-  State<_ArtifactDataset> createState() => _ArtifactDatasetState();
-}
-
-class _ArtifactDatasetState extends State<_ArtifactDataset> {
+  final _DatasetView view;
+  final ValueChanged<_DatasetView> onChanged;
+  final ValueChanged<String> onQuote;
   static const _pageSize = 30;
-  bool chart = false;
-  int page = 0;
-  late int? metric = _defaultMetric(widget.table);
 
   @override
   Widget build(BuildContext context) {
-    final table = widget.table;
+    final (chart: chart, page: requestedPage, metric: selectedMetric) = view;
+    final metric = table.metrics.containsKey(selectedMetric)
+        ? selectedMetric
+        : _defaultMetric(table);
     final values = table.metrics[metric];
     final category = table.headers.indexed
         .where((item) => !table.metrics.containsKey(item.$1))
         .firstOrNull
         ?.$1;
     final lowerBetter =
-        metric != null && _lowerBetterMetric(table.headers[metric!]);
+        metric != null && _lowerBetterMetric(table.headers[metric]);
     final best = values?.reduce(lowerBetter ? math.min : math.max);
     final min = values?.fold(0.0, math.min) ?? 0;
     final max = values?.fold(0.0, math.max) ?? 0;
@@ -422,23 +429,37 @@ class _ArtifactDatasetState extends State<_ArtifactDataset> {
     final span = max / denominator - left;
     double position(double value) =>
         span == 0 ? 0 : (value / denominator - left) / span;
-    final visible = table.rows
-        .skip(1 + page * _pageSize)
-        .take(_pageSize)
-        .toList();
+    final count = table.rows.length - 1;
+    final pageCount = (count + _pageSize - 1) ~/ _pageSize;
+    final page = requestedPage.clamp(0, math.max(0, pageCount - 1)).toInt();
     final first = page * _pageSize;
+    final order = List.generate(count, (i) => i);
+    if (chart && values != null) {
+      order.sort((a, b) {
+        final rank = lowerBetter
+            ? values[a].compareTo(values[b])
+            : values[b].compareTo(values[a]);
+        return rank == 0 ? a.compareTo(b) : rank;
+      });
+    }
+    final visible = order.skip(first).take(_pageSize).toList();
     final winners = {
       if (values != null)
-        for (var i = 0; i < visible.length; i++)
-          if (values[first + i] == best) i,
+        for (final (i, row) in visible.indexed)
+          if (values[row] == best) i,
     };
+
+    void change({bool? showChart, int? nextPage, int? column}) => onChanged((
+      chart: showChart ?? chart,
+      page: nextPage ?? page,
+      metric: column ?? metric,
+    ));
     final tone = context.colors;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: 12,
       children: [
-        if (widget.title case final title?)
-          Text(title, style: context.type.title),
+        if (title case final title?) Text(title, style: context.type.title),
         if (values != null)
           Wrap(
             spacing: 8,
@@ -448,7 +469,7 @@ class _ArtifactDatasetState extends State<_ArtifactDataset> {
               AideaSegmentedControl<bool>(
                 items: const {false: '表格', true: '图表'},
                 value: chart,
-                onChanged: (value) => setState(() => chart = value),
+                onChanged: (value) => change(showChart: value),
                 style: AideaSegmentStyle.flat,
               ),
               if (chart)
@@ -458,7 +479,7 @@ class _ArtifactDatasetState extends State<_ArtifactDataset> {
                         ? '第 ${column + 1} 列'
                         : table.headers[column],
                     selected: metric == column,
-                    onPressed: () => setState(() => metric = column),
+                    onPressed: () => change(column: column),
                   ),
             ],
           ),
@@ -476,9 +497,11 @@ class _ArtifactDatasetState extends State<_ArtifactDataset> {
                 children: [
                   for (final (i, row) in visible.indexed)
                     _DatasetBar(
-                      category == null ? '第 ${first + i + 1} 项' : row[category],
-                      row[metric!],
-                      position(values[first + i]),
+                      category == null
+                          ? '第 ${row + 1} 项'
+                          : table.rows[row + 1][category],
+                      table.rows[row + 1][metric!],
+                      position(values[row]),
                       zero: position(0),
                       best: winners.contains(i),
                     ),
@@ -496,32 +519,31 @@ class _ArtifactDatasetState extends State<_ArtifactDataset> {
           )
         else
           AideaQuoteSelection(
+            onQuote: onQuote,
             child: AideaDataTable(
               data: table,
               startRow: first,
               rowCount: _pageSize,
               highlightedRows: winners,
+              highlightLabel: '推荐',
             ),
           ),
-        if (table.rows.length - 1 > _pageSize)
+        if (pageCount > 1)
           Row(
             mainAxisAlignment: MainAxisAlignment.end,
             children: [
               AideaIconButton(
                 LucideIcons.chevronLeft,
                 tooltip: '上一页',
-                onPressed: page == 0 ? null : () => setState(() => page--),
+                onPressed: page == 0 ? null : () => change(nextPage: page - 1),
               ),
-              Text(
-                '${page + 1} / ${((table.rows.length - 1) / _pageSize).ceil()}',
-                style: context.type.caption,
-              ),
+              Text('${page + 1} / $pageCount', style: context.type.caption),
               AideaIconButton(
                 LucideIcons.chevronRight,
                 tooltip: '下一页',
-                onPressed: first + _pageSize >= table.rows.length - 1
+                onPressed: page + 1 >= pageCount
                     ? null
-                    : () => setState(() => page++),
+                    : () => change(nextPage: page + 1),
               ),
             ],
           ),
@@ -658,14 +680,30 @@ class _ArtifactPreviewState extends State<_ArtifactPreview> {
   }
 
   late Future<_Disk> disk = read();
+  Artifact? observedArtifact;
+  _DatasetView datasetView = (chart: false, page: 0, metric: null);
+
+  @override
+  void initState() {
+    super.initState();
+    observedArtifact = widget.conversation.artifacts[path];
+  }
 
   @override
   void didUpdateWidget(_ArtifactPreview oldWidget) {
     super.didUpdateWidget(oldWidget);
-    // History is immutable. Revalidate the live file on every return to 当前.
-    if (oldWidget.target.version != null && widget.target.version == null) {
+    final artifact = widget.conversation.artifacts[path];
+    final previous = oldWidget.target.version;
+    final selected = widget.target.version;
+    if (previous != selected) {
+      datasetView = (chart: false, page: 0, metric: null);
+    }
+    // History is immutable. Revalidate the live file on updates and returns to 当前.
+    if (selected == null &&
+        (previous != null || artifact != observedArtifact)) {
       disk = read();
     }
+    observedArtifact = artifact;
   }
 
   Future<_Disk> read() async {
@@ -751,7 +789,10 @@ class _ArtifactPreviewState extends State<_ArtifactPreview> {
               : RegExp(r'^# +([^\r\n]+)\r?\n').firstMatch(body);
           final copyLabel = dataset != null || markdown ? '复制为 Markdown' : '复制';
           final copied = dataset != null || markdown ? '已复制 Markdown' : '已复制';
-          final title = heading?[1] ?? (file ? p.basename(path) : '回复预览');
+          final title =
+              dataset?.title ??
+              heading?[1] ??
+              (file ? p.basename(path) : '回复预览');
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             spacing: gap,
@@ -815,8 +856,11 @@ class _ArtifactPreviewState extends State<_ArtifactPreview> {
                           if (dataset != null)
                             _ArtifactDataset(
                               dataset,
-                              key: ValueKey((path, label, body)),
-                              title: heading?[1],
+                              title: dataset.title,
+                              view: datasetView,
+                              onChanged: (value) =>
+                                  setState(() => datasetView = value),
+                              onQuote: widget.onQuote,
                             )
                           else if (body == null)
                             Text(

@@ -78,6 +78,7 @@ String toolDisplayName(String? name) => switch (name) {
   'delete_file' || 'files.delete' => '删除文件',
   'read_file' || 'files.read' => '读取文件',
   'list_dir' => '列出文件',
+  'glob_files' => '按模式查找文件',
   'search_text' => '搜索文本',
   'run_code' || 'execute_code' || 'code.execute' => '代码执行',
   'run_command' || 'run_shell' || 'shell.run' => '终端命令',

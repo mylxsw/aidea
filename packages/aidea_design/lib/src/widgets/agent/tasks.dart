@@ -16,6 +16,7 @@ enum AideaTaskStatus {
   paused('已暂停'),
   done('已完成'),
   denied('已拒绝'),
+  skipped('已跳过'),
   failed('失败'),
   queued('排队中');
 
@@ -56,6 +57,7 @@ class AideaTaskStatusGlyph extends StatelessWidget {
             child: Icon(LucideIcons.check, color: c.positive, size: 14),
           ),
           AideaTaskStatus.denied => Icon(LucideIcons.ban, color: c.caution, size: 18),
+          AideaTaskStatus.skipped => Icon(LucideIcons.skipForward, color: c.labelTertiary, size: 16),
           AideaTaskStatus.failed => Icon(LucideIcons.circleAlert, color: c.critical, size: 18),
         },
       ),
@@ -81,11 +83,17 @@ class AideaTaskStep {
   /// Fraction of this step alone. The card tracks overall progress separately.
   final double? progress;
 
-  /// Denied steps count as processed (skipped), without reporting a successful write.
+  /// Denied and skipped steps count as processed.
   static double overallProgress(List<AideaTaskStep> steps) {
     if (steps.isEmpty) return 0;
     final completed = steps
-        .where((s) => s.status == AideaTaskStatus.done || s.status == AideaTaskStatus.denied)
+        .where(
+          (s) => const {
+            AideaTaskStatus.done,
+            AideaTaskStatus.denied,
+            AideaTaskStatus.skipped,
+          }.contains(s.status),
+        )
         .length;
     final active = steps
         .where((s) => s.status == AideaTaskStatus.running || s.status == AideaTaskStatus.paused)
@@ -139,7 +147,8 @@ class _TaskState extends State<AideaTaskCard> {
       AideaTaskStatus.running when current >= 0 => '$position · ${widget.steps[current].title}',
       AideaTaskStatus.paused when current >= 0 => '${status.label} · $position',
       AideaTaskStatus.waitingConfirm ||
-      AideaTaskStatus.denied when current >= 0 => '${status.label} · ${widget.steps[current].title}',
+      AideaTaskStatus.denied ||
+      AideaTaskStatus.skipped when current >= 0 => '${status.label} · ${widget.steps[current].title}',
       _ => '${status.label} · $complete / ${widget.steps.length} 步',
     };
     final details = !expanded
@@ -147,7 +156,11 @@ class _TaskState extends State<AideaTaskCard> {
         : Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (status != AideaTaskStatus.done && status != AideaTaskStatus.denied)
+              if (!const {
+                AideaTaskStatus.done,
+                AideaTaskStatus.denied,
+                AideaTaskStatus.skipped,
+              }.contains(status))
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 14),
                   child: AideaProgressBar(value: widget.progress),
@@ -359,6 +372,7 @@ class AideaConfirmCard extends StatefulWidget {
     this.detailColors = const {},
     this.longContent = const {},
     this.command,
+    this.sessionScopeDetails,
     this.impact,
     this.undo,
     this.tool,
@@ -370,7 +384,7 @@ class AideaConfirmCard extends StatefulWidget {
   final String? tool, safetyNote;
   final VoidCallback? onApproveSession;
   final Map<String, String> details, longContent;
-  final String? command, impact, undo;
+  final String? command, sessionScopeDetails, impact, undo;
   final Map<String, Color> detailColors;
   final ValueChanged<AideaDecision> onDecision;
   final AideaDecision decision;
@@ -388,6 +402,7 @@ class _ConfirmCardState extends State<AideaConfirmCard> {
         oldWidget.title != widget.title ||
         oldWidget.tool != widget.tool ||
         oldWidget.command != widget.command ||
+        oldWidget.sessionScopeDetails != widget.sessionScopeDetails ||
         !mapEquals(oldWidget.details, widget.details) ||
         !mapEquals(oldWidget.longContent, widget.longContent) ||
         widget.onApproveSession == null) {
@@ -494,6 +509,8 @@ class _ConfirmCardState extends State<AideaConfirmCard> {
               ),
             for (final entry in widget.longContent.entries)
               _ApprovalArgument(key: ValueKey(entry.key), label: entry.key, value: entry.value),
+            if (widget.sessionScopeDetails case final scope?)
+              _ApprovalArgument(label: '本会话放行范围', value: scope, expandLabel: '展开完整放行范围'),
             if (widget.command case final command?)
               _ApprovalArgument(label: '命令', value: command, command: true),
             for (final line in [
@@ -533,8 +550,15 @@ class _ConfirmCardState extends State<AideaConfirmCard> {
 }
 
 class _ApprovalArgument extends StatefulWidget {
-  const _ApprovalArgument({super.key, required this.label, required this.value, this.command = false});
+  const _ApprovalArgument({
+    super.key,
+    required this.label,
+    required this.value,
+    this.command = false,
+    this.expandLabel,
+  });
   final String label, value;
+  final String? expandLabel;
   final bool command;
   @override
   State<_ApprovalArgument> createState() => _ApprovalArgumentState();
@@ -564,7 +588,7 @@ class _ApprovalArgumentState extends State<_ApprovalArgument> {
           textScaler: MediaQuery.textScalerOf(context),
           maxLines: maxLines,
         )..layout(maxWidth: (box.maxWidth - 24).clamp(0.0, double.infinity));
-        final foldable = lines.length > maxLines || painter.didExceedMaxLines;
+        final foldable = widget.expandLabel != null || lines.length > maxLines || painter.didExceedMaxLines;
         painter.dispose();
         final text = Text(
           preview,
@@ -581,43 +605,44 @@ class _ApprovalArgumentState extends State<_ApprovalArgument> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-                child: Text(widget.label, style: t.typography.caption),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
-                child: expanded || !foldable
-                    ? ConstrainedBox(
-                        constraints: const BoxConstraints(maxHeight: 240),
-                        child: SingleChildScrollView(
-                          primary: false,
-                          child: SelectableText(widget.value, style: style),
+              if (widget.expandLabel == null || expanded)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                  child: Text(widget.label, style: t.typography.caption),
+                ),
+              if (widget.expandLabel == null || expanded)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+                  child: expanded || !foldable
+                      ? ConstrainedBox(
+                          constraints: const BoxConstraints(maxHeight: 240),
+                          child: SingleChildScrollView(
+                            primary: false,
+                            child: SelectableText(widget.value, style: style),
+                          ),
+                        )
+                      : widget.command
+                      ? text
+                      : ShaderMask(
+                          blendMode: BlendMode.dstIn,
+                          shaderCallback: (rect) => const LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [Colors.white, Colors.transparent],
+                            stops: [.55, 1],
+                          ).createShader(rect),
+                          child: text,
                         ),
-                      )
-                    : widget.command
-                    ? text
-                    : ShaderMask(
-                        blendMode: BlendMode.dstIn,
-                        shaderCallback: (rect) => const LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          colors: [Colors.white, Colors.transparent],
-                          stops: [.55, 1],
-                        ).createShader(rect),
-                        child: text,
-                      ),
-              ),
+                ),
               if (foldable) ...[
-                Divider(height: .5, thickness: .5, color: c.separator),
+                if (widget.expandLabel == null || expanded)
+                  Divider(height: .5, thickness: .5, color: c.separator),
                 Semantics(
                   expanded: expanded,
                   child: AideaButton(
                     expanded
                         ? '收起${widget.label}'
-                        : widget.command
-                        ? '展开完整命令'
-                        : '展开全部 ${lines.length} 行',
+                        : widget.expandLabel ?? (widget.command ? '展开完整命令' : '展开全部 ${lines.length} 行'),
                     leading: Icon(expanded ? LucideIcons.chevronUp : LucideIcons.chevronDown),
                     role: AideaButtonRole.text,
                     size: AideaSize.small,

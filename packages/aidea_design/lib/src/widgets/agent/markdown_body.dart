@@ -162,9 +162,11 @@ List<List<md.Element>> _tableCells(md.Element table) => [
 
 /// The same cell model drives alignment in chat, artifact exports and charts.
 class AideaTableData {
-  AideaTableData(List<List<String>> rows) : rows = List.unmodifiable(rows.map(List<String>.unmodifiable));
+  AideaTableData(List<List<String>> rows, {this.title})
+    : rows = List.unmodifiable(rows.map(List<String>.unmodifiable));
 
   final List<List<String>> rows;
+  final String? title;
   List<String> get headers => rows.first;
 
   static final _numeric = RegExp(
@@ -198,16 +200,18 @@ class AideaTableData {
 
   static AideaTableData? fromMarkdown(String source) {
     final nodes = md.Document(extensionSet: md.ExtensionSet.gitHubFlavored, encodeHtml: false).parse(source);
-    // A document with prose or multiple tables keeps its original layout.
-    final tables = nodes.whereType<md.Element>().where((n) => n.tag == 'table');
-    if (tables.length != 1 || nodes.any((n) => n is! md.Element || !{'h1', 'table'}.contains(n.tag))) {
-      return null;
-    }
-    final rows = _tableCells(tables.single);
+    // Only an optional leading H1 followed by a single table is a dataset.
+    final table = switch (nodes) {
+      [md.Element table] when table.tag == 'table' => table,
+      [md.Element heading, md.Element table] when heading.tag == 'h1' && table.tag == 'table' => table,
+      _ => null,
+    };
+    if (table == null) return null;
+    final rows = _tableCells(table);
     if (rows.length < 2 || rows.first.length < 2) return null;
     return AideaTableData([
       for (final row in rows) [for (final cell in row) cell.textContent],
-    ]);
+    ], title: nodes.length == 2 ? nodes.first.textContent : null);
   }
 
   String toCsv() {
@@ -237,6 +241,7 @@ class AideaDataTable extends StatelessWidget {
     this.cellSpan,
     this.alignments = const [],
     this.highlightedRows = const {},
+    this.highlightLabel,
     this.startRow = 0,
     this.rowCount,
   });
@@ -245,6 +250,7 @@ class AideaDataTable extends StatelessWidget {
   final InlineSpan Function(int row, int column)? cellSpan;
   final List<TextAlign> alignments;
   final Set<int> highlightedRows;
+  final String? highlightLabel;
   final int startRow;
   final int? rowCount;
 
@@ -287,20 +293,7 @@ class AideaDataTable extends StatelessWidget {
                         for (final (j, cell) in row.indexed)
                           Padding(
                             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                            child: Text.rich(
-                              cellSpan?.call(i == 0 ? i : i + startRow, j) ?? TextSpan(text: cell),
-                              textAlign: data.metrics.containsKey(j)
-                                  ? TextAlign.right
-                                  : j < alignments.length
-                                  ? alignments[j]
-                                  : TextAlign.start,
-                              style: (i == 0 ? t.typography.caption : t.typography.body).copyWith(
-                                height: 1.45,
-                                fontSize: (i == 0 ? 12 : 13) + (t.touch ? 1 : 0),
-                                fontWeight: i == 0 || j == 0 ? FontWeight.w600 : null,
-                                fontFeatures: AideaTypography.tabularFigures,
-                              ),
-                            ),
+                            child: _cell(context, cell, i, j),
                           ),
                       ],
                     ),
@@ -310,6 +303,47 @@ class AideaDataTable extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+
+  Widget _cell(BuildContext context, String cell, int row, int column) {
+    final t = context.aidea;
+    final text = Text.rich(
+      cellSpan?.call(row == 0 ? 0 : row + startRow, column) ?? TextSpan(text: cell),
+      textAlign: data.metrics.containsKey(column)
+          ? TextAlign.right
+          : column < alignments.length
+          ? alignments[column]
+          : TextAlign.start,
+      style: (row == 0 ? t.typography.caption : t.typography.body).copyWith(
+        height: 1.45,
+        fontSize: (row == 0 ? 12 : 13) + (t.touch ? 1 : 0),
+        fontWeight: row == 0 || column == 0 ? FontWeight.w600 : null,
+        fontFeatures: AideaTypography.tabularFigures,
+      ),
+    );
+    final label = highlightLabel;
+    if (column != 0 || !highlightedRows.contains(row - 1) || label == null) return text;
+    return Wrap(
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 6,
+      children: [
+        text,
+        SelectionContainer.disabled(
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+            decoration: BoxDecoration(color: t.colors.accentTint, borderRadius: BorderRadius.circular(5)),
+            child: Text(
+              label,
+              style: t.typography.caption.copyWith(
+                color: t.colors.accentInk,
+                fontSize: 10,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

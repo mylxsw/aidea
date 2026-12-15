@@ -324,6 +324,7 @@ class _Thread extends StatelessWidget {
         AideaTaskStatus.failed,
         AideaTaskStatus.denied,
         AideaTaskStatus.done,
+        AideaTaskStatus.skipped,
       ].firstWhere(states.contains),
     );
     final requested = entries
@@ -370,10 +371,14 @@ class _Thread extends StatelessWidget {
     final proposal = item.proposal;
     final arguments = proposal['arguments'] as Map? ?? {};
     final scope = proposal['offeredScope'];
-    final scopeLabel = switch (scope) {
-      {'kind': 'path', 'path': String path, 'match': 'exact'} => '仅限 $path',
-      _ => jsonEncode(scope),
+    final pathScope = switch (scope) {
+      {'kind': 'path', 'path': String path, 'match': 'exact'} => path,
+      _ => null,
     };
+    final scopeDetails =
+        item.supportsSession && scope != null && pathScope == null
+        ? const JsonEncoder.withIndent('  ').convert(scope)
+        : null;
     final name = proposal['name'] as String?;
     final terminal = name == 'run_command' || name == 'run_shell';
     final details = <String, String>{};
@@ -436,7 +441,16 @@ class _Thread extends StatelessWidget {
       );
     }
     if (item.supportsSession && scope != null) {
-      addDetail(details, '本会话放行范围', scopeLabel);
+      final summary = switch (scope) {
+        {'kind': 'shell'} => '仅限此命令、工作目录和网络权限',
+        {'kind': 'command'} => '程序、参数匹配条件和执行环境',
+        _ => '仅限下方详细范围',
+      };
+      addDetail(
+        details,
+        '本会话放行范围',
+        pathScope == null ? summary : '仅限 $pathScope',
+      );
     }
     final command = switch (name) {
       'run_shell' => arguments['command']?.toString(),
@@ -462,6 +476,7 @@ class _Thread extends StatelessWidget {
       details: details,
       longContent: longContent,
       command: command,
+      sessionScopeDetails: scopeDetails,
       impact: impact,
       undo: name == 'read_file' ? null : '操作完成后不会自动撤销。',
       onApproveSession: item.supportsSession
@@ -564,12 +579,7 @@ class _InspectorState extends State<_Inspector> {
         widget.select,
         widget.onQuote,
         widget.close,
-        key: ValueKey((
-          root,
-          target.path,
-          target.answer,
-          c.artifacts[target.path],
-        )),
+        key: ValueKey((root, target.path, target.answer, c)),
       );
     }
     final signature = jsonEncode([
@@ -879,7 +889,8 @@ List<AideaTaskStep> taskSteps(Iterable<TimelineEntry> entries, String? status) {
         'answered' ||
         'declined' when e.tool == 'ask_user' => AideaTaskStatus.done,
         null || 'ok' => AideaTaskStatus.done,
-        'denied' || 'skipped' => AideaTaskStatus.denied,
+        'denied' => AideaTaskStatus.denied,
+        'skipped' => AideaTaskStatus.skipped,
         _ => AideaTaskStatus.failed,
       },
       _ =>
