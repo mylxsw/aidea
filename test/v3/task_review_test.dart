@@ -66,6 +66,12 @@ void main() {
       expect(find.byType(AideaComposer), findsNothing);
       expect(find.text('First task'), findsOneWidget);
       expect(find.text('Second task'), findsOneWidget);
+      expect(find.text('步骤明细'), findsNWidgets(2));
+      await t.tap(find.text('步骤明细').first);
+      await t.pumpAndSettle();
+      expect(find.text('生成回复'), findsOneWidget);
+      await t.tap(find.text('步骤明细').first);
+      await t.pumpAndSettle();
       expect(f.app.agent.selected, selected);
       expect(f.app.agent.loaded(old), isNull);
       await t.tap(find.text('需确认'));

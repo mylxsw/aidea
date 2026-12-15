@@ -68,10 +68,42 @@ class TaskPlan {
   }
 }
 
+// A weekly check-in points to a conversation. It has no authority to submit
+// a new prompt or resume a disconnected stream.
+class WeeklyReview {
+  const WeeklyReview(this.next, {this.paused = false});
+  final DateTime next;
+  final bool paused;
+
+  static WeeklyReview following(DateTime now) {
+    final monday = DateTime(now.year, now.month, now.day + 1 - now.weekday, 9);
+    return WeeklyReview(
+      monday.isAfter(now)
+          ? monday
+          : DateTime(monday.year, monday.month, monday.day + 7, 9),
+    );
+  }
+
+  Json get json => {'next': next.millisecondsSinceEpoch, 'paused': paused};
+  static WeeklyReview? read(dynamic data) {
+    if (data case {
+      'next': int ms,
+      'paused': bool paused,
+    } when ms > 0 && ms < 8640000000000000) {
+      return WeeklyReview(
+        DateTime.fromMillisecondsSinceEpoch(ms),
+        paused: paused,
+      );
+    }
+    return null;
+  }
+}
+
 class SessionInfo {
   SessionInfo(Json j, V3SettingsStore settings)
     : id = j['id'],
       plan = TaskPlan.read(j['plan']),
+      weekly = WeeklyReview.read(j['weekly']),
       title = j['title'],
       workspace = j['workspace'],
       pinned = j['pinned'] ?? false,
@@ -81,6 +113,7 @@ class SessionInfo {
     thinking = settings.profile(model).read(j['thinking']).slot;
   }
   final TaskPlan? plan;
+  final WeeklyReview? weekly;
   final String id, title, workspace;
   final bool pinned, archived;
   final ModelDescriptor model;
@@ -125,12 +158,14 @@ class AgentService extends ChangeNotifier {
     final rows = await FileSessionRepository(_journal(id).$2).history();
     return rows
         .where(
-          (row) => const {
-            'runStarted',
-            'runPaused',
-            'runResumed',
-            'runFinished',
-          }.contains(row['type']),
+          (row) =>
+              row['toolCallId'] is String ||
+              const {
+                'runStarted',
+                'runPaused',
+                'runResumed',
+                'runFinished',
+              }.contains(row['type']),
         )
         .toList();
   }
@@ -580,6 +615,22 @@ class AgentService extends ChangeNotifier {
       answer: answer,
     );
   }
+
+  Future<void> setWeekly(
+    String id,
+    WeeklyReview? expected,
+    WeeklyReview? value,
+  ) => _index.update((j) {
+    final row = _requireSession(j, id);
+    if (!mapEquals(WeeklyReview.read(row['weekly'])?.json, expected?.json)) {
+      throw StateError('周期计划已变化');
+    }
+    if (value == null) {
+      row.remove('weekly');
+    } else {
+      row['weekly'] = value.json;
+    }
+  });
 
   // A plan can release only its original in-process response. Persist the
   // deadline for display after restart, never a prompt to be re-submitted.

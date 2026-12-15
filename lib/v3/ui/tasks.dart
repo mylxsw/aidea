@@ -1,12 +1,21 @@
 part of 'desktop.dart';
 
-typedef _Task = ({String? request, String prompt, AideaTaskStatus status});
+typedef _Task = ({
+  List<TimelineEntry> tools,
+  String? request,
+  String prompt,
+  AideaTaskStatus status,
+});
 
 List<_Task> _runs(Iterable<Map<String, dynamic>> events) {
   final tasks = <String, _Task>{};
   for (final e in events) {
     final id = e['runId'];
     if (id is! String) continue;
+    if (e['toolCallId'] is String) {
+      tasks[id]?.tools.add(TimelineEntry(e));
+      continue;
+    }
     final status = switch (e['type']) {
       'runStarted' || 'runResumed' => AideaTaskStatus.running,
       'runPaused' => AideaTaskStatus.paused,
@@ -22,6 +31,7 @@ List<_Task> _runs(Iterable<Map<String, dynamic>> events) {
         ? _attachmentMessage(message)?.text ?? message
         : '';
     tasks[id] = (
+      tools: tasks[id]?.tools ?? [],
       request: tasks[id]?.request ?? e['requestId'] as String?,
       prompt: tasks[id]?.prompt ?? prompt,
       status: status,
@@ -50,14 +60,13 @@ class _TasksState extends State<_Tasks> {
   void watchDeadlines() {
     expiry?.cancel();
     final now = DateTime.now();
-    final deadlines =
-        widget.agent.sessions
-            .map((s) => s.plan)
-            .whereType<TaskPlan>()
-            .where((p) => !p.paused && p.next.isAfter(now))
-            .map((p) => p.next)
-            .toList()
-          ..sort();
+    final deadlines = [
+      for (final s in widget.agent.sessions) ...[
+        if (s.plan case final p? when !p.paused && p.next.isAfter(now)) p.next,
+        if (s.weekly case final w? when !w.paused && w.next.isAfter(now))
+          w.next,
+      ],
+    ]..sort();
     if (deadlines.isNotEmpty) {
       expiry = Timer(deadlines.first.difference(now), () {
         if (mounted) {
@@ -123,7 +132,65 @@ class _TasksState extends State<_Tasks> {
             (runs.isEmpty ||
                 runs.last.status == AideaTaskStatus.done ||
                 runs.last.status == AideaTaskStatus.failed)) {
-          runs.add((request: live?.requestId, prompt: '', status: active));
+          runs.add((
+            tools: [],
+            request: live?.requestId,
+            prompt: '',
+            status: active,
+          ));
+        }
+        final weekly = info.weekly;
+        if (weekly != null && matches(AideaTaskStatus.queued)) {
+          final due = !weekly.next.isAfter(DateTime.now());
+          void update(WeeklyReview? next) => guard(
+            context,
+            () => widget.agent.setWeekly(info.id, weekly, next),
+          );
+          (groups[AideaTaskStatus.queued] ??= []).add(
+            Column(
+              children: [
+                AideaButtonListItem(
+                  info.title,
+                  leading: const Icon(LucideIcons.calendar),
+                  subtitle:
+                      '每周一 09:00 · ${weekly.paused
+                          ? "已暂停"
+                          : due
+                          ? "已到期"
+                          : "下次 ${DateFormat('MM-dd HH:mm').format(weekly.next)}"}',
+                  onPressed: () => widget.select(info.id),
+                ),
+                const Text('仅在任务列表提醒，不自动发消息'),
+                Wrap(
+                  spacing: gap,
+                  children: [
+                    AideaButton(
+                      weekly.paused ? '恢复周期' : '暂停周期',
+                      size: AideaSize.small,
+                      onPressed: () => update(
+                        weekly.paused
+                            ? WeeklyReview.following(DateTime.now())
+                            : WeeklyReview(weekly.next, paused: true),
+                      ),
+                    ),
+                    if (due && !weekly.paused)
+                      AideaButton(
+                        '完成本次',
+                        size: AideaSize.small,
+                        onPressed: () =>
+                            update(WeeklyReview.following(DateTime.now())),
+                      ),
+                    AideaButton(
+                      '移除周期',
+                      size: AideaSize.small,
+                      onPressed: () => update(null),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: gap),
+              ],
+            ),
+          );
         }
         final plan = info.plan;
         final attached =
@@ -138,43 +205,65 @@ class _TasksState extends State<_Tasks> {
               : expired
               ? '已到期'
               : '下次 ${DateFormat("MM-dd HH:mm").format(plan.next)}';
+          final scheduled = runs
+              .where((r) => r.request == plan.request)
+              .lastOrNull;
+          final steps = taskSteps(scheduled?.tools ?? const [], 'paused');
           (groups[AideaTaskStatus.queued] ??= []).add(
-            AideaButtonListItem(
-              info.title,
-              leading: const Icon(LucideIcons.clock),
-              subtitle: attached
-                  ? '$when · 继续响应'
-                  : '已断连，不重发 · ${expired
-                        ? "已到期"
-                        : plan.paused
-                        ? "原计划已暂停"
-                        : "${DateFormat('HH:mm').format(plan.next)} 到期"}',
-              trailing: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (attached && !expired)
-                    AideaButton(
-                      plan.paused ? '恢复计划' : '暂停计划',
-                      size: AideaSize.small,
-                      onPressed: () => guard(
-                        context,
-                        () => widget.agent.togglePlan(info.id, plan),
+            Column(
+              children: [
+                AideaButtonListItem(
+                  info.title,
+                  leading: const Icon(LucideIcons.clock),
+                  subtitle: attached
+                      ? '$when · 继续响应'
+                      : '已断连，不重发 · ${expired
+                            ? "已到期"
+                            : plan.paused
+                            ? "原计划已暂停"
+                            : "${DateFormat('HH:mm').format(plan.next)} 到期"}',
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (attached && !expired)
+                        AideaButton(
+                          plan.paused ? '恢复计划' : '暂停计划',
+                          size: AideaSize.small,
+                          onPressed: () => guard(
+                            context,
+                            () => widget.agent.togglePlan(info.id, plan),
+                          ),
+                        ),
+                      AideaButton(
+                        attached ? '立即继续' : '移除计划',
+                        size: AideaSize.small,
+                        onPressed: () => guard(context, () async {
+                          if (attached && live.requestId == plan.request) {
+                            live.continueTurn();
+                          } else {
+                            await widget.agent.clearPlan(info.id, plan);
+                          }
+                        }),
                       ),
-                    ),
-                  AideaButton(
-                    attached ? '立即继续' : '移除计划',
-                    size: AideaSize.small,
-                    onPressed: () => guard(context, () async {
-                      if (attached && live.requestId == plan.request) {
-                        live.continueTurn();
-                      } else {
-                        await widget.agent.clearPlan(info.id, plan);
-                      }
-                    }),
+                    ],
                   ),
-                ],
-              ),
-              onPressed: () => widget.select(info.id),
+                  onPressed: () => widget.select(info.id),
+                ),
+                if (steps.isNotEmpty)
+                  AideaTaskCard(
+                    title: '步骤明细',
+                    status: AideaTaskStatus.paused,
+                    steps: [
+                      ...steps,
+                      AideaTaskStep(
+                        attached ? '定时继续' : '已断连，不重发',
+                        AideaTaskStatus.paused,
+                      ),
+                    ],
+                    initiallyExpanded: false,
+                    progress: attached ? taskProgress(live) : 0,
+                  ),
+              ],
             ),
           );
         }
@@ -200,16 +289,10 @@ class _TasksState extends State<_Tasks> {
           final current = i == 0 && live != null && active != null;
           final source = p.basename(info.workspace);
           final progress = current ? taskProgress(live) : null;
-          final steps = current
-              ? taskSteps(
-                  live.conversation.timeline.reversed
-                      .takeWhile((e) => e.kind != TimelineKind.runStarted)
-                      .where((e) => e.toolCallId != null)
-                      .toList()
-                      .reversed,
-                  live.conversation.status,
-                )
-              : const <AideaTaskStep>[];
+          final steps = taskSteps(
+            run.tools,
+            current ? live.conversation.status : status.name,
+          );
           final step = steps.lastOrNull?.status == AideaTaskStatus.running
               ? steps.last.title
               : '生成回复';
@@ -232,83 +315,115 @@ class _TasksState extends State<_Tasks> {
           final paused =
               status == AideaTaskStatus.paused ||
               status == AideaTaskStatus.queued;
+          final details = [
+            ...steps,
+            if (steps.isEmpty || steps.last.status == AideaTaskStatus.done)
+              AideaTaskStep(detail == '等待回答' ? '等待回答' : '生成回复', status),
+          ];
           (groups[status] ??= []).add(
-            AideaButtonListItem(
-              compact || run.prompt.isEmpty
-                  ? info.title
-                  : taskIntentSummary(run.prompt),
-              leading: AideaTaskStatusGlyph(status, progress: progress),
-              subtitle: '$detail · $source',
-              trailing: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (running || live?.held == true && i == 0)
-                    AideaIconButton(
-                      LucideIcons.clock,
-                      tooltip: '定时继续',
-                      onPressed: () async {
-                        final request = live!.requestId;
-                        final delay = await modal<int>(
-                          context,
-                          Column(
-                            mainAxisSize: MainAxisSize.min,
-                            spacing: gap,
-                            children: [
-                              const Text('暂停接收模型输出并定时继续'),
-                              const Text('退出后仅保留计划，不重发请求。已启动的工具会继续执行。'),
-                              for (final n in [1, 5, 15])
-                                AideaButton(
-                                  '$n 分钟后继续',
-                                  onPressed: () => Navigator.pop(context, n),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                AideaButtonListItem(
+                  compact || run.prompt.isEmpty
+                      ? info.title
+                      : taskIntentSummary(run.prompt),
+                  leading: AideaTaskStatusGlyph(status, progress: progress),
+                  subtitle: '$detail · $source',
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (running || live?.held == true && i == 0)
+                        AideaIconButton(
+                          LucideIcons.clock,
+                          tooltip: '定时继续',
+                          onPressed: () async {
+                            final request = live!.requestId;
+                            final delay = await modal<int>(
+                              context,
+                              Column(
+                                mainAxisSize: MainAxisSize.min,
+                                spacing: gap,
+                                children: [
+                                  const Text('暂停接收模型输出并定时继续'),
+                                  const Text('退出后仅保留计划，不重发请求。已启动的工具会继续执行。'),
+                                  for (final n in [1, 5, 15])
+                                    AideaButton(
+                                      '$n 分钟后继续',
+                                      onPressed: () =>
+                                          Navigator.pop(context, n),
+                                    ),
+                                ],
+                              ),
+                            );
+                            if (delay != null &&
+                                context.mounted &&
+                                live.canHold &&
+                                live.requestId == request) {
+                              await guard(
+                                context,
+                                () => widget.agent.schedule(
+                                  info.id,
+                                  Duration(minutes: delay),
                                 ),
-                            ],
-                          ),
-                        );
-                        if (delay != null &&
-                            context.mounted &&
-                            live.canHold &&
-                            live.requestId == request) {
-                          await guard(
-                            context,
-                            () => widget.agent.schedule(
-                              info.id,
-                              Duration(minutes: delay),
-                            ),
-                          );
-                        }
-                      },
-                    ),
-                  AideaButton(
-                    confirm
-                        ? '去确认'
-                        : running
-                        ? '暂停'
-                        : paused
-                        ? '继续'
-                        : '查看',
-                    role: confirm
-                        ? AideaButtonRole.primary
-                        : AideaButtonRole.secondary,
-                    size: AideaSize.small,
-                    onPressed: () {
-                      if (running) {
-                        live.hold();
-                      } else if (paused && current && live.held) {
-                        live.continueTurn();
-                      } else if (paused &&
-                          current &&
-                          live.pendingQuestion == null) {
-                        guard(context, () async {
-                          await widget.agent.resume(info.id);
-                        });
-                      } else {
-                        openTask();
-                      }
-                    },
+                              );
+                            }
+                          },
+                        ),
+                      AideaButton(
+                        confirm
+                            ? '去确认'
+                            : running
+                            ? '暂停'
+                            : paused
+                            ? '继续'
+                            : '查看',
+                        role: confirm
+                            ? AideaButtonRole.primary
+                            : AideaButtonRole.secondary,
+                        size: AideaSize.small,
+                        onPressed: () {
+                          if (running) {
+                            live.hold();
+                          } else if (paused && current && live.held) {
+                            live.continueTurn();
+                          } else if (paused &&
+                              current &&
+                              live.pendingQuestion == null) {
+                            guard(context, () async {
+                              await widget.agent.resume(info.id);
+                            });
+                          } else {
+                            openTask();
+                          }
+                        },
+                      ),
+                    ],
                   ),
-                ],
-              ),
-              onPressed: openTask,
+                  onPressed: openTask,
+                ),
+                AideaTaskCard(
+                  title: '步骤明细',
+                  status: status,
+                  steps: details,
+                  initiallyExpanded: false,
+                  progress: progress ?? AideaTaskStep.overallProgress(details),
+                ),
+                if (i == 0 && weekly == null)
+                  AideaButton(
+                    '每周一 09:00 提醒',
+                    role: AideaButtonRole.text,
+                    size: AideaSize.small,
+                    onPressed: () => guard(
+                      context,
+                      () => widget.agent.setWeekly(
+                        info.id,
+                        null,
+                        WeeklyReview.following(DateTime.now()),
+                      ),
+                    ),
+                  ),
+              ],
             ),
           );
         }

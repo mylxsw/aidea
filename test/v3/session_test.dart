@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:askaide/v3/agent/projection.dart';
 import 'package:askaide/v3/agent/session.dart';
+import 'package:askaide/v3/agent/service.dart';
 import 'package:askaide/v3/models/config.dart';
 import 'package:askaide/v3/capabilities/config.dart';
 import 'package:flutter_agent_harness/harness.dart';
@@ -56,6 +57,31 @@ void main() {
     id = await f.app.agent.create('First');
     s = await f.app.agent.open(id);
   });
+  test(
+    'weekly review survives restart, rejects stale edits and never runs a prompt',
+    () async {
+      final before = WeeklyReview.following(DateTime(2026, 12, 28, 8, 59));
+      expect(before.next, DateTime(2026, 12, 28, 9));
+      final after = WeeklyReview.following(before.next);
+      expect(after.next, DateTime(2027, 1, 4, 9));
+      await f.app.agent.setWeekly(id, null, before);
+      final paused = WeeklyReview(before.next, paused: true);
+      await f.app.agent.setWeekly(id, before, paused);
+      await expectLater(
+        f.app.agent.setWeekly(id, before, null),
+        throwsStateError,
+      );
+      await f.app.dispose();
+      await f.boot();
+      final agent = f.app.agent;
+      expect(agent.sessions.single.weekly!.paused, isTrue);
+      await agent.setWeekly(id, paused, after);
+      expect(agent.sessions.single.weekly!.next, after.next);
+      await agent.setWeekly(id, after, null);
+      expect(agent.sessions.single.weekly, isNull);
+      expect(await agent.taskEvents(id), isEmpty);
+    },
+  );
   for (final restart in [false, true]) {
     test(
       'pause and restore a scheduled response once, restart=$restart',
