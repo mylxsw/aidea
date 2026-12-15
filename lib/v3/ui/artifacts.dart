@@ -9,6 +9,7 @@ class _Preview {
   final String path;
   final String? answer;
   final ArtifactVersion? version;
+  int diskRefresh = 0;
   _DatasetView datasetView = (chart: false, page: 0, metric: null);
   (ArtifactVersion?, String?)? _displayedRevision;
 
@@ -233,6 +234,34 @@ int? _defaultMetric(AideaTableData table) =>
         .firstOrNull ??
     table.metrics.keys.firstOrNull;
 
+final _bareMetricValue = RegExp(r'^([+−-]?[\d,]+)(\.\d+)?([eE][+-]?\d+)?$');
+final _thousands = RegExp(r'\B(?=(\d{3})+$)');
+
+String _chartMetricValue(String header, String value) {
+  final title = header.replaceAll('（', '(').replaceAll('）', ')').toLowerCase();
+  final yuan = title == '参考价' || RegExp(r'[¥￥]|人民币|\bcny\b').hasMatch(title);
+  final raw = value.trim();
+  final number = _bareMetricValue.firstMatch(
+    yuan ? raw.replaceFirst(RegExp(r'^[¥￥]\s*'), '') : raw,
+  );
+  if (number == null) return value;
+  if (yuan) {
+    final whole = number[1]!.replaceAll(',', '').replaceAll(_thousands, ',');
+    return '¥$whole${number[2] ?? ''}${number[3] ?? ''}';
+  }
+  if (title.contains('分钟') || title.contains('(min)')) return '$raw 分钟';
+  if (title.contains('小时') ||
+      title.contains('(h)') ||
+      title == '续航' ||
+      title == 'battery') {
+    return '$raw 小时';
+  }
+  if (title.contains('公斤') || title.contains('千克') || title.contains('(kg)')) {
+    return '$raw kg';
+  }
+  return value;
+}
+
 class _DatasetMetric {
   _DatasetMetric(this.values, {required this.lowerBetter});
 
@@ -264,11 +293,11 @@ class _TableThumbnail extends StatelessWidget {
     return ColoredBox(
       color: colors.page,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        padding: const EdgeInsets.fromLTRB(10, 10, 10, 8),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           crossAxisAlignment: CrossAxisAlignment.start,
-          spacing: 3,
+          spacing: 6,
           children: [
             for (final value
                 in series.order.take(5).map((i) => series.values[i]))
@@ -276,9 +305,9 @@ class _TableThumbnail extends StatelessWidget {
                 alignment: Alignment.centerLeft,
                 widthFactor: math.max(.12, max == 0 ? 0.0 : value.abs() / max),
                 child: Container(
-                  height: 5,
+                  height: 8,
                   decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(3),
+                    borderRadius: BorderRadius.circular(4),
                     color: value == series.best
                         ? colors.accent
                         : colors.blue.withValues(alpha: .55),
@@ -529,7 +558,10 @@ class _ArtifactDataset extends StatelessWidget {
                       category == null
                           ? '第 ${row + 1} 项'
                           : table.rows[row + 1][category],
-                      table.rows[row + 1][metric!],
+                      _chartMetricValue(
+                        table.headers[metric!],
+                        table.rows[row + 1][metric],
+                      ),
                       position(values[row]),
                       zero: position(0),
                       best: winners.contains(i),
@@ -710,6 +742,7 @@ class _ArtifactPreviewState extends State<_ArtifactPreview> {
 
   late Future<_Disk> disk = read();
   late (Artifact?, ArtifactVersion?) observedWrite;
+  late int observedDiskRefresh;
 
   (Artifact?, ArtifactVersion?) get latestWrite => (
     widget.conversation.artifacts[path],
@@ -720,6 +753,7 @@ class _ArtifactPreviewState extends State<_ArtifactPreview> {
   void initState() {
     super.initState();
     observedWrite = latestWrite;
+    observedDiskRefresh = widget.target.diskRefresh;
   }
 
   @override
@@ -729,10 +763,14 @@ class _ArtifactPreviewState extends State<_ArtifactPreview> {
     final returningToDisk =
         oldWidget.target.version != null && widget.target.version == null;
     // A pinned version keeps its body but still compares it to the latest disk.
-    if (write != observedWrite || returningToDisk) {
+    final reselected =
+        identical(widget.target, oldWidget.target) &&
+        widget.target.diskRefresh != observedDiskRefresh;
+    if (write != observedWrite || returningToDisk || reselected) {
       disk = read();
     }
     observedWrite = write;
+    observedDiskRefresh = widget.target.diskRefresh;
   }
 
   Future<_Disk> read() async {
@@ -925,7 +963,7 @@ class _ArtifactPreviewState extends State<_ArtifactPreview> {
                                       body,
                                       language,
                                       lineNumbers: true,
-                                      showCopy: false,
+                                      filename: p.basename(path),
                                     ),
                             ),
                         ],

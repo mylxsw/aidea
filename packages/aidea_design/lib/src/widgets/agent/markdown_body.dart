@@ -357,9 +357,11 @@ class AideaCodeBlock extends StatefulWidget {
     super.key,
     this.lineNumbers = false,
     this.showCopy = true,
+    this.filename,
   });
   final bool lineNumbers, showCopy;
   final String source, language;
+  final String? filename;
   @override
   State<AideaCodeBlock> createState() => _CodeState();
 }
@@ -403,6 +405,7 @@ class _CodeState extends State<AideaCodeBlock> {
   Widget build(BuildContext context) {
     final t = context.aidea, c = t.colors;
     final spans = <InlineSpan>[];
+    final lineCount = '\n'.allMatches(widget.source).length + 1;
     widget.source.splitMapJoin(
       tokens,
       onMatch: (match) {
@@ -440,17 +443,33 @@ class _CodeState extends State<AideaCodeBlock> {
             padding: const EdgeInsets.fromLTRB(14, 6, 6, 6),
             child: Row(
               children: [
-                Expanded(
-                  child: Text(widget.language, style: t.typography.caption, overflow: TextOverflow.ellipsis),
-                ),
-                if (widget.showCopy)
-                  AideaButton(
-                    label,
-                    leading: Icon(label == '已复制' ? LucideIcons.check : LucideIcons.copy),
-                    role: AideaButtonRole.text,
-                    size: AideaSize.small,
-                    onPressed: copy,
+                if (widget.filename case final filename?) ...[
+                  Icon(LucideIcons.code, size: t.metrics.smallIcon),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(filename, style: t.typography.caption, overflow: TextOverflow.ellipsis),
                   ),
+                  const SizedBox(width: 8),
+                  Text('${widget.language} · $lineCount 行', style: t.typography.caption),
+                  if (widget.showCopy)
+                    AideaIconButton(
+                      label == '已复制' ? LucideIcons.check : LucideIcons.copy,
+                      tooltip: label == '复制' ? '复制代码' : label,
+                      onPressed: copy,
+                    ),
+                ] else ...[
+                  Expanded(
+                    child: Text(widget.language, style: t.typography.caption, overflow: TextOverflow.ellipsis),
+                  ),
+                  if (widget.showCopy)
+                    AideaButton(
+                      label,
+                      leading: Icon(label == '已复制' ? LucideIcons.check : LucideIcons.copy),
+                      role: AideaButtonRole.text,
+                      size: AideaSize.small,
+                      onPressed: copy,
+                    ),
+                ],
               ],
             ),
           ),
@@ -467,7 +486,7 @@ class _CodeState extends State<AideaCodeBlock> {
                       padding: const EdgeInsets.only(right: 14),
                       child: Text(
                         List.generate(
-                          '\n'.allMatches(widget.source).length + 1,
+                          lineCount,
                           (i) => '${i + 1}',
                         ).join('\n'),
                         textAlign: TextAlign.right,

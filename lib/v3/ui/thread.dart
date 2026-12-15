@@ -52,7 +52,12 @@ class _Thread extends StatelessWidget {
   final Widget models;
   void openPreview(_Preview target) {
     final current = preview;
-    onPreview(current != null && current.matches(target) ? current : target);
+    if (current != null && current.matches(target)) {
+      if (current.answer == null) current.diskRefresh++;
+      onPreview(current);
+    } else {
+      onPreview(target);
+    }
   }
 
   @override
