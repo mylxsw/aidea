@@ -280,7 +280,28 @@ while read -r line; do :; done
           (_) {},
         );
         expect(gate.tools.containsKey('write_file'), isFalse);
-        expect((await local.catalog(gate)).single['name'], 'user');
+        expect((await local.catalog(gate)).map((item) => item['name']), [
+          'user',
+          travelSkill.name,
+        ]);
+        expect(
+          utf8.decode(
+            (await local.skillSource!.load('skills:aidea-travel-plan')).bytes,
+          ),
+          travelSkill.markdown,
+        );
+        await cap.enableSkill(travelSkill.name, false);
+        final next = await cap.open(f.work);
+        addTearDown(() => cap.release(next));
+        final policy2 = createPolicy(
+          cap.policy(next, (_) async => 'deny', {}),
+          Workspace(f.work),
+          null,
+          f.support,
+          [],
+          (_) {},
+        );
+        expect((await next.catalog(policy2)).single['name'], 'user');
         expect(
           utf8.decode((await local.skillSource!.load('skills:user')).bytes),
           contains('content'),

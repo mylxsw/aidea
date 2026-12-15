@@ -1285,13 +1285,13 @@ class _SkillEditorState extends State<_SkillEditor> {
       tools.add('read_file');
     } else if (key == '旅行规划') {
       name.text = 'travel-plan';
-      tags.addAll(['规划一次旅行', '带爸妈出游', '排个行程']);
-      tools.add('ask_user');
+      tags.addAll(travelSkill.triggers);
+      tools.addAll(travelSkill.tools);
     }
     final plan = switch (key) {
       '周报' => ['整理本周工作记录', '按进展和风险分组', '列出下周计划'],
       '读论文' => ['通读摘要、方法与结论', '整理研究问题与关键数据', '指出局限与可借鉴之处', '输出一页笔记'],
-      '旅行规划' => ['确认日期、人数和限制条件', '核对天气、开放时间与交通', '按每天的体力分配景点', '生成行程单并估算预算'],
+      '旅行规划' => travelSkill.steps,
       _ => [''],
     };
     for (final step in plan) {
@@ -1360,7 +1360,9 @@ class _SkillEditorState extends State<_SkillEditor> {
             Expanded(
               child: Text(
                 readOnly
-                    ? widget.source!.name
+                    ? widget.source!.path == travelSource
+                          ? '旅行规划 · 内置只读'
+                          : widget.source!.name
                     : editingLocal
                     ? '编辑 Skill'
                     : '新建 Skill',

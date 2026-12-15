@@ -716,7 +716,9 @@ class _PreferencesState extends State<_Preferences> {
     final path = workspace;
     if (path == null) throw StateError('请先选择工作区');
     String? content;
-    if (skill != null) {
+    if (skill?.path == travelSource) {
+      content = travelSkill.markdown;
+    } else if (skill != null) {
       final file = File(skill.path);
       if (await file.length() > 65536) throw StateError('Skill 内容过长');
       content = await file.readAsString();
@@ -771,7 +773,25 @@ class _PreferencesState extends State<_Preferences> {
       child: Column(
         spacing: gap,
         children: [
-          if (skills?.isEmpty == true) const Text('未发现 Skill'),
+          if (skills != null &&
+              !skills!.any((item) => item.name == travelSkill.name))
+            AideaButtonListItem(
+              '旅行规划',
+              subtitle: '内置 · 只读 · 按同行人、预算与步行限制排行程，生成行程单',
+              onPressed: () => newSkill((
+                name: travelSkill.name,
+                path: travelSource,
+                description: travelSkill.triggers.join('、'),
+                enabled: !s.disabledSkills.contains(travelSkill.name),
+              )),
+              trailing: AideaSwitch(
+                value: !s.disabledSkills.contains(travelSkill.name),
+                onChanged: (v) => guard(
+                  context,
+                  () => app.capabilities.enableSkill(travelSkill.name, v),
+                ),
+              ),
+            ),
           for (final skill in skills ?? <SkillInfo>[])
             Column(
               children: [

@@ -41,6 +41,15 @@ class _ProbeHttp implements HttpClient {
 
 typedef ProbeResult = ({ProbeState state, List<McpTool> tools});
 
+// A packaged document has no writable path in the user's workspace.
+final travelSkill = SkillDraft(
+  'aidea-travel-plan',
+  ['规划一次旅行', '带爸妈出游', '排个行程'],
+  ['确认日期、人数和限制条件', '核对天气、开放时间与交通', '按每天的体力分配景点', '生成行程单并估算预算'],
+  {'ask_user'},
+);
+const travelSource = 'builtin:aidea-travel-plan';
+
 /// Preserve Harness discovery and workspace path checks when hiding individual skills.
 class _EnabledSkills implements SkillSource {
   _EnabledSkills(this.files, this.disabled);
@@ -48,13 +57,31 @@ class _EnabledSkills implements SkillSource {
   final Set<String> disabled;
   late HarnessPolicy gate;
   @override
-  List<Json> catalog() => files
-      .skillCatalog(gate)
-      .where((s) => s['name'] != null && !disabled.contains(s['name']))
-      .toList();
+  List<Json> catalog() {
+    final rows = files.skillCatalog(gate);
+    final name = travelSkill.name;
+    final id = 'skills:$name';
+    return [
+      for (final row in rows)
+        if (row['name'] != null && !disabled.contains(row['name'])) row,
+      if (!disabled.contains(name) &&
+          !rows.any((row) => row['id'] == id) &&
+          gate.canDiscover('skill_activate', CapabilityResource(id, '1')))
+        {
+          'id': id,
+          'name': name,
+          'description': travelSkill.triggers.join('、'),
+          'source': travelSource,
+        },
+    ];
+  }
+
   @override
   SkillDocument load(String id) {
     final item = catalog().firstWhere((e) => e['id'] == id);
+    if (item['source'] == travelSource) {
+      return SkillDocument(travelSource, utf8.encode(travelSkill.markdown));
+    }
     final dir = files.skillDirectories.firstWhere(
       (d) => d.source == item['source'],
     );
@@ -359,16 +386,10 @@ class CapabilityService {
         {'mcp': sources},
         environment: const {},
         skillDirectories: dirs,
-        skillSource: disabled.isEmpty
-            ? null
-            : _EnabledSkills(
-                LocalCapabilities(
-                  {},
-                  environment: const {},
-                  skillDirectories: dirs,
-                ),
-                disabled,
-              ),
+        skillSource: _EnabledSkills(
+          LocalCapabilities({}, environment: const {}, skillDirectories: dirs),
+          disabled,
+        ),
       ),
       servers,
       unavailable,
