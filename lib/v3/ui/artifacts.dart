@@ -10,6 +10,15 @@ class _Preview {
   final String? answer;
   final ArtifactVersion? version;
   _DatasetView datasetView = (chart: false, page: 0, metric: null);
+  (ArtifactVersion?, String?)? _displayedRevision;
+
+  void syncDisplayedRevision(ArtifactVersion? version, String? diskHash) {
+    final revision = (version, version == null ? diskHash : null);
+    if (revision != _displayedRevision) {
+      _displayedRevision = revision;
+      datasetView = (chart: false, page: 0, metric: null);
+    }
+  }
 
   bool matches(_Preview other) =>
       path == other.path && version == other.version && answer == other.answer;
@@ -258,13 +267,14 @@ class _TableThumbnail extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
+          crossAxisAlignment: CrossAxisAlignment.start,
           spacing: 3,
           children: [
             for (final value
                 in series.order.take(5).map((i) => series.values[i]))
               FractionallySizedBox(
                 alignment: Alignment.centerLeft,
-                widthFactor: max == 0 ? 0 : value.abs() / max,
+                widthFactor: math.max(.12, max == 0 ? 0.0 : value.abs() / max),
                 child: Container(
                   height: 5,
                   decoration: BoxDecoration(
@@ -699,26 +709,30 @@ class _ArtifactPreviewState extends State<_ArtifactPreview> {
   }
 
   late Future<_Disk> disk = read();
-  Artifact? observedArtifact;
+  late (Artifact?, ArtifactVersion?) observedWrite;
+
+  (Artifact?, ArtifactVersion?) get latestWrite => (
+    widget.conversation.artifacts[path],
+    widget.conversation.versions(path).lastOrNull,
+  );
 
   @override
   void initState() {
     super.initState();
-    observedArtifact = widget.conversation.artifacts[path];
+    observedWrite = latestWrite;
   }
 
   @override
   void didUpdateWidget(_ArtifactPreview oldWidget) {
     super.didUpdateWidget(oldWidget);
-    final artifact = widget.conversation.artifacts[path];
-    final previous = oldWidget.target.version;
-    final selected = widget.target.version;
-    // History is immutable. Revalidate the live file on updates and returns to 当前.
-    if (selected == null &&
-        (previous != null || artifact != observedArtifact)) {
+    final write = latestWrite;
+    final returningToDisk =
+        oldWidget.target.version != null && widget.target.version == null;
+    // A pinned version keeps its body but still compares it to the latest disk.
+    if (write != observedWrite || returningToDisk) {
       disk = read();
     }
-    observedArtifact = artifact;
+    observedWrite = write;
   }
 
   Future<_Disk> read() async {
@@ -771,6 +785,12 @@ class _ArtifactPreviewState extends State<_ArtifactPreview> {
           final label = initial ?? diskLabel;
           final version = initial == null ? null : versions[initial];
           final body = version?.body ?? data?.body;
+          if (file) {
+            widget.target.syncDisplayedRevision(
+              version ?? (match ? history.last : null),
+              data?.hash,
+            );
+          }
           final hash = version?.hash ?? artifact?.summary;
           final changed =
               hash != null && hash.length == 64 && data?.hash != null
