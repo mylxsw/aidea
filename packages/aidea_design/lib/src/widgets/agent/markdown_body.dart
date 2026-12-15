@@ -14,10 +14,11 @@ import '../surface/materials.dart';
 
 /// Renders the latest accumulated message synchronously. No HTML or network images.
 class AideaMarkdownBody extends StatefulWidget {
-  const AideaMarkdownBody(this.source, {super.key, this.onLink, this.onQuote});
+  const AideaMarkdownBody(this.source, {super.key, this.onLink, this.onQuote, this.canCopyCode});
   final ValueChanged<String>? onQuote;
   final String source;
   final ValueChanged<String>? onLink;
+  final bool Function()? canCopyCode;
   @override
   State<AideaMarkdownBody> createState() => _MarkdownState();
 }
@@ -60,37 +61,26 @@ class _MarkdownState extends State<AideaMarkdownBody> {
         );
       case 'pre':
         final code = children.first as md.Element;
-        return _CodeCard(
+        return AideaCodeBlock(
           code.textContent.replaceFirst(RegExp(r'\n$'), ''),
           code.attributes['class']?.replaceFirst('language-', '') ?? 'text',
+          canCopy: widget.canCopyCode,
         );
       case 'table':
-        final rows = children.whereType<md.Element>().expand(
-          (group) => group.children!.whereType<md.Element>(),
-        );
-        return SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Table(
-            defaultColumnWidth: const IntrinsicColumnWidth(),
-            border: TableBorder(horizontalInside: BorderSide(color: c.separator, width: .5)),
-            children: [
-              for (final row in rows)
-                TableRow(
-                  children: [
-                    for (final cell in row.children!.whereType<md.Element>())
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-                        child: Text.rich(
-                          _span(cell),
-                          style: cell.tag == 'th'
-                              ? t.typography.caption.copyWith(fontWeight: FontWeight.w600)
-                              : body,
-                        ),
-                      ),
-                  ],
-                ),
-            ],
-          ),
+        final rows = _tableCells(node);
+        return AideaDataTable(
+          data: AideaTableData([
+            for (final row in rows) [for (final cell in row) cell.textContent],
+          ]),
+          cellSpan: (row, column) => _span(rows[row][column]),
+          alignments: [
+            for (final cell in rows.first)
+              switch (cell.attributes['style'] ?? cell.attributes['align']) {
+                'text-align: right;' || 'right' => TextAlign.right,
+                'text-align: center;' || 'center' => TextAlign.center,
+                _ => TextAlign.start,
+              },
+          ],
         );
       case 'ul':
       case 'ol':
@@ -167,19 +157,281 @@ class _MarkdownState extends State<AideaMarkdownBody> {
   }
 }
 
-class _CodeCard extends StatefulWidget {
-  const _CodeCard(this.source, this.language);
-  final String source, language;
-  @override
-  State<_CodeCard> createState() => _CodeState();
+List<List<md.Element>> _tableCells(md.Element table) => [
+  for (final group in table.children!.whereType<md.Element>())
+    for (final row in group.children!.whereType<md.Element>()) row.children!.whereType<md.Element>().toList(),
+];
+
+/// The same cell model drives alignment in chat, artifact exports and charts.
+class AideaTableData {
+  AideaTableData(List<List<String>> rows, {this.title})
+    : rows = List.unmodifiable(rows.map(List<String>.unmodifiable));
+
+  final List<List<String>> rows;
+  final String? title;
+  List<String> get headers => rows.first;
+
+  static final _numeric = RegExp(
+    r'^([¥￥$€£]?)\s*([+−-]?(?:\d{1,3}(?:,\d{3})+|\d+|(?=\.\d))(?:\.\d+)?(?:[eE][+-]?\d+)?)\s*([%％a-zA-Z\u4e00-\u9fff°]*)$',
+  );
+
+  static (double, String)? _number(String cell) {
+    final match = _numeric.firstMatch(cell.trim());
+    if (match == null) return null;
+    final value = double.tryParse(match[2]!.replaceAll(',', '').replaceAll('−', '-'));
+    if (value == null || !value.isFinite) return null;
+    return (value, '${match[1]}${match[3]}'.replaceAll('％', '%').replaceAll('￥', '¥'));
+  }
+
+  late final Map<int, List<double>> metrics = Map.unmodifiable({
+    for (var i = 0; i < headers.length; i++)
+      if (_metric(i) case final values?) i: List<double>.unmodifiable(values),
+  });
+
+  List<double>? _metric(int column) {
+    String? unit;
+    final values = <double>[];
+    for (final row in rows.skip(1)) {
+      final number = _number(row[column]);
+      if (number == null || (unit != null && number.$2 != unit)) return null;
+      unit = number.$2;
+      values.add(number.$1);
+    }
+    return values.isEmpty ? null : values;
+  }
+
+  static AideaTableData? fromMarkdown(String source) {
+    final nodes = md.Document(extensionSet: md.ExtensionSet.gitHubFlavored, encodeHtml: false).parse(source);
+    // Only an optional leading H1 followed by a single table is a dataset.
+    final table = switch (nodes) {
+      [md.Element table] when table.tag == 'table' => table,
+      [md.Element heading, md.Element table] when heading.tag == 'h1' && table.tag == 'table' => table,
+      _ => null,
+    };
+    if (table == null) return null;
+    final rows = _tableCells(table);
+    if (rows.length < 2 || rows.first.length < 2) return null;
+    return AideaTableData([
+      for (final row in rows) [for (final cell in row) cell.textContent],
+    ], title: nodes.length == 2 ? nodes.first.textContent : null);
+  }
+
+  String toCsv() {
+    String escape(String value) =>
+        value.contains(RegExp(r'[",\r\n]')) ? '"${value.replaceAll('"', '""')}"' : value;
+    return '${rows.map((r) => r.map(escape).join(',')).join('\r\n')}\r\n';
+  }
+
+  String toMarkdown() {
+    String escape(String value) => value
+        .replaceAllMapped(RegExp(r'[\\|*_`~\[\]<>]'), (m) => '\\${m[0]}')
+        .replaceAll(RegExp(r'\r\n?|\n'), '<br>');
+    String row(Iterable<String> cells) => '| ${cells.join(' | ')} |';
+    final output = [
+      row(headers.map(escape)),
+      row([for (var i = 0; i < headers.length; i++) metrics.containsKey(i) ? '---:' : '---']),
+      for (final values in rows.skip(1)) row(values.map(escape)),
+    ].join('\n');
+    return '$output\n';
+  }
 }
 
-class _CodeState extends State<_CodeCard> {
+class AideaDataTable extends StatelessWidget {
+  const AideaDataTable({
+    super.key,
+    required this.data,
+    this.cellSpan,
+    this.alignments = const [],
+    this.highlightedRows = const {},
+    this.highlightLabel,
+    this.startRow = 0,
+    this.rowCount,
+  });
+
+  final AideaTableData data;
+  final InlineSpan Function(int row, int column)? cellSpan;
+  final List<TextAlign> alignments;
+  final Set<int> highlightedRows;
+  final String? highlightLabel;
+  final int startRow;
+  final int? rowCount;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.aidea, c = t.colors;
+    final border = (c.isDark ? Colors.white : Colors.black).withValues(alpha: c.isDark ? .16 : .10);
+    final stripe = c.isDark ? const Color(0x08FFFFFF) : const Color(0x063C3228);
+    final rows = data.rows.skip(startRow + 1).take(rowCount ?? data.rows.length);
+    return LayoutBuilder(
+      builder: (context, constraints) => DecoratedBox(
+        position: DecorationPosition.foreground,
+        decoration: BoxDecoration(
+          border: Border.all(color: border, width: .5),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(12),
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            primary: false,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(minWidth: constraints.hasBoundedWidth ? constraints.maxWidth : 0),
+              child: Table(
+                defaultColumnWidth: const IntrinsicColumnWidth(flex: 1),
+                defaultVerticalAlignment: TableCellVerticalAlignment.top,
+                border: TableBorder(horizontalInside: BorderSide(color: c.separator, width: .5)),
+                children: [
+                  for (final (i, row) in [data.headers, ...rows].indexed)
+                    TableRow(
+                      decoration: BoxDecoration(
+                        color: switch (i) {
+                          0 => c.isDark ? const Color(0xFF343437) : const Color(0xFFF3F1ED),
+                          _ when highlightedRows.contains(i - 1) => c.accent.withValues(alpha: .07),
+                          _ when i.isEven => stripe,
+                          _ => c.card,
+                        },
+                      ),
+                      children: [
+                        for (final (j, cell) in row.indexed)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                            child: _cell(context, cell, i, j),
+                          ),
+                      ],
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _cell(BuildContext context, String cell, int row, int column) {
+    final t = context.aidea;
+    final text = Text.rich(
+      cellSpan?.call(row == 0 ? 0 : row + startRow, column) ?? TextSpan(text: cell),
+      softWrap: column != 0,
+      textAlign: data.metrics.containsKey(column)
+          ? TextAlign.right
+          : column < alignments.length
+          ? alignments[column]
+          : TextAlign.start,
+      style: (row == 0 ? t.typography.caption : t.typography.body).copyWith(
+        height: 1.45,
+        fontSize: (row == 0 ? 12 : 13) + (t.touch ? 1 : 0),
+        fontWeight: row == 0 || column == 0 ? FontWeight.w600 : null,
+        fontFeatures: AideaTypography.tabularFigures,
+      ),
+    );
+    final label = highlightLabel;
+    if (column != 0 || !highlightedRows.contains(row - 1) || label == null) return text;
+    // A row includes both children in the column's intrinsic width.
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      spacing: 6,
+      children: [
+        text,
+        SelectionContainer.disabled(
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+            decoration: BoxDecoration(color: t.colors.accentTint, borderRadius: BorderRadius.circular(5)),
+            child: Text(
+              label,
+              style: t.typography.caption.copyWith(
+                color: t.colors.accentInk,
+                fontSize: 10,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class AideaCodeBlock extends StatefulWidget {
+  const AideaCodeBlock(
+    this.source,
+    this.language, {
+    super.key,
+    this.lineNumbers = false,
+    this.showCopy = true,
+    this.filename,
+    this.canCopy,
+  });
+  final bool lineNumbers, showCopy;
+  final String source, language;
+  final String? filename;
+  final bool Function()? canCopy;
+  @override
+  State<AideaCodeBlock> createState() => _CodeState();
+}
+
+const _codeStringsAndComments =
+    r'''//[^\n]*|#[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|''';
+const _codeKeywordsAndNumbers =
+    r'\b(?:async|await|import|from|return|const|let|var|final|void|def|class|if|else|for|while|function|func|int|String|true|false|null|print|\d+(?:\.\d+)?)\b';
+const _functionCall = r'|(\b[A-Za-z_]\w*)(?=[ \t]*\()';
+final _markdownTokens = RegExp(_codeStringsAndComments + _codeKeywordsAndNumbers);
+final _sourceTokens = RegExp(
+  _markdownTokens.pattern
+  + r'|\b(?:in|elif|with|as|not|and|or|None|True|False|try|except|raise|continue|break|lambda|pass)\b'
+  + _functionCall,
+);
+const _pythonDocStrings =
+    r'"""[\s\S]*?(?:"""|$)|'
+    r"'{3}[\s\S]*?(?:'{3}|$)|";
+final _pythonTokens = RegExp(
+  '$_pythonDocStrings$_codeStringsAndComments'
+  r'\b(?:import|from|def|return|for|in|if|elif|else|with|as|not|and|or|None|True|False|try|except|raise|continue|break|lambda|while|class|pass|const|let|function|await|async|\d+(?:\.\d+)?)\b'
+  '$_functionCall',
+);
+
+/// Source and confirmation previews share the Python palette and preserve the raw text.
+TextSpan aideaPythonCodeSpan(BuildContext context, String source) =>
+    _highlightCode(context, source, tokens: _pythonTokens, sourcePreview: true);
+
+TextSpan _highlightCode(
+  BuildContext context,
+  String source, {
+  required RegExp tokens,
+  required bool sourcePreview,
+}) {
+  final c = context.colors;
+  final spans = <TextSpan>[];
+  var end = 0;
+  for (final match in tokens.allMatches(source)) {
+    if (match.start > end) {
+      spans.add(TextSpan(text: source.substring(end, match.start)));
+    }
+    final token = match[0]!;
+    final comment = token.startsWith('/') || token.startsWith('#');
+    final color = switch (token[0]) {
+      '/' || '#' => sourcePreview ? c.labelTertiary : c.labelSecondary,
+      '"' || "'" => c.isDark ? const Color(0xFFFF8A70) : const Color(0xFFB8401B),
+      _ when double.tryParse(token) != null =>
+        c.isDark ? const Color(0xFFD9C97C) : (sourcePreview ? const Color(0xFF1C5FCF) : c.blue),
+      _ when sourcePreview && match[1] != null =>
+        c.isDark ? const Color(0xFF6BD1C6) : const Color(0xFF2F7D86),
+      _ => c.isDark ? const Color(0xFFFF7AB2) : (sourcePreview ? const Color(0xFFAD3DA4) : c.purple),
+    };
+    spans.add(TextSpan(
+      text: token,
+      style: TextStyle(color: color, fontStyle: sourcePreview && comment ? FontStyle.italic : null),
+    ));
+    end = match.end;
+  }
+  if (end < source.length) spans.add(TextSpan(text: source.substring(end)));
+  return TextSpan(children: spans);
+}
+
+class _CodeState extends State<AideaCodeBlock> {
   Timer? reset;
   String label = '复制';
-  static final tokens = RegExp(
-    r'''//[^\n]*|#[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\b(?:async|await|import|from|return|const|let|var|final|void|def|class|if|else|for|while|function|func|int|String|true|false|null|print|\d+(?:\.\d+)?)\b''',
-  );
+
   @override
   void dispose() {
     reset?.cancel();
@@ -187,7 +439,7 @@ class _CodeState extends State<_CodeCard> {
   }
 
   @override
-  void didUpdateWidget(_CodeCard oldWidget) {
+  void didUpdateWidget(AideaCodeBlock oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.source != widget.source) {
       reset?.cancel();
@@ -196,6 +448,7 @@ class _CodeState extends State<_CodeCard> {
   }
 
   Future<void> copy() async {
+    if (!mounted || widget.canCopy?.call() == false) return;
     final source = widget.source;
     var result = '已复制';
     try {
@@ -212,30 +465,21 @@ class _CodeState extends State<_CodeCard> {
   @override
   Widget build(BuildContext context) {
     final t = context.aidea, c = t.colors;
-    final spans = <InlineSpan>[];
-    widget.source.splitMapJoin(
-      tokens,
-      onMatch: (match) {
-        final token = match[0]!;
-        final color = switch (token[0]) {
-          '/' || '#' => c.labelSecondary,
-          '"' || "'" => c.positive,
-          _ => c.purple,
-        };
-        spans.add(
-          TextSpan(
-            text: token,
-            style: TextStyle(color: color),
-          ),
-        );
-        return '';
-      },
-      onNonMatch: (s) {
-        spans.add(TextSpan(text: s));
-        return '';
-      },
-    );
+    final lineCount = '\n'.allMatches(widget.source).length + 1;
+    final sourcePreview = widget.filename != null;
+    final codeStyle = sourcePreview
+        ? t.typography.mono.copyWith(fontSize: 12, height: 1.7)
+        : t.typography.mono;
+    final highlighted = sourcePreview && widget.language == 'Python'
+        ? aideaPythonCodeSpan(context, widget.source)
+        : _highlightCode(
+            context,
+            widget.source,
+            tokens: sourcePreview ? _sourceTokens : _markdownTokens,
+            sourcePreview: sourcePreview,
+          );
     return Container(
+      clipBehavior: widget.filename == null ? Clip.none : Clip.antiAlias,
       decoration: BoxDecoration(
         color: c.code,
         borderRadius: BorderRadius.circular(14),
@@ -245,20 +489,47 @@ class _CodeState extends State<_CodeCard> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(14, 6, 6, 6),
+          Container(
+            color: widget.filename == null ? null : c.page,
+            padding: widget.filename == null
+                ? const EdgeInsets.fromLTRB(14, 6, 6, 6)
+                : const EdgeInsets.fromLTRB(16, 8, 10, 8),
             child: Row(
               children: [
-                Expanded(
-                  child: Text(widget.language, style: t.typography.caption, overflow: TextOverflow.ellipsis),
-                ),
-                AideaButton(
-                  label,
-                  leading: Icon(label == '已复制' ? LucideIcons.check : LucideIcons.copy),
-                  role: AideaButtonRole.text,
-                  size: AideaSize.small,
-                  onPressed: copy,
-                ),
+                if (widget.filename case final filename?) ...[
+                  Icon(LucideIcons.code, size: t.metrics.smallIcon),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      filename,
+                      style: t.typography.mono.copyWith(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text('${widget.language} · $lineCount 行', style: t.typography.caption),
+                  if (widget.showCopy)
+                    AideaIconButton(
+                      label == '已复制' ? LucideIcons.check : LucideIcons.copy,
+                      tooltip: label == '复制' ? '复制代码' : label,
+                      onPressed: copy,
+                    ),
+                ] else ...[
+                  Expanded(
+                    child: Text(widget.language, style: t.typography.caption, overflow: TextOverflow.ellipsis),
+                  ),
+                  if (widget.showCopy)
+                    AideaButton(
+                      label,
+                      leading: Icon(label == '已复制' ? LucideIcons.check : LucideIcons.copy),
+                      role: AideaButtonRole.text,
+                      size: AideaSize.small,
+                      onPressed: copy,
+                    ),
+                ],
               ],
             ),
           ),
@@ -266,7 +537,26 @@ class _CodeState extends State<_CodeCard> {
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.all(14),
-            child: Text.rich(TextSpan(children: spans), style: t.typography.mono),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (widget.lineNumbers)
+                  SelectionContainer.disabled(
+                    child: Padding(
+                      padding: const EdgeInsets.only(right: 14),
+                      child: Text(
+                        List.generate(
+                          lineCount,
+                          (i) => '${i + 1}',
+                        ).join('\n'),
+                        textAlign: TextAlign.right,
+                        style: codeStyle.copyWith(color: c.labelTertiary),
+                      ),
+                    ),
+                  ),
+                Text.rich(highlighted, style: codeStyle),
+              ],
+            ),
           ),
         ],
       ),

@@ -23,13 +23,8 @@ class AideaModelPickerPill extends StatelessWidget {
   final String? thinking;
   final VoidCallback onPressed;
   @override
-  Widget build(BuildContext context) => _ToolbarPill(
-    leading: AideaProviderMark(provider),
-    label: model,
-    thinking: thinking,
-    dropdown: true,
-    onPressed: onPressed,
-  );
+  Widget build(BuildContext context) =>
+      _ToolbarPill(leading: AideaProviderMark(provider), label: model, dropdown: true, onPressed: onPressed);
 }
 
 class AideaWorkspacePill extends StatelessWidget {
@@ -52,13 +47,11 @@ class _ToolbarPill extends StatelessWidget {
   const _ToolbarPill({
     required this.leading,
     required this.label,
-    this.thinking,
     this.dropdown = false,
     required this.onPressed,
   });
   final Widget leading;
   final String label;
-  final String? thinking;
   final bool dropdown;
   final VoidCallback onPressed;
 
@@ -92,19 +85,6 @@ class _ToolbarPill extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
-                  if (thinking != null)
-                    ConstrainedBox(
-                      constraints: BoxConstraints(maxWidth: box.maxWidth * .26),
-                      child: Text(
-                        thinking!,
-                        style: t.typography.body.copyWith(
-                          fontWeight: FontWeight.w500,
-                          color: t.colors.labelTertiary,
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
                   if (dropdown)
                     Icon(LucideIcons.chevronDown, color: t.colors.labelTertiary, size: t.touch ? 14 : 12),
                 ],

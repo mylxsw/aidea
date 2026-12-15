@@ -44,6 +44,7 @@ class AideaProviderMark extends StatelessWidget {
     final side = size ?? (context.aidea.touch ? 24 : 20);
     final radius = BorderRadius.circular(side * .29);
     final file = provider.asset;
+    final fallback = Icon(LucideIcons.server, size: side * .62, color: context.colors.labelSecondary);
     return Semantics(
       excludeSemantics: true,
       image: true,
@@ -52,7 +53,7 @@ class AideaProviderMark extends StatelessWidget {
         width: side,
         height: side,
         decoration: BoxDecoration(
-          color: file == null ? context.colors.fill : Colors.white,
+          color: context.colors.fill,
           borderRadius: radius,
         ),
         foregroundDecoration: BoxDecoration(
@@ -61,15 +62,22 @@ class AideaProviderMark extends StatelessWidget {
         ),
         clipBehavior: Clip.antiAlias,
         child: file == null
-            ? Icon(LucideIcons.server, size: side * .62, color: context.colors.labelSecondary)
-            : Padding(
-                padding: EdgeInsets.all(provider.padded ? side * .13 : 0),
-                child: Image.asset(
-                  'assets/providers/$file',
-                  package: 'aidea_design',
-                  fit: provider.padded ? BoxFit.contain : BoxFit.cover,
-                  filterQuality: FilterQuality.high,
-                ),
+            ? fallback
+            : Image.asset(
+                'assets/providers/$file',
+                package: 'aidea_design',
+                fit: provider.padded ? BoxFit.contain : BoxFit.cover,
+                filterQuality: FilterQuality.high,
+                errorBuilder: (_, _, _) => fallback,
+                frameBuilder: (_, image, frame, _) => frame == null
+                    ? fallback
+                    : ColoredBox(
+                        color: Colors.white,
+                        child: Padding(
+                          padding: EdgeInsets.all(provider.padded ? side * .13 : 0),
+                          child: image,
+                        ),
+                      ),
               ),
       ),
     );

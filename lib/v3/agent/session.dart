@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_agent_harness/harness.dart';
 import 'package:flutter_agent_harness/questions.dart' show questions, wallClock;
+import 'package:flutter_agent_harness/session.dart' show Session;
 import '../capabilities/service.dart';
 import '../models/config.dart';
 import '../models/router.dart';
@@ -15,6 +17,66 @@ enum Decision { once, session, deny }
 enum FailureStage { beforeSubmit, failedTurn }
 
 typedef FailedRequest = ({String requestId, String text, FailureStage stage});
+
+enum ReplyHistoryAction { regenerate, delete, undo }
+
+typedef ReplyHistoryRevision = ({String workspace, int sequence});
+
+class ReplyHistoryEdit {
+  const ReplyHistoryEdit.regenerate({
+    required this.operationId,
+    required this.expected,
+    required String runId,
+    required ModelDescriptor this.model,
+  }) : action = ReplyHistoryAction.regenerate,
+       target = runId;
+
+  const ReplyHistoryEdit.delete({
+    required this.operationId,
+    required this.expected,
+    required String runId,
+  }) : action = ReplyHistoryAction.delete,
+       target = runId,
+       model = null;
+
+  const ReplyHistoryEdit.undo({
+    required this.operationId,
+    required this.expected,
+    required String deletedOperationId,
+  }) : action = ReplyHistoryAction.undo,
+       target = deletedOperationId,
+       model = null;
+
+  final ReplyHistoryAction action;
+  final String operationId, target;
+  final ReplyHistoryRevision expected;
+  final ModelDescriptor? model;
+
+  // The app uses the Harness model tag to correlate the reply commit with
+  // the route prepared in its own index.
+  String get modelBinding =>
+      jsonEncode([model!.provider, model!.id, operationId]);
+}
+
+typedef VisibleReply = ({String body, int? version});
+
+typedef SessionRoute = (ModelDescriptor, ThinkingLevel);
+
+typedef ReplyHistoryCommit = ({Transcript history, String? deleteOperationId});
+
+/// Implemented by the durable history API. Return its committed, replayable
+/// transcript, or null if no operation committed. The writer owns the sequence
+/// comparison, idempotency, cancellation and tools-disabled regeneration.
+abstract interface class ReplyHistoryWriter {
+  Future<Transcript> read(DurableSession session);
+
+  Future<ReplyHistoryCommit?> apply(
+    DurableSession session,
+    ReplyHistoryEdit edit, {
+    required Cancellation cancel,
+    ModelClient? client,
+  });
+}
 
 class QuestionAnswer {
   const QuestionAnswer.text(String value)
@@ -49,12 +111,14 @@ class AgentSession extends ChangeNotifier {
     this.capabilities, {
     Directory? lockDirectory,
     this.currentWorkspace,
+    this.currentRoute,
   }) : _workspace = workspace,
        _directory = (lockDirectory ?? dir).resolveSymbolicLinksSync() {
     _session = DurableSession(dir, store: store, redactJournal: _redact);
   }
   late DurableSession _session;
   final String Function()? currentWorkspace;
+  final SessionRoute Function()? currentRoute;
   bool _switching = false;
   final String _directory;
 
@@ -122,7 +186,32 @@ class AgentSession extends ChangeNotifier {
         (q['allowFreeText'] ?? (q['options'] as List? ?? []).isEmpty);
   }
 
+  ReplyHistoryRevision? _replyHistoryRevision;
+  ReplyHistoryRevision? get replyHistoryRevision => _replyHistoryRevision;
+
+  Set<String> _replyRouteCommits = const {};
+  Map<String, int> _replyVersions = const {};
+  bool hasReplyRouteCommit(String binding) =>
+      _replyRouteCommits.contains(binding);
+
+  void _recordReplyRouteCommits(Transcript history) {
+    _replyRouteCommits = {
+      for (final event in history.events)
+        if (event['type'] == 'replyRegenerated')
+          if (event['model'] case final String binding) binding,
+    };
+  }
+
   void _project(Transcript history, bool official) {
+    _recordReplyRouteCommits(history);
+    _replyVersions = {
+      for (final turn in history.visibleTurns)
+        if (turn.answer != null) turn.runId: turn.version,
+    };
+    _replyHistoryRevision = (
+      workspace: workspace.path,
+      sequence: history.sequence,
+    );
     final pause = history.pause;
     _pause = pause == null
         ? null
@@ -163,8 +252,12 @@ class AgentSession extends ChangeNotifier {
     _switching = true;
     try {
       await _exclusive((marker) async {
-        if (!reload && (await _session.read()).pause != null) {
-          throw StateError('请先完成或取消暂停的任务');
+        if (!reload) {
+          final previous = await _session.read();
+          if (previous.pause != null) {
+            throw StateError('请先完成或取消暂停的任务');
+          }
+          _recordReplyRouteCommits(previous);
         }
         final (store, directory) = resolve();
         final next = DurableSession(
@@ -249,8 +342,14 @@ class AgentSession extends ChangeNotifier {
     );
   }
 
-  Future<Transcript> _refresh(AtomicJson marker, bool official) async {
-    final history = await _session.read();
+  Future<Transcript> _refresh(
+    AtomicJson marker,
+    bool official, {
+    ReplyHistoryWriter? replyWriter,
+  }) async {
+    final history = replyWriter == null
+        ? await _session.read()
+        : await replyWriter.read(_session);
     if (_closed) throw StateError('会话已关闭');
     final head = history.starts.keys.lastOrNull;
     if (_failure?.stage != FailureStage.beforeSubmit || _draftHead != head) {
@@ -273,6 +372,128 @@ class AgentSession extends ChangeNotifier {
     return _dispatch(model, thinking, '', retryTarget: target);
   }
 
+  Future<ReplyHistoryCommit?> editReply(
+    ReplyHistoryWriter writer,
+    ReplyHistoryEdit edit,
+    ThinkingLevel Function() resolveThinking, {
+    Future<void> Function(ThinkingLevel)? prepareRoute,
+    Future<void> Function()? discardRoute,
+  }) async {
+    if (_closed || busy || _switching) throw StateError('会话正忙或已关闭');
+    if (edit.target.isEmpty || edit.operationId.isEmpty) {
+      throw ArgumentError('缺少回复历史操作标识');
+    }
+    final token = _queued = Cancellation();
+    notifyListeners();
+    return _exclusive(
+      (marker) async {
+        try {
+          if (token.cancelled) return null;
+          final history = await _refresh(
+            marker,
+            _official,
+            replyWriter: writer,
+          );
+          if (token.cancelled) return null;
+          if (edit.expected != replyHistoryRevision) {
+            throw StateError('回复历史已变更，请重新选择');
+          }
+          if (history.pause != null) throw StateError('请先完成或取消暂停的任务');
+          if (edit.action != ReplyHistoryAction.undo &&
+              !conversation.hasCompletedReply(history, edit.target)) {
+            throw StateError('找不到已完成的回复');
+          }
+          ModelClient? client;
+          final thinking = resolveThinking();
+          if (edit.model case final model?) {
+            if (conversation.replyUsedTools(history, edit.target)) {
+              throw StateError('包含工具调用的回复不能重新生成');
+            }
+            final provider = router.requireAvailable(model);
+            final wire = await router.client(model, thinking);
+            if (token.cancelled) return null;
+            router.requireAvailable(model, expected: provider);
+            _private = {
+              wire.key,
+              ...wire.credentialValues,
+              router.account.api.sessionToken() ?? '',
+            }..remove('');
+            client = wire;
+          }
+          var prepared = false;
+          Transcript? latest;
+          try {
+            // Prepare the route before the Harness can replace the answer.
+            // Only the corresponding committed reply activates the route.
+            if (prepareRoute != null) {
+              await prepareRoute(thinking);
+              prepared = true;
+            }
+            if (token.cancelled) return null;
+            final committed = await writer.apply(
+              _session,
+              edit,
+              cancel: token,
+              client: client,
+            );
+            latest = committed?.history;
+            if (!_closed) {
+              if (committed == null) {
+                latest = await _refresh(marker, _official, replyWriter: writer);
+              } else {
+                _project(committed.history, _official);
+              }
+            }
+            return committed;
+          } catch (_) {
+            // Failed edits can still append accounting evidence, and a fault
+            // after the journal commit must preserve the prepared route.
+            if (!_closed) {
+              latest = await _refresh(marker, _official, replyWriter: writer);
+            }
+            rethrow;
+          } finally {
+            if (prepared && discardRoute != null) {
+              await _discardUncommittedRoute(
+                writer,
+                edit,
+                latest,
+                discardRoute,
+              );
+            }
+          }
+        } finally {
+          _private.clear();
+        }
+      },
+      waiting: token,
+      expectedWorkspace: edit.expected.workspace,
+    );
+  }
+
+  Future<void> _discardUncommittedRoute(
+    ReplyHistoryWriter writer,
+    ReplyHistoryEdit edit,
+    Transcript? latest,
+    Future<void> Function() discard,
+  ) async {
+    try {
+      final history = latest ?? await writer.read(_session);
+      final committed = history.events.any(
+        (event) =>
+            event['type'] == 'replyRegenerated' &&
+            event['model'] == edit.modelBinding,
+      );
+      if (!committed) await discard();
+    } on FileSystemException catch (error) {
+      // If the journal or index is unavailable, leave the prepared record for
+      // recovery rather than replacing the original failure or cancellation.
+      debugPrint('Could not discard the uncommitted reply route: $error');
+    } on FormatException catch (error) {
+      debugPrint('Could not discard the uncommitted reply route: $error');
+    }
+  }
+
   bool _official = false;
   Set<String> _private = {};
   String _redact(String text) {
@@ -280,6 +501,44 @@ class AgentSession extends ChangeNotifier {
       text = text.replaceAll(value, '[redacted]');
     }
     return text;
+  }
+
+  Future<void> withCurrentHistory(Future<void> Function() action) =>
+      _exclusive((marker) async {
+        await _refresh(marker, _official);
+        await action();
+      });
+
+  VisibleReply? visibleReply(String runId) {
+    final body = conversation.replyBody(runId);
+    return body == null ? null : (body: body, version: _replyVersions[runId]);
+  }
+
+  VisibleReply? readVisibleReply(String expectedWorkspace, String runId) {
+    if (_closed ||
+        workspace.path != expectedWorkspace ||
+        (currentWorkspace?.call() ?? workspace.path) != expectedWorkspace) {
+      return null;
+    }
+    // The file journal exposes only complete committed rows, including when
+    // a different process is in the middle of appending a record.
+    final events = Session.history(_session.directory).toList();
+    if ((currentWorkspace?.call() ?? workspace.path) != expectedWorkspace) {
+      return null;
+    }
+    final projected = replyHistoryRevision?.sequence ?? 0;
+    final sequence = events.lastOrNull?['sequence'] as int? ?? 0;
+    if (sequence == projected) return visibleReply(runId);
+    final history = Transcript.fold(events);
+    if (!busy && history.sequence > projected) {
+      _project(history, _official);
+      notifyListeners();
+    }
+    final turn = history.visibleTurns
+        .where((turn) => turn.runId == runId)
+        .firstOrNull;
+    final body = turn?.answer;
+    return body == null ? null : (body: body, version: turn!.version);
   }
 
   Future<void> restore(bool official) => _exclusive((marker) async {
@@ -397,9 +656,12 @@ class AgentSession extends ChangeNotifier {
     try {
       return await _exclusive((marker) async {
         if (waiting.cancelled) return null;
-        _official = model.official;
-        final history = await _refresh(marker, model.official);
+        final history = await _refresh(marker, _official);
         if (waiting.cancelled) return null;
+        if (currentRoute case final resolve?) {
+          (model, thinking) = resolve();
+        }
+        _official = model.official;
         if (resume && target != _pause) {
           throw StateError('暂停目标已变更，请重新确认');
         }

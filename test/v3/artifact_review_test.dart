@@ -75,6 +75,18 @@ Future<void> openCard(WidgetTester t) async {
   );
 }
 
+Future<void> selectVersion(WidgetTester t, String label) async {
+  final header = find.byType(AideaArtifactHeader);
+  final segment = find.descendant(of: header, matching: find.text(label));
+  await t.ensureVisible(segment);
+  await t.pumpAndSettle();
+  await io(t, () async {
+    await t.tap(segment);
+    await t.pump();
+  });
+  await ui.flush(t, () => header.evaluate().isNotEmpty);
+}
+
 void main() {
   test('parallel approval decisions belong to their own steps', () {
     TimelineEntry event(
@@ -140,11 +152,9 @@ void main() {
         t.widget<AideaArtifactHeader>(find.byType(AideaArtifactHeader));
     final opened = header().version;
     expect(header().versions, ['v1', 'v2', 'v3']);
-    await t.tap(find.text('v2'));
-    await t.pumpAndSettle();
+    await selectVersion(t, 'v2');
     expect(header().version, 'v2');
-    await t.tap(find.text('v3'));
-    await t.pumpAndSettle();
+    await selectVersion(t, 'v3');
     final clicked = header().version;
 
     await t.pumpWidget(const SizedBox());
@@ -217,9 +227,12 @@ void main() {
     final button = t.getRect(more);
     await t.tap(more);
     await t.pumpAndSettle();
-    final menu = t.getRect(find.byType(AideaMenu<String>));
-    expect(menu.left, closeTo(button.left, 1));
-    expect(menu.top, closeTo(button.bottom + 8, 1));
+    final menu = t.getRect(
+      find.byWidgetPredicate((w) => w is AideaMenu<String>),
+    );
+    expect(menu.right, closeTo(button.right, 1));
+    expect(menu.left, lessThan(button.left));
+    expect(menu.top, closeTo(button.bottom + 6, 1));
     await t.tap(find.text('引用回复'));
     await t.pumpAndSettle();
     expect(composer().quote, '第一句。 第二句。');
