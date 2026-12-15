@@ -44,10 +44,42 @@ class _TasksState extends State<_Tasks> {
   String filter = '全部';
   bool loading = true;
   int unavailable = 0;
+  Timer? expiry;
+
+  // A disconnected plan has no stream timer to repaint its due state.
+  void watchDeadlines() {
+    expiry?.cancel();
+    final now = DateTime.now();
+    final deadlines =
+        widget.agent.sessions
+            .map((s) => s.plan)
+            .whereType<TaskPlan>()
+            .where((p) => !p.paused && p.next.isAfter(now))
+            .map((p) => p.next)
+            .toList()
+          ..sort();
+    if (deadlines.isNotEmpty) {
+      expiry = Timer(deadlines.first.difference(now), () {
+        if (mounted) {
+          setState(() {});
+          watchDeadlines();
+        }
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    expiry?.cancel();
+    widget.agent.removeListener(watchDeadlines);
+    super.dispose();
+  }
 
   @override
   void initState() {
     super.initState();
+    widget.agent.addListener(watchDeadlines);
+    watchDeadlines();
     load();
   }
 

@@ -377,8 +377,9 @@ class CapabilityService {
     if (result.state == ProbeState.online ||
         result.state == ProbeState.unauthorized) {
       final required = result.state == ProbeState.unauthorized;
-      if (settings.loginRequired(server.id) != required)
+      if (settings.loginRequired(server.id) != required) {
         await settings.recordLogin(server, required);
+      }
     }
     return result;
   }

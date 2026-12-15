@@ -99,8 +99,9 @@ class McpServer {
     // Only variable names can reach the serializable server descriptor.
     final env = Map<String, String>.from(json['env'] ?? {});
     if (env.isNotEmpty) {
-      if (values == null || env.values.any((value) => value.isEmpty))
+      if (values == null || env.values.any((value) => value.isEmpty)) {
         throw const FormatException('请检查环境变量');
+      }
       values.addAll(env);
       json = {
         ...json,

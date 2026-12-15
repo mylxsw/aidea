@@ -44,8 +44,9 @@ class BrowserLogin {
           body: body,
         )
         .timeout(const Duration(seconds: 15));
-    if (response.statusCode < 200 || response.statusCode >= 300)
+    if (response.statusCode < 200 || response.statusCode >= 300) {
       throw StateError('授权服务拒绝请求，请重新登录');
+    }
     return jsonDecode(response.body) as Map<String, dynamic>;
   }
 
@@ -58,8 +59,9 @@ class BrowserLogin {
     try {
       if (resource != notion && resource != slack) throw StateError('不支持此授权地址');
       if (resource == slack &&
-          (!broker.startsWith('https://') || clientId.isEmpty))
+          (!broker.startsWith('https://') || clientId.isEmpty)) {
         throw StateError('尚未配置 Slack 授权服务，请使用已授权的用户令牌');
+      }
       final base = Uri.parse(
         resource == notion ? 'https://mcp.notion.com' : broker,
       );
@@ -94,8 +96,9 @@ class BrowserLogin {
         r.response.headers.contentType = ContentType.text;
         r.response.write(valid ? '请返回 AIdea 查看授权结果。' : 'Invalid callback');
         await r.response.close();
-        if (valid && !_code.isCompleted)
+        if (valid && !_code.isCompleted) {
           _code.complete(params.containsKey('error') ? null : params['code']);
+        }
       });
       final common = {
         'client_id': clientId,

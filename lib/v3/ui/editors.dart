@@ -770,8 +770,9 @@ class _EditorState extends State<_Editor> {
   bool get browserSupported {
     if (type != McpType.streamableHttp ||
         variables.length != 1 ||
-        headers.length != 1)
+        headers.length != 1) {
       return false;
+    }
     final url = read('URL');
     final key = read('变量 ${variables.single}');
     return (url == BrowserLogin.notion || url == BrowserLogin.slack) &&
@@ -839,8 +840,9 @@ class _EditorState extends State<_Editor> {
         draft: values,
         timeout: const Duration(seconds: 15),
       );
-      if (reply.state == ProbeState.unauthorized)
+      if (reply.state == ProbeState.unauthorized) {
         throw StateError('需要登录 · HTTP 401，请重新授权');
+      }
       if (reply.state != ProbeState.online) {
         throw StateError('连接失败，请检查服务、授权和工作区');
       }

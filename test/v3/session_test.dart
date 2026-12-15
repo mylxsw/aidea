@@ -103,8 +103,9 @@ void main() {
           // Journal completion and index writes are separate transactions.
           final cleared = Completer<void>();
           void check() {
-            if (!cleared.isCompleted && agent.info(id).plan == null)
+            if (!cleared.isCompleted && agent.info(id).plan == null) {
               cleared.complete();
+            }
           }
 
           agent.addListener(check);
