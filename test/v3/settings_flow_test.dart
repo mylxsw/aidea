@@ -22,6 +22,14 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('返回统计'), findsOneWidget);
     expect(find.text('now'), findsNWidgets(2));
+    await t.tap(find.text('AIdea API Key'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('2026-12-14'), findsOneWidget);
+    expect(find.textContaining('sample-0000'), findsNothing);
+    expect(find.text('创建 API Key'), findsNothing);
+    await t.tap(find.text('新建 API Key'));
+    await t.pumpAndSettle();
+    expect(find.text('创建 API Key'), findsOneWidget);
     await t.tap(find.text('系统与诊断'));
     await t.pumpAndSettle();
     expect(find.text('复制诊断信息'), findsOneWidget);

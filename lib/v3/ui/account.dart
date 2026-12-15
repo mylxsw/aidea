@@ -382,7 +382,7 @@ class _AccountSettingsState extends State<_AccountSettings> {
   void manage(String? next) => setState(() {
     managing = true;
     rows = [];
-    error = action = verification = null;
+    error = verification = null;
     input.clear();
     code.clear();
     action = next;
@@ -561,7 +561,7 @@ class _AccountSettingsState extends State<_AccountSettings> {
         AideaButtonListItem(
           k.name,
           subtitle:
-              '•••• ${k.token.length > 4 ? k.token.substring(k.token.length - 4) : ""}',
+              '•••• ${k.token.length > 4 ? k.token.substring(k.token.length - 4) : ""} · ${k.createdAt == null ? "创建时间未知" : DateFormat("yyyy-MM-dd").format(k.createdAt!.toLocal())}',
           trailing: AideaIconButton(
             LucideIcons.trash2,
             tooltip: '删除',
@@ -781,7 +781,7 @@ class _AccountSettingsState extends State<_AccountSettings> {
             children: [
               AideaButtonListItem(
                 user?.displayName() ?? 'AIdea',
-                subtitle: '已登录 · ID ${user?.id ?? 0}',
+                subtitle: user == null ? '已登录' : '已登录 · ID ${user.id}',
                 chevron: true,
                 onPressed: () => manage(null),
               ),

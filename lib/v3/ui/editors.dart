@@ -85,7 +85,7 @@ class _EditorState extends State<_Editor> {
               }
             : name,
         placeholder: hint,
-        enabled: name != 'ID' || !editing,
+        enabled: !busy && (name != 'ID' || !editing),
         obscureText: secret,
         onChanged: (_) {
           if (!widget.mcp &&
@@ -567,6 +567,7 @@ class _EditorState extends State<_Editor> {
   int serial = 0;
   ProbeResult? discovery;
   bool jsonOpen = false;
+  bool serverEnabled = true;
   void assign(String key, String text) {
     fields.putIfAbsent(key, TextEditingController.new).text = text;
   }
@@ -585,6 +586,7 @@ class _EditorState extends State<_Editor> {
     discovery = null;
     result = error = null;
     type = next.type;
+    serverEnabled = next.enabled;
     assign('ID', next.id);
     assign('命令', next.command ?? '');
     assign('工作目录', next.cwd ?? '');
@@ -673,7 +675,7 @@ class _EditorState extends State<_Editor> {
     final next = McpServer(
       read('ID'),
       type,
-      enabled: server?.enabled ?? true,
+      enabled: serverEnabled,
       command: stdio ? read('命令') : null,
       cwd: stdio ? optional('工作目录') : null,
       args: stdio ? [for (final i in arguments) read('参数 $i')] : [],
@@ -960,12 +962,7 @@ class _EditorState extends State<_Editor> {
         Text('③  工具执行方式', style: context.type.heading),
         for (final tool in data.tools)
           AideaButtonListItem(
-            toolLabels[tool.name]?.$1 ??
-                switch (tool.name) {
-                  'list_repositories' => '列出仓库',
-                  'create_issue' => '创建议题',
-                  _ => tool.name,
-                },
+            _mcpLabel(tool.name),
             subtitle:
                 '${RegExp(r"^(read|list|get|search)_").hasMatch(tool.name) ? "查询" : "操作"} · ${tool.description}',
             trailing: _modeButton(

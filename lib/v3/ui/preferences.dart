@@ -884,7 +884,7 @@ class _PreferencesState extends State<_Preferences> {
                     : '连接失败',
               ),
               for (final tool in result.tools) ...[
-                Text(tool.name, style: context.type.control),
+                Text(_mcpLabel(tool.name), style: context.type.control),
                 Text(tool.description),
               ],
             ],
@@ -893,6 +893,18 @@ class _PreferencesState extends State<_Preferences> {
       ),
   ];
 }
+
+String _mcpLabel(String name) =>
+    toolLabels[name]?.$1 ??
+    switch (name) {
+      'list_repositories' => '列出仓库',
+      'create_issue' => '创建议题',
+      'list_issues' => '列出议题',
+      'search_repositories' => '搜索仓库',
+      'get_file_contents' => '读取文件内容',
+      'list_directory' => '浏览目录',
+      _ => name,
+    };
 
 IconData _toolIcon(String name) => switch (name) {
   'read_file' => LucideIcons.fileText,

@@ -72,6 +72,17 @@ class Fixture {
                   {'used': n, 'type': 'chat', 'created_at': 'now'},
               ],
             },
+            '/v1/api-keys' => {
+              'data': [
+                {
+                  'id': 1,
+                  'name': 'Workspace',
+                  'token': 'sample-0000',
+                  'status': 1,
+                  'created_at': '2026-12-14',
+                },
+              ],
+            },
             '/v1/notifications' => {
               'data': [],
               'last_id': 1,
