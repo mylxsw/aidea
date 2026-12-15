@@ -22,21 +22,19 @@ class _Preview {
   }
 
   _Preview reselect(_Preview next) {
-    if (path != next.path || version != next.version || answer != next.answer) {
-      return next;
+    if (path != next.path || answer != next.answer) return next;
+    if (version == next.version) {
+      if (answer == null) diskRefresh++;
+      return this;
     }
-    if (answer == null) diskRefresh++;
-    return this;
-  }
-
-  _Preview selectVersion(ArtifactVersion? version) {
-    final next = reselect(_Preview.file(path, version));
-    if (version != null && version == _displayedRevision?.$1) {
-      next._displayedRevision = _displayedRevision;
-      next.datasetView = datasetView;
-    }
+    // Keep the view until the next target's actual revision has been checked.
+    next._displayedRevision = _displayedRevision;
+    next.datasetView = datasetView;
     return next;
   }
+
+  _Preview selectVersion(ArtifactVersion? version) =>
+      reselect(_Preview.file(path, version));
 }
 
 Future<void> exportMarkdown(BuildContext context, String name, String body) =>
@@ -484,6 +482,11 @@ class _ArtifactDataset extends StatelessWidget {
   Widget build(BuildContext context) {
     final (chart: chart, page: requestedPage, metric: selectedMetric) = view;
     final defaultMetric = _defaultMetric(table);
+    final metricOrder = [
+      ?defaultMetric,
+      for (final column in table.metrics.keys)
+        if (column != defaultMetric) column,
+    ];
     final metric = table.metrics.containsKey(selectedMetric)
         ? selectedMetric
         : defaultMetric;
@@ -582,7 +585,7 @@ class _ArtifactDataset extends StatelessWidget {
                   spacing: 6,
                   runSpacing: 6,
                   children: [
-                    for (final column in table.metrics.keys)
+                    for (final column in metricOrder)
                       AideaArtifactMetricChip(
                         table.headers[column].isEmpty
                             ? '第 ${column + 1} 列'
@@ -619,7 +622,7 @@ class _ArtifactDataset extends StatelessWidget {
                       zero: position(0),
                       best: values[row] == best,
                     ),
-                  if (visible.isNotEmpty) ...[
+                  if (visible.isNotEmpty)
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       spacing: 10,
@@ -644,14 +647,6 @@ class _ArtifactDataset extends StatelessWidget {
                         ),
                       ],
                     ),
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: Text(
-                        series.lowerBetter ? '暖橙色 · 指标最低' : '暖橙色 · 指标最高',
-                        style: context.type.caption,
-                      ),
-                    ),
-                  ],
                 ],
               ),
             ),
@@ -673,7 +668,7 @@ class _ArtifactDataset extends StatelessWidget {
         if (table.metrics.isNotEmpty)
           Text(
             '自动识别出 ${table.metrics.length} 个数值列'
-            '（${table.metrics.keys.map((i) => table.headers[i].isEmpty ? '第 ${i + 1} 列' : table.headers[i]).join('、')}），可以直接切换成图表',
+            '（${metricOrder.map((i) => table.headers[i].isEmpty ? '第 ${i + 1} 列' : table.headers[i]).join('、')}），可以直接切换成图表',
             style: context.type.caption.copyWith(
               color: tone.labelTertiary,
               fontSize: 11.5,
@@ -719,17 +714,23 @@ class _DatasetBar extends StatelessWidget {
     builder: (context, constraints) {
       final c = context.colors;
       final compact = constraints.maxWidth < 320;
-      final scale = math.min(1.0, constraints.maxWidth / 220);
+      final valueWidth = math.min(constraints.maxWidth, compact ? 62.0 : 76.0);
+      final remaining = constraints.maxWidth - valueWidth;
+      final spacing = math.min(10.0, remaining / 4);
+      final nameWidth = math.min(
+        compact ? 92.0 : 132.0,
+        math.max(0.0, remaining - 2 * spacing - 24),
+      );
       final style = context.type.caption.copyWith(
         color: c.label,
         fontSize: compact ? 13 : 12.5,
         fontWeight: best ? FontWeight.w700 : FontWeight.w500,
       );
       return Row(
-        spacing: 10 * scale,
+        spacing: spacing,
         children: [
           SizedBox(
-            width: (compact ? 92.0 : 132.0) * scale,
+            width: nameWidth,
             child: Tooltip(
               message: label,
               child: Text(
@@ -781,14 +782,16 @@ class _DatasetBar extends StatelessWidget {
             ),
           ),
           SizedBox(
-            width: (compact ? 62.0 : 76.0) * scale,
+            width: valueWidth,
             child: Tooltip(
               message: value,
               child: Text(
                 value,
                 textAlign: TextAlign.right,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
+                maxLines: constraints.maxWidth < 220 ? null : 1,
+                overflow: constraints.maxWidth < 220
+                    ? null
+                    : TextOverflow.ellipsis,
                 style: style.copyWith(
                   color: best ? c.label : c.labelSecondary,
                   fontFeatures: AideaTypography.tabularFigures,

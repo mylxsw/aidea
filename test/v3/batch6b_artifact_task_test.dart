@@ -135,9 +135,9 @@ void main() {
       expect(find.byType(AideaDataTable), findsOneWidget);
       await tap(find.text('图表'));
       expect(find.byType(AideaDataTable), findsNothing);
-      expect(find.text('暖橙色 · 指标最高'), findsOneWidget);
+      expect(find.textContaining('· 越高越好'), findsOneWidget);
       await tap(find.text('重量'));
-      expect(find.text('暖橙色 · 指标最低'), findsOneWidget);
+      expect(find.textContaining('· 越低越好'), findsOneWidget);
       for (final name in ['导出 CSV', '导出 Markdown']) {
         await tap(find.byTooltip('导出'));
         await tap(find.text(name));

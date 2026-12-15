@@ -120,7 +120,7 @@ void main() {
     expect([next.title, next.version], [original.title, original.version]);
     final restored = [
       find.text('2 / 2').evaluate().isNotEmpty,
-      find.text('暖橙色 · 指标最低').evaluate().isNotEmpty,
+      find.textContaining('· 越低越好').evaluate().isNotEmpty,
       find.text('A-31').evaluate().isNotEmpty,
     ];
     if (find.byType(AideaDataTable).evaluate().isNotEmpty) {
@@ -152,7 +152,7 @@ void main() {
     expect(t.widget<AideaDataTable>(find.byType(AideaDataTable)).startRow, 0);
     expect(find.text('B-1'), findsOneWidget);
     await tap(t, find.text('图表'));
-    expect(find.text('暖橙色 · 指标最高'), findsOneWidget);
+    expect(find.textContaining('· 越高越好'), findsOneWidget);
     await t.pumpWidget(const SizedBox());
   });
 
@@ -166,7 +166,7 @@ void main() {
       await tap(t, find.text('表格'));
       expect(find.text('2 / 2'), findsOneWidget);
       await tap(t, find.text('图表'));
-      expect(find.text('暖橙色 · 指标最低'), findsOneWidget);
+      expect(find.textContaining('· 越低越好'), findsOneWidget);
       expect(find.text('A-31'), findsOneWidget);
       final m =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -195,7 +195,7 @@ void main() {
       expect(t.widget<AideaDataTable>(find.byType(AideaDataTable)).startRow, 0);
       expect(find.text('old-1'), findsOneWidget);
       await tap(t, find.text('图表'));
-      expect(find.text('暖橙色 · 指标最高'), findsOneWidget);
+      expect(find.textContaining('· 越高越好'), findsOneWidget);
       await t.pumpWidget(const SizedBox());
     },
   );

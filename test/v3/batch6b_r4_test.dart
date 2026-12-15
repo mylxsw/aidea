@@ -123,7 +123,7 @@ void main() {
           expect(current().subtitle, 'v1 · 磁盘内容与记录版本一致');
           expect(find.text('A-31'), findsOneWidget);
           expect(find.text('2 / 2'), findsOneWidget);
-          expect(find.text('暖橙色 · 指标最低'), findsOneWidget);
+          expect(find.textContaining('· 越低越好'), findsOneWidget);
         }
         if (hide) {
           await tap(find.byTooltip('检视面板'));
@@ -234,7 +234,7 @@ void main() {
       expect(current(t).subtitle, 'v1 · 历史版本 · 与当前磁盘内容不同');
       expect(find.text('A-31'), findsOneWidget);
       expect(find.text('2 / 2'), findsOneWidget);
-      expect(find.text('暖橙色 · 指标最低'), findsOneWidget);
+      expect(find.textContaining('· 越低越好'), findsOneWidget);
 
       await review.selectVersion(t, 'v2');
       expect(current(t).subtitle, 'v2 · 磁盘内容与记录版本一致');
@@ -242,7 +242,7 @@ void main() {
       expect(t.widget<AideaDataTable>(find.byType(AideaDataTable)).startRow, 0);
 
       await r2.tap(t, find.text('图表'));
-      expect(find.text('暖橙色 · 指标最高'), findsOneWidget);
+      expect(find.textContaining('· 越高越好'), findsOneWidget);
       await t.pumpWidget(const SizedBox());
     },
     variant: platform,
@@ -364,7 +364,7 @@ void main() {
       expect(current(t).subtitle, 'v1 · 历史版本 · 与当前磁盘内容不同');
       expect(find.text('A-31'), findsOneWidget);
       expect(find.text('2 / 2'), findsOneWidget);
-      expect(find.text('暖橙色 · 指标最低'), findsOneWidget);
+      expect(find.textContaining('· 越低越好'), findsOneWidget);
       await t.pumpWidget(const SizedBox());
     },
   );

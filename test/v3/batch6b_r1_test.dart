@@ -105,7 +105,7 @@ void main() {
         )
         .map((w) => w.data)
         .toList();
-    final min = find.text('暖橙色 · 指标最低').evaluate().isNotEmpty;
+    final min = find.textContaining('· 越低越好').evaluate().isNotEmpty;
     final ranked = [
       '联想小新 Pro 14',
       '华硕灵耀 14 Air',

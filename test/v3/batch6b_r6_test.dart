@@ -142,7 +142,7 @@ void main() {
         src(export),
         find.text('2 / 2').evaluate().isNotEmpty,
         find.text('B-31').evaluate().isNotEmpty,
-        find.text('暖橙色 · 指标最低').evaluate().isNotEmpty,
+        find.textContaining('· 越低越好').evaluate().isNotEmpty,
       ];
       if (route == 'live') {
         await r5.open(t, r5.tab('当前'));

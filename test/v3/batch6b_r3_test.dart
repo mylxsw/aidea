@@ -199,7 +199,7 @@ void main() {
     await ui.flush(t, () => header.evaluate().isNotEmpty);
     expect(current().version, 'v1');
     expect(find.text('2 / 2'), findsOneWidget);
-    expect(find.text('暖橙色 · 指标最低'), findsOneWidget);
+    expect(find.textContaining('· 越低越好'), findsOneWidget);
 
     await io(t, () async {
       save(2, 'B');
@@ -224,7 +224,7 @@ void main() {
       find.text('B-1').evaluate().length,
       find.text('B-31').evaluate().length,
       find.text('2 / 2').evaluate().length,
-      find.text('暖橙色 · 指标最低').evaluate().length,
+      find.textContaining('· 越低越好').evaluate().length,
     ];
     await t.pumpWidget(const SizedBox());
     expect(state, [0, 1, 0, 0, 0]);
@@ -273,7 +273,7 @@ void main() {
     await review.openCard(t);
     expect(find.text('2 / 2'), findsOneWidget);
     expect(find.text('A-31'), findsOneWidget);
-    expect(find.text('暖橙色 · 指标最低'), findsOneWidget);
+    expect(find.textContaining('· 越低越好'), findsOneWidget);
     await review.selectVersion(t, 'v1');
     expect(find.text('older-1'), findsOneWidget);
     expect(find.text('1 / 2'), findsOneWidget);
@@ -370,7 +370,7 @@ void main() {
       expect(current().versions, ['v1', 'v2']);
       expect(find.text('A-31'), findsOneWidget);
       expect(find.text('2 / 2'), findsOneWidget);
-      expect(find.text('暖橙色 · 指标最低'), findsOneWidget);
+      expect(find.textContaining('· 越低越好'), findsOneWidget);
 
       await review.selectVersion(t, 'v2');
       expect(current().subtitle, 'v2 · 磁盘内容与记录版本一致');

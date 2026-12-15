@@ -373,7 +373,9 @@ class _CodeState extends State<AideaCodeBlock> {
     r'''//[^\n]*|#[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\b(?:async|await|import|from|return|const|let|var|final|void|def|class|if|else|for|while|function|func|int|String|true|false|null|print|\d+(?:\.\d+)?)\b''',
   );
   static final sourceTokens = RegExp(
-    '${tokens.pattern}|${r"(\b[A-Za-z_]\w*)(?=[ \t]*\()"}',
+    '${tokens.pattern}'
+    r'|\b(?:in|elif|with|as|not|and|or|None|True|False|try|except|raise|continue|break|lambda|pass)\b'
+    r'|(\b[A-Za-z_]\w*)(?=[ \t]*\()',
   );
 
   @override
@@ -418,18 +420,23 @@ class _CodeState extends State<AideaCodeBlock> {
       sourcePreview ? sourceTokens : tokens,
       onMatch: (match) {
         final token = match[0]!;
+        final comment = token.startsWith('/') || token.startsWith('#');
         final color = switch (token[0]) {
-          '/' || '#' => c.labelSecondary,
+          '/' || '#' => sourcePreview ? c.labelTertiary : c.labelSecondary,
           '"' || "'" => c.isDark ? const Color(0xFFFF8A70) : const Color(0xFFB8401B),
-          _ when double.tryParse(token) != null => c.isDark ? const Color(0xFFD9C97C) : c.blue,
+          _ when double.tryParse(token) != null =>
+            c.isDark ? const Color(0xFFD9C97C) : (sourcePreview ? const Color(0xFF1C5FCF) : c.blue),
           _ when sourcePreview && match[1] != null =>
             c.isDark ? const Color(0xFF6BD1C6) : const Color(0xFF2F7D86),
-          _ => c.isDark ? const Color(0xFFFF7AB2) : c.purple,
+          _ => c.isDark ? const Color(0xFFFF7AB2) : (sourcePreview ? const Color(0xFFAD3DA4) : c.purple),
         };
         spans.add(
           TextSpan(
             text: token,
-            style: TextStyle(color: color),
+            style: TextStyle(
+              color: color,
+              fontStyle: sourcePreview && comment ? FontStyle.italic : null,
+            ),
           ),
         );
         return '';
