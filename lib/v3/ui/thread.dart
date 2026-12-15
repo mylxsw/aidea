@@ -44,11 +44,15 @@ class _Thread extends StatelessWidget {
   final ModelDescriptor model;
   final ValueChanged<_Preview?> onPreview;
   final _Preview? preview;
+
   final ValueChanged<String> suggest, onQuote;
   final AgentService agent;
   final String id;
   final VoidCallback account, reauthenticate, start;
   final Widget models;
+  void openPreview(_Preview target) =>
+      onPreview(preview?.reselect(target) ?? target);
+
   @override
   Widget build(BuildContext context) {
     final c = session.conversation;
@@ -84,8 +88,31 @@ class _Thread extends StatelessWidget {
                   ),
                 ),
               ...userMessage(m.text),
+              if (c.deletedReply(m.runId) case final deletion?)
+                if (session.replyHistoryRevision case final revision?)
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: AideaButton(
+                      '撤销删除回复',
+                      size: AideaSize.small,
+                      role: AideaButtonRole.text,
+                      onPressed: session.busy || c.status == 'paused'
+                          ? null
+                          : () => guard(context, () async {
+                              final app = context
+                                  .findAncestorWidgetOfExactType<Desktop>()!
+                                  .app;
+                              await app.undoReply(id, revision, deletion);
+                            }),
+                    ),
+                  ),
               if (events[m.runId] case final list?)
-                ...activity(list, c, messages.last.runId == m.runId),
+                ...activity(
+                  list,
+                  c,
+                  messages.last.runId == m.runId,
+                  taskIntentSummary(_attachmentMessage(m.text)?.text ?? m.text),
+                ),
             ] else
               answer(
                 context,
@@ -170,47 +197,105 @@ class _Thread extends StatelessWidget {
       ),
       _ => null,
     };
-    final level = response == null
-        ? null
-        : session.conversation.levelOf(response);
     // A balance refresh includes other sessions. Only show a per-response receipt.
     final cost = response?.data['usage']?['wisdomFruit'];
     final idle = !session.busy && session.conversation.status != 'paused';
     final canPrompt = idle && last;
-    void previewAnswer() => onPreview(_Preview.answer(m));
+    final reply = _Preview.answer(session, m.runId);
+    final displayedReply = session.visibleReply(m.runId);
+    String? visibleBody() =>
+        reply.readReply(session, session.workspace.path)?.body;
+    Future<void> copyAnswer() => guard(context, () async {
+      final body = visibleBody();
+      if (!context.mounted || body == null) return;
+      await Clipboard.setData(ClipboardData(text: body));
+      if (context.mounted) AideaHudOverlay.of(context).show('已复制');
+    });
+    final app = context.findAncestorWidgetOfExactType<Desktop>()!.app;
+    final revision = session.replyHistoryRevision;
+    final canEdit = idle && app.canEditReplies && revision != null;
+    final canRetry = prompt != null && !events.any((e) => e.toolCallId != null);
+    final replyModel = origin ?? model;
+    final alternateModels =
+        [
+              if (app.account.signedIn) ...app.settings.catalog,
+              ...app.settings.customModels.where(
+                (m) => app.settings.providers.any((p) => p.id == m.provider),
+              ),
+            ]
+            .where(
+              (m) => (m.provider, m.id) != (replyModel.provider, replyModel.id),
+            )
+            .take(4)
+            .toList();
+    Future<void> retryWith(
+      ModelDescriptor selected, {
+      bool adoptModel = false,
+    }) => guard(context, () async {
+      await app.regenerateReply(
+        id,
+        revision!,
+        m.runId,
+        selected,
+        adoptModel: adoptModel,
+      );
+    });
+    Future<void> deleteAnswer() => guard(context, () async {
+      final hud = AideaHudOverlay.of(context);
+      final operation = await app.deleteReply(id, revision!, m.runId);
+      if (!context.mounted || operation == null) return;
+      final deletedAt = session.replyHistoryRevision!;
+      hud.show(
+        '已删除这条回复',
+        action: AideaButton(
+          '撤销',
+          role: AideaButtonRole.text,
+          size: AideaSize.small,
+          onPressed: () => guard(context, () async {
+            if (await app.undoReply(id, deletedAt, operation)) hud.dismiss();
+          }),
+        ),
+      );
+    });
     return AideaMessageActions(
-      alwaysVisible: true,
+      alwaysVisible: last,
       meta: origin == null
           ? null
           : AideaMessageMeta(
               provider: modelMark(origin),
               model: origin.name ?? origin.id,
-              thinking: level?.label,
               byok: !origin.official,
               cost: cost is int && cost >= 0 ? cost : null,
             ),
       actions: {
-        AideaMessageAction.copy: () =>
-            Clipboard.setData(ClipboardData(text: m.text)),
-        if (idle && prompt != null)
-          AideaMessageAction.retry: () => guard(context, () async {
-            if (await showAideaDialog(
-                      context,
-                      title: '重新发送这条请求？',
-                      message: '将在当前对话中再次发送，可能重复执行工具并产生费用。',
-                      confirm: '重新发送',
-                    ) !=
-                    true ||
-                !context.mounted) {
-              return;
-            }
-            await agent.send(id, prompt);
-          }),
+        AideaMessageAction.copy: copyAnswer,
+        if (canEdit && canRetry)
+          AideaMessageAction.retry: () => retryWith(replyModel),
       },
       onMoreMenu: (anchor) async {
-        final action = await showAideaMenu<String>(
+        final action = await showAideaTrailingMenu<String>(
           anchor,
+          providers: {
+            if (idle && canRetry)
+              for (final (index, candidate) in alternateModels.indexed)
+                'retry:$index': modelMark(candidate),
+          },
           items: [
+            if (idle && canRetry && alternateModels.isNotEmpty) ...[
+              const AideaMenuEntry.header('用其他模型重试'),
+              for (final (index, candidate) in alternateModels.indexed)
+                AideaMenuEntry(
+                  candidate.name ?? candidate.id,
+                  value: 'retry:$index',
+                  disabled: !canEdit,
+                ),
+              const AideaMenuEntry.divider(),
+            ],
+            const AideaMenuEntry(
+              '复制为 Markdown',
+              icon: LucideIcons.copy,
+              value: 'copy',
+            ),
             const AideaMenuEntry(
               '预览回复',
               icon: LucideIcons.panelRight,
@@ -227,22 +312,65 @@ class _Thread extends StatelessWidget {
                 icon: LucideIcons.quote,
                 value: 'quote',
               ),
+            if (idle)
+              AideaMenuEntry(
+                '删除这条回复',
+                icon: LucideIcons.trash2,
+                value: 'delete',
+                danger: true,
+                disabled: !canEdit,
+              ),
           ],
         );
         if (!context.mounted) return;
-        if (action == 'preview') previewAnswer();
-        if (action == 'export') exportMarkdown(context, 'AIdea.md', m.text);
-        if (action == 'quote') onQuote(m.text);
+        if (canEdit && action == 'delete') {
+          await deleteAnswer();
+          return;
+        }
+        if (canEdit && action != null && action.startsWith('retry:')) {
+          await retryWith(
+            alternateModels[int.parse(action.substring(6))],
+            adoptModel: true,
+          );
+          return;
+        }
+        if (action == 'copy') {
+          await copyAnswer();
+          return;
+        }
+        if (action == null) return;
+        await guard(context, () async {
+          final body = visibleBody();
+          if (!context.mounted || body == null) return;
+          if (action == 'preview') openPreview(reply);
+          if (action == 'export') {
+            await exportMarkdown(context, reply.path, body);
+          }
+          if (action == 'quote') onQuote(body);
+        });
       },
       suggestions: {
         if (canPrompt)
           for (final label
-              in m.text.contains('|')
+              in AideaTableData.fromMarkdown(m.text) != null ||
+                      (m.text.contains('|') &&
+                          ReportSeries.parse(m.text) != null)
                   ? ['分析变化趋势', '整理成周报']
                   : ['提炼关键要点', '列出下一步行动'])
             label: () => suggest(label),
       },
-      child: AideaMarkdownBody(m.text, onQuote: onQuote),
+      child: AideaMarkdownBody(
+        m.text,
+        onQuote: onQuote,
+        canCopyCode: () =>
+            context.mounted &&
+            displayedReply?.body == m.text &&
+            reply.canCopyReplyCode(
+              session,
+              session.workspace.path,
+              displayedReply,
+            ),
+      ),
     );
   }
 
@@ -250,6 +378,7 @@ class _Thread extends StatelessWidget {
     List<TimelineEntry> list,
     Conversation c,
     bool latest,
+    String intent,
   ) sync* {
     final tools = <TimelineEntry>[];
     final status = latest ? c.status : null;
@@ -259,7 +388,7 @@ class _Thread extends StatelessWidget {
         continue;
       }
       if (tools.isNotEmpty) {
-        yield* tasks(tools, status, c);
+        yield* tasks(tools, status, c, intent);
         tools.clear();
       }
       if (c.thought(e) case final thought?) {
@@ -271,7 +400,7 @@ class _Thread extends StatelessWidget {
         );
       }
     }
-    if (tools.isNotEmpty) yield* tasks(tools, status, c);
+    if (tools.isNotEmpty) yield* tasks(tools, status, c, intent);
   }
 
   Iterable<Widget> userMessage(String message) sync* {
@@ -285,7 +414,7 @@ class _Thread extends StatelessWidget {
             for (final path in parsed.files)
               AideaAttachmentChip(
                 path,
-                onPreview: () => onPreview(_Preview.file(path)),
+                onPreview: () => openPreview(_Preview.file(path)),
               ),
           ]),
           if (parsed.text.isNotEmpty)
@@ -301,12 +430,14 @@ class _Thread extends StatelessWidget {
     List<TimelineEntry> entries,
     String? status,
     Conversation c,
+    String intent,
   ) sync* {
     final steps = taskSteps(entries, status);
+    if (steps.isEmpty) return;
     final states = steps.map((s) => s.status).toSet();
     yield AideaTaskCard(
       key: ValueKey(entries.first.toolCallId),
-      title: '工具调用',
+      title: intent,
       steps: steps,
       progress: AideaTaskStep.overallProgress(steps),
       status: [
@@ -316,6 +447,7 @@ class _Thread extends StatelessWidget {
         AideaTaskStatus.failed,
         AideaTaskStatus.denied,
         AideaTaskStatus.done,
+        AideaTaskStatus.skipped,
       ].firstWhere(states.contains),
     );
     final requested = entries
@@ -353,7 +485,7 @@ class _Thread extends StatelessWidget {
         selected:
             preview?.path == path &&
             preview?.version?.sequence == version?.sequence,
-        onPressed: () => onPreview(target),
+        onPressed: () => openPreview(target),
       );
     }
   }
@@ -362,52 +494,118 @@ class _Thread extends StatelessWidget {
     final proposal = item.proposal;
     final arguments = proposal['arguments'] as Map? ?? {};
     final scope = proposal['offeredScope'];
-    final scopeLabel = switch (scope) {
-      {'kind': 'path', 'path': String path, 'match': 'exact'} => '仅限 $path',
-      _ => jsonEncode(scope),
+    final pathScope = switch (scope) {
+      {'kind': 'path', 'path': String path, 'match': 'exact'} => path,
+      _ => null,
     };
+    final scopeDetails =
+        item.supportsSession && scope != null && pathScope == null
+        ? const JsonEncoder.withIndent('  ').convert(scope)
+        : null;
+    final name = proposal['name'] as String?;
+    final terminal = name == 'run_command' || name == 'run_shell';
     final details = <String, String>{};
-    // Never let a tool argument hide another argument or an authorization scope.
-    void addDetail(String name, String value) {
+    final longContent = <String, String>{};
+    // Keep overlapping names visible, including permission scopes.
+    void addDetail(Map<String, String> target, String name, String value) {
       var key = name;
-      for (var n = 2; details.containsKey(key); n++) {
+      for (var n = 2; target.containsKey(key); n++) {
         key = '$name ($n)';
       }
-      details[key] = value;
+      target[key] = value;
     }
 
     for (final entry in arguments.entries) {
-      final key =
-          const {
-            'path': '文件',
-            'content': '内容',
-            'command': '命令',
-            'args': '参数',
-            'oldText': '原文',
-            'newText': '替换为',
-            'expectedVersion': '原版本',
-          }[entry.key] ??
-          entry.key.toString();
+      final key = entry.key;
+      final value = entry.value is String
+          ? entry.value as String
+          : jsonEncode(entry.value);
+      if (terminal &&
+          (key == 'command' || key == 'executable' || key == 'args')) {
+        continue;
+      }
+      if ({'content', 'oldText', 'newText'}.contains(key) &&
+          entry.value is String) {
+        final label = const {
+          'content': '内容',
+          'oldText': '原文',
+          'newText': '替换为',
+        }[key]!;
+        addDetail(longContent, label, value);
+        if (key == 'content') {
+          addDetail(details, '大小', '${utf8.encode(value).length} 字节');
+        }
+        continue;
+      }
       addDetail(
-        key,
-        entry.value is String ? entry.value : jsonEncode(entry.value),
+        details,
+        const {
+              'path': '位置',
+              'cwd': '工作目录',
+              'args': '参数',
+              'expectedVersion': '原版本',
+              'env': '环境变量',
+              'timeoutMs': '超时（毫秒）',
+              'network': '网络',
+              'background': '后台运行',
+            }[key] ??
+            key.toString(),
+        value,
       );
     }
-    if (proposal['launchPreview'] case final preview?) {
-      addDetail('启动预览', preview.toString());
+    if (terminal && !arguments.containsKey('cwd')) {
+      addDetail(details, '工作目录', session.workspace.path);
     }
-    if (item.supportsSession && scope != null) addDetail('本会话放行范围', scopeLabel);
-    final c = context.colors;
-    final colors = [c.accent, c.blue, c.positive, c.purple];
+    if (proposal['launchPreview'] case final preview?) {
+      addDetail(
+        details,
+        '启动预览',
+        preview is String ? preview : jsonEncode(preview),
+      );
+    }
+    if (item.supportsSession && scope != null) {
+      final summary = switch (scope) {
+        {'kind': 'shell'} => '仅限此命令、工作目录和网络权限',
+        {'kind': 'command'} => '程序、参数匹配条件和执行环境',
+        _ => '仅限下方详细范围',
+      };
+      addDetail(
+        details,
+        '本会话放行范围',
+        pathScope == null ? summary : '仅限 $pathScope',
+      );
+    }
+    final command = switch (name) {
+      'run_shell' => arguments['command']?.toString(),
+      'run_command' => [
+        if (arguments.containsKey('executable'))
+          arguments['executable'].toString(),
+        if (arguments.containsKey('args')) jsonEncode(arguments['args']),
+      ].join(' '),
+      _ => null,
+    };
+    final impact = switch (name) {
+      'write_file' => '创建文件，或覆盖同名文件。',
+      'edit_file' => '替换现有文件中的指定内容。',
+      'delete_file' => '删除指定文件。',
+      'run_command' || 'run_shell' => '命令可能修改文件或启动进程。',
+      'read_file' => '读取指定文件。',
+      _ => '按上方参数执行操作。',
+    };
     return AideaConfirmCard(
       key: ObjectKey(item),
       title: toolSummary(proposal),
-      tool: proposal['name'],
+      tool: toolDisplayName(name),
       details: details,
-      detailColors: {
-        for (final (i, k) in details.keys.indexed) k: colors[i % colors.length],
-      },
-      safetyNote: '请核对操作与目标，批准仅限本次',
+      longContent: longContent,
+      highlightPythonContent:
+          name == 'write_file' &&
+          arguments['path'] is String &&
+          _sourceLanguage(arguments['path'] as String) == 'Python',
+      command: command,
+      sessionScopeDetails: scopeDetails,
+      impact: impact,
+      undo: name == 'read_file' ? null : '操作完成后不会自动撤销。',
       onApproveSession: item.supportsSession
           ? () => session.decide(item, Decision.session)
           : null,
@@ -504,16 +702,11 @@ class _InspectorState extends State<_Inspector> {
       return _ArtifactPreview(
         root!,
         target,
-        c,
+        widget.session!,
         widget.select,
         widget.onQuote,
         widget.close,
-        key: ValueKey((
-          root,
-          target.path,
-          target.answer,
-          c.artifacts[target.path],
-        )),
+        key: ValueKey((root, target.path, target.reply, c)),
       );
     }
     final signature = jsonEncode([
@@ -768,17 +961,20 @@ class _MessageListState extends State<_MessageList> {
 }
 
 String toolSummary(Map proposal) {
-  final path = proposal['arguments']?['path'] ?? '';
-  return switch (proposal['name']) {
-    'write_file' => '写入文件 $path',
-    'edit_file' => '编辑文件 $path',
-    'delete_file' => '删除文件 $path',
-    'read_file' => '读取文件 $path',
-    'run_command' || 'run_shell' => '运行命令',
-    'mcp_discover' => '获取 MCP 服务器的工具列表',
-    'ask_user' => '询问用户',
-    _ => '调用工具 ${proposal['name']}',
-  };
+  final name = proposal['name'] as String?;
+  final path = proposal['arguments']?['path'];
+  if (path is String &&
+      path.isNotEmpty &&
+      const {
+        'write_file',
+        'edit_file',
+        'delete_file',
+        'read_file',
+      }.contains(name)) {
+    return '${toolDisplayName(name)} $path';
+  }
+  if (name == 'run_shell' || name == 'run_command') return '运行命令';
+  return toolDisplayName(name);
 }
 
 AideaTaskStatus? taskStatus(AgentSession? session) {
@@ -802,33 +998,51 @@ double taskProgress(AgentSession session) {
 }
 
 List<AideaTaskStep> taskSteps(Iterable<TimelineEntry> entries, String? status) {
-  final latest = {for (final e in entries) e.toolCallId: e};
+  final latest = <String?, TimelineEntry>{};
+  final original = <String?, TimelineEntry>{};
+  for (final entry in entries) {
+    original.putIfAbsent(entry.toolCallId, () => entry);
+    latest[entry.toolCallId] = entry;
+  }
   return latest.values.map((e) {
-    final result = e.data['result']?['status'];
+    final result = e.data['result'];
+    final resultStatus = result is Map ? result['status'] : null;
     final state = switch (e.kind) {
       TimelineKind.approvalRequested when status == 'running' =>
         AideaTaskStatus.waitingConfirm,
       TimelineKind.approvalDecided when e.data['approved'] == false =>
         AideaTaskStatus.denied,
-      TimelineKind.toolFinished => switch (result) {
+      TimelineKind.toolFinished => switch (resultStatus) {
         'answered' ||
         'declined' when e.tool == 'ask_user' => AideaTaskStatus.done,
         null || 'ok' => AideaTaskStatus.done,
         'denied' => AideaTaskStatus.denied,
+        'skipped' => AideaTaskStatus.skipped,
         _ => AideaTaskStatus.failed,
       },
       _ =>
         status == 'running' ? AideaTaskStatus.running : AideaTaskStatus.paused,
     };
+    final before = original[e.toolCallId]!;
+    final proposal = {...before.data, ...e.data};
+    final reason = result is Map ? result['reason'] : null;
+    final detail = switch (resultStatus) {
+      'skipped' when reason is String && reason.isNotEmpty => '已跳过 · $reason',
+      'declined' || 'skipped' => '已跳过',
+      _ => state.label,
+    };
+    final tool = proposal['name'] as String?;
     return AideaTaskStep(
-      toolSummary(e.data),
+      toolSummary(proposal),
       state,
-      tool: e.tool,
-      detail: result == 'declined' ? '已跳过' : state.label,
+      tool: tool,
+      toolLabel: toolDisplayName(tool),
+      detail: detail,
       description: [
-        for (final arg in (e.data['arguments'] as Map? ?? {}).entries)
+        if (proposal['name'] case final String name) name,
+        for (final arg in (proposal['arguments'] as Map? ?? {}).entries)
           '${arg.key}: ${arg.value.toString().characters.take(200)}',
-        result ?? state.label,
+        detail,
       ].join('\n'),
     );
   }).toList();

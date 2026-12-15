@@ -4,11 +4,14 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../../foundation/action.dart';
 import '../../theme/aidea_theme.dart';
 import '../../tokens/colors.dart';
 import '../../tokens/metrics.dart';
 import '../controls/buttons.dart';
 import '../controls/selection.dart';
+import '../overlays/presentation.dart';
+import 'message_parts.dart';
 
 /// Version, clipboard and export actions belong to the host of the preview.
 class AideaArtifactHeader extends StatelessWidget {
@@ -22,8 +25,11 @@ class AideaArtifactHeader extends StatelessWidget {
     this.versions = const [],
     this.version,
     this.onVersionChanged,
+    this.copyTooltip = '复制为 Markdown',
+    this.exportFormats = const {},
   });
-  final String title, subtitle;
+  final String title, subtitle, copyTooltip;
+  final Map<String, VoidCallback> exportFormats;
   final VoidCallback? onCopyMarkdown, onExport;
   final VoidCallback onClose;
   final List<String> versions;
@@ -62,8 +68,26 @@ class AideaArtifactHeader extends StatelessWidget {
             onChanged: onVersionChanged,
             style: AideaSegmentStyle.flat,
           ),
-        AideaIconButton(LucideIcons.copy, tooltip: '复制为 Markdown', iconSize: 15, onPressed: onCopyMarkdown),
-        AideaIconButton(LucideIcons.download, tooltip: '导出', iconSize: 15, onPressed: onExport),
+        AideaIconButton(LucideIcons.copy, tooltip: copyTooltip, iconSize: 15, onPressed: onCopyMarkdown),
+        Builder(
+          builder: (anchor) => AideaIconButton(
+            LucideIcons.download,
+            tooltip: '导出',
+            iconSize: 15,
+            onPressed: exportFormats.isEmpty
+                ? onExport
+                : () async {
+                    final format = await showAideaTrailingMenu(
+                      anchor,
+                      items: [
+                        for (final name in exportFormats.keys)
+                          AideaMenuEntry('导出 $name', icon: LucideIcons.download, value: name),
+                      ],
+                    );
+                    if (anchor.mounted) exportFormats[format]?.call();
+                  },
+          ),
+        ),
         AideaIconButton.close(onPressed: onClose),
       ],
     );
@@ -84,6 +108,109 @@ class AideaArtifactHeader extends StatelessWidget {
                 ],
               );
       },
+    );
+  }
+}
+
+/// Table and chart controls for an artifact dataset.
+class AideaArtifactViewToggle extends StatelessWidget {
+  const AideaArtifactViewToggle({super.key, required this.chart, required this.onChanged});
+
+  final bool chart;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.aidea;
+    final c = t.colors;
+    return DecoratedBox(
+      decoration: BoxDecoration(color: c.fillSecondary, borderRadius: t.radii.pill),
+      child: Padding(
+        padding: const EdgeInsets.all(2),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final (data, icon, label) in [
+              (false, LucideIcons.table, '表格'),
+              (true, LucideIcons.chartLine, '图表'),
+            ])
+              Flexible(
+                child: AideaAction(
+                  selected: chart == data,
+                  onPressed: () => onChanged(data),
+                  child: AnimatedContainer(
+                    duration: t.motion.feedback,
+                    constraints: const BoxConstraints(minHeight: 26),
+                    padding: const EdgeInsets.symmetric(horizontal: 9),
+                    decoration: BoxDecoration(
+                      color: chart == data ? (c.isDark ? Colors.white.withValues(alpha: .16) : c.card) : null,
+                      border: Border.all(color: chart == data ? c.hairline : Colors.transparent, width: .5),
+                      borderRadius: t.radii.pill,
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      spacing: 5,
+                      children: [
+                        Icon(icon, size: 12, color: c.labelSecondary),
+                        Flexible(
+                          child: Text(
+                            label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: t.typography.control.copyWith(
+                              color: chart == data ? c.label : c.labelSecondary,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Compact metric selector for the artifact chart toolbar.
+class AideaArtifactMetricChip extends StatelessWidget {
+  const AideaArtifactMetricChip(this.label, {super.key, required this.selected, required this.onPressed});
+
+  final String label;
+  final bool selected;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.aidea;
+    final c = t.colors;
+    return AideaAction(
+      selected: selected,
+      onPressed: onPressed,
+      child: AnimatedContainer(
+        duration: t.motion.feedback,
+        constraints: const BoxConstraints(minHeight: 24),
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        decoration: BoxDecoration(
+          borderRadius: t.radii.pill,
+          color: selected ? c.label : c.fillSecondary,
+          border: selected ? null : Border.all(color: c.hairline, width: .5),
+        ),
+        child: Align(
+          widthFactor: 1,
+          child: Text(
+            label,
+            style: t.typography.caption.copyWith(
+              color: selected ? c.bg : c.label,
+              fontSize: 12,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import 'package:aidea_design/reasoning.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show StringCharacters;
 import 'package:flutter_agent_harness/harness.dart';
 import '../models/router.dart';
 
@@ -59,6 +60,33 @@ class TimelineEntry {
   int? get outputTokens => data['usage']?['outputTokens'];
   DateTime? get at => DateTime.tryParse(data['at'] ?? '');
 }
+
+String taskIntentSummary(String prompt) {
+  final sentence = prompt
+      .split(RegExp(r'[\r\n。！？!?]'))
+      .map((part) => part.trim())
+      .firstWhere((part) => part.isNotEmpty, orElse: () => '');
+  final intent = sentence.replaceFirst(RegExp(r'^(请帮我|帮我|请你|麻烦你|请)\s*'), '');
+  if (intent.isEmpty) return '处理请求';
+  final characters = intent.characters;
+  return characters.length > 42 ? '${characters.take(42)}…' : intent;
+}
+
+String toolDisplayName(String? name) => switch (name) {
+  'write_file' || 'files.write' => '写入文件',
+  'edit_file' || 'files.edit' => '编辑文件',
+  'delete_file' || 'files.delete' => '删除文件',
+  'read_file' || 'files.read' => '读取文件',
+  'list_dir' => '列出文件',
+  'glob_files' => '按模式查找文件',
+  'search_text' => '搜索文本',
+  'run_code' || 'execute_code' || 'code.execute' => '代码执行',
+  'run_command' || 'run_shell' || 'shell.run' => '终端命令',
+  'mcp_discover' => '获取工具列表',
+  'mcp_call' => '调用外部工具',
+  'ask_user' => '询问用户',
+  _ => '调用工具',
+};
 
 typedef Thought = ({
   String runId,
@@ -135,12 +163,97 @@ class Conversation extends ChangeNotifier {
   int get inputTokens => _usage.values.fold(0, (n, u) => n + u.input);
   int get outputTokens => _usage.values.fold(0, (n, u) => n + u.output);
   String? _status, _error;
+  bool hasCompletedReply(Transcript history, String runId) =>
+      history.finishes[runId]?['status'] == 'completed' &&
+      _messages.any((m) => m.runId == runId && m.role == 'assistant');
+
+  bool replyUsedTools(Transcript history, String runId) => history.events.any(
+    (e) =>
+        e['runId'] == runId &&
+        (e['toolCallId'] != null ||
+            const {
+              'toolStarted',
+              'toolFinished',
+              'approvalRequested',
+              'approvalDecided',
+              'questionAsked',
+            }.contains(e['type'])),
+  );
+
   List<Message> get messages => List.unmodifiable(_messages);
   List<TimelineEntry> get timeline => List.unmodifiable(_timeline);
   Map<String, Artifact> get artifacts => Map.unmodifiable(_artifacts);
   Map<String, Attempt> get attempts => Map.unmodifiable(_attempts);
   String? get status => _status;
   String? get error => _error;
+
+  final _deletedReplies = <String, String>{};
+  String? deletedReply(String runId) => _deletedReplies[runId];
+
+  String? replyBody(String runId) => _messages
+      .where((message) => message.runId == runId && message.role == 'assistant')
+      .lastOrNull
+      ?.text;
+
+  void _restoreEditedReplies(Transcript history) {
+    _deletedReplies.clear();
+    if (!history.events.any(
+      (e) => const {
+        'replyRegenerated',
+        'replyDeleted',
+        'replyRestored',
+      }.contains(e['type']),
+    )) {
+      return;
+    }
+    _messages.clear();
+    for (final turn in history.visibleTurns) {
+      _messages.add((runId: turn.runId, role: 'user', text: turn.userMessage));
+      if (turn.answer case final answer?) {
+        _messages.add((runId: turn.runId, role: 'assistant', text: answer));
+      }
+      if (turn.deleteOperationId case final operation?) {
+        _deletedReplies[turn.runId] = operation;
+      }
+    }
+    for (final event in history.effectiveEvents) {
+      if (event['type'] != 'replyRegenerated') continue;
+      final runId = event['runId'] as String;
+      final index = _timeline.indexWhere(
+        (entry) =>
+            entry.kind == TimelineKind.modelResponded && entry.runId == runId,
+      );
+      final binding = event['model'];
+      Object? pair;
+      if (binding is String) {
+        try {
+          pair = jsonDecode(binding);
+        } on FormatException {
+          // Hosts can also journal an unqualified model ID.
+        }
+      }
+      final model = switch (pair) {
+        [String provider, String id] ||
+        [
+          String provider,
+          String id,
+          String _,
+        ] => {'provider': provider, 'model': id},
+        _ => null,
+      };
+      _thoughts.removeWhere((_, thought) => thought.runId == runId);
+      _timeline.removeWhere(
+        (entry) =>
+            entry.kind == TimelineKind.modelResponded && entry.runId == runId,
+      );
+      final replacement = TimelineEntry({
+        ...event,
+        'type': 'modelResponded',
+        'model': model,
+      }, sequence: event['sequence'] as int);
+      _timeline.insert(index < 0 ? _timeline.length : index, replacement);
+    }
+  }
 
   void restore(Transcript history, {required bool official}) {
     _messages.clear();
@@ -155,6 +268,7 @@ class Conversation extends ChangeNotifier {
     for (final event in history.events) {
       _apply(event, official, restoring: true);
     }
+    _restoreEditedReplies(history);
     final completed = _timeline
         .where((e) => e.kind == TimelineKind.modelResponded)
         .map((e) => e.attemptId)

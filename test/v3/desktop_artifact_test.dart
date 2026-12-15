@@ -8,6 +8,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'artifact_review_test.dart' as review;
 import 'fixture.dart';
 import 'review_r2_test.dart' show io;
 import 'review_regression_test.dart' as ui;
@@ -142,7 +143,8 @@ void main() {
       event('runFinished', {'answer': '更新完成', 'status': 'completed'});
       await t.pumpAndSettle();
       expect(find.byType(AideaSplitPane), findsNothing);
-      expect(find.textContaining('gpt-5 · 思考 高 · 自有 Key'), findsOneWidget);
+      expect(find.text('gpt-5 · 自有 Key'), findsOneWidget);
+      expect(find.textContaining('思考 高'), findsNothing);
       await t.tap(find.text('提炼关键要点'));
       await t.pump();
       expect(
@@ -164,8 +166,7 @@ void main() {
 
       await open(find.byType(AideaAttachmentChip));
       expect(find.byType(AideaKpiCard), findsNWidgets(2));
-      await t.tap(find.text('v1'));
-      await t.pumpAndSettle();
+      await review.selectVersion(t, 'v1');
       await t.tap(find.byTooltip('导出'));
       await t.pumpAndSettle();
       expect(exported, {'name': 'weekly.md', 'body': report});

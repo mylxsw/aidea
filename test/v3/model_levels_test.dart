@@ -225,7 +225,7 @@ void main() {
       );
       expect(hint, findsOneWidget);
       expect(find.text('思考 · 中'), findsOneWidget);
-      expect(find.text('思考 中'), findsOneWidget);
+      expect(find.text('思考 中'), findsNothing);
       await t.tap(trigger);
       await t.pumpAndSettle();
       expect(find.text('关闭'), findsNothing);

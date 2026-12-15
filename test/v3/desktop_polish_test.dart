@@ -110,7 +110,7 @@ void main() {
             .provider,
         AideaProvider.deepSeek,
       );
-      expect(find.text('思考 中'), findsOneWidget);
+      expect(find.text('思考 中'), findsNothing);
       final trigger = find.text('思考 · 中');
       await t.tap(trigger);
       await t.pumpAndSettle();
@@ -129,7 +129,7 @@ void main() {
       }
       await io(t, () => t.tap(find.text('高')));
       await ui.flush(t, () => f.app.settings.thinking == ThinkingLevel.high);
-      expect(find.text('思考 高'), findsOneWidget);
+      expect(find.text('思考 高'), findsNothing);
       expect(find.text('思考 · 高'), findsOneWidget);
       await t.tap(find.byType(AideaModelPickerPill));
       await t.pumpAndSettle();

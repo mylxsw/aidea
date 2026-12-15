@@ -119,7 +119,9 @@ void main() {
     expect(closed, isTrue);
   });
 
-  testWidgets('model and thinking labels share narrow space without clipping the arrow', (tester) async {
+  testWidgets('long model labels leave room for the arrow without repeating the thinking level', (
+    tester,
+  ) async {
     const model = '非常长的中文模型名称和厂商名称';
     const thinking = '使用最高级别深度思考并进行多轮推理和检查';
     for (final width in [280.0, 160.0]) {
@@ -141,12 +143,11 @@ void main() {
       final arrow = tester.getRect(find.byIcon(LucideIcons.chevronDown));
       expect(arrow.width, 14);
       expect(arrow.right, lessThan(bounds.right));
-      for (final text in [model, thinking]) {
-        final label = tester.widget<Text>(find.text(text));
-        expect(label.maxLines, 1);
-        expect(label.overflow, TextOverflow.ellipsis);
-        expect(tester.getRect(find.text(text)).right, lessThan(arrow.left));
-      }
+      final label = tester.widget<Text>(find.text(model));
+      expect(label.maxLines, 1);
+      expect(label.overflow, TextOverflow.ellipsis);
+      expect(tester.getRect(find.text(model)).right, lessThan(arrow.left));
+      expect(find.text(thinking), findsNothing);
     }
   });
 

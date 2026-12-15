@@ -103,7 +103,7 @@ void main() {
     await waitFor(() => session.approvals.isNotEmpty);
     await tester.pump();
     expect(
-      find.text('本会话同类放行'),
+      find.text('这个对话里，同类操作不再询问'),
       session.approvals.single.supportsSession ? findsOneWidget : findsNothing,
     );
     expect(find.byIcon(LucideIcons.shieldAlert), findsOneWidget);
@@ -171,6 +171,8 @@ void main() {
         .ancestor(of: find.text('批准'), matching: find.byType(Wrap))
         .first;
     expect(tester.widget<Wrap>(actions).alignment, WrapAlignment.end);
+    await tester.ensureVisible(find.text('批准'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('批准'));
     await waitFor(() => done.isCompleted);
     await tester.pumpAndSettle();
