@@ -68,6 +68,16 @@ class Fixture {
               'user': {'id': 7, 'name': 'Sam'},
               'control': {},
             },
+            '/v1/users/stat/free-chat-counts' => {
+              'data': [
+                {
+                  'model': 'demo',
+                  'name': 'Demo',
+                  'left_count': 2,
+                  'max_count': 5,
+                },
+              ],
+            },
             '/v1/users/quota' => {'total': 42, 'details': []},
             '/v1/users/quota/usage-stat' => {
               'usages': [

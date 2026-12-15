@@ -432,6 +432,74 @@ class _AccountSettingsState extends State<_AccountSettings> {
   bool creating = false, managing = false;
   bool expanded = false, checking = false;
   String? release, updateError;
+  bool probing = false;
+  Map<String, String> latency = {};
+  Future<void> recheck() async {
+    if (probing || !account.signedIn) return;
+    final epoch = account.sessionEpoch;
+    setState(() {
+      probing = true;
+      latency = {};
+    });
+    final probes = <String, Future<Object?> Function()>{
+      '账户资料': account.api.userInfo,
+      '智慧果余额': account.api.quotaDetails,
+      '模型列表': account.api.models,
+      '使用统计': account.usage,
+      '系统通知': () => account.api.notifications(perPage: 1),
+    };
+    final results = await Future.wait(
+      probes.entries.map((entry) async {
+        final timer = Stopwatch()..start();
+        try {
+          final response = await entry.value().timeout(
+            const Duration(seconds: 12),
+          );
+          return MapEntry(
+            entry.key,
+            response == null ? '无数据' : '${timer.elapsedMilliseconds} ms',
+          );
+        } catch (_) {
+          return MapEntry(entry.key, '检查失败');
+        }
+      }),
+    );
+    if (mounted) {
+      setState(() {
+        probing = false;
+        if (epoch == account.sessionEpoch) latency = Map.fromEntries(results);
+      });
+    }
+  }
+
+  Future<void> rename() async {
+    final next = input.text.trim();
+    if (next.isEmpty || next.characters.length > 16) {
+      setState(() => error = '昵称需要 1 到 16 个字符');
+      return;
+    }
+    setState(() {
+      loading = true;
+      error = null;
+    });
+    try {
+      await account.api.updateUserRealname(realname: next);
+      if (!mounted) return;
+      await account.refresh();
+      if (mounted) {
+        setState(() {
+          managing = false;
+          action = null;
+          input.clear();
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => error = '昵称保存失败，请重试');
+    } finally {
+      if (mounted) setState(() => loading = false);
+    }
+  }
+
   Future<void> checkRelease() async {
     if (checking) return;
     setState(() {
@@ -553,13 +621,39 @@ class _AccountSettingsState extends State<_AccountSettings> {
   void usage() => load(() async {
     String dateKey(String date) =>
         date.split('-').map((part) => part.padLeft(2, '0')).join('-');
+    final quotas = <Widget>[];
+    try {
+      final counts = await account.api.userFreeStatistics();
+      for (final item in counts.where((m) => m.maxCount > 0)) {
+        quotas.add(
+          AideaCard(
+            child: Column(
+              spacing: gap,
+              children: [
+                AideaButtonListItem(
+                  item.name,
+                  value: '剩余 ${item.leftCount} / ${item.maxCount}',
+                ),
+                LinearProgressIndicator(
+                  value: (item.leftCount / item.maxCount).clamp(0.0, 1.0),
+                ),
+              ],
+            ),
+          ),
+        );
+      }
+    } catch (_) {
+      // The quota endpoint is optional on older deployments.
+    }
+    if (!mounted) return [];
     final days = await account.usage()
       ..sort((a, b) => dateKey(a.date).compareTo(dateKey(b.date)));
     if (!mounted) return [];
-    if (days.isEmpty) return [const Text('暂无使用记录')];
+    if (days.isEmpty) return [...quotas, const Text('暂无使用记录')];
     final recent = days.reversed.take(7).toList().reversed;
     final peak = recent.fold<int>(1, (max, d) => math.max(max, d.used));
     return [
+      ...quotas,
       if (days.length > 1)
         AideaCard(
           child: Column(
@@ -759,6 +853,11 @@ class _AccountSettingsState extends State<_AccountSettings> {
               onPressed: () => setState(() => expanded = !expanded),
             ),
             if (expanded) ...[
+              if (account.signedIn) ...[
+                AideaButton('重新检查', loading: probing, onPressed: recheck),
+                for (final item in latency.entries)
+                  AideaButtonListItem(item.key, value: item.value),
+              ],
               AideaButtonListItem(
                 '账户服务',
                 subtitle: account.signedIn ? (account.error ?? '已登录') : '未登录',
@@ -927,6 +1026,7 @@ class _AccountSettingsState extends State<_AccountSettings> {
             child: AideaGroupedSurface(
               children: [
                 for (final label in [
+                  '修改昵称',
                   '修改密码',
                   if (user?.needBindPhone == true) '绑定手机号',
                 ])
@@ -948,7 +1048,19 @@ class _AccountSettingsState extends State<_AccountSettings> {
               ],
             ),
           ),
-          if (action != null) ...[
+          if (action == '修改昵称') ...[
+            AideaTextField(
+              controller: input,
+              label: '昵称',
+              placeholder: user?.name,
+              enabled: !loading,
+            ),
+            AideaButton(
+              '保存昵称',
+              loading: loading,
+              onPressed: loading ? null : rename,
+            ),
+          ] else if (action != null) ...[
             if (action == '绑定手机号' || verification != null)
               AideaTextField(
                 controller: input,
@@ -979,6 +1091,10 @@ class _AccountSettingsState extends State<_AccountSettings> {
                 value: user?.needBindPhone == false ? '已绑定' : '未绑定',
                 onPressed: () =>
                     manage(user?.needBindPhone == true ? '绑定手机号' : null),
+              ),
+              AideaButtonListItem(
+                '微信',
+                value: user?.unionId?.isNotEmpty == true ? '已绑定' : '未绑定',
               ),
               AideaButtonListItem(
                 '邮箱',
@@ -1046,6 +1162,9 @@ class _AccountSettingsState extends State<_AccountSettings> {
                 onPressed: () => Clipboard.setData(ClipboardData(text: code)),
               ),
             ),
+          if (account.user?.control.inviteMessage case final String msg
+              when msg.isNotEmpty)
+            Text(msg),
           AideaButtonListItem(
             '使用统计',
             trailing: AideaIconButton(

@@ -69,6 +69,7 @@ void main() {
     await t.pumpAndSettle();
     await t.tap(find.text('智慧果与邀请'));
     await t.pumpAndSettle();
+    expect(find.text('剩余 2 / 5'), findsOneWidget);
     await t.tap(find.text('today'));
     await t.pumpAndSettle();
     expect(find.text('返回统计'), findsOneWidget);
@@ -84,6 +85,11 @@ void main() {
     await t.tap(find.text('系统与诊断'));
     await t.pumpAndSettle();
     expect(find.text('复制诊断信息'), findsOneWidget);
+    await t.tap(find.text('服务状态'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('重新检查'));
+    await t.pumpAndSettle();
+    expect(find.textContaining(' ms'), findsNWidgets(5));
     await t.pumpWidget(const SizedBox());
   });
   test('tool modes persist, respecting locks and read-only mode', () async {
