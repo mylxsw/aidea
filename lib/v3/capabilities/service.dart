@@ -298,9 +298,13 @@ class CapabilityService {
 
   String _key(McpServer s, String key) =>
       'mcp.${s.id}.${digest(s.source)}.$key';
-  Future<void> secret(McpServer s, String key, String value) {
+  // Never put credential contents (or their hashes) in a widget key.
+  final _credentialChanges = <String, int>{};
+  int credentialRevision(String id) => _credentialChanges[id] ?? 0;
+  Future<void> secret(McpServer s, String key, String value) async {
     if (!s.secretEnv.contains(key)) throw ArgumentError('未声明的密钥');
-    return _store.write(_key(s, key), value);
+    await _store.write(_key(s, key), value);
+    _credentialChanges[s.id] = credentialRevision(s.id) + 1;
   }
 
   Future<void> saveDraft(McpServer next, Map<String, String> values) async {

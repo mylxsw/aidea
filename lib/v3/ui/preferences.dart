@@ -198,15 +198,28 @@ class _PreferencesState extends State<_Preferences> {
   final results = <String, ProbeResult>{};
   final testing = <String, int>{};
   int sequence = 0;
-  late String probeScope;
-  String get scope =>
-      jsonEncode([workspace, s.servers.map((v) => v.toJson()).toList()]);
+  Map<String, String> probeScopes = {};
   void syncProbes() {
-    final next = scope;
-    if (probeScope == next) return;
-    probeScope = next;
-    testing.clear();
-    results.clear();
+    // Saving or reordering a sibling, or changing an approval mode, cannot
+    // invalidate discovery for an unchanged transport.
+    final next = {
+      for (final server in s.servers)
+        server.id: jsonEncode([
+          workspace,
+          server.enabled,
+          server.source,
+          app.capabilities.credentialRevision(server.id),
+        ]),
+    };
+    testing.removeWhere((id, _) => next[id] != probeScopes[id]);
+    results.removeWhere((id, _) => next[id] != probeScopes[id]);
+    probeScopes = next;
+  }
+
+  @override
+  void didUpdateWidget(_Preferences oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    syncProbes();
   }
 
   @override
@@ -220,7 +233,7 @@ class _PreferencesState extends State<_Preferences> {
   @override
   void initState() {
     super.initState();
-    probeScope = scope;
+    syncProbes();
     s.addListener(syncProbes);
     if (tab == 3) scan();
   }
@@ -837,13 +850,15 @@ class _PreferencesState extends State<_Preferences> {
     final dir = workspace;
     if (dir == null) throw StateError('请先选择工作区');
     final request = ++sequence;
-    final startScope = scope;
+    final startScope = probeScopes[server.id];
     setState(() {
       testing[server.id] = request;
       results.remove(server.id);
     });
     bool current() =>
-        mounted && testing[server.id] == request && scope == startScope;
+        mounted &&
+        testing[server.id] == request &&
+        probeScopes[server.id] == startScope;
     try {
       final result = await app.capabilities.probeSaved(Directory(dir), server);
       if (current()) results[server.id] = result;
@@ -918,11 +933,11 @@ class _PreferencesState extends State<_Preferences> {
                 AideaButton(
                   '探测测试',
                   loading: testing.containsKey(server.id),
-                  onPressed: () => probe(server),
+                  onPressed: server.enabled ? () => probe(server) : null,
                 ),
               ],
             ),
-            if (results[server.id] case final result?) ...[
+            if (results[server.id] case final result? when server.enabled) ...[
               Text(
                 result.state == ProbeState.online
                     ? '连接成功 · ${result.tools.length} 个工具'
