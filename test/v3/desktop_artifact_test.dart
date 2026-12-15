@@ -142,7 +142,8 @@ void main() {
       event('runFinished', {'answer': '更新完成', 'status': 'completed'});
       await t.pumpAndSettle();
       expect(find.byType(AideaSplitPane), findsNothing);
-      expect(find.textContaining('gpt-5 · 思考 高 · 自有 Key'), findsOneWidget);
+      expect(find.text('gpt-5 · 自有 Key'), findsOneWidget);
+      expect(find.textContaining('思考 高'), findsNothing);
       await t.tap(find.text('提炼关键要点'));
       await t.pump();
       expect(
