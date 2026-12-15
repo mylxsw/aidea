@@ -34,6 +34,9 @@ class ModelRouter {
   final V3SettingsStore settings;
   final SecretStore _store;
 
+  static String? _nonEmpty(String? value) =>
+      value == null || value.trim().isEmpty ? null : value.trim();
+
   Future<List<ModelDescriptor>> refreshCatalog() async {
     try {
       final list = await account.api.models();
@@ -46,6 +49,9 @@ class ModelRouter {
           key.$1,
           key.$2,
           name: previous?.name ?? m.name,
+          category: previous?.category ?? _nonEmpty(m.category),
+          tag: previous?.tag ?? _nonEmpty(m.tag),
+          supportVision: m.supportVision || previous?.supportVision == true,
           recommended: m.recommend || previous?.recommended == true,
           supportReasoning:
               m.supportReasoning || previous?.supportReasoning == true,

@@ -1,5 +1,6 @@
 import 'package:aidea_design/aidea_design.dart';
 import 'package:askaide/v3/models/config.dart';
+import 'package:askaide/v3/ui/desktop.dart' show modelMark;
 import 'package:flutter/material.dart';
 import 'package:flutter_agent_harness/harness.dart' show ThinkingLevel;
 import 'package:flutter_test/flutter_test.dart';
@@ -9,8 +10,53 @@ import 'review_r2_test.dart' show io;
 import 'review_regression_test.dart' as ui;
 
 void main() {
+  test('catalog brands work across aliases, category and routing prefixes', () {
+    const brands = {
+      '通义千问 3 Max': AideaProvider.qwen,
+      'deepseek:abc': AideaProvider.deepSeek,
+      'openrouter:anthropic/claude-sonnet-4': AideaProvider.claude,
+      'openai:abc': AideaProvider.gpt,
+      'proxy:o3-mini': AideaProvider.gpt,
+      'google': AideaProvider.gemini,
+      'xAI': AideaProvider.grok,
+      '月之暗面': AideaProvider.kimi,
+      '智谱': AideaProvider.glm,
+      '豆包': AideaProvider.doubao,
+      'MiniMax': AideaProvider.miniMax,
+      'OpenRouter': AideaProvider.openRouter,
+      'unknown': AideaProvider.custom,
+    };
+    for (final entry in brands.entries) {
+      expect(modelMark(ModelDescriptor('aidea', entry.key)), entry.value);
+    }
+    expect(
+      modelMark(const ModelDescriptor('aidea', 'a', category: 'moonshot')),
+      AideaProvider.kimi,
+    );
+    expect(
+      modelMark(const ModelDescriptor('aidea', 'b', name: '通义千问 3 Max')),
+      AideaProvider.qwen,
+    );
+    expect(
+      modelMark(const ModelDescriptor('openrouter', 'gpt-5')),
+      AideaProvider.openRouter,
+    );
+    final legacy = ModelDescriptor.fromJson({'provider': 'aidea', 'id': 'old'});
+    expect(legacy.category, isNull);
+    expect(legacy.tag, isNull);
+    expect(legacy.supportVision, isFalse);
+  });
+
   test('prototype defaults and nearest levels stay in the supported set', () {
     const cases = {
+      'proxy:claude-sonnet-4-20250514': ['关闭', '低', '中', '高'],
+      'claude-opus-4.1': ['关闭', '低', '中', '高'],
+      'openai:gpt-4.1-mini': <String>[],
+      'qwen3-32b': ['关闭', '开启'],
+      '通义千问 3 Max': ['关闭', '开启'],
+      'qwen3-thinking-2507': ['始终开启'],
+      'qwen3-instruct-2507': <String>[],
+      'openai:gpt-5-20250807': ['最少', '低', '中', '高'],
       'claude-haiku': ['关闭', '低'],
       'gpt-5-mini': ['最少', '低', '中', '高'],
       'gemini-pro': ['低', '中', '高'],
@@ -24,6 +70,7 @@ void main() {
     for (final entry in cases.entries) {
       final profile = ModelDescriptor('local', entry.key).reasoning;
       expect(profile.levels.map((v) => v.label), entry.value);
+      if (entry.value.isEmpty) continue;
       expect(profile.defaultLevel.label, entry.value.first);
       for (final v in profile.levels) {
         expect(profile.read(v.name), v);

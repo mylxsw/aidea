@@ -87,6 +87,8 @@ class Fixture {
                 'id': 'chat',
                 'name': 'Chat',
                 'category': 'chat',
+                'support_vision': true,
+                'tag': ' 推荐 ',
                 'is_chat': true,
                 'is_image': false,
               },
@@ -94,6 +96,7 @@ class Fixture {
             _ => {'id': 'code-id'},
           }),
           200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
         );
       }),
     );
