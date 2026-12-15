@@ -94,8 +94,9 @@ void main() {
           final restored = f.app.agent;
           final plan = restored.info(id).plan!;
           expect(plan.next, deadline);
-          await restored.togglePlan(id, plan);
-          expect(restored.info(id).plan!.paused, isTrue);
+          await expectLater(restored.togglePlan(id, plan), throwsStateError);
+          expect(restored.info(id).plan!.paused, isFalse);
+          expect(restored.info(id).plan!.next, deadline);
           await restored.clearPlan(id, plan);
           expect(restored.info(id).plan, isNull);
         } else {

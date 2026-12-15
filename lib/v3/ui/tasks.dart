@@ -142,11 +142,17 @@ class _TasksState extends State<_Tasks> {
             AideaButtonListItem(
               info.title,
               leading: const Icon(LucideIcons.clock),
-              subtitle: '$when · ${attached ? "继续响应" : "连接已结束，不重发"}',
+              subtitle: attached
+                  ? '$when · 继续响应'
+                  : '已断连，不重发 · ${expired
+                        ? "已到期"
+                        : plan.paused
+                        ? "原计划已暂停"
+                        : DateFormat("HH:mm").format(plan.next) + " 到期"}',
               trailing: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  if (!expired)
+                  if (attached && !expired)
                     AideaButton(
                       plan.paused ? '恢复计划' : '暂停计划',
                       size: AideaSize.small,

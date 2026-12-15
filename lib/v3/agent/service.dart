@@ -608,6 +608,10 @@ class AgentService extends ChangeNotifier {
   }
 
   Future<void> togglePlan(String id, TaskPlan plan) async {
+    final session = loaded(id);
+    if (session == null || !session.held || session.requestId != plan.request) {
+      throw StateError('已断连，不重发。可以移除计划。');
+    }
     final now = DateTime.now();
     final left = plan.remaining;
     final next = left == null
@@ -621,8 +625,7 @@ class AgentService extends ChangeNotifier {
       }
       row['plan'] = next.json;
     });
-    final session = loaded(id);
-    if (session != null && session.requestId == plan.request && session.held) {
+    if (session.requestId == plan.request && session.held) {
       session.hold(
         resumeAfter: next.paused ? null : next.next.difference(DateTime.now()),
       );
