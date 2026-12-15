@@ -741,7 +741,8 @@ class _EditorState extends State<_Editor> {
       for (final i in variables)
         if (read('值 $i').isNotEmpty) read('变量 $i'): read('值 $i'),
     };
-    if ((values.isNotEmpty ||
+    if ((s.loginRequired(id) ||
+            values.isNotEmpty ||
             jsonEncode(next.source) != jsonEncode(server?.source)) &&
         values.length != variables.length) {
       throw StateError('请填写全部环境变量的值');
@@ -756,7 +757,8 @@ class _EditorState extends State<_Editor> {
     final next = draft();
     final values = secrets(next);
     if (discovery == null &&
-        (values.isNotEmpty ||
+        (s.loginRequired(id) ||
+            values.isNotEmpty ||
             !editing ||
             jsonEncode(server!.source) != jsonEncode(next.source))) {
       throw StateError('请先连接服务器');
