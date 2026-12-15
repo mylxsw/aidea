@@ -40,6 +40,11 @@ class _EditorState extends State<_Editor> {
       );
       ids.addAll([...enabled, ...old!.inactive]);
       manualIds.addAll(old!.manual.where(ids.contains));
+      legacyIds.addAll(
+        (old!.legacy ?? ids)
+            .where(ids.contains)
+            .where((id) => !manualIds.contains(id)),
+      );
       discoveredAt = old;
       if (s.model?.provider == old!.id) selected = s.model?.id;
     }
@@ -111,6 +116,7 @@ class _EditorState extends State<_Editor> {
       );
   ModelProviderConfig? discoveredAt;
   final manualIds = <String>{};
+  final legacyIds = <String>{};
   late bool needsCheck = !editing;
 
   void invalidateConnection() {
@@ -249,6 +255,7 @@ class _EditorState extends State<_Editor> {
       protocol: protocol,
       inactive: ids.difference(enabled).toList(),
       manual: manualIds.toList(),
+      legacy: legacyIds.toList(),
       endpointPath: optional('Endpoint Path'),
       thinkingBudget: budget == null ? null : int.parse(budget),
       includeStreamUsage: usage,
@@ -279,6 +286,7 @@ class _EditorState extends State<_Editor> {
       preset = p.id;
       protocol = p.id == 'openai' ? Protocol.responses : p.protocol;
       manualIds.clear();
+      legacyIds.clear();
       needsCheck = true;
       selected = result = error = null;
       usage = true;
@@ -319,11 +327,14 @@ class _EditorState extends State<_Editor> {
         added.addAll(found.where((id) => !ids.contains(id)));
       } else {
         added.clear();
-        final available = {...manualIds, ...found};
+        final available = {...manualIds, ...legacyIds, ...found};
         if (editing) {
           // Changing back to the stored endpoint restores the saved toggles.
-          ids.retainAll(manualIds);
+          ids.retainAll({...manualIds, ...legacyIds});
           enabled.retainAll(manualIds);
+          // Legacy IDs remain visible, but only an explicit user choice or
+          // discovery at the replacement address can authorize a new route.
+          ids.addAll(legacyIds);
           if (old!.sameEndpoint(next)) {
             final saved = s.customModels
                 .where((m) => m.provider == old!.id)
@@ -483,7 +494,11 @@ class _EditorState extends State<_Editor> {
             AideaButton(
               '全选推荐',
               onPressed: () => setState(
-                () => enabled.addAll(ids.where(recommended.contains)),
+                () => enabled.addAll(
+                  ids.where(
+                    (id) => recommended.contains(id) && !legacyIds.contains(id),
+                  ),
+                ),
               ),
             ),
             AideaChip(
@@ -506,7 +521,11 @@ class _EditorState extends State<_Editor> {
                 final profile = ModelReasoning.identify(id);
                 return AideaButtonListItem(
                   id,
-                  subtitle: added.contains(id)
+                  subtitle: legacyIds.contains(id)
+                      ? enabled.contains(id)
+                            ? '旧配置 · 来源未知'
+                            : '旧配置 · 确认可用后再启用'
+                      : added.contains(id)
                       ? '新'
                       : [
                           if (recommended.contains(id)) '推荐',
@@ -560,6 +579,7 @@ class _EditorState extends State<_Editor> {
             }
             error = null;
             manualIds.add(id);
+            legacyIds.remove(id);
             ids.add(id);
             enabled.add(id);
             only = false;

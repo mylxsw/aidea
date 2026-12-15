@@ -57,6 +57,7 @@ class ModelProviderConfig {
     this.displayName,
     this.inactive = const [],
     this.manual = const [],
+    this.legacy = const [],
     this.protocol = Protocol.chat,
     this.endpointPath,
     this.thinkingBudget,
@@ -65,6 +66,10 @@ class ModelProviderConfig {
   final String id, baseUrl;
   final String? displayName;
   final List<String> inactive, manual;
+
+  // Null means the configuration predates model provenance. Keep it null
+  // until the editor can reconcile the separately stored active model IDs.
+  final List<String>? legacy;
 
   // Credentials are scoped by origin, but model discovery is scoped by path
   // and protocol too. Keep the two identities separate.
@@ -110,6 +115,8 @@ class ModelProviderConfig {
       'id': id,
       'baseUrl': baseUrl,
       'displayName': ?displayName,
+      if (legacy != null) 'modelSourceVersion': 1,
+      if (legacy?.isNotEmpty == true) 'legacy': legacy,
       if (manual.isNotEmpty) 'manual': manual,
       if (inactive.isNotEmpty) 'inactive': inactive,
       'protocol': protocol.name,
@@ -124,6 +131,9 @@ class ModelProviderConfig {
     j['baseUrl'],
     displayName: j['displayName'],
     manual: List<String>.from(j['manual'] ?? []),
+    legacy: j['modelSourceVersion'] == 1
+        ? List<String>.from(j['legacy'] ?? [])
+        : null,
     inactive: List<String>.from(j['inactive'] ?? []),
     protocol: Protocol.values.byName(j['protocol']),
     endpointPath: j['endpointPath'],
