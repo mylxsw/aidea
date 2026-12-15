@@ -1,0 +1,259 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:askaide/v3/app/services.dart';
+import 'package:askaide/v3/models/config.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+
+import 'fixture.dart';
+import 'review_regression_test.dart' as host;
+
+class _LoopbackModel {
+  final requests = <Map<String, dynamic>>[];
+  int? failure;
+  (Completer<void>, Completer<void>)? stalled;
+  Map<String, dynamic>? proposedTool;
+
+  void attach(HttpServer server) {
+    server.listen((request) async {
+      final body =
+          jsonDecode(await utf8.decoder.bind(request).join())
+              as Map<String, dynamic>;
+      requests.add(body);
+      if (stalled case (final entered, final release)) {
+        entered.complete();
+        await release.future;
+      }
+      final response = request.response;
+      if (failure case final status?) {
+        response.statusCode = status;
+        response.write('fixture error');
+        await response.close();
+        return;
+      }
+      response.headers.contentType = ContentType('text', 'event-stream');
+      void emit(Map<String, dynamic> data, [String? finish]) {
+        response.write(
+          'data: ${jsonEncode({
+            'choices': [
+              {'index': 0, 'delta': data, 'finish_reason': finish},
+            ],
+          })}\n\n',
+        );
+      }
+
+      if (proposedTool case final tool?) {
+        proposedTool = null;
+        emit({
+          'role': 'assistant',
+          'tool_calls': [tool],
+        });
+        emit({}, 'tool_calls');
+      } else {
+        emit({'role': 'assistant', 'content': 'answer-${requests.length}'});
+        emit({}, 'stop');
+      }
+      response.write('data: [DONE]\n\n');
+      await response.close();
+    });
+  }
+}
+
+const second = ModelDescriptor('aidea', 'second', name: 'Model B');
+
+Future<(Fixture, _LoopbackModel)> _fixture() async {
+  final f = Fixture();
+  await host.start(f);
+  await f.app.settings.save(catalog: [host.chat, second]);
+  final model = _LoopbackModel()..attach(f.server);
+  return (f, model);
+}
+
+List<String> _inputs(Map<String, dynamic> request) => [
+  for (final row in request['messages'] as List)
+    if (row['role'] == 'user' || row['role'] == 'assistant')
+      row['content'] as String,
+];
+
+void main() {
+  test(
+    'durable reply edits use the selected model and replay into later context',
+    () async {
+      final (f, server) = await _fixture();
+      final id = await f.app.agent.create('恢复答复');
+      for (final prompt in ['first', 'later']) {
+        expect((await f.app.agent.send(id, prompt))?.status, 'completed');
+      }
+      var session = await f.app.agent.open(id);
+      final original = session.conversation.messages;
+      final first = original[1].runId;
+      expect(
+        await f.app.regenerateReply(
+          id,
+          session.replyHistoryRevision!,
+          first,
+          second,
+        ),
+        isTrue,
+      );
+      expect(session.conversation.messages.map((m) => m.text), [
+        'first',
+        'answer-3',
+        'later',
+        'answer-2',
+      ]);
+      expect(server.requests.last['model'], 'second');
+      expect(_inputs(server.requests.last), ['first']);
+      expect(server.requests.last['tools'] as List? ?? [], isEmpty);
+      expect((await f.app.agent.send(id, 'after edit'))?.status, 'completed');
+      expect(_inputs(server.requests.last), [
+        'first',
+        'answer-3',
+        'later',
+        'answer-2',
+        'after edit',
+      ]);
+
+      final peer = await V3AppServices.bootstrap(
+        directory: f.support,
+        home: f.root,
+        secrets: f.memory,
+        apiBaseUrl: f.url,
+        client: MockClient(
+          (_) async =>
+              http.Response('{"user":{"id":7,"name":"Sam"},"control":{}}', 200),
+        ),
+      );
+      addTearDown(peer.dispose);
+      final peerSession = await peer.agent.open(id);
+      final stale = peerSession.replyHistoryRevision!;
+      final erased = await f.app.deleteReply(
+        id,
+        session.replyHistoryRevision!,
+        first,
+      );
+      expect(erased, isNotNull);
+      await expectLater(
+        peer.deleteReply(id, stale, original[3].runId),
+        throwsStateError,
+      );
+      expect(session.conversation.messages.map((m) => m.text), [
+        'first',
+        'later',
+        'answer-2',
+        'after edit',
+        'answer-4',
+      ]);
+      expect(server.requests, hasLength(4));
+      await f.app.dispose();
+      await f.boot();
+      session = await f.app.agent.open(id);
+      expect(session.conversation.deletedReply(first), erased);
+      expect(session.conversation.messages.map((m) => m.text), [
+        'first',
+        'later',
+        'answer-2',
+        'after edit',
+        'answer-4',
+      ]);
+      expect((await f.app.agent.send(id, 'after delete'))?.status, 'completed');
+      expect(_inputs(server.requests.last), [
+        'first',
+        'later',
+        'answer-2',
+        'after edit',
+        'answer-4',
+        'after delete',
+      ]);
+      expect(
+        await f.app.undoReply(id, session.replyHistoryRevision!, erased!),
+        isTrue,
+      );
+      expect(session.conversation.messages[1].text, 'answer-3');
+      expect(session.conversation.deletedReply(first), isNull);
+
+      await peerSession.restore(true);
+      final raceRevision = session.replyHistoryRevision!;
+      expect(peerSession.replyHistoryRevision!.sequence, raceRevision.sequence);
+      final outcomes = await Future.wait(
+        [f.app, peer].map((window) async {
+          try {
+            return await window.deleteReply(id, raceRevision, first);
+          } catch (error) {
+            return error;
+          }
+        }),
+      );
+      expect(outcomes.whereType<String>(), hasLength(1));
+      expect(
+        outcomes.whereType<Exception>().length +
+            outcomes.whereType<StateError>().length,
+        1,
+      );
+      await session.restore(true);
+      expect(
+        session.conversation.deletedReply(first),
+        outcomes.whereType<String>().single,
+      );
+      expect(session.conversation.messages.map((m) => m.text), [
+        'first',
+        'later',
+        'answer-2',
+        'after edit',
+        'answer-4',
+        'after delete',
+        'answer-5',
+      ]);
+    },
+  );
+
+  test(
+    'provider failure, cancellation and a tool proposal preserve the old answer without file effects',
+    () async {
+      final (f, server) = await _fixture();
+      final id = await f.app.agent.create('保留旧答复');
+      expect((await f.app.agent.send(id, 'first'))?.status, 'completed');
+      final session = await f.app.agent.open(id);
+      final before = session.conversation.messages;
+      final runId = before.last.runId;
+      Future<bool> regenerate() => f.app.regenerateReply(
+        id,
+        session.replyHistoryRevision!,
+        runId,
+        second,
+      );
+
+      server.failure = 500;
+      await expectLater(regenerate(), throwsStateError);
+      expect(session.conversation.messages, before);
+      server.failure = null;
+      final entered = Completer<void>(), release = Completer<void>();
+      server.stalled = (entered, release);
+      final pending = regenerate();
+      await entered.future;
+      final stopped = session.cancelAsync();
+      release.complete();
+      await stopped;
+      expect(await pending, isFalse);
+      expect(session.conversation.messages, before);
+      server.stalled = null;
+
+      server.proposedTool = {
+        'index': 0,
+        'id': 'fixture-call',
+        'type': 'function',
+        'function': {
+          'name': 'write_file',
+          'arguments': '{"path":"effect.txt","content":"tool response"}',
+        },
+      };
+      await expectLater(regenerate(), throwsStateError);
+      expect(session.conversation.messages, before);
+      expect(File('${f.work.path}/effect.txt').existsSync(), isFalse);
+      expect(server.requests.last['tools'] as List? ?? [], isEmpty);
+    },
+  );
+}

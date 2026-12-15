@@ -1,8 +1,16 @@
+import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
-import 'package:flutter_agent_harness/harness.dart' show newId;
+import 'package:flutter_agent_harness/harness.dart'
+    show
+        Cancellation,
+        DurableSession,
+        ModelClient,
+        ModelError,
+        Transcript,
+        newId;
 import 'package:flutter_agent_harness/http_io.dart';
 import 'package:path/path.dart' as p;
 import '../account/controller.dart';
@@ -13,6 +21,57 @@ import '../models/config.dart';
 import '../models/router.dart';
 import '../security/secret_store.dart';
 import '../settings/store.dart';
+
+class _DurableReplyHistoryWriter implements ReplyHistoryWriter {
+  const _DurableReplyHistoryWriter();
+
+  @override
+  Future<Transcript> read(DurableSession session) => session.read();
+
+  @override
+  Future<ReplyHistoryCommit?> apply(
+    DurableSession session,
+    ReplyHistoryEdit edit, {
+    required Cancellation cancel,
+    ModelClient? client,
+  }) async {
+    if (cancel.cancelled) return null;
+    final sequence = edit.expected.sequence;
+    String? deleteOperationId;
+    switch (edit.action) {
+      case ReplyHistoryAction.regenerate:
+        final model = edit.model!;
+        try {
+          await session.regenerate(
+            runId: edit.target,
+            expectedSequence: sequence,
+            client: client!,
+            cancel: cancel,
+            // The client selects the wire model. Retain the host binding
+            // when several configured providers use the same model ID.
+            model: jsonEncode([model.provider, model.id]),
+          );
+        } on ModelError catch (e) {
+          if (cancel.cancelled || e.kind == 'cancelled') return null;
+          throw StateError('重新生成失败，已保留原回复');
+        }
+      case ReplyHistoryAction.delete:
+        deleteOperationId = await session.deleteTurn(
+          runId: edit.target,
+          expectedSequence: sequence,
+        );
+      case ReplyHistoryAction.undo:
+        await session.undoDelete(
+          operationId: edit.target,
+          expectedSequence: sequence,
+        );
+    }
+    return (
+      history: await session.read(),
+      deleteOperationId: deleteOperationId,
+    );
+  }
+}
 
 class V3AppServices {
   V3AppServices._(
@@ -41,15 +100,17 @@ class V3AppServices {
     ReplyHistoryRevision expected,
     String runId,
     ModelDescriptor model,
-  ) => _editReply(
-    id,
-    ReplyHistoryEdit.regenerate(
-      operationId: newId(),
-      expected: expected,
-      runId: runId,
-      model: model,
-    ),
-  );
+  ) async =>
+      await _editReply(
+        id,
+        ReplyHistoryEdit.regenerate(
+          operationId: newId(),
+          expected: expected,
+          runId: runId,
+          model: model,
+        ),
+      ) !=
+      null;
 
   Future<String?> deleteReply(
     String id,
@@ -65,23 +126,28 @@ class V3AppServices {
         runId: runId,
       ),
     );
-    return committed ? operationId : null;
+    return committed?.deleteOperationId;
   }
 
   Future<bool> undoReply(
     String id,
     ReplyHistoryRevision expected,
     String deletedOperationId,
-  ) => _editReply(
-    id,
-    ReplyHistoryEdit.undo(
-      operationId: newId(),
-      expected: expected,
-      deletedOperationId: deletedOperationId,
-    ),
-  );
+  ) async =>
+      await _editReply(
+        id,
+        ReplyHistoryEdit.undo(
+          operationId: newId(),
+          expected: expected,
+          deletedOperationId: deletedOperationId,
+        ),
+      ) !=
+      null;
 
-  Future<bool> _editReply(String id, ReplyHistoryEdit edit) async {
+  Future<ReplyHistoryCommit?> _editReply(
+    String id,
+    ReplyHistoryEdit edit,
+  ) async {
     final writer = _replyHistoryWriter;
     if (writer == null) throw UnsupportedError('当前会话日志暂不支持编辑回复');
     final session = await agent.open(id);
@@ -98,7 +164,7 @@ class V3AppServices {
       defaultValue: 'https://ai-api.aicode.cc',
     ),
     String version = '2.0.0',
-    ReplyHistoryWriter? replyHistoryWriter,
+    ReplyHistoryWriter? replyHistoryWriter = const _DurableReplyHistoryWriter(),
   }) async {
     // Apply the same HTTPS or loopback-only rule before restoring a login.
     ioTransport(apiBaseUrl);

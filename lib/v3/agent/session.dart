@@ -51,13 +51,15 @@ class ReplyHistoryEdit {
   final ModelDescriptor? model;
 }
 
+typedef ReplyHistoryCommit = ({Transcript history, String? deleteOperationId});
+
 /// Implemented by the durable history API. Return its committed, replayable
 /// transcript, or null if no operation committed. The writer owns the sequence
 /// comparison, idempotency, cancellation and tools-disabled regeneration.
 abstract interface class ReplyHistoryWriter {
   Future<Transcript> read(DurableSession session);
 
-  Future<Transcript?> apply(
+  Future<ReplyHistoryCommit?> apply(
     DurableSession session,
     ReplyHistoryEdit edit, {
     required Cancellation cancel,
@@ -175,10 +177,10 @@ class AgentSession extends ChangeNotifier {
   ReplyHistoryRevision? get replyHistoryRevision => _replyHistoryRevision;
 
   void _project(Transcript history, bool official) {
-    final sequence = history.events.lastOrNull?['sequence'];
-    _replyHistoryRevision = sequence is int
-        ? (workspace: workspace.path, sequence: sequence)
-        : null;
+    _replyHistoryRevision = (
+      workspace: workspace.path,
+      sequence: history.sequence,
+    );
     final pause = history.pause;
     _pause = pause == null
         ? null
@@ -335,7 +337,7 @@ class AgentSession extends ChangeNotifier {
     return _dispatch(model, thinking, '', retryTarget: target);
   }
 
-  Future<bool> editReply(
+  Future<ReplyHistoryCommit?> editReply(
     ReplyHistoryWriter writer,
     ReplyHistoryEdit edit,
     ThinkingLevel thinking,
@@ -349,13 +351,13 @@ class AgentSession extends ChangeNotifier {
     return _exclusive(
       (marker) async {
         try {
-          if (token.cancelled) return false;
+          if (token.cancelled) return null;
           final history = await _refresh(
             marker,
             _official,
             replyWriter: writer,
           );
-          if (token.cancelled) return false;
+          if (token.cancelled) return null;
           if (edit.expected != replyHistoryRevision) {
             throw StateError('回复历史已变更，请重新选择');
           }
@@ -371,7 +373,7 @@ class AgentSession extends ChangeNotifier {
             }
             final provider = router.requireAvailable(model);
             final wire = await router.client(model, thinking);
-            if (token.cancelled) return false;
+            if (token.cancelled) return null;
             router.requireAvailable(model, expected: provider);
             _private = {
               wire.key,
@@ -380,15 +382,28 @@ class AgentSession extends ChangeNotifier {
             }..remove('');
             client = wire;
           }
-          final committed = await writer.apply(
-            _session,
-            edit,
-            cancel: token,
-            client: client,
-          );
-          if (committed == null) return false;
-          if (!_closed) _project(committed, _official);
-          return true;
+          try {
+            final committed = await writer.apply(
+              _session,
+              edit,
+              cancel: token,
+              client: client,
+            );
+            if (!_closed) {
+              if (committed == null) {
+                await _refresh(marker, _official, replyWriter: writer);
+              } else {
+                _project(committed.history, _official);
+              }
+            }
+            return committed;
+          } catch (_) {
+            // Failed edits can still append accounting evidence.
+            if (!_closed) {
+              await _refresh(marker, _official, replyWriter: writer);
+            }
+            rethrow;
+          }
         } finally {
           _private.clear();
         }

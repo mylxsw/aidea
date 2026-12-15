@@ -187,6 +187,64 @@ class Conversation extends ChangeNotifier {
   String? get status => _status;
   String? get error => _error;
 
+  final _deletedReplies = <String, String>{};
+  String? deletedReply(String runId) => _deletedReplies[runId];
+
+  void _restoreEditedReplies(Transcript history) {
+    _deletedReplies.clear();
+    if (!history.events.any(
+      (e) => const {
+        'replyRegenerated',
+        'replyDeleted',
+        'replyRestored',
+      }.contains(e['type']),
+    )) {
+      return;
+    }
+    _messages.clear();
+    for (final turn in history.visibleTurns) {
+      _messages.add((runId: turn.runId, role: 'user', text: turn.userMessage));
+      if (turn.answer case final answer?) {
+        _messages.add((runId: turn.runId, role: 'assistant', text: answer));
+      }
+      if (turn.deleteOperationId case final operation?) {
+        _deletedReplies[turn.runId] = operation;
+      }
+    }
+    for (final event in history.effectiveEvents) {
+      if (event['type'] != 'replyRegenerated') continue;
+      final runId = event['runId'] as String;
+      final index = _timeline.indexWhere(
+        (entry) =>
+            entry.kind == TimelineKind.modelResponded && entry.runId == runId,
+      );
+      final binding = event['model'];
+      Object? pair;
+      if (binding is String) {
+        try {
+          pair = jsonDecode(binding);
+        } on FormatException {
+          // Hosts can also journal an unqualified model ID.
+        }
+      }
+      final model = switch (pair) {
+        [String provider, String id] => {'provider': provider, 'model': id},
+        _ => null,
+      };
+      _thoughts.removeWhere((_, thought) => thought.runId == runId);
+      _timeline.removeWhere(
+        (entry) =>
+            entry.kind == TimelineKind.modelResponded && entry.runId == runId,
+      );
+      final replacement = TimelineEntry({
+        ...event,
+        'type': 'modelResponded',
+        'model': model,
+      }, sequence: event['sequence'] as int);
+      _timeline.insert(index < 0 ? _timeline.length : index, replacement);
+    }
+  }
+
   void restore(Transcript history, {required bool official}) {
     _messages.clear();
     _timeline.clear();
@@ -200,6 +258,7 @@ class Conversation extends ChangeNotifier {
     for (final event in history.events) {
       _apply(event, official, restoring: true);
     }
+    _restoreEditedReplies(history);
     final completed = _timeline
         .where((e) => e.kind == TimelineKind.modelResponded)
         .map((e) => e.attemptId)

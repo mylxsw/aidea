@@ -88,6 +88,24 @@ class _Thread extends StatelessWidget {
                   ),
                 ),
               ...userMessage(m.text),
+              if (c.deletedReply(m.runId) case final deletion?)
+                if (session.replyHistoryRevision case final revision?)
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: AideaButton(
+                      '撤销删除回复',
+                      size: AideaSize.small,
+                      role: AideaButtonRole.text,
+                      onPressed: session.busy || c.status == 'paused'
+                          ? null
+                          : () => guard(context, () async {
+                              final app = context
+                                  .findAncestorWidgetOfExactType<Desktop>()!
+                                  .app;
+                              await app.undoReply(id, revision, deletion);
+                            }),
+                    ),
+                  ),
               if (events[m.runId] case final list?)
                 ...activity(
                   list,
@@ -211,7 +229,7 @@ class _Thread extends StatelessWidget {
                     context,
                     title: '重新生成这条回复？',
                     message: '生成成功后会替换原回复，可能产生费用。',
-                    confirm: '重新生成',
+                    confirm: '重新发送',
                   ) !=
                   true ||
               !context.mounted) {

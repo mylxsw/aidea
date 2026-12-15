@@ -30,7 +30,7 @@ class _ReplyWriter implements ReplyHistoryWriter {
       view ?? await session.read();
 
   @override
-  Future<Transcript?> apply(
+  Future<ReplyHistoryCommit?> apply(
     DurableSession session,
     ReplyHistoryEdit edit, {
     required Cancellation cancel,
@@ -51,7 +51,7 @@ class _ReplyWriter implements ReplyHistoryWriter {
         before.finishes[runId]!['answer'] as String,
       );
     }
-    return view = Transcript.fold([
+    final edited = view = Transcript.fold([
       for (final event in before.events)
         {
           ...event,
@@ -73,6 +73,12 @@ class _ReplyWriter implements ReplyHistoryWriter {
         'sessionId': before.events.first['sessionId'],
       },
     ]);
+    return (
+      history: edited,
+      deleteOperationId: edit.action == ReplyHistoryAction.delete
+          ? edit.operationId
+          : null,
+    );
   }
 }
 
@@ -163,7 +169,7 @@ void main() {
       await r2.tap(t, more());
       await r2.tap(t, find.text('Model B'));
       await io(t, () async {
-        await t.tap(find.text('重新生成'));
+        await t.tap(find.text('重新发送'));
         await t.pump();
       });
       await host.flush(t, () => writer.seen.length == 1 && !session.busy);
