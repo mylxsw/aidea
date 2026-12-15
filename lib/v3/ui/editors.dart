@@ -1,14 +1,15 @@
 part of 'desktop.dart';
 
 class _Editor extends StatefulWidget {
-  const _Editor(
-    this.app, {
+  _Editor(
+    this.host, {
     this.provider,
     this.server,
     this.mcp = false,
     this.workspace,
-  });
-  final V3AppServices app;
+  }) : super(key: UniqueKey());
+  final _PreferencesState host;
+  V3AppServices get app => host.app;
   final ModelProviderConfig? provider;
   final McpServer? server;
   final bool mcp;
@@ -75,7 +76,14 @@ class _EditorState extends State<_Editor> {
       AideaTextField(
         key: ValueKey(name),
         controller: fields.putIfAbsent(name, TextEditingController.new),
-        label: name,
+        label: widget.mcp && !advanced && name.startsWith('值 ')
+            ? switch (preset) {
+                'github' => '个人访问令牌',
+                'notion' => '访问令牌',
+                'postgres' => '数据库连接串',
+                _ => hint,
+              }
+            : name,
         placeholder: hint,
         enabled: name != 'ID' || !editing,
         obscureText: secret,
@@ -158,6 +166,7 @@ class _EditorState extends State<_Editor> {
       return;
     }
     if (!mounted) return;
+    widget.host.saving = true;
     setState(() {
       busy = true;
       error = null;
@@ -173,11 +182,17 @@ class _EditorState extends State<_Editor> {
       } else {
         await saveProvider(id, remove);
       }
-      if (mounted) Navigator.pop(context);
+      if (mounted) {
+        widget.host.finishEditor(
+          serverId: widget.mcp && !remove ? id : null,
+          connected: discovery,
+        );
+      }
     } catch (e) {
       if (mounted) {
         setState(() {
           busy = false;
+          widget.host.saving = false;
           error = e is StateError ? e.message : '保存失败，请检查地址、JSON 格式和钥匙串';
         });
       }
@@ -215,8 +230,7 @@ class _EditorState extends State<_Editor> {
   void pick(ModelProviderConfig p) {
     final existing = s.providers.where((v) => v.id == p.id).firstOrNull;
     if (existing != null && p.id != 'custom') {
-      Navigator.pop(context);
-      modal<void>(context, _Editor(app, provider: existing), width: 560);
+      widget.host.editProvider(existing);
       return;
     }
     setState(() {
@@ -898,7 +912,6 @@ class _EditorState extends State<_Editor> {
               style: context.type.heading,
             ),
           ),
-          AideaIconButton.close(onPressed: () => Navigator.pop(context)),
         ],
       ),
       Flexible(
@@ -927,7 +940,12 @@ class _EditorState extends State<_Editor> {
               onPressed: busy ? null : () => commit(true),
             ),
           const Spacer(),
-          AideaButton('取消', onPressed: () => Navigator.pop(context)),
+          AideaButton(
+            '取消',
+            onPressed: widget.host.saving
+                ? null
+                : () => widget.host.finishEditor(),
+          ),
           const SizedBox(width: gap),
           if (editing || preset != null && (!widget.mcp || discovery != null))
             AideaButton(
@@ -942,8 +960,9 @@ class _EditorState extends State<_Editor> {
 }
 
 class _SkillEditor extends StatefulWidget {
-  const _SkillEditor(this.app, this.root, this.source, this.content);
-  final V3AppServices app;
+  const _SkillEditor(this.host, this.root, this.source, this.content);
+  final _PreferencesState host;
+  V3AppServices get app => host.app;
   final Directory root;
   final SkillInfo? source;
   final String? content;
@@ -1018,14 +1037,18 @@ class _SkillEditorState extends State<_SkillEditor> {
   }
 
   Future<void> save() async {
-    setState(() => busy = true);
+    setState(() {
+      busy = true;
+      widget.host.saving = true;
+    });
     try {
       await widget.app.capabilities.createSkill(widget.root, draft);
-      if (mounted) Navigator.pop(context);
+      if (mounted) widget.host.finishEditor();
     } catch (e) {
       if (mounted) {
         setState(() {
           busy = false;
+          widget.host.saving = false;
           error = e is StateError ? e.message : '保存失败，请检查工作区';
         });
       }
@@ -1046,7 +1069,10 @@ class _SkillEditorState extends State<_SkillEditor> {
                 style: context.type.heading,
               ),
             ),
-            AideaIconButton.close(onPressed: () => Navigator.pop(context)),
+            AideaButton(
+              '取消',
+              onPressed: busy ? null : () => widget.host.finishEditor(),
+            ),
           ],
         ),
         if (!readOnly) ...[

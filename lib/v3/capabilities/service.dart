@@ -175,13 +175,11 @@ class CapabilityService {
       }
       prior = await settings.replaceServer(next.id, next);
     } catch (_) {
-      {
-        for (final entry in previous.entries) {
-          if (entry.value == null) {
-            await _store.delete(entry.key);
-          } else {
-            await _store.write(entry.key, entry.value!);
-          }
+      for (final entry in previous.entries) {
+        if (entry.value == null) {
+          await _store.delete(entry.key);
+        } else {
+          await _store.write(entry.key, entry.value!);
         }
       }
       rethrow;

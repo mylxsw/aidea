@@ -409,8 +409,10 @@ class _AccountSettingsState extends State<_AccountSettings> {
   }
 
   void usage() => load(() async {
+    String dateKey(String date) =>
+        date.split('-').map((part) => part.padLeft(2, '0')).join('-');
     final days = await account.usage()
-      ..sort((a, b) => a.date.compareTo(b.date));
+      ..sort((a, b) => dateKey(a.date).compareTo(dateKey(b.date)));
     if (days.isEmpty) return [const Text('暂无使用记录')];
     return [
       if (days.length > 1)

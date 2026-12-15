@@ -1,11 +1,12 @@
-import 'dart:io';
 import 'dart:convert';
+import 'dart:io';
+import 'package:aidea_design/aidea_design.dart';
 import 'package:askaide/v3/capabilities/service.dart';
 import 'package:askaide/v3/capabilities/config.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'fixture.dart';
-import 'review_r2_test.dart' show io;
+import 'review_r2_test.dart' show io, press;
 import 'review_regression_test.dart' as ui;
 
 void main() {
@@ -136,6 +137,74 @@ void main() {
       expect(server.modeFor('email'), ApprovalMode.ask);
       expect(server.modeFor('write'), ApprovalMode.ask);
       expect(jsonEncode(server.toJson()), isNot(contains('demo')));
+    },
+  );
+
+  testWidgets(
+    'inline settings keep the sidebar, cancel JSON drafts and save a template',
+    (t) async {
+      final f = Fixture();
+      await io(t, () => ui.start(f, signedIn: false));
+      await ui.mount(t, f);
+      await t.tap(find.byTooltip('设置'));
+      await t.pumpAndSettle();
+      Future<void> tap(String label) async {
+        final target = find.text(label).first;
+        await t.ensureVisible(target);
+        await t.pumpAndSettle();
+        await t.tap(target);
+        await t.pumpAndSettle();
+      }
+
+      await tap('MCP 服务器');
+      await tap('添加服务器');
+      await tap('自定义');
+      await tap('JSON 配置');
+      await t.enterText(
+        find.byKey(const ValueKey('JSON')),
+        jsonEncode({
+          'id': 'notes',
+          'type': 'streamable-http',
+          'url': '${f.url}/mcp',
+        }),
+      );
+      await tap('按 JSON 填写上面的表单');
+      expect(
+        t
+            .widget<AideaTextField>(find.byKey(const ValueKey('URL')))
+            .controller!
+            .text,
+        '${f.url}/mcp',
+      );
+      await tap('取消');
+      expect(f.app.settings.servers, isEmpty);
+      expect(f.memory.data, isEmpty);
+      await tap('Skills');
+      await tap('新建 Skill');
+      expect(find.byType(Dialog), findsOneWidget);
+      await tap('SKILL.md');
+      expect(find.byType(SelectableText), findsWidgets);
+      await press(t, '保存');
+      await ui.flush(t, () => find.text('保存').evaluate().isEmpty);
+      expect(
+        File(
+          '${f.work.path}/.agents/skills/weekly-report/SKILL.md',
+        ).existsSync(),
+        isTrue,
+      );
+      await tap('工具与审批');
+      final read = find.widgetWithText(AideaButtonListItem, '读取文件');
+      final button = find.descendant(
+        of: read,
+        matching: find.byType(AideaButton),
+      );
+      await t.tap(button);
+      await t.pumpAndSettle();
+      expect(find.byType(AideaMenu<ApprovalMode>), findsOneWidget);
+      await t.tapAt(const Offset(4, 4));
+      await t.pumpAndSettle();
+      expect(find.text('设置'), findsOneWidget);
+      await t.pumpWidget(const SizedBox());
     },
   );
 }

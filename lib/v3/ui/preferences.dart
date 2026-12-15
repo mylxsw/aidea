@@ -231,14 +231,35 @@ class _PreferencesState extends State<_Preferences> {
     final list = await app.capabilities.scan(Directory(dir));
     if (mounted && workspace == dir) setState(() => skills = list);
   });
+  Widget? editor;
+  bool saving = false;
+  void finishEditor({String? serverId, ProbeResult? connected}) {
+    if (!mounted) return;
+    setState(() {
+      saving = false;
+      editor = null;
+      if (serverId != null && connected != null) results[serverId] = connected;
+    });
+    if (tab == 3) scan();
+  }
+
   void change(int i) {
-    setState(() => tab = i);
+    if (saving) return;
+    setState(() {
+      tab = i;
+      editor = null;
+    });
     if (i == 3) scan();
   }
 
   @override
-  Widget build(BuildContext context) =>
-      SizedBox(height: 560, child: _preferences());
+  Widget build(BuildContext context) => PopScope(
+    canPop: editor == null,
+    onPopInvokedWithResult: (popped, _) {
+      if (!popped && !saving) finishEditor();
+    },
+    child: SizedBox(height: 560, child: _preferences()),
+  );
 
   Widget _preferences() => ListenableBuilder(
     listenable: Listenable.merge([s, app.account]),
@@ -262,7 +283,9 @@ class _PreferencesState extends State<_Preferences> {
                   Align(
                     alignment: Alignment.centerLeft,
                     child: AideaIconButton.close(
-                      onPressed: () => Navigator.pop(context),
+                      onPressed: () {
+                        if (!saving) Navigator.pop(context);
+                      },
                     ),
                   ),
                 ],
@@ -300,29 +323,34 @@ class _PreferencesState extends State<_Preferences> {
                   Expanded(
                     child: Padding(
                       padding: const EdgeInsets.fromLTRB(24, 4, 24, 0),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            tabs[tab]!.$1,
-                            style: context.type.caption.copyWith(
-                              fontWeight: FontWeight.w600,
-                              color: context.colors.labelTertiary,
+                      child: editor == null
+                          ? Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  tabs[tab]!.$1,
+                                  style: context.type.caption.copyWith(
+                                    fontWeight: FontWeight.w600,
+                                    color: context.colors.labelTertiary,
+                                  ),
+                                ),
+                                const SizedBox(height: 6),
+                                Expanded(
+                                  child: ListView.separated(
+                                    key: ValueKey(tab),
+                                    padding: const EdgeInsets.only(bottom: 26),
+                                    itemCount: content.length,
+                                    itemBuilder: (_, i) => content[i],
+                                    separatorBuilder: (_, _) =>
+                                        const SizedBox(height: gap),
+                                  ),
+                                ),
+                              ],
+                            )
+                          : Padding(
+                              padding: const EdgeInsets.only(bottom: 16),
+                              child: editor,
                             ),
-                          ),
-                          const SizedBox(height: 6),
-                          Expanded(
-                            child: ListView.separated(
-                              key: ValueKey(tab),
-                              padding: const EdgeInsets.only(bottom: 26),
-                              itemCount: content.length,
-                              itemBuilder: (_, i) => content[i],
-                              separatorBuilder: (_, _) =>
-                                  const SizedBox(height: gap),
-                            ),
-                          ),
-                        ],
-                      ),
                     ),
                   ),
                 ],
@@ -494,7 +522,7 @@ class _PreferencesState extends State<_Preferences> {
     }),
   );
   void editProvider([ModelProviderConfig? provider]) =>
-      modal<void>(context, _Editor(app, provider: provider), width: 520);
+      setState(() => editor = _Editor(this, provider: provider));
   List<Widget> tools() => [
     AideaGroupedSurface(
       children: [
@@ -615,12 +643,9 @@ class _PreferencesState extends State<_Preferences> {
       content = await file.readAsString();
     }
     if (!mounted || path != workspace) return;
-    await modal<void>(
-      context,
-      _SkillEditor(app, Directory(path), skill, content),
-      width: 560,
+    setState(
+      () => editor = _SkillEditor(this, Directory(path), skill, content),
     );
-    if (mounted) scan();
   });
   List<Widget> skillPage() => [
     Align(
@@ -711,14 +736,10 @@ class _PreferencesState extends State<_Preferences> {
       if (current()) setState(() => testing.remove(server.id));
     }
   });
-  Future<void> editServer([McpServer? server]) async {
-    await modal<void>(
-      context,
-      _Editor(app, mcp: true, server: server, workspace: workspace),
-      width: 520,
-    );
-    if (mounted) setState(() => results.remove(server?.id));
-  }
+  void editServer([McpServer? server]) => setState(
+    () =>
+        editor = _Editor(this, mcp: true, server: server, workspace: workspace),
+  );
 
   List<Widget> mcp() => [
     workspaceContext(),
