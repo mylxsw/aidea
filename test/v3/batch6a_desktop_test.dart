@@ -5,7 +5,32 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'fixture.dart';
+import 'review_r2_test.dart' show io;
 import 'review_regression_test.dart' as ui;
+
+/// Wait for the picker transaction, even when an alias resolves to the
+/// already selected folder. A first send may still own the busy state.
+Future<void> pickWorkspace(WidgetTester t, Fixture f, String picked) async {
+  final canonical = Directory(picked).resolveSymbolicLinksSync();
+  bool busy() => t.widget<AideaComposer>(find.byType(AideaComposer)).busy;
+  final wasBusy = busy();
+  var saved = false;
+  void committed() => saved = true;
+  await io(t, () => t.tap(find.byType(AideaWorkspacePill)));
+  await t.pump();
+  await t.pump(const Duration(milliseconds: 400));
+  f.app.settings.addListener(committed);
+  try {
+    await io(t, () => t.tap(find.text('选择其他文件夹…')));
+    await t.pump();
+    await ui.flush(
+      t,
+      () => saved && f.app.settings.workspace == canonical && busy() == wasBusy,
+    );
+  } finally {
+    f.app.settings.removeListener(committed);
+  }
+}
 
 void main() {
   testWidgets('switching workspaces parks text and attachments together', (

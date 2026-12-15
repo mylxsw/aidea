@@ -62,13 +62,15 @@ class AgentSession extends ChangeNotifier {
   Future<T> _exclusive<T>(
     Future<T> Function(AtomicJson) action, {
     Cancellation? waiting,
+    String? expectedWorkspace,
   }) async {
     if (_closed) throw StateError('会话已关闭');
     final token = waiting ?? Cancellation();
     final done = _operations[token] = Completer<void>();
     try {
       return await SessionLock.run(_directory, () async {
-        if (currentWorkspace != null && currentWorkspace!() != workspace.path) {
+        if (currentWorkspace != null &&
+            currentWorkspace!() != (expectedWorkspace ?? workspace.path)) {
           throw StateError('工作区已在其他窗口更改，请重新打开对话');
         }
         final marker = AtomicJson(
@@ -151,43 +153,60 @@ class AgentSession extends ChangeNotifier {
   // journal per root, sharing the logical chat lock, never rewrite history.
   Future<void> switchJournal(
     Directory root,
-    SessionStore store,
-    Directory Function() resolve,
-    Future<void> Function(VoidCallback) commit,
-  ) async {
+    (SessionStore, Directory) Function() resolve,
+    Future<void> Function(VoidCallback) commit, {
+    bool reload = false,
+  }) async {
     if (_switching || busy || approvals.isNotEmpty) {
       throw StateError('任务进行中，无法切换工作区');
     }
     _switching = true;
     try {
       await _exclusive((marker) async {
-        if ((await _session.read()).pause != null) {
+        if (!reload && (await _session.read()).pause != null) {
           throw StateError('请先完成或取消暂停的任务');
         }
+        final (store, directory) = resolve();
         final next = DurableSession(
-          resolve(),
+          directory,
           store: store,
           redactJournal: _redact,
         );
         final previous = _session;
         try {
           final history = await next.read();
-          if (history.workspace != root.path || history.pause != null) {
+          if (history.workspace != root.path ||
+              (!reload && history.pause != null)) {
             throw StateError('目标工作区状态异常');
+          }
+          final retry = AtomicJson(File('${directory.path}/retry.json'));
+          final FailedRequest? committed;
+          try {
+            committed = _committedFailure(history, retry);
+          } finally {
+            await retry.close();
           }
           if (_closed) throw StateError('会话已关闭');
           await commit(() {
+            // Only pre-submit failures lack a durable copy. Never journal
+            // their original text or replay it against a different root.
+            if (_failure?.stage == FailureStage.beforeSubmit) {
+              _unsent[workspace.path] = (_failure!, _draftHead, error);
+            }
             _workspace = root;
             _session = next;
-            _failure = null;
-            _draftHead = null;
-            error = null;
+            final parked = _unsent.remove(root.path);
+            final valid =
+                parked != null && parked.$2 == history.starts.keys.lastOrNull;
+            _failure = valid ? parked.$1 : committed;
+            _draftHead = valid ? parked.$2 : null;
+            error = valid ? parked.$3 : null;
             _project(history, _official);
           });
         } finally {
           await (identical(_session, next) ? previous : next).close();
         }
-      });
+      }, expectedWorkspace: reload ? root.path : null);
     } finally {
       _switching = false;
     }
@@ -208,6 +227,7 @@ class AgentSession extends ChangeNotifier {
   String? error;
   FailedRequest? _failure;
   String? _draftHead;
+  final _unsent = <String, (FailedRequest, String?, String?)>{};
   String? get failedRequestId => _failure?.requestId;
   FailureStage? get failureStage => _failure?.stage;
 
@@ -590,6 +610,7 @@ class AgentSession extends ChangeNotifier {
     if (busy) await cancelAsync();
     await Future.wait(_operations.values.map((done) => done.future));
     _failure = null;
+    _unsent.clear();
     await _session.close();
     conversation.dispose();
     dispose();

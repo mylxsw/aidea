@@ -6,6 +6,7 @@ import 'package:askaide/v3/agent/session_lock.dart';
 import 'package:askaide/v3/security/secret_store.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'batch6a_desktop_test.dart' show pickWorkspace;
 import 'fixture.dart';
 import 'review_r2_test.dart' show io;
 import 'review_r3_test.dart' show byok;
@@ -98,10 +99,7 @@ void main() {
 
       Future<void> choose(String path) async {
         picked = path;
-        await io(t, () async {
-          await t.tap(find.byType(AideaWorkspacePill));
-        });
-        await ui.flush(t, () => f.app.settings.workspace == path);
+        await pickWorkspace(t, f, picked);
       }
 
       Future<void> invoke() =>

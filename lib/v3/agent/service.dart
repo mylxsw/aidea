@@ -51,7 +51,7 @@ class AgentService extends ChangeNotifier {
   // The task list only needs journal summaries. Opening every session would
   // acquire locks, register listeners and start expiry timers for old chats.
   Future<List<Json>> taskEvents(String id) async {
-    final rows = await FileSessionRepository(_journal(id)).history();
+    final rows = await FileSessionRepository(_journal(id).$2).history();
     return rows
         .where(
           (row) => const {
@@ -115,6 +115,13 @@ class AgentService extends ChangeNotifier {
   String validateWorkspace(Directory root) {
     if (!root.existsSync()) throw StateError('工作区不可用，请重新选择文件夹');
     final canonical = root.resolveSymbolicLinksSync();
+    // Reject read-only roots even when the process has elevated privileges.
+    final mode = Directory(canonical).statSync().mode;
+    const read = 0x124, write = 0x92, search = 0x49; // POSIX 0444, 0222, 0111
+    if (!Platform.isWindows &&
+        ((mode & read) == 0 || (mode & write) == 0 || (mode & search) == 0)) {
+      throw StateError('工作区需要读取和写入权限');
+    }
     final privateRoot = capabilities.support.resolveSymbolicLinksSync();
     if (p.equals(canonical, privateRoot) ||
         p.isWithin(canonical, privateRoot) ||
@@ -127,10 +134,20 @@ class AgentService extends ChangeNotifier {
   SessionStore _nested(String id) =>
       SessionStore(Directory(p.join(_store.resolveId(id).path, 'workspaces')));
 
-  Directory _journal(String id) {
+  // The original journal stays at the chat root. Additional journals live
+  // below it so deleting the chat removes every workspace together.
+  Map<String, String?> _journals(Json row) =>
+      Map<String, String?>.from(row['journals'] ?? {row['workspace']: null});
+
+  (SessionStore, Directory) _resolveJournal(String id, String? key) {
+    if (key == null) return (_store, _store.resolveId(id));
+    final store = _nested(id);
+    return (store, store.resolveId(key));
+  }
+
+  (SessionStore, Directory) _journal(String id) {
     final row = _requireSession(_index.data, id);
-    final key = row['journals']?[row['workspace']] as String?;
-    return key == null ? _store.resolveId(id) : _nested(id).resolveId(key);
+    return _resolveJournal(id, row['journals']?[row['workspace']] as String?);
   }
 
   Future<void> changeWorkspace(String id, Directory directory) async {
@@ -147,30 +164,30 @@ class AgentService extends ChangeNotifier {
       throw StateError('工作区已更改，请重新选择');
     }
     if (previous == path) return;
-    final nested = _nested(id);
-    // The original journal lives at the logical session root (null).
-    // Journals for other roots stay beneath it for atomic chat deletion.
-    final journals = Map<String, String?>.from(
-      _requireSession(_index.data, id)['journals'] ?? {previous: null},
-    );
+    late Map<String, String?> snapshot;
+    late Map<String, String?> journals;
     Directory? created;
     try {
       await session.switchJournal(
         root,
-        journals.containsKey(path) && journals[path] == null ? _store : nested,
         () {
+          // _exclusive refreshed the index under the logical chat lock.
+          // A peer may have added journals even if it switched back to A.
+          snapshot = _journals(_requireSession(_index.data, id));
+          journals = {...snapshot};
           if (journals.containsKey(path)) {
-            final key = journals[path];
-            return key == null ? _store.resolveId(id) : nested.resolveId(key);
+            return _resolveJournal(id, journals[path]);
           }
-          final dir = created = nested.create(root);
+          final store = _nested(id);
+          final dir = created = store.create(root);
           journals[path] = p.basename(dir.path);
-          return dir;
+          return (store, dir);
         },
         (apply) => _index.update(
           (j) {
             final old = _requireSession(j, id);
             if (old['workspace'] != previous ||
+                !mapEquals(_journals(old), snapshot) ||
                 _closed ||
                 _deleting.containsKey(id)) {
               throw StateError('会话已更改，请重试');
@@ -226,9 +243,9 @@ class AgentService extends ChangeNotifier {
     if (!_index.data.containsKey(id)) _index.refresh();
     final meta = info(id);
     final entry = _sessions.putIfAbsent(id, () {
-      final Directory directory;
+      final (SessionStore, Directory) journal;
       try {
-        directory = _journal(id);
+        journal = _journal(id);
       } on StateError {
         // Another process may have removed an unopened session.
         _index.refresh();
@@ -236,8 +253,8 @@ class AgentService extends ChangeNotifier {
         rethrow;
       }
       final session = AgentSession(
-        directory,
-        p.basename(directory.path) == id ? _store : _nested(id),
+        journal.$2,
+        journal.$1,
         Directory(meta.workspace),
         router,
         capabilities,
@@ -266,16 +283,35 @@ class AgentService extends ChangeNotifier {
     bool Function()? canCommit,
     ValueChanged<AgentSession>? onSelected,
   }) async {
+    _index.refresh();
     final session = await open(id);
     if (_closed || _deleting.containsKey(id)) throw StateError('会话已关闭');
-    await _index.update(
+    final path = info(id).workspace;
+    Future<void> selectJournal([VoidCallback? apply]) => _index.update(
       (j) {
-        _requireSession(j, id);
+        if (_requireSession(j, id)['workspace'] != path) {
+          throw StateError('工作区已在其他窗口更改，请重新打开对话');
+        }
         j['selected'] = id;
       },
       canCommit: canCommit,
-      onCommitted: () => onSelected?.call(session),
+      onCommitted: () {
+        apply?.call();
+        onSelected?.call(session);
+      },
     );
+    if (session.workspace.path != path) {
+      // Keep existing UI listeners and swap journals only when selection
+      // commits. A superseded navigation must not change a live editor.
+      await session.switchJournal(
+        Directory(path),
+        () => _journal(id),
+        selectJournal,
+        reload: true,
+      );
+    } else {
+      await selectJournal();
+    }
     return session;
   }
 

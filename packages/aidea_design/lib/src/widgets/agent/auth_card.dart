@@ -358,7 +358,7 @@ class _AuthState extends State<AideaAuthCard> {
                       placeholder: verify
                           ? '密码'
                           : signup
-                          ? '设置密码'
+                          ? '设置密码（8–20 位，含字母和数字）'
                           : '新密码',
                       obscureText: true,
                       revealable: true,
@@ -462,6 +462,8 @@ class _AuthState extends State<AideaAuthCard> {
                         ),
                       ],
                     ),
+                  if (signup)
+                    Center(child: link('已有账号？直接登录', widget.busy ? null : () => go(AideaAuthMode.account))),
                 ],
               ),
             ),

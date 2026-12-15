@@ -8,6 +8,7 @@ import 'package:askaide/v3/security/secret_store.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'batch6a_desktop_test.dart' show pickWorkspace;
 import 'review_r2_test.dart' show io;
 import 'review_r3_test.dart' show byok, removeInPeer;
 import 'review_r4_test.dart' show notes;
@@ -64,8 +65,7 @@ void main() {
               ),
             );
             await ui.mount(t, f);
-            await io(t, () => t.tap(find.byType(AideaWorkspacePill)));
-            await ui.flush(t, () => f.app.settings.workspace == picked);
+            await pickWorkspace(t, f, picked);
             AideaComposer composer() =>
                 t.widget<AideaComposer>(find.byType(AideaComposer));
             String body(bool next) => next ? 'next-draft' : 'original-draft';
@@ -111,7 +111,13 @@ void main() {
               release.complete();
               await sessionIdle(session);
             });
-            await ui.flush(t, () => find.text('请重新选择模型').evaluate().isNotEmpty);
+            // The model label updates before the rejected send unwinds.
+            await ui.flush(
+              t,
+              () =>
+                  find.text('请重新选择模型').evaluate().isNotEmpty &&
+                  find.text('切换草稿').evaluate().isNotEmpty,
+            );
             expect(models, isEmpty);
             expect(session.conversation.messages, isEmpty);
             expect(session.failedRequestId, isNull);

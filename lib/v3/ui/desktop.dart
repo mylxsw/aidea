@@ -15,7 +15,6 @@ import '../app/services.dart';
 import '../capabilities/config.dart';
 import '../capabilities/service.dart';
 import '../models/config.dart';
-import '../models/router.dart';
 import '../models/reasoning.dart';
 import '../security/secret_store.dart';
 import '../settings/store.dart';
@@ -329,7 +328,7 @@ class _DesktopState extends State<Desktop> {
   }
 
   _DraftScope? get _scope {
-    final root = current == null ? _resolvedRoot : info?.workspace;
+    final root = current == null ? _resolvedRoot : session?.workspace.path;
     return root == null ? null : (current, root);
   }
 
@@ -411,7 +410,8 @@ class _DesktopState extends State<Desktop> {
   AgentSession? get session => opened[current];
   SessionInfo? get info =>
       agent.sessions.where((s) => s.id == current).firstOrNull;
-  String? get workspace => info?.workspace ?? settings.workspace;
+  String? get workspace =>
+      session?.workspace.path ?? info?.workspace ?? settings.workspace;
   bool archived = false, creating = false, allTasks = false;
   int selection = 0, accessRevision = 0;
   @override
@@ -456,6 +456,7 @@ class _DesktopState extends State<Desktop> {
       guard(context, () async {
         if (!_canLeaveEditor()) return;
         final ticket = ++selection;
+        final previousRoot = workspace;
         try {
           await agent.select(
             id,
@@ -465,7 +466,9 @@ class _DesktopState extends State<Desktop> {
               // No await since canCommit. Include edits made during the flush.
               _saveEditor();
               opened[id] = next;
-              if (current != id) resetPanel();
+              if (current != id || previousRoot != next.workspace.path) {
+                resetPanel();
+              }
               allTasks = false;
               current = id;
               if (reveal) {
@@ -489,7 +492,7 @@ class _DesktopState extends State<Desktop> {
   );
   void account() => showAccount(context, app, () => preferences(1));
   Future<void> directory([String? recent]) => guard(context, () async {
-    if (creating || switching) return;
+    if (switching) return;
     final ticket = selection;
     final id = current, old = workspace;
     final dir = recent ?? await choose();
@@ -510,9 +513,6 @@ class _DesktopState extends State<Desktop> {
               resetPanel();
               final queue = _drafts[_scope];
               _load(queue == null || queue.isEmpty ? null : queue.removeAt(0));
-            } else if (!_hasDraft) {
-              final queue = _drafts[_scope];
-              if (queue != null && queue.isNotEmpty) _load(queue.removeAt(0));
             }
           }
         });
@@ -670,7 +670,9 @@ class _DesktopState extends State<Desktop> {
       } else {
         await agent.send(id, message);
       }
-    } on ModelUnavailable {
+    } on StateError {
+      // Admission can fail after another window switches the journal.
+      // Keep the original root even if the index was refreshed meanwhile.
       _restore(recovery, draft);
       rethrow;
     }
@@ -1052,15 +1054,21 @@ class _DesktopState extends State<Desktop> {
           const SingleActivator(LogicalKeyboardKey.keyN, meta: true): start,
           const SingleActivator(LogicalKeyboardKey.keyK, meta: true): () {
             shell.currentState?.showSidebar(true);
-            WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (mounted) {
-                focus.requestFocus();
-                search.selection = TextSelection(
-                  baseOffset: 0,
-                  extentOffset: search.text.length,
-                );
+            void focusSearch(Duration _) {
+              if (!mounted || shell.currentState?.sidebarOpen != true) return;
+              // The first animation frame can still have zero sidebar width.
+              if (focus.context == null || !focus.canRequestFocus) {
+                WidgetsBinding.instance.addPostFrameCallback(focusSearch);
+                return;
               }
-            });
+              focus.requestFocus();
+              search.selection = TextSelection(
+                baseOffset: 0,
+                extentOffset: search.text.length,
+              );
+            }
+
+            WidgetsBinding.instance.addPostFrameCallback(focusSearch);
           },
           if (desktopPlatform)
             const SingleActivator(LogicalKeyboardKey.keyO, meta: true):
