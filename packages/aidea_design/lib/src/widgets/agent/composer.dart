@@ -354,7 +354,7 @@ class _ComposerState extends State<AideaComposer> {
                             icon: LucideIcons.wrench,
                             title: '工具',
                             count: widget.toolCount,
-                            showArrow: widget.toolCount == null,
+                            showArrow: true,
                             labels: labels,
                             active: widget.tools,
                             onPressed: () {

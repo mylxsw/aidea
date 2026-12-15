@@ -105,13 +105,15 @@ class _TasksState extends State<_Tasks> {
           final confirm = status == AideaTaskStatus.waitingConfirm;
           (groups[status] ??= []).add(
             AideaButtonListItem(
-              compact || run.prompt.isEmpty ? info.title : run.prompt,
+              compact || run.prompt.isEmpty
+                  ? info.title
+                  : taskIntentSummary(run.prompt),
               leading: AideaTaskStatusGlyph(
                 status,
                 progress: live == null ? null : taskProgress(live),
               ),
-              subtitle: compact
-                  ? live?.approvals.isNotEmpty == true
+              subtitle: compact || confirm
+                  ? confirm && live?.approvals.isNotEmpty == true
                         ? toolSummary(live!.approvals.first.proposal)
                         : p.basename(info.workspace)
                   : '${info.title} · ${info.model.name ?? info.model.id}',
@@ -142,7 +144,13 @@ class _TasksState extends State<_Tasks> {
                   ? '需要你处理'
                   : status.label,
               trailing: Text('${rows.length}', style: context.type.caption),
-              child: AideaGroupedSurface(children: rows),
+              child: Column(
+                spacing: gap,
+                children: [
+                  for (final row in rows)
+                    AideaCard(padding: EdgeInsets.zero, child: row),
+                ],
+              ),
             ),
         if (loading)
           const Padding(

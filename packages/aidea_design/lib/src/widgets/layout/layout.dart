@@ -108,6 +108,7 @@ class AideaConversationRow extends StatefulWidget {
     this.status,
     this.progress,
     this.selected = false,
+    this.subtitle,
     this.menuOpen = false,
     this.moreKey,
     this.moreTooltip = '更多',
@@ -117,6 +118,7 @@ class AideaConversationRow extends StatefulWidget {
   final VoidCallback? onMore;
   final AideaTaskStatus? status;
   final double? progress;
+  final String? subtitle;
   final bool selected, menuOpen;
   final String moreTooltip;
   final Key? moreKey;
@@ -151,6 +153,7 @@ class _ConversationRowState extends State<AideaConversationRow> {
         onFocusChange: (value) => setState(() => focus = value),
         child: AideaButtonListItem(
           widget.title,
+          subtitle: widget.subtitle,
           selected: widget.selected,
           onPressed: widget.onPressed,
           trailing: Row(

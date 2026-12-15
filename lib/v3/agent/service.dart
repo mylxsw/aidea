@@ -75,6 +75,17 @@ class AgentService extends ChangeNotifier {
   ];
   AgentSession? loaded(String id) => _sessions[id]?.session;
 
+  // Read only visible replies. Do not open sessions or search deleted revisions.
+  Future<List<String>> searchMessages(String id) async {
+    final rows = await FileSessionRepository(_journal(id).$2).history();
+    return [
+      for (final turn in Transcript.fold(rows).visibleTurns) ...[
+        turn.userMessage,
+        ?turn.answer,
+      ],
+    ];
+  }
+
   // The task list only needs journal summaries. Opening every session would
   // acquire locks, register listeners and start expiry timers for old chats.
   Future<List<Json>> taskEvents(String id) async {

@@ -50,6 +50,15 @@ void main() {
         await ui.flush(t, () => find.text('正在读取任务…').evaluate().isEmpty);
       }
 
+      final search = find.byWidgetPredicate(
+        (w) => w is AideaTextField && w.placeholder == '搜索对话',
+      );
+      await t.enterText(search, 'Second');
+      await t.pump(const Duration(milliseconds: 200));
+      await ui.flush(t, () => find.text('Second task').evaluate().isNotEmpty);
+      expect(f.app.agent.loaded(old), isNull);
+      await t.enterText(search, '');
+      await t.pumpAndSettle();
       await navigate(find.byTooltip('任务'));
       expect(find.text('暂无进行中的任务'), findsOneWidget);
       expect(find.text('Second task'), findsNothing);
