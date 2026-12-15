@@ -47,14 +47,15 @@ class _EditorState extends State<_Editor> {
       'Thinking Budget': initial.thinkingBudget?.toString(),
       '显示名称': old?.displayName,
       '命令': server?.command,
-      '参数': jsonEncode(server?.args ?? []),
       '工作目录': server?.cwd,
       'URL': server?.url,
-      'Headers': jsonEncode(server?.headers ?? {}),
-      'secretEnv': server?.secretEnv.join(','),
     };
     for (final f in defaults.entries) {
       fields[f.key] = TextEditingController(text: f.value);
+    }
+    if (server != null) {
+      fill(server!);
+      advanced = true;
     }
   }
 
@@ -68,9 +69,6 @@ class _EditorState extends State<_Editor> {
 
   String read(String label) => fields[label]?.text.trim() ?? '';
   String? optional(String label) => read(label).isEmpty ? null : read(label);
-  List<String> list(String label) => read(
-    label,
-  ).split(',').map((e) => e.trim()).where((e) => e.isNotEmpty).toSet().toList();
   Map<String, String> map(String label) =>
       Map<String, String>.from(jsonDecode(optional(label) ?? '{}'));
   Widget field(String name, {String? hint, bool secret = false}) =>
@@ -86,42 +84,11 @@ class _EditorState extends State<_Editor> {
             setState(() {
               result = null;
               error = null;
+              discovery = null;
             });
           }
         },
       );
-  Future<void> saveServer(String id) async {
-    if (!editing && s.servers.any((e) => e.id == id)) {
-      throw StateError('服务器已存在');
-    }
-    final stdio = type == McpType.stdio;
-    final next = McpServer(
-      id,
-      type,
-      enabled: server?.enabled ?? true,
-      command: stdio ? read('命令') : null,
-      args: stdio ? List<String>.from(jsonDecode(read('参数'))) : [],
-      cwd: stdio ? optional('工作目录') : null,
-      url: stdio ? null : read('URL'),
-      headers: stdio ? {} : map('Headers'),
-      secretEnv: list('secretEnv'),
-    );
-    next.toJson();
-    final values = map('密钥');
-    if (values.keys.any((key) => !next.secretEnv.contains(key)) ||
-        next.secretEnv.any(
-          (key) =>
-              values[key]?.isNotEmpty != true &&
-              jsonEncode(server?.source) != jsonEncode(next.source),
-        )) {
-      throw StateError('请为每个 secretEnv 变量填写密钥');
-    }
-    for (final e in values.entries) {
-      await app.capabilities.secret(next, e.key, e.value);
-    }
-    await app.capabilities.put(next);
-  }
-
   Future<void> saveProvider(String id, bool remove) async {
     if (!editing && s.providers.any((e) => e.id == id)) {
       throw StateError('供应商已存在，请编辑原配置');
@@ -154,11 +121,6 @@ class _EditorState extends State<_Editor> {
         originChanged ||
         read('Extra Headers').isNotEmpty;
     if (replace && key.isEmpty && !next.local) throw StateError('请填写 API Key');
-    if (s.model?.provider == id &&
-        !enabled.contains(s.model?.id) &&
-        selected == null) {
-      throw StateError('请先指定其他默认模型');
-    }
     providers.add(next);
     for (final name in enabled) {
       models.add(
@@ -526,28 +488,399 @@ class _EditorState extends State<_Editor> {
     ];
   }
 
-  List<Widget> serverForm() => [
-    field('ID'),
-    AideaSegmentedControl(
-      items: const {
-        McpType.stdio: 'stdio',
-        McpType.streamableHttp: 'streamable-http',
-        McpType.sse: 'sse',
-      },
-      value: type,
-      onChanged: (v) => setState(() => type = v),
-    ),
-    if (type == McpType.stdio) ...[
-      field('命令'),
-      field('参数', hint: 'JSON 数组'),
-      field('工作目录'),
-    ] else ...[
-      field('URL'),
-      field('Headers', hint: r'{"Authorization":"Bearer ${TOKEN}"}'),
+  static const services = {
+    'filesystem': '文件系统',
+    'github': 'GitHub',
+    'notion': 'Notion',
+    'slack': 'Slack',
+    'postgres': 'Postgres',
+    'browser': '浏览器',
+    'fetch': '网页抓取',
+    'custom': '自定义',
+  };
+  final modes = <String, ApprovalMode>{};
+  final arguments = <int>[], variables = <int>[], headers = <int>[];
+  int serial = 0;
+  ProbeResult? discovery;
+  bool jsonOpen = false;
+  void assign(String key, String text) {
+    fields.putIfAbsent(key, TextEditingController.new).text = text;
+  }
+
+  void fill(McpServer next) {
+    if (server != null && next.id != server!.id) throw StateError('不能修改服务器 ID');
+    for (final c in fields.values) {
+      c.clear();
+    }
+    arguments.clear();
+    variables.clear();
+    headers.clear();
+    modes
+      ..clear()
+      ..addAll(next.modes);
+    discovery = null;
+    result = error = null;
+    type = next.type;
+    assign('ID', next.id);
+    assign('命令', next.command ?? '');
+    assign('工作目录', next.cwd ?? '');
+    assign('URL', next.url ?? '');
+    for (final arg in next.args) {
+      arguments.add(++serial);
+      assign('参数 $serial', arg);
+    }
+    for (final name in next.secretEnv) {
+      variables.add(++serial);
+      assign('变量 $serial', name);
+    }
+    for (final h in next.headers.entries) {
+      headers.add(++serial);
+      assign('名称 $serial', h.key);
+      assign('引用 $serial', h.value);
+    }
+  }
+
+  void chooseService(String key) => setState(() {
+    preset = key;
+    final next = switch (key) {
+      'github' => const McpServer(
+        'github',
+        McpType.streamableHttp,
+        url: 'https://api.githubcopilot.com/mcp/',
+        secretEnv: ['GITHUB_TOKEN'],
+        headers: {'Authorization': r'Bearer ${GITHUB_TOKEN}'},
+      ),
+      'notion' => const McpServer(
+        'notion',
+        McpType.streamableHttp,
+        url: 'https://mcp.notion.com/mcp',
+        secretEnv: ['NOTION_TOKEN'],
+        headers: {'Authorization': r'Bearer ${NOTION_TOKEN}'},
+      ),
+      'slack' => const McpServer(
+        'slack',
+        McpType.stdio,
+        command: 'npx',
+        args: ['-y', '@modelcontextprotocol/server-slack'],
+        secretEnv: ['SLACK_BOT_TOKEN', 'SLACK_TEAM_ID'],
+      ),
+      'filesystem' => McpServer(
+        key,
+        McpType.stdio,
+        command: 'npx',
+        args: [
+          '-y',
+          '@modelcontextprotocol/server-filesystem',
+          widget.workspace ?? '',
+        ],
+      ),
+      'postgres' => const McpServer(
+        'postgres',
+        McpType.stdio,
+        command: 'postgres-mcp',
+        secretEnv: ['DATABASE_URI'],
+      ),
+      'browser' => const McpServer(
+        'browser',
+        McpType.stdio,
+        command: 'npx',
+        args: ['-y', '@playwright/mcp'],
+      ),
+      'fetch' => const McpServer(
+        'fetch',
+        McpType.stdio,
+        command: 'uvx',
+        args: ['mcp-server-fetch'],
+      ),
+      _ => const McpServer('', McpType.stdio),
+    };
+    fill(next);
+    advanced = key == 'custom';
+    jsonOpen = false;
+  });
+  McpServer draft() {
+    final stdio = type == McpType.stdio;
+    final names = [for (final i in variables) read('变量 $i')];
+    final keys = [for (final i in headers) read('名称 $i')];
+    if (names.toSet().length != names.length ||
+        keys.toSet().length != keys.length) {
+      throw StateError('名称重复');
+    }
+    final next = McpServer(
+      read('ID'),
+      type,
+      enabled: server?.enabled ?? true,
+      command: stdio ? read('命令') : null,
+      cwd: stdio ? optional('工作目录') : null,
+      args: stdio ? [for (final i in arguments) read('参数 $i')] : [],
+      url: stdio ? null : read('URL'),
+      headers: stdio
+          ? {}
+          : {for (final i in headers) read('名称 $i'): read('引用 $i')},
+      secretEnv: names,
+      modes: Map.of(modes),
+    );
+    next.toJson();
+    return next;
+  }
+
+  Map<String, String> secrets(McpServer next) {
+    final values = {
+      for (final i in variables)
+        if (read('值 $i').isNotEmpty) read('变量 $i'): read('值 $i'),
+    };
+    if ((values.isNotEmpty ||
+            jsonEncode(next.source) != jsonEncode(server?.source)) &&
+        values.length != variables.length) {
+      throw StateError('请填写全部环境变量的值');
+    }
+    return values;
+  }
+
+  Future<void> saveServer(String id) async {
+    if (!editing && s.servers.any((v) => v.id == id)) {
+      throw StateError('服务器已存在');
+    }
+    final next = draft();
+    if (discovery == null &&
+        (!editing || jsonEncode(server!.source) != jsonEncode(next.source))) {
+      throw StateError('请先连接服务器');
+    }
+    await app.capabilities.saveDraft(next, secrets(next));
+  }
+
+  Future<void> discoverTools() async {
+    setState(() {
+      busy = true;
+      result = error = null;
+      discovery = null;
+    });
+    try {
+      final path = widget.workspace;
+      if (path == null) throw StateError('请先选择工作区');
+      final next = draft();
+      if (!editing && s.servers.any((v) => v.id == next.id)) {
+        throw StateError('服务器已存在');
+      }
+      final values = secrets(next);
+      if (next.type == McpType.stdio &&
+          await showAideaDialog(
+                context,
+                title: '运行本地服务？',
+                message: [next.command!, ...next.args].join(' '),
+                confirm: '连接',
+              ) !=
+              true) {
+        return;
+      }
+      if (!mounted) return;
+      final reply = await app.capabilities.probe(
+        Directory(path),
+        next,
+        draft: values,
+        timeout: const Duration(seconds: 15),
+      );
+      if (reply.state != ProbeState.online) {
+        throw StateError('连接失败，请检查服务、授权和工作区');
+      }
+      discovery = reply;
+      result = '已连接 · 发现 ${reply.tools.length} 个工具';
+    } catch (e) {
+      error = e is StateError ? e.message : '请检查服务器配置';
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Widget rowFields(
+    List<int> list,
+    int index,
+    Widget fieldA, [
+    Widget? fieldB,
+  ]) => Row(
+    spacing: gap,
+    children: [
+      Expanded(child: fieldA),
+      if (fieldB != null) Expanded(child: fieldB),
+      AideaIconButton(
+        LucideIcons.circleMinus,
+        tooltip: '移除',
+        onPressed: () => setState(() {
+          list.remove(index);
+          result = null;
+          discovery = null;
+        }),
+      ),
     ],
-    field('secretEnv', hint: '变量名，逗号分隔'),
-    field('密钥', hint: 'JSON 对象 · 配置变化后重新填写', secret: true),
-  ];
+  );
+  Widget addField(List<int> list, String label) => AideaButton(
+    label,
+    onPressed: () => setState(() {
+      list.add(++serial);
+      result = null;
+      discovery = null;
+    }),
+  );
+  List<Widget> serverForm() {
+    if (!editing && preset == null) {
+      return [
+        Text('①  选择服务', style: context.type.heading),
+        LayoutBuilder(
+          builder: (context, box) => Wrap(
+            spacing: gap,
+            runSpacing: gap,
+            children: [
+              for (final e in services.entries)
+                SizedBox(
+                  width: (box.maxWidth - gap) / 2,
+                  child: AideaCard(
+                    onPressed: () => chooseService(e.key),
+                    child: Row(
+                      spacing: gap,
+                      children: [
+                        Icon(
+                          switch (e.key) {
+                            'filesystem' => LucideIcons.folder,
+                            'postgres' => LucideIcons.database,
+                            'browser' => LucideIcons.globe,
+                            'custom' => LucideIcons.plus,
+                            _ => LucideIcons.server,
+                          },
+                          size: 18,
+                          color: context.colors.accent,
+                        ),
+                        Text(e.value),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ];
+    }
+    return [
+      AideaButtonListItem(
+        services[preset] ?? read('ID'),
+        subtitle: type == McpType.stdio ? read('命令') : read('URL'),
+        trailing: editing
+            ? null
+            : AideaButton('更换', onPressed: () => setState(() => preset = null)),
+      ),
+      Text('②  连接', style: context.type.heading),
+      if (!advanced && preset == 'filesystem' && arguments.isNotEmpty)
+        AideaButtonListItem(
+          '文件夹',
+          subtitle: read('参数 ${arguments.last}'),
+          chevron: true,
+          onPressed: () async {
+            final dir = await choose();
+            if (mounted && dir != null) {
+              setState(() {
+                assign('参数 ${arguments.last}', dir);
+                discovery = null;
+                result = null;
+              });
+            }
+          },
+        ),
+      if (!advanced)
+        for (final i in variables)
+          field('值 $i', hint: read('变量 $i'), secret: true),
+      AideaButtonListItem(
+        '连接配置',
+        chevron: true,
+        onPressed: () => setState(() => advanced = !advanced),
+      ),
+      if (advanced) ...[
+        field('ID'),
+        AideaSegmentedControl(
+          items: const {
+            McpType.stdio: '命令',
+            McpType.streamableHttp: 'HTTP',
+            McpType.sse: 'SSE',
+          },
+          value: type,
+          onChanged: (v) => setState(() {
+            type = v;
+            discovery = null;
+            result = null;
+          }),
+        ),
+        if (type == McpType.stdio) ...[
+          field('命令'),
+          field('工作目录'),
+          for (final i in arguments) rowFields(arguments, i, field('参数 $i')),
+          addField(arguments, '添加参数'),
+        ] else ...[
+          field('URL'),
+          for (final i in headers)
+            rowFields(
+              headers,
+              i,
+              field('名称 $i'),
+              field('引用 $i', hint: r'Bearer ${TOKEN}'),
+            ),
+          addField(headers, '添加请求头'),
+        ],
+        for (final i in variables)
+          rowFields(variables, i, field('变量 $i'), field('值 $i', secret: true)),
+        addField(variables, '添加环境变量'),
+      ],
+      AideaButtonListItem(
+        'JSON 配置',
+        chevron: true,
+        onPressed: () => setState(() {
+          jsonOpen = !jsonOpen;
+          if (jsonOpen) {
+            try {
+              assign('JSON', jsonEncode(draft().toJson()));
+            } catch (_) {
+              assign('JSON', '');
+            }
+          }
+        }),
+      ),
+      if (jsonOpen) ...[
+        field('JSON'),
+        AideaButton(
+          '按 JSON 填写上面的表单',
+          onPressed: () => setState(() {
+            try {
+              final next = McpServer.fromJson(jsonDecode(read('JSON')));
+              next.toJson();
+              fill(next);
+              modes.clear();
+              advanced = true;
+              jsonOpen = false;
+            } catch (_) {
+              error = 'JSON 配置无效';
+            }
+          }),
+        ),
+      ],
+      AideaButton('连接', loading: busy, onPressed: discoverTools),
+      if (discovery case final data?) ...[
+        Text(
+          result!,
+          style: context.type.control.copyWith(color: context.colors.positive),
+        ),
+        Text('③  工具执行方式', style: context.type.heading),
+        for (final tool in data.tools)
+          AideaButtonListItem(
+            tool.name,
+            subtitle: tool.description,
+            trailing: _modeButton(
+              draft().modeFor(tool.name),
+              requiresConfirmation('${read("ID")}:${tool.name}')
+                  ? null
+                  : (v) => setState(() => modes[tool.name] = v),
+            ),
+          ),
+      ],
+    ];
+  }
+
   @override
   Widget build(BuildContext context) => Column(
     mainAxisSize: MainAxisSize.min,
@@ -596,7 +929,7 @@ class _EditorState extends State<_Editor> {
           const Spacer(),
           AideaButton('取消', onPressed: () => Navigator.pop(context)),
           const SizedBox(width: gap),
-          if (editing || preset != null || widget.mcp)
+          if (editing || preset != null && (!widget.mcp || discovery != null))
             AideaButton(
               '保存',
               role: AideaButtonRole.primary,
@@ -605,5 +938,230 @@ class _EditorState extends State<_Editor> {
         ],
       ),
     ],
+  );
+}
+
+class _SkillEditor extends StatefulWidget {
+  const _SkillEditor(this.app, this.root, this.source, this.content);
+  final V3AppServices app;
+  final Directory root;
+  final SkillInfo? source;
+  final String? content;
+  @override
+  State<_SkillEditor> createState() => _SkillEditorState();
+}
+
+class _SkillEditorState extends State<_SkillEditor> {
+  final name = TextEditingController(), trigger = TextEditingController();
+  final steps = <TextEditingController>[];
+  final tags = <String>{}, tools = <String>{};
+  bool raw = false, busy = false;
+  late bool readOnly = widget.source != null;
+  String? error;
+  @override
+  void initState() {
+    super.initState();
+    if (widget.source case final item?) {
+      name.text = '${item.name}-copy';
+      tags.addAll(item.description.split('、'));
+      final lines = widget.content!
+          .replaceFirst(RegExp(r'^---\r?\n[\s\S]*?\r?\n---\r?\n'), '')
+          .split('\n');
+      for (final line in lines.where((s) => s.trim().isNotEmpty)) {
+        if (line.startsWith('可用工具：')) {
+          tools.addAll(
+            line.substring(5).split('、').where(builtInTools.contains),
+          );
+        } else {
+          steps.add(
+            TextEditingController(
+              text: line.replaceFirst(RegExp(r'^\d+\.\s*'), ''),
+            ),
+          );
+        }
+      }
+    } else {
+      template('周报');
+    }
+  }
+
+  void template(String key) {
+    for (final c in steps) {
+      c.dispose();
+    }
+    steps.clear();
+    final weekly = key == '周报';
+    name.text = weekly ? 'weekly-report' : '';
+    tags.clear();
+    tools.clear();
+    if (weekly) {
+      tags.addAll(['写周报', '总结本周工作']);
+      tools.addAll(['read_file', 'list_dir']);
+    }
+    for (final step in weekly ? ['整理本周工作记录', '按进展和风险分组', '列出下周计划'] : ['']) {
+      steps.add(TextEditingController(text: step));
+    }
+  }
+
+  SkillDraft get draft => SkillDraft(
+    name.text.trim(),
+    [...tags, if (trigger.text.trim().isNotEmpty) trigger.text.trim()],
+    steps.map((c) => c.text.trim()).toList(),
+    tools,
+  );
+  @override
+  void dispose() {
+    for (final c in [name, trigger, ...steps]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> save() async {
+    setState(() => busy = true);
+    try {
+      await widget.app.capabilities.createSkill(widget.root, draft);
+      if (mounted) Navigator.pop(context);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          busy = false;
+          error = e is StateError ? e.message : '保存失败，请检查工作区';
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => SingleChildScrollView(
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: gap,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                readOnly ? widget.source!.name : '新建 Skill',
+                style: context.type.heading,
+              ),
+            ),
+            AideaIconButton.close(onPressed: () => Navigator.pop(context)),
+          ],
+        ),
+        if (!readOnly) ...[
+          Wrap(
+            spacing: gap,
+            children: [
+              for (final label in ['周报', '空白'])
+                AideaButton(
+                  '$label模板',
+                  onPressed: () => setState(() => template(label)),
+                ),
+            ],
+          ),
+          AideaTextField(
+            controller: name,
+            label: '名称',
+            onChanged: (_) => setState(() {}),
+          ),
+        ],
+        const Text('触发说法'),
+        Wrap(
+          spacing: gap,
+          runSpacing: gap,
+          children: [
+            for (final tag in tags)
+              AideaChip(
+                tag,
+                selected: true,
+                onPressed: readOnly
+                    ? null
+                    : () => setState(() => tags.remove(tag)),
+              ),
+          ],
+        ),
+        if (!readOnly)
+          AideaTextField(
+            controller: trigger,
+            placeholder: '输入说法，回车添加',
+            onSubmitted: (v) => setState(() {
+              if (v.trim().isNotEmpty) tags.add(v.trim());
+              trigger.clear();
+            }),
+          ),
+        const Text('做法'),
+        for (final (i, c) in steps.indexed)
+          Row(
+            spacing: gap,
+            children: [
+              Text('${i + 1}.'),
+              Expanded(
+                child: readOnly
+                    ? Text(c.text)
+                    : AideaTextField(
+                        key: ObjectKey(c),
+                        controller: c,
+                        onChanged: (_) => setState(() {}),
+                      ),
+              ),
+              if (!readOnly)
+                AideaIconButton(
+                  LucideIcons.circleMinus,
+                  tooltip: '移除步骤',
+                  onPressed: () => setState(() => steps.removeAt(i).dispose()),
+                ),
+            ],
+          ),
+        if (!readOnly)
+          AideaButton(
+            '添加步骤',
+            onPressed: () => setState(() => steps.add(TextEditingController())),
+          ),
+        const Text('可用工具'),
+        Wrap(
+          spacing: gap,
+          runSpacing: gap,
+          children: [
+            for (final id in builtInTools)
+              AideaChip(
+                toolLabels[id]!.$1 +
+                    (widget.app.capabilities.modeFor(id) == ApprovalMode.ask
+                        ? ' · 需确认'
+                        : ''),
+                selected: tools.contains(id),
+                onPressed: readOnly
+                    ? null
+                    : () => setState(() {
+                        if (!tools.add(id)) tools.remove(id);
+                      }),
+              ),
+          ],
+        ),
+        AideaButtonListItem(
+          'SKILL.md',
+          chevron: true,
+          onPressed: () => setState(() => raw = !raw),
+        ),
+        if (raw)
+          SelectableText(
+            readOnly ? widget.content! : draft.markdown,
+            style: context.type.mono,
+          ),
+        if (error != null) Text(error!),
+        if (readOnly)
+          AideaButton(
+            '复制并修改',
+            onPressed: () => setState(() => readOnly = false),
+          )
+        else
+          AideaButton(
+            '保存',
+            role: AideaButtonRole.primary,
+            loading: busy,
+            onPressed: busy ? null : save,
+          ),
+      ],
+    ),
   );
 }

@@ -52,8 +52,8 @@ void main() {
       expect(find.byType(AideaAuthCard), findsOneWidget);
       await tester.tap(find.text('使用自配模型'));
       await tester.pumpAndSettle();
-      expect(find.text('添加供应商'), findsOneWidget);
-      await tester.tap(find.text('添加供应商'));
+      expect(find.text('添加服务商'), findsOneWidget);
+      await tester.tap(find.text('添加服务商'));
       await tester.pumpAndSettle();
       Future<void> fill(String label, String value) async {
         final field = find.byKey(ValueKey(label));
@@ -62,7 +62,21 @@ void main() {
         await tester.pump(const Duration(milliseconds: 50));
       }
 
-      await fill('Model ID', 'local-one,local-two');
+      Future<void> tap(String name) async {
+        final target = find.text(name).last;
+        await tester.ensureVisible(target);
+        await tester.pumpAndSettle();
+        await tester.tap(target);
+        await tester.pumpAndSettle();
+      }
+
+      await tap('OpenAI');
+      await tap('没找到？手动补充模型 ID');
+      for (final id in ['local-one', 'local-two']) {
+        await fill('模型 ID', id);
+        await tap('添加模型');
+      }
+      await tap('高级选项');
       await fill('API Key', 'test-provider-secret');
       await fill('Extra Headers', '{"X-Private":"test-header-secret"}');
       final apiKey = tester.widget<AideaTextField>(
@@ -96,8 +110,8 @@ void main() {
       for (final pair in {
         'Skills': '添加目录',
         'MCP 服务器': '添加服务器',
-        '本地工具': '审批策略',
-        '通用与外观': '降低透明度',
+        '工具与审批': '审批策略',
+        '通用': '降低透明度',
       }.entries) {
         await tester.tap(find.text(pair.key).first);
         await tester.pumpAndSettle();

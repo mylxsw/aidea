@@ -362,3 +362,278 @@ class _AccountState extends State<_Account> {
     },
   );
 }
+
+class _AccountSettings extends StatefulWidget {
+  const _AccountSettings(this.app, this.tab, this.byok);
+  final V3AppServices app;
+  final int tab;
+  final VoidCallback byok;
+  @override
+  State<_AccountSettings> createState() => _AccountSettingsState();
+}
+
+class _AccountSettingsState extends State<_AccountSettings> {
+  late final account = widget.app.account;
+  final name = TextEditingController();
+  List<Widget> rows = [];
+  bool loading = false;
+  String? error;
+  @override
+  void dispose() {
+    name.dispose();
+    super.dispose();
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    if (account.signedIn) {
+      if (widget.tab == 6) usage();
+      if (widget.tab == 7) keys();
+    }
+  }
+
+  Future<void> load(Future<List<Widget>> Function() fetch) async {
+    if (loading) return;
+    setState(() {
+      loading = true;
+      error = null;
+    });
+    try {
+      rows = await fetch();
+    } catch (_) {
+      error = '加载失败，请检查网络后重试';
+    } finally {
+      if (mounted) setState(() => loading = false);
+    }
+  }
+
+  void usage() => load(() async {
+    final days = await account.usage()
+      ..sort((a, b) => a.date.compareTo(b.date));
+    if (days.isEmpty) return [const Text('暂无使用记录')];
+    return [
+      if (days.length > 1)
+        AideaCard(
+          child: AideaLineChart(
+            label: '智慧果消耗',
+            points: [for (final d in days) (d.date, d.used.toDouble())],
+          ),
+        ),
+      AideaGroupedSurface(
+        children: [
+          for (final d in days.reversed)
+            AideaButtonListItem(
+              d.date,
+              value: '${d.used}',
+              chevron: true,
+              onPressed: () => detail(d.date, 0),
+            ),
+        ],
+      ),
+    ];
+  });
+  void detail(String day, int offset) => load(() async {
+    final items = await account.details(day, offset: offset, limit: 21);
+    return [
+      AideaButton('返回统计', onPressed: usage),
+      Text(day),
+      for (final d in items.take(20))
+        AideaButtonListItem(d.type, subtitle: d.createdAt, value: '${d.used}'),
+      if (offset > 0)
+        AideaButton('上一页', onPressed: () => detail(day, offset - 20)),
+      if (items.length > 20)
+        AideaButton('下一页', onPressed: () => detail(day, offset + 20)),
+    ];
+  });
+  void keys() => load(() async {
+    final items = await account.api.userAPIKeys();
+    if (items.isEmpty) return [const Text('暂无 API Key')];
+    return [
+      for (final k in items)
+        AideaButtonListItem(
+          k.name,
+          subtitle:
+              '•••• ${k.token.length > 4 ? k.token.substring(k.token.length - 4) : ""}',
+          trailing: AideaIconButton(
+            LucideIcons.trash2,
+            tooltip: '删除',
+            onPressed: () => guard(context, () async {
+              if (await showAideaDialog(
+                        context,
+                        title: '删除 API Key？',
+                        message: k.name,
+                        danger: true,
+                        confirm: '删除',
+                      ) !=
+                      true ||
+                  !mounted) {
+                return;
+              }
+              await account.api.deleteAPIKey(id: k.id);
+              if (mounted) keys();
+            }),
+          ),
+        ),
+    ];
+  });
+  Future<void> create() async {
+    final title = name.text.trim();
+    if (title.isEmpty || loading) return;
+    setState(() => loading = true);
+    try {
+      final token = await account.api.createAPIKey(name: title);
+      if (!mounted) return;
+      name.clear();
+      await modal<void>(
+        context,
+        Column(
+          mainAxisSize: MainAxisSize.min,
+          spacing: gap,
+          children: [
+            const Text('请保存 API Key，仅显示一次'),
+            SelectableText(token),
+            AideaButton(
+              '复制并关闭',
+              onPressed: () async {
+                await Clipboard.setData(ClipboardData(text: token));
+                if (mounted) Navigator.pop(context);
+              },
+            ),
+          ],
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => loading = false);
+    }
+    if (mounted) keys();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final app = widget.app;
+    final user = account.user?.user;
+    void profile() => showAccount(context, app, widget.byok);
+    if (widget.tab == 9) {
+      return AideaGroupedSurface(
+        children: [
+          const AideaButtonListItem('AIdea', subtitle: 'Personal Agent · V3'),
+          AideaButtonListItem('运行平台', value: Platform.operatingSystem),
+        ],
+      );
+    }
+    if (widget.tab == 8) {
+      final report =
+          'AIdea V3\n${Platform.operatingSystemVersion}\n工作区授权异常 ${app.failedDirectories.value.length}\n自配服务商 ${app.settings.providers.length}\nMCP 服务器 ${app.settings.servers.length}';
+      return AideaCard(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: gap,
+          children: [
+            SelectableText(report),
+            AideaButton(
+              '复制诊断信息',
+              onPressed: () => Clipboard.setData(ClipboardData(text: report)),
+            ),
+            if (account.signedIn)
+              AideaButton(
+                '上传诊断信息',
+                onPressed: () => guard(context, () async {
+                  if (await showAideaDialog(
+                            context,
+                            title: '上传以下诊断信息？',
+                            message: report,
+                          ) !=
+                          true ||
+                      !mounted) {
+                    return;
+                  }
+                  await account.api.diagnosisUpload(data: report);
+                  if (context.mounted) AideaHudOverlay.of(context).show('已上传');
+                }),
+              ),
+          ],
+        ),
+      );
+    }
+    if (!account.signedIn) return AideaButton('登录 AIdea', onPressed: profile);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: gap,
+      children: [
+        if (widget.tab == 5)
+          AideaGroupedSurface(
+            children: [
+              AideaButtonListItem(
+                user?.displayName() ?? 'AIdea',
+                subtitle: '已登录',
+                chevron: true,
+                onPressed: profile,
+              ),
+              AideaButtonListItem(
+                '系统通知与账户管理',
+                chevron: true,
+                onPressed: profile,
+              ),
+              AideaButtonListItem(
+                '退出登录',
+                danger: true,
+                onPressed: () => guard(context, () async {
+                  if (await showAideaDialog(
+                        context,
+                        title: '退出登录？',
+                        message: '退出此设备上的 AIdea 账户',
+                      ) ==
+                      true) {
+                    await account.logout();
+                  }
+                }),
+              ),
+            ],
+          ),
+        if (widget.tab == 6) ...[
+          AideaBalanceCard(
+            balance: account.quota?.total,
+            name: user?.displayName() ?? 'AIdea',
+            onBuy: profile,
+            onHistory: usage,
+          ),
+          if (user?.inviteCode case final String code when code.isNotEmpty)
+            AideaButtonListItem(
+              '邀请码',
+              value: code,
+              trailing: AideaIconButton(
+                LucideIcons.copy,
+                tooltip: '复制邀请码',
+                onPressed: () => Clipboard.setData(ClipboardData(text: code)),
+              ),
+            ),
+          AideaButtonListItem(
+            '使用统计',
+            trailing: AideaIconButton(
+              LucideIcons.refreshCw,
+              tooltip: '刷新',
+              onPressed: usage,
+            ),
+          ),
+        ],
+        if (widget.tab == 7) ...[
+          AideaTextField(controller: name, placeholder: 'API Key 名称'),
+          Row(
+            children: [
+              AideaButton(
+                '创建 API Key',
+                onPressed: loading ? null : () => guard(context, create),
+              ),
+              const Spacer(),
+              AideaButton('刷新', onPressed: keys),
+            ],
+          ),
+        ],
+        if (loading) const Center(child: AideaProgressRing()),
+        if (error != null) Text(error!),
+        ...rows,
+      ],
+    );
+  }
+}

@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'package:flutter_agent_harness/harness.dart';
 import 'package:flutter_agent_harness/policy_host.dart'
@@ -50,6 +51,21 @@ class CapabilityService {
   final V3SettingsStore settings;
   final SecretStore _store;
   final Directory home, support;
+  ApprovalMode modeFor(String name) {
+    if (requiresConfirmation(name)) return ApprovalMode.ask;
+    if (settings.disabledTools.contains(name)) return ApprovalMode.deny;
+    if (settings.approval == ApprovalMode.deny && !readTools.contains(name)) {
+      return ApprovalMode.deny;
+    }
+    return ApprovalMode.values.asNameMap()[settings.toolModes[name]] ??
+        (readTools.contains(name) ? ApprovalMode.auto : settings.approval);
+  }
+
+  Future<void> changeMode(String name, ApprovalMode mode) async {
+    if (!builtInTools.contains(name)) throw StateError('无法修改该工具');
+    await settings.changeToolMode(name, mode);
+  }
+
   final _probes = <Cancellation, Future<ProbeResult>>{};
   bool _closed = false;
   List<SkillDirectory> _dirs(Directory workspace) {
@@ -105,6 +121,38 @@ class CapabilityService {
     }
   }
 
+  Future<void> createSkill(Directory workspace, SkillDraft draft) async {
+    draft.validate();
+    if (utf8.encode(draft.markdown).length > 65536) {
+      throw StateError('Skill 内容过长');
+    }
+    final root = await workspace.resolveSymbolicLinks();
+    final dir = Directory(p.join(root, '.agents', 'skills', draft.name));
+    var parent = root;
+    for (final segment in ['.agents', 'skills', draft.name]) {
+      parent = p.join(parent, segment);
+      if (await FileSystemEntity.isLink(parent)) {
+        throw StateError('请使用工作区内的实际目录');
+      }
+    }
+    await dir.create(recursive: true);
+    if (await dir.resolveSymbolicLinks() != dir.path) {
+      throw StateError('请检查工作区路径');
+    }
+    final file = File(p.join(dir.path, 'SKILL.md'));
+    try {
+      await file.create(exclusive: true);
+    } on FileSystemException {
+      throw StateError('名称已存在或目录不可写');
+    }
+    try {
+      await file.writeAsString(draft.markdown, flush: true);
+    } catch (_) {
+      await file.delete();
+      rethrow;
+    }
+  }
+
   Future<void> enableSkill(String name, bool enabled) =>
       settings.enableSkill(name, enabled);
 
@@ -115,10 +163,40 @@ class CapabilityService {
     return _store.write(_key(s, key), value);
   }
 
+  Future<void> saveDraft(McpServer next, Map<String, String> values) async {
+    next.toJson();
+    McpServer? prior;
+    final previous = <String, String?>{};
+    try {
+      for (final entry in values.entries) {
+        final key = _key(next, entry.key);
+        previous[key] = await _store.read(key);
+        await secret(next, entry.key, entry.value);
+      }
+      prior = await settings.replaceServer(next.id, next);
+    } catch (_) {
+      {
+        for (final entry in previous.entries) {
+          if (entry.value == null) {
+            await _store.delete(entry.key);
+          } else {
+            await _store.write(entry.key, entry.value!);
+          }
+        }
+      }
+      rethrow;
+    }
+    await _cleanup(prior, next);
+  }
+
   Future<void> put(McpServer s) => _replace(s.id, s);
   Future<void> remove(String id) => _replace(id, null);
   Future<void> _replace(String id, McpServer? next) async {
     final old = await settings.replaceServer(id, next);
+    await _cleanup(old, next);
+  }
+
+  Future<void> _cleanup(McpServer? old, McpServer? next) async {
     if (old == null ||
         next != null && digest(old.source) == digest(next.source)) {
       return;
@@ -176,17 +254,65 @@ class CapabilityService {
     Future<String> Function(Json) decide,
     Json model,
   ) {
+    settings.refresh();
     final disabled = settings.disabledTools;
+    final modes = {for (final name in builtInTools) name: modeFor(name)};
+    final servers = {for (final s in settings.servers) s.id: s};
+    final custom = settings.toolModes.isNotEmpty || servers.isNotEmpty;
     return PolicyOptions(
       model: model,
       privatePaths: [support.path],
       permissionMode: switch (settings.approval) {
-        ApprovalMode.auto => 'bypassPermissions',
+        ApprovalMode.auto => custom ? 'default' : 'bypassPermissions',
         ApprovalMode.ask => 'default',
         ApprovalMode.deny => 'plan',
       },
-      decide: decide,
+      decide: (proposal) {
+        final name = proposal['name'];
+        final resource = proposal['resource']?['id'];
+        var mode = modes[name];
+        if (resource is String && resource.startsWith('mcp:')) {
+          final parts = resource.split(':');
+          mode = parts.length == 3
+              ? servers[parts[1]]?.modeFor(parts[2])
+              : ApprovalMode.ask;
+        }
+        if (mode == ApprovalMode.deny) return Future.value('deny');
+        if (mode == ApprovalMode.auto) return Future.value('once');
+        return decide(proposal);
+      },
       capabilities: (gate) {
+        // A session grant must not silently override a later settings change.
+        gate.grants.removeWhere((rule) {
+          final name = rule['tool'];
+          return settings.toolModes[name] == 'ask' ||
+              name == 'mcp_invoke' ||
+              (name is String && name.startsWith('mcp__'));
+        });
+        for (final name in readTools) {
+          final tool = gate.tools[name];
+          if (tool == null || modes[name] != ApprovalMode.ask) continue;
+          gate.tools[name] = Tool(
+            tool.execute,
+            workspaceRoot: tool.workspaceRoot,
+            schema: tool.schema,
+            modelSchema: tool.modelSchema,
+            meta: tool.meta,
+            start: tool.start,
+            validate: tool.validate,
+            prepare: (args, ctx) async {
+              if (await decide({
+                    'name': name,
+                    'arguments': args,
+                    'offers': ['once'],
+                  }) !=
+                  'once') {
+                throw ToolFailure('permissionDenied');
+              }
+              await tool.prepare?.call(args, ctx);
+            },
+          );
+        }
         gate.tools.removeWhere((name, _) => disabled.contains(name));
         if (local.skillSource case final _EnabledSkills source) {
           source.gate = gate;
@@ -200,12 +326,13 @@ class CapabilityService {
   Future<ProbeResult> probe(
     Directory workspace,
     McpServer server, {
+    Map<String, String> draft = const {},
     Cancellation? cancellation,
     Duration timeout = const Duration(seconds: 5),
   }) {
     final token = cancellation ?? Cancellation();
     if (_closed || _probes.containsKey(token)) throw StateError('探测不可用');
-    return _probes[token] = _probe(workspace, server, token, timeout)
+    return _probes[token] = _probe(workspace, server, token, timeout, draft)
         .whenComplete(() {
           _probes.remove(token);
         });
@@ -216,10 +343,17 @@ class CapabilityService {
     McpServer server,
     Cancellation token,
     Duration timeout,
+    Map<String, String> draft,
   ) async {
     LocalCapabilities? local;
     try {
-      final env = await _env([server]);
+      server.toJson();
+      final env = draft.isEmpty
+          ? await _env([server])
+          : {
+              for (final k in server.secretEnv)
+                k: draft[k] ?? (throw StateError('请填写密钥')),
+            };
       if (token.cancelled) {
         return (state: ProbeState.cancelled, tools: <McpTool>[]);
       }

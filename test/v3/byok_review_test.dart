@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:aidea_design/aidea_design.dart';
 
 import 'package:askaide/v3/models/config.dart';
 import 'package:flutter/material.dart';
@@ -52,7 +53,7 @@ void main() {
       expect(find.text('思考 · 高'), findsOneWidget);
       await t.tap(find.byTooltip('设置'));
       await t.pumpAndSettle();
-      await t.tap(find.text('模型供应商').first);
+      await t.tap(find.text('模型与服务商').first);
       await t.pumpAndSettle();
       await t.tap(find.text('local').last);
       await t.pumpAndSettle();
@@ -112,11 +113,27 @@ void main() {
     await ui.mount(t, f);
     await t.tap(find.byTooltip('设置'));
     await t.pumpAndSettle();
-    await t.tap(find.text('模型供应商').first);
+    await t.tap(find.text('模型与服务商').first);
     await t.pumpAndSettle();
     await t.tap(find.text('local').last);
     await t.pumpAndSettle();
-    await t.enterText(find.byKey(const ValueKey('Model ID')), 'plain,new');
+    Future<void> tap(Finder target) async {
+      await t.ensureVisible(target);
+      await t.pumpAndSettle();
+      await t.tap(target);
+      await t.pumpAndSettle();
+    }
+
+    await tap(
+      find.descendant(
+        of: find.widgetWithText(AideaButtonListItem, 'removed'),
+        matching: find.byType(AideaSwitch),
+      ),
+    );
+    await tap(find.text('没找到？手动补充模型 ID'));
+    await t.enterText(find.byKey(const ValueKey('模型 ID')), 'new');
+    await tap(find.text('添加模型'));
+    await tap(find.text('高级选项'));
     await t.enterText(find.byKey(const ValueKey('Thinking Budget')), '4096');
     await t.ensureVisible(find.text('保存'));
     await t.pumpAndSettle();

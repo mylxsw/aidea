@@ -212,6 +212,22 @@ class V3SettingsStore extends ChangeNotifier {
   ApprovalMode get approval =>
       ApprovalMode.values.byName(_data['approval'] ?? 'ask');
   Map<String, bool> get panels => Map<String, bool>.from(_data['panels'] ?? {});
+  Map<String, String> get toolModes =>
+      Map<String, String>.from(_data['toolModes'] ?? {});
+  Future<void> changeToolMode(String name, ApprovalMode mode) =>
+      _file.update((j) {
+        final disabled = Set<String>.from(j['disabledTools'] ?? []);
+        final modes = Map<String, String>.from(j['toolModes'] ?? {});
+        if (mode == ApprovalMode.deny) {
+          disabled.add(name);
+        } else {
+          disabled.remove(name);
+          modes[name] = mode.name;
+        }
+        j['toolModes'] = modes;
+        j['disabledTools'] = disabled.toList();
+      });
+
   Set<String> get disabledTools =>
       Set<String>.from(_data['disabledTools'] ?? []);
   Set<String> get disabledSkills =>

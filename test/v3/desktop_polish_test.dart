@@ -133,6 +133,12 @@ void main() {
       expect(find.text('思考 · 高'), findsOneWidget);
       await t.tap(find.byType(AideaModelPickerPill));
       await t.pumpAndSettle();
+      expect(find.text('关闭'), findsNothing);
+      expect(find.textContaining('支持 4 档'), findsOneWidget);
+      Navigator.pop(t.element(find.text('思考级别')));
+      await t.pumpAndSettle();
+      await io(t, () => t.tap(find.text('思考 · 高')));
+      await t.pumpAndSettle();
       await io(t, () => t.tap(find.text('关闭')));
       await ui.flush(t, () => f.app.settings.thinking == ThinkingLevel.off);
       expect(
@@ -171,7 +177,7 @@ void main() {
         t.getTopLeft(find.byTooltip('关闭')),
         sheet.topLeft + const Offset(12, 12),
       );
-      expect(t.getTopLeft(find.text('通用与外观').last).dx, sheet.left + 200 + 24);
+      expect(t.getTopLeft(find.text('通用').last).dx, sheet.left + 200 + 24);
       await t.pumpWidget(const SizedBox());
     },
   );
