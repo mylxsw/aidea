@@ -16,6 +16,55 @@ enum FailureStage { beforeSubmit, failedTurn }
 
 typedef FailedRequest = ({String requestId, String text, FailureStage stage});
 
+enum ReplyHistoryAction { regenerate, delete, undo }
+
+typedef ReplyHistoryRevision = ({String workspace, int sequence});
+
+class ReplyHistoryEdit {
+  const ReplyHistoryEdit.regenerate({
+    required this.operationId,
+    required this.expected,
+    required String runId,
+    required ModelDescriptor this.model,
+  }) : action = ReplyHistoryAction.regenerate,
+       target = runId;
+
+  const ReplyHistoryEdit.delete({
+    required this.operationId,
+    required this.expected,
+    required String runId,
+  }) : action = ReplyHistoryAction.delete,
+       target = runId,
+       model = null;
+
+  const ReplyHistoryEdit.undo({
+    required this.operationId,
+    required this.expected,
+    required String deletedOperationId,
+  }) : action = ReplyHistoryAction.undo,
+       target = deletedOperationId,
+       model = null;
+
+  final ReplyHistoryAction action;
+  final String operationId, target;
+  final ReplyHistoryRevision expected;
+  final ModelDescriptor? model;
+}
+
+/// Implemented by the durable history API. Return its committed, replayable
+/// transcript, or null if no operation committed. The writer owns the sequence
+/// comparison, idempotency, cancellation and tools-disabled regeneration.
+abstract interface class ReplyHistoryWriter {
+  Future<Transcript> read(DurableSession session);
+
+  Future<Transcript?> apply(
+    DurableSession session,
+    ReplyHistoryEdit edit, {
+    required Cancellation cancel,
+    ModelClient? client,
+  });
+}
+
 class QuestionAnswer {
   const QuestionAnswer.text(String value)
     : text = value,
@@ -122,7 +171,14 @@ class AgentSession extends ChangeNotifier {
         (q['allowFreeText'] ?? (q['options'] as List? ?? []).isEmpty);
   }
 
+  ReplyHistoryRevision? _replyHistoryRevision;
+  ReplyHistoryRevision? get replyHistoryRevision => _replyHistoryRevision;
+
   void _project(Transcript history, bool official) {
+    final sequence = history.events.lastOrNull?['sequence'];
+    _replyHistoryRevision = sequence is int
+        ? (workspace: workspace.path, sequence: sequence)
+        : null;
     final pause = history.pause;
     _pause = pause == null
         ? null
@@ -249,8 +305,14 @@ class AgentSession extends ChangeNotifier {
     );
   }
 
-  Future<Transcript> _refresh(AtomicJson marker, bool official) async {
-    final history = await _session.read();
+  Future<Transcript> _refresh(
+    AtomicJson marker,
+    bool official, {
+    ReplyHistoryWriter? replyWriter,
+  }) async {
+    final history = replyWriter == null
+        ? await _session.read()
+        : await replyWriter.read(_session);
     if (_closed) throw StateError('会话已关闭');
     final head = history.starts.keys.lastOrNull;
     if (_failure?.stage != FailureStage.beforeSubmit || _draftHead != head) {
@@ -271,6 +333,69 @@ class AgentSession extends ChangeNotifier {
       throw StateError(_pause == null ? '没有可重试的失败请求' : '回合已暂停，请使用 resume 恢复');
     }
     return _dispatch(model, thinking, '', retryTarget: target);
+  }
+
+  Future<bool> editReply(
+    ReplyHistoryWriter writer,
+    ReplyHistoryEdit edit,
+    ThinkingLevel thinking,
+  ) async {
+    if (_closed || busy || _switching) throw StateError('会话正忙或已关闭');
+    if (edit.target.isEmpty || edit.operationId.isEmpty) {
+      throw ArgumentError('缺少回复历史操作标识');
+    }
+    final token = _queued = Cancellation();
+    notifyListeners();
+    return _exclusive(
+      (marker) async {
+        try {
+          if (token.cancelled) return false;
+          final history = await _refresh(
+            marker,
+            _official,
+            replyWriter: writer,
+          );
+          if (token.cancelled) return false;
+          if (edit.expected != replyHistoryRevision) {
+            throw StateError('回复历史已变更，请重新选择');
+          }
+          if (history.pause != null) throw StateError('请先完成或取消暂停的任务');
+          if (edit.action != ReplyHistoryAction.undo &&
+              !conversation.hasCompletedReply(history, edit.target)) {
+            throw StateError('找不到已完成的回复');
+          }
+          ModelClient? client;
+          if (edit.model case final model?) {
+            if (conversation.replyUsedTools(history, edit.target)) {
+              throw StateError('包含工具调用的回复不能重新生成');
+            }
+            final provider = router.requireAvailable(model);
+            final wire = await router.client(model, thinking);
+            if (token.cancelled) return false;
+            router.requireAvailable(model, expected: provider);
+            _private = {
+              wire.key,
+              ...wire.credentialValues,
+              router.account.api.sessionToken() ?? '',
+            }..remove('');
+            client = wire;
+          }
+          final committed = await writer.apply(
+            _session,
+            edit,
+            cancel: token,
+            client: client,
+          );
+          if (committed == null) return false;
+          if (!_closed) _project(committed, _official);
+          return true;
+        } finally {
+          _private.clear();
+        }
+      },
+      waiting: token,
+      expectedWorkspace: edit.expected.workspace,
+    );
   }
 
   bool _official = false;

@@ -163,6 +163,23 @@ class Conversation extends ChangeNotifier {
   int get inputTokens => _usage.values.fold(0, (n, u) => n + u.input);
   int get outputTokens => _usage.values.fold(0, (n, u) => n + u.output);
   String? _status, _error;
+  bool hasCompletedReply(Transcript history, String runId) =>
+      history.finishes[runId]?['status'] == 'completed' &&
+      _messages.any((m) => m.runId == runId && m.role == 'assistant');
+
+  bool replyUsedTools(Transcript history, String runId) => history.events.any(
+    (e) =>
+        e['runId'] == runId &&
+        (e['toolCallId'] != null ||
+            const {
+              'toolStarted',
+              'toolFinished',
+              'approvalRequested',
+              'approvalDecided',
+              'questionAsked',
+            }.contains(e['type'])),
+  );
+
   List<Message> get messages => List.unmodifiable(_messages);
   List<TimelineEntry> get timeline => List.unmodifiable(_timeline);
   Map<String, Artifact> get artifacts => Map.unmodifiable(_artifacts);

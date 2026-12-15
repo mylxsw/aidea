@@ -188,6 +188,54 @@ class _Thread extends StatelessWidget {
       await Clipboard.setData(ClipboardData(text: m.text));
       if (context.mounted) AideaHudOverlay.of(context).show('已复制');
     });
+    final app = context.findAncestorWidgetOfExactType<Desktop>()!.app;
+    final revision = session.replyHistoryRevision;
+    final canEdit = idle && app.canEditReplies && revision != null;
+    final canRetry = prompt != null && !events.any((e) => e.toolCallId != null);
+    final replyModel = origin ?? model;
+    final alternateModels =
+        [
+              if (app.account.signedIn) ...app.settings.catalog,
+              ...app.settings.customModels.where(
+                (m) => app.settings.providers.any((p) => p.id == m.provider),
+              ),
+            ]
+            .where(
+              (m) => (m.provider, m.id) != (replyModel.provider, replyModel.id),
+            )
+            .take(4)
+            .toList();
+    Future<void> retryWith(ModelDescriptor selected) =>
+        guard(context, () async {
+          if (await showAideaDialog(
+                    context,
+                    title: '重新生成这条回复？',
+                    message: '生成成功后会替换原回复，可能产生费用。',
+                    confirm: '重新生成',
+                  ) !=
+                  true ||
+              !context.mounted) {
+            return;
+          }
+          await app.regenerateReply(id, revision!, m.runId, selected);
+        });
+    Future<void> deleteAnswer() => guard(context, () async {
+      final hud = AideaHudOverlay.of(context);
+      final operation = await app.deleteReply(id, revision!, m.runId);
+      if (!context.mounted || operation == null) return;
+      final deletedAt = session.replyHistoryRevision!;
+      hud.show(
+        '已删除这条回复',
+        action: AideaButton(
+          '撤销',
+          role: AideaButtonRole.text,
+          size: AideaSize.small,
+          onPressed: () => guard(context, () async {
+            if (await app.undoReply(id, deletedAt, operation)) hud.dismiss();
+          }),
+        ),
+      );
+    });
     return AideaMessageActions(
       alwaysVisible: last,
       meta: origin == null
@@ -200,25 +248,24 @@ class _Thread extends StatelessWidget {
             ),
       actions: {
         AideaMessageAction.copy: copyAnswer,
-        if (idle && prompt != null && !events.any((e) => e.toolCallId != null))
-          AideaMessageAction.retry: () => guard(context, () async {
-            if (await showAideaDialog(
-                      context,
-                      title: '重新发送这条请求？',
-                      message: '将在当前对话中再次发送，可能重复执行工具并产生费用。',
-                      confirm: '重新发送',
-                    ) !=
-                    true ||
-                !context.mounted) {
-              return;
-            }
-            await agent.send(id, prompt);
-          }),
+        if (canEdit && canRetry)
+          AideaMessageAction.retry: () => retryWith(replyModel),
       },
       onMoreMenu: (anchor) async {
         final action = await showAideaTrailingMenu<String>(
           anchor,
           items: [
+            if (idle && canRetry && alternateModels.isNotEmpty) ...[
+              const AideaMenuEntry.header('用其他模型重试'),
+              for (final (index, candidate) in alternateModels.indexed)
+                AideaMenuEntry(
+                  candidate.name ?? candidate.id,
+                  value: 'retry:$index',
+                  icon: LucideIcons.rotateCcw,
+                  disabled: !canEdit,
+                ),
+              const AideaMenuEntry.divider(),
+            ],
             const AideaMenuEntry(
               '复制为 Markdown',
               icon: LucideIcons.copy,
@@ -240,9 +287,25 @@ class _Thread extends StatelessWidget {
                 icon: LucideIcons.quote,
                 value: 'quote',
               ),
+            if (idle)
+              AideaMenuEntry(
+                '删除这条回复',
+                icon: LucideIcons.trash2,
+                value: 'delete',
+                danger: true,
+                disabled: !canEdit,
+              ),
           ],
         );
         if (!context.mounted) return;
+        if (canEdit && action == 'delete') {
+          await deleteAnswer();
+          return;
+        }
+        if (canEdit && action != null && action.startsWith('retry:')) {
+          await retryWith(alternateModels[int.parse(action.substring(6))]);
+          return;
+        }
         if (action == 'copy') {
           await copyAnswer();
           return;
