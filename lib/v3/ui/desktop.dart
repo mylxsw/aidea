@@ -672,7 +672,12 @@ class _DesktopState extends State<Desktop> {
       if (session!.conversation.status == 'paused') {
         await agent.resumeWithAnswer(id, QuestionAnswer.text(message));
       } else {
-        await agent.send(id, message);
+        final result = await agent.send(id, message);
+        if (mounted &&
+            result?.status == 'completed' &&
+            settings.completionAlerts) {
+          hud.show('任务已完成');
+        }
       }
     } on StateError {
       // Admission can fail after another window switches the journal.
@@ -1267,6 +1272,9 @@ class _DesktopState extends State<Desktop> {
                           onPressed: _switchDraft,
                         ),
                       AideaComposer(
+                        sendMode: settings.modifierSend
+                            ? AideaSendMode.modifierEnter
+                            : AideaSendMode.enter,
                         controller: input,
                         quote: quote,
                         onClearQuote: () => setQuote(null),

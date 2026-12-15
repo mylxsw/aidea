@@ -122,7 +122,8 @@ class _Thread extends StatelessWidget {
                 m == messages.last,
               ),
           for (final a in c.attempts.entries) ...[
-            if (a.value.thinking.isNotEmpty)
+            if (session.router.settings.showThinking &&
+                a.value.thinking.isNotEmpty)
               StreamBuilder<int>(
                 key: ValueKey(a.key),
                 stream: Stream.periodic(const Duration(seconds: 1), (i) => i),
@@ -391,7 +392,8 @@ class _Thread extends StatelessWidget {
         yield* tasks(tools, status, c, intent);
         tools.clear();
       }
-      if (c.thought(e) case final thought?) {
+      if (c.thought(e) case final thought?
+          when session.router.settings.showThinking) {
         yield AideaThinkingBlock(
           thought.text,
           key: ValueKey(e.attemptId),

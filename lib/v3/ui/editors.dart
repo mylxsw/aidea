@@ -457,13 +457,16 @@ class _EditorState extends State<_Editor> {
               itemCount: visible.length,
               itemBuilder: (_, i) {
                 final id = visible[i];
+                final profile = ModelReasoning.identify(id);
                 return AideaButtonListItem(
                   id,
                   subtitle: added.contains(id)
                       ? '新'
-                      : recommended.contains(id)
-                      ? '推荐'
-                      : null,
+                      : [
+                          if (recommended.contains(id)) '推荐',
+                          if (profile?.supportsTools == true) '工具',
+                          if ((profile?.levels.length ?? 0) > 1) '思考',
+                        ].join(' · '),
                   trailing: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [

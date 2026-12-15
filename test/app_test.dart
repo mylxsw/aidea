@@ -6,6 +6,8 @@ import 'package:askaide/v3/settings/store.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'v3/fixture.dart';
+import 'v3/review_r2_test.dart' show press;
+import 'v3/review_regression_test.dart' show flush;
 
 void main() {
   tearDown(() => services = null);
@@ -77,6 +79,14 @@ void main() {
         await tap('添加模型');
       }
       await tap('高级选项');
+      await tester.runAsync(() async {
+        f.server.listen((request) async {
+          expect(request.headers.value('X-Private'), 'test-header-secret');
+          request.response.write('{"data":[]}');
+          await request.response.close();
+        });
+      });
+      await fill('Base URL', f.url);
       await fill('API Key', 'test-provider-secret');
       await fill('Extra Headers', '{"X-Private":"test-header-secret"}');
       final apiKey = tester.widget<AideaTextField>(
@@ -84,6 +94,17 @@ void main() {
       );
       expect(apiKey.obscureText, isTrue);
       expect(apiKey.revealable, isFalse);
+      expect(
+        tester
+            .widget<AideaButton>(find.widgetWithText(AideaButton, '保存'))
+            .onPressed,
+        isNull,
+      );
+      await press(tester, '连接并获取模型');
+      await flush(
+        tester,
+        () => find.textContaining('连接成功').evaluate().isNotEmpty,
+      );
       await tester.ensureVisible(find.text('保存'));
       await tester.pumpAndSettle();
       // Keep the file transaction in the real I/O zone, outside FakeAsync.

@@ -485,6 +485,7 @@ class _AccountSettingsState extends State<_AccountSettings> {
         date.split('-').map((part) => part.padLeft(2, '0')).join('-');
     final days = await account.usage()
       ..sort((a, b) => dateKey(a.date).compareTo(dateKey(b.date)));
+    if (!mounted) return [];
     if (days.isEmpty) return [const Text('暂无使用记录')];
     final recent = days.reversed.take(7).toList().reversed;
     final peak = recent.fold<int>(1, (max, d) => math.max(max, d.used));
@@ -626,9 +627,11 @@ class _AccountSettingsState extends State<_AccountSettings> {
         children: [
           AideaButtonListItem(
             'AIdea',
-            leading: AideaSettingIcon(
-              LucideIcons.sparkles,
-              color: context.colors.accentFill,
+            leading: Image.asset(
+              'assets/aidea.webp',
+              package: 'aidea_design',
+              width: 32,
+              height: 32,
             ),
             subtitle: 'Personal Agent · V3 · ${account.api.version}',
           ),

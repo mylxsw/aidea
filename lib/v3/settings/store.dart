@@ -163,6 +163,9 @@ class V3SettingsStore extends ChangeNotifier {
     return old;
   }
 
+  bool get modifierSend => _data['modifierSend'] ?? false;
+  bool get showThinking => _data['showThinking'] ?? true;
+  bool get completionAlerts => _data['completionAlerts'] ?? false;
   bool get reducedTransparency => _data['reducedTransparency'] ?? false;
   Appearance get appearance =>
       Appearance.values.byName(_data['appearance'] ?? 'system');
@@ -245,6 +248,9 @@ class V3SettingsStore extends ChangeNotifier {
 
   Future<void> save({
     Appearance? appearance,
+    bool? modifierSend,
+    bool? showThinking,
+    bool? completionAlerts,
     bool? reducedTransparency,
     String? workspace,
     ModelDescriptor? model,
@@ -278,6 +284,9 @@ class V3SettingsStore extends ChangeNotifier {
       }
     }
     j.addAll({
+      'modifierSend': ?modifierSend,
+      'showThinking': ?showThinking,
+      'completionAlerts': ?completionAlerts,
       'reducedTransparency': ?reducedTransparency,
       if (appearance != null) 'appearance': appearance.name,
       'workspace': ?workspace,

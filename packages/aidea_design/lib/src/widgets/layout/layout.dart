@@ -78,6 +78,7 @@ class AideaNavItem extends StatelessWidget {
   const AideaNavItem(
     this.title, {
     super.key,
+    this.iconColor,
     required this.icon,
     this.selected = false,
     this.trailing,
@@ -85,6 +86,7 @@ class AideaNavItem extends StatelessWidget {
   });
   final String title;
   final IconData icon;
+  final Color? iconColor;
   final bool selected;
   final Widget? trailing;
   final VoidCallback onPressed;
@@ -93,7 +95,7 @@ class AideaNavItem extends StatelessWidget {
     title,
     selected: selected,
     onPressed: onPressed,
-    leading: Icon(icon, color: context.colors.accent),
+    leading: Icon(icon, color: iconColor ?? context.colors.accent),
     trailing: trailing,
   );
 }

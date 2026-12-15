@@ -258,7 +258,12 @@ class _PreferencesState extends State<_Preferences> {
     onPopInvokedWithResult: (popped, _) {
       if (!popped && !saving) finishEditor();
     },
-    child: SizedBox(height: 560, child: _preferences()),
+    child: SizedBox(
+      height: editor != null || tab == 2
+          ? (MediaQuery.sizeOf(context).height - 80).clamp(560.0, 700.0)
+          : 560,
+      child: _preferences(),
+    ),
   );
 
   Widget _preferences() => ListenableBuilder(
@@ -313,6 +318,14 @@ class _PreferencesState extends State<_Preferences> {
                             AideaNavItem(
                               t.value.$1,
                               icon: t.value.$2,
+                              iconColor: switch (t.key) {
+                                0 || 5 => context.colors.labelSecondary,
+                                3 || 9 => context.colors.purple,
+                                1 => context.colors.blue,
+                                4 || 8 => context.colors.positive,
+                                7 => const Color(0xffc9962b),
+                                _ => context.colors.accentFill,
+                              },
                               selected: tab == t.key,
                               onPressed: () => change(t.key),
                             ),
@@ -421,6 +434,30 @@ class _PreferencesState extends State<_Preferences> {
             value: s.reducedTransparency,
             onChanged: (v) =>
                 guard(context, () => s.save(reducedTransparency: v)),
+          ),
+        ),
+        const AideaButtonListItem('语言', value: '简体中文'),
+        AideaButtonListItem(
+          '发送键',
+          trailing: AideaSegmentedControl(
+            items: const {false: 'Enter', true: '⌘ Enter'},
+            value: s.modifierSend,
+            onChanged: (v) => guard(context, () => s.save(modifierSend: v)),
+          ),
+        ),
+        AideaButtonListItem(
+          '显示思考过程',
+          trailing: AideaSwitch(
+            value: s.showThinking,
+            onChanged: (v) => guard(context, () => s.save(showThinking: v)),
+          ),
+        ),
+        AideaButtonListItem(
+          '任务完成通知',
+          subtitle: '在应用内提醒',
+          trailing: AideaSwitch(
+            value: s.completionAlerts,
+            onChanged: (v) => guard(context, () => s.save(completionAlerts: v)),
           ),
         ),
         directory(),
@@ -586,6 +623,18 @@ class _PreferencesState extends State<_Preferences> {
         ),
       ],
     ),
+    Wrap(
+      spacing: gap,
+      children: [
+        for (final mode in ApprovalMode.values)
+          Text(
+            '${mode.label} · ${toolLabels.keys.where((id) => app.capabilities.modeFor(id) == mode).length}',
+            style: context.type.caption.copyWith(
+              color: mode == ApprovalMode.ask ? context.colors.accent : null,
+            ),
+          ),
+      ],
+    ),
     for (final group in [
       ('获取信息', readTools),
       ('在这台电脑上操作', builtInTools.difference(readTools)),
@@ -602,13 +651,7 @@ class _PreferencesState extends State<_Preferences> {
                 leading: Tooltip(
                   message: name,
                   child: AideaSettingIcon(
-                    readTools.contains(name)
-                        ? LucideIcons.fileText
-                        : name == 'calendar'
-                        ? LucideIcons.calendar
-                        : name == 'mail'
-                        ? LucideIcons.mail
-                        : LucideIcons.terminal,
+                    _toolIcon(name),
                     color: readTools.contains(name)
                         ? context.colors.blue
                         : context.colors.accentFill,
@@ -851,6 +894,19 @@ class _PreferencesState extends State<_Preferences> {
   ];
 }
 
+IconData _toolIcon(String name) => switch (name) {
+  'read_file' => LucideIcons.fileText,
+  'list_dir' => LucideIcons.folder,
+  'search_text' => LucideIcons.search,
+  'glob_files' => LucideIcons.files,
+  'ask_user' => LucideIcons.messageCircle,
+  'write_file' => LucideIcons.filePlus,
+  'edit_file' => LucideIcons.filePen,
+  'delete_file' => LucideIcons.trash2,
+  'calendar' => LucideIcons.calendar,
+  'mail' => LucideIcons.mail,
+  _ => LucideIcons.terminal,
+};
 Widget toolRows(
   BuildContext context,
   V3SettingsStore s,
@@ -861,17 +917,7 @@ Widget toolRows(
       AideaButtonListItem(
         toolLabels[name]?.$1 ?? name,
         leading: AideaSettingIcon(
-          switch (name) {
-            'read_file' => LucideIcons.fileText,
-            'list_dir' => LucideIcons.folder,
-            'search_text' => LucideIcons.search,
-            'glob_files' => LucideIcons.files,
-            'ask_user' => LucideIcons.messageCircle,
-            'write_file' => LucideIcons.filePlus,
-            'edit_file' => LucideIcons.filePen,
-            'delete_file' => LucideIcons.trash2,
-            _ => LucideIcons.terminal,
-          },
+          _toolIcon(name),
           color: readTools.contains(name)
               ? context.colors.blue
               : context.colors.accentFill,
@@ -898,6 +944,7 @@ Widget _modeButton(ApprovalMode mode, ValueChanged<ApprovalMode>? change) =>
         trailing: Icon(
           change == null ? LucideIcons.lock : LucideIcons.chevronDown,
           size: 13,
+          color: mode == ApprovalMode.ask ? anchor.colors.accent : null,
         ),
         onPressed: change == null
             ? null
