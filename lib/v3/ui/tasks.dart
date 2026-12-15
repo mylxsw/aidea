@@ -66,6 +66,7 @@ class _TasksState extends State<_Tasks> {
     '全部' => true,
     '进行中' =>
       status == AideaTaskStatus.running || status == AideaTaskStatus.paused,
+    '定时' => status == AideaTaskStatus.queued,
     '需确认' => status == AideaTaskStatus.waitingConfirm,
     _ => status.label == filter,
   };
@@ -103,27 +104,108 @@ class _TasksState extends State<_Tasks> {
           }
           void openTask() => widget.select(info.id);
           final confirm = status == AideaTaskStatus.waitingConfirm;
+          final current = i == 0 && live != null && active != null;
+          final source = p.basename(info.workspace);
+          final progress = current ? taskProgress(live) : null;
+          final steps = current
+              ? taskSteps(
+                  live.conversation.timeline.reversed
+                      .takeWhile((e) => e.kind != TimelineKind.runStarted)
+                      .where((e) => e.toolCallId != null)
+                      .toList()
+                      .reversed,
+                  live.conversation.status,
+                )
+              : const <AideaTaskStep>[];
+          final step = steps.lastOrNull?.title ?? '生成回复';
+          final detail = switch (status) {
+            AideaTaskStatus.waitingConfirm => toolSummary(
+              live!.approvals.first.proposal,
+            ),
+            AideaTaskStatus.queued =>
+              '${DateFormat("HH:mm").format(live!.scheduled!)} 继续 · 限本次运行',
+            AideaTaskStatus.running =>
+              steps.isEmpty
+                  ? step
+                  : '$step · ${((progress ?? 0) * 100).round()}%',
+            AideaTaskStatus.paused =>
+              live?.pendingQuestion != null ? '等待回答' : step,
+            _ => info.model.name ?? info.model.id,
+          };
+          final running =
+              current && status == AideaTaskStatus.running && live.canHold;
+          final paused =
+              status == AideaTaskStatus.paused ||
+              status == AideaTaskStatus.queued;
           (groups[status] ??= []).add(
             AideaButtonListItem(
               compact || run.prompt.isEmpty
                   ? info.title
                   : taskIntentSummary(run.prompt),
-              leading: AideaTaskStatusGlyph(
-                status,
-                progress: live == null ? null : taskProgress(live),
-              ),
-              subtitle: compact || confirm
-                  ? confirm && live?.approvals.isNotEmpty == true
-                        ? toolSummary(live!.approvals.first.proposal)
-                        : p.basename(info.workspace)
-                  : '${info.title} · ${info.model.name ?? info.model.id}',
-              trailing: AideaButton(
-                confirm ? '去确认' : '查看',
-                role: confirm
-                    ? AideaButtonRole.primary
-                    : AideaButtonRole.secondary,
-                size: AideaSize.small,
-                onPressed: openTask,
+              leading: AideaTaskStatusGlyph(status, progress: progress),
+              subtitle: '$detail · $source',
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (running || live?.held == true && i == 0)
+                    AideaIconButton(
+                      LucideIcons.clock,
+                      tooltip: '定时继续',
+                      onPressed: () async {
+                        final request = live!.requestId;
+                        final delay = await modal<int>(
+                          context,
+                          Column(
+                            mainAxisSize: MainAxisSize.min,
+                            spacing: gap,
+                            children: [
+                              const Text('暂停接收模型输出并定时继续'),
+                              const Text('仅本次运行有效，已启动的工具会继续执行。'),
+                              for (final n in [1, 5, 15])
+                                AideaButton(
+                                  '$n 分钟后继续',
+                                  onPressed: () => Navigator.pop(context, n),
+                                ),
+                            ],
+                          ),
+                        );
+                        if (delay != null &&
+                            mounted &&
+                            live.canHold &&
+                            live.requestId == request) {
+                          live.hold(resumeAfter: Duration(minutes: delay));
+                        }
+                      },
+                    ),
+                  AideaButton(
+                    confirm
+                        ? '去确认'
+                        : running
+                        ? '暂停'
+                        : paused
+                        ? '继续'
+                        : '查看',
+                    role: confirm
+                        ? AideaButtonRole.primary
+                        : AideaButtonRole.secondary,
+                    size: AideaSize.small,
+                    onPressed: () {
+                      if (running) {
+                        live.hold();
+                      } else if (paused && current && live.held) {
+                        live.continueTurn();
+                      } else if (paused &&
+                          current &&
+                          live.pendingQuestion == null) {
+                        guard(context, () async {
+                          await widget.agent.resume(info.id);
+                        });
+                      } else {
+                        openTask();
+                      }
+                    },
+                  ),
+                ],
               ),
               onPressed: openTask,
             ),
@@ -135,6 +217,7 @@ class _TasksState extends State<_Tasks> {
           AideaTaskStatus.waitingConfirm,
           AideaTaskStatus.running,
           AideaTaskStatus.paused,
+          AideaTaskStatus.queued,
           AideaTaskStatus.failed,
           AideaTaskStatus.done,
         ])
@@ -142,6 +225,8 @@ class _TasksState extends State<_Tasks> {
             AideaSection(
               title: status == AideaTaskStatus.waitingConfirm
                   ? '需要你处理'
+                  : status == AideaTaskStatus.queued
+                  ? '定时'
                   : status.label,
               trailing: Text('${rows.length}', style: context.type.caption),
               child: Column(

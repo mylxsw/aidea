@@ -980,6 +980,8 @@ String toolSummary(Map proposal) {
 AideaTaskStatus? taskStatus(AgentSession? session) {
   if (session == null) return null;
   if (session.approvals.isNotEmpty) return AideaTaskStatus.waitingConfirm;
+  if (session.scheduled != null) return AideaTaskStatus.queued;
+  if (session.held) return AideaTaskStatus.paused;
   if (session.busy) return AideaTaskStatus.running;
   return session.conversation.status == 'paused'
       ? AideaTaskStatus.paused

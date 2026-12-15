@@ -191,7 +191,26 @@ class ModelRouter {
     throw ModelUnavailable();
   }
 
-  Future<WireClient> client(ModelDescriptor model, ThinkingLevel level) async {
+  Future<WireClient> client(
+    ModelDescriptor model,
+    ThinkingLevel level, {
+    Future<void>? Function()? waitForResume,
+  }) async {
+    // Hold provider events at the transport boundary. Existing tool processes
+    // are never killed or replayed, and cancellation always releases the gate.
+    Stream<Json> gated(
+      Stream<Json> Function() start,
+      Cancellation cancel,
+    ) async* {
+      if (waitForResume?.call() case final paused?) await paused;
+      if (cancel.cancelled) return;
+      await for (final event in start()) {
+        if (waitForResume?.call() case final paused?) await paused;
+        if (cancel.cancelled) return;
+        yield event;
+      }
+    }
+
     final id = model.id;
     if (model.official) {
       final token = account.api.sessionToken();
@@ -208,11 +227,14 @@ class ModelRouter {
           if (body.containsKey('tools')) body['tool_choice'] = 'auto';
           // Harness treats extraHeaders as secrets. This public routing tag
           // must never redact user text or the openai-chat continuation ID.
-          return transport(
-            path,
-            {...headers, 'X-AIdea-Protocol': 'openai'},
-            body,
-            stream,
+          return gated(
+            () => transport(
+              path,
+              {...headers, 'X-AIdea-Protocol': 'openai'},
+              body,
+              stream,
+              cancel,
+            ),
             cancel,
           );
         },
@@ -235,8 +257,10 @@ class ModelRouter {
       bool stream,
       Cancellation cancel,
     ) {
-      requireAvailable(model, expected: p);
-      return send(path, headers, body, stream, cancel);
+      return gated(() {
+        requireAvailable(model, expected: p);
+        return send(path, headers, body, stream, cancel);
+      }, cancel);
     }
 
     if (saved == null) throw StateError('请先配置供应商密钥');

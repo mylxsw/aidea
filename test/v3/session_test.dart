@@ -57,6 +57,33 @@ void main() {
     s = await f.app.agent.open(id);
   });
   test(
+    'timed pause holds provider response without resending the turn',
+    () async {
+      final received = Completer<void>(), release = Completer<void>();
+      var count = 0;
+      f.server.listen((r) async {
+        count++;
+        await r.drain<void>();
+        received.complete();
+        await release.future;
+        await reply(r.response);
+      });
+      final outcome = f.app.agent.send(id, 'test pause');
+      await received.future;
+      s.hold();
+      release.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(s.busy, isTrue);
+      expect(s.held, isTrue);
+      s.hold(resumeAfter: const Duration(milliseconds: 50));
+      expect(s.scheduled, isNotNull);
+      expect((await outcome)?.status, 'completed');
+      expect(s.scheduled, isNull);
+      expect(s.held, isFalse);
+      expect(count, 1);
+    },
+  );
+  test(
     'guest BYOK never forwards account credentials or journals private input',
     () async {
       await f.app.account.logout();

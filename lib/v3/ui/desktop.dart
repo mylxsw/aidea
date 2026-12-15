@@ -888,7 +888,7 @@ class _DesktopState extends State<Desktop> {
       (n, s) => n + s.approvals.length,
     );
     final running = opened.values
-        .where((s) => s.busy && s.approvals.isEmpty)
+        .where((s) => taskStatus(s) == AideaTaskStatus.running)
         .length;
     final paused = opened.values
         .where((s) => taskStatus(s) == AideaTaskStatus.paused)

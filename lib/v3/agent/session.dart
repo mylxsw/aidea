@@ -312,6 +312,35 @@ class AgentSession extends ChangeNotifier {
   List<Approval> get approvals => List.unmodifiable(_pending);
   Cancellation? _queued;
   Cancellation? _cancel;
+  Completer<void>? _held;
+  Timer? _timer;
+  DateTime? _scheduled;
+  DateTime? get scheduled => _scheduled;
+  bool get held => _held != null;
+  bool get canHold => _cancel?.cancelled == false && approvals.isEmpty;
+
+  void hold({Duration? resumeAfter}) {
+    if (!canHold || _closed) return;
+    _held ??= Completer<void>();
+    _timer?.cancel();
+    _scheduled = null;
+    if (resumeAfter != null) {
+      _scheduled = DateTime.now().add(resumeAfter);
+      _timer = Timer(resumeAfter, continueTurn);
+    }
+    notifyListeners();
+  }
+
+  void continueTurn() {
+    if (!held) return;
+    _timer?.cancel();
+    _timer = null;
+    _scheduled = null;
+    _held!.complete();
+    _held = null;
+    if (!_closed) notifyListeners();
+  }
+
   Completer<void>? _done;
   bool _closed = false;
   String? _request;
@@ -592,6 +621,7 @@ class AgentSession extends ChangeNotifier {
     final done = _done;
     final receipt = _session.cancelAsync(_request!);
     token.cancel();
+    continueTurn();
     _reject();
     await receipt;
     await done?.future;
@@ -724,7 +754,11 @@ class AgentSession extends ChangeNotifier {
       // preparation fails, distinguish a removed binding from a retryable draft.
       WireClient? client;
       try {
-        client = await router.client(model, thinking);
+        client = await router.client(
+          model,
+          thinking,
+          waitForResume: () => _held?.future,
+        );
         if (token.cancelled) return null;
         local = await capabilities.open(workspace);
       } on ModelUnavailable {
@@ -853,6 +887,7 @@ class AgentSession extends ChangeNotifier {
       } finally {
         _private.clear();
         _cancel = null;
+        continueTurn();
         _request = null;
         _done = null;
         done.complete();
