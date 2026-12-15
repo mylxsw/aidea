@@ -114,6 +114,12 @@ final _agent = [
       code: "AideaKpiCard(label:'支付转化',value:'+3.1%',highlighted:$selected)",
     );
   }),
+  _Demo('工作目录', 'AideaWorkspacePill', LucideIcons.folder, const [], (context, a) {
+    return (
+      view: AideaWorkspacePill('Downloads', tooltip: '~/Downloads', onPressed: () {}),
+      code: "AideaWorkspacePill('Downloads', tooltip: '~/Downloads', onPressed: () {})",
+    );
+  }),
   _Demo('模型选择', 'AideaModelPickerPill', LucideIcons.sparkles, [_provider, _level], (context, a) {
     final p = a.get(_provider), level = a.get(_level);
     return (

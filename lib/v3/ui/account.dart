@@ -6,9 +6,8 @@ void showAccount(
   VoidCallback byok, {
   bool reauth = false,
 }) {
-  showDialog<void>(
+  showAideaGlassDialog<void>(
     context: context,
-    barrierColor: context.colors.scrim,
     builder: (_) => _Account(app, byok, reauth: reauth),
   );
 }
