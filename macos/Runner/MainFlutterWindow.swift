@@ -13,15 +13,14 @@ class MainFlutterWindow: NSWindow {
           let title = close.superview, minimize.superview === title, zoom.superview === title,
           let bar = title.superview, let parent = bar.superview else { return }
 
-    // The sidebar starts at (8, 8), with a 40 pt header and two 8 pt left insets.
     // Measure in window coordinates after AppKit lays out the title bar.
     let rect = close.convert(close.bounds, to: nil)
-    let dy = frame.height - 28 - rect.midY
+    let dy = frame.height - 16 - rect.maxY
     if abs(dy) > 0.1 {
       // Keep the buttons inside their hit-tested title bar, including on flipped hosts.
       bar.setFrameOrigin(NSPoint(x: bar.frame.minX, y: bar.frame.minY + (parent.isFlipped ? -dy : dy)))
     }
-    let dx = 24 - rect.minX
+    let dx = 16 - rect.minX
     if abs(dx) > 0.1 {
       // Preserve native spacing and the full width of the window drag region.
       for button in [close, minimize, zoom] {
@@ -170,6 +169,21 @@ private func handleStorage(_ call: FlutterMethodCall, result: @escaping FlutterR
         result(FlutterError(code: "export", message: "导出失败", details: nil))
       }
     }
+    return
+  }
+  if call.method == "workspaceAccess", let path = call.arguments as? String {
+    let root = canonical(path)
+    let manager = FileManager.default
+    result(activeDirectories[root] != nil && manager.isReadableFile(atPath: root)
+           && manager.isWritableFile(atPath: root) && manager.isExecutableFile(atPath: root))
+    return
+  }
+  if call.method == "openDirectory", let path = call.arguments as? String {
+    guard let url = activeDirectories[canonical(path)], url.hasDirectoryPath else {
+      result(false)
+      return
+    }
+    result(NSWorkspace.shared.open(url))
     return
   }
   if call.method == "reveal", let path = call.arguments as? String {

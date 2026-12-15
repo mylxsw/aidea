@@ -15,7 +15,6 @@ import '../app/services.dart';
 import '../capabilities/config.dart';
 import '../capabilities/service.dart';
 import '../models/config.dart';
-import '../models/router.dart';
 import '../models/reasoning.dart';
 import '../security/secret_store.dart';
 import '../settings/store.dart';
@@ -53,7 +52,7 @@ Future<T?> modal<T>(
     elevation: 0,
     child: SizedBox(
       width: width,
-      child: AideaGlassSurface(
+      child: AideaOverlaySurface(
         tier: AideaGlassTier.thick,
         radius: BorderRadius.circular(c.aidea.radii.sheet),
         padding: padding,
@@ -103,7 +102,9 @@ class _DesktopState extends State<Desktop> {
   final hud = AideaHudController();
   final focus = FocusNode(), editorFocus = FocusNode();
   final shell = GlobalKey<AideaAppShellState>();
-  final tasksKey = GlobalKey();
+  final tasksKey = GlobalKey(),
+      moreKey = GlobalKey(),
+      workspaceKey = GlobalKey();
   _Preview? preview;
 
   bool hasPreviewFiles(Conversation c) =>
@@ -183,6 +184,87 @@ class _DesktopState extends State<Desktop> {
     }
   });
 
+  bool get desktopPlatform =>
+      (!context.aidea.touch && (Platform.isMacOS || Platform.isWindows)) ||
+      const {
+        TargetPlatform.macOS,
+        TargetPlatform.windows,
+      }.contains(Theme.of(context).platform);
+  bool switching = false;
+  Future<void> workspaceMenu(BuildContext anchor, {bool right = false}) async {
+    final ticket = selection;
+    final path = workspace;
+    final recent = settings.recentWorkspaces
+        .where((item) => item != path)
+        .take(4);
+    final windows = Theme.of(context).platform == TargetPlatform.windows;
+    final result = await showAideaMenu<String>(
+      anchor,
+      width: 310,
+      alignRight: right,
+      items: [
+        if (path != null) ...[
+          AideaMenuEntry.header(
+            p.basename(path),
+            subtitle: path,
+            icon: LucideIcons.folder,
+          ),
+          const AideaMenuEntry.divider(),
+        ],
+        if (recent.isNotEmpty) ...[
+          const AideaMenuEntry.header('最近使用'),
+          for (final item in recent)
+            AideaMenuEntry(
+              p.basename(item),
+              subtitle: displayPath(item),
+              icon: LucideIcons.folder,
+              value: item,
+            ),
+          const AideaMenuEntry.divider(),
+        ],
+        AideaMenuEntry(
+          '选择其他文件夹…',
+          value: 'choose',
+          icon: LucideIcons.plus,
+          shortcut: windows ? 'Ctrl O' : '⌘O',
+        ),
+        if (path != null) ...[
+          AideaMenuEntry(
+            windows ? '在资源管理器中打开' : '在访达中打开',
+            value: 'open',
+            icon: LucideIcons.externalLink,
+          ),
+          const AideaMenuEntry('复制完整路径', value: 'copy', icon: LucideIcons.copy),
+        ],
+      ],
+    );
+    if (!mounted ||
+        ticket != selection ||
+        result == null ||
+        workspace != path) {
+      return;
+    }
+    switch (result) {
+      case 'choose':
+        await directory();
+      case 'copy':
+        await Clipboard.setData(ClipboardData(text: path!));
+        if (mounted) hud.show('已复制完整路径');
+      case 'open':
+        await guard(context, () async {
+          if (await MacSecretStore.channel.invokeMethod<bool>(
+                'openDirectory',
+                path,
+              ) !=
+              true) {
+            throw StateError('无法打开文件夹');
+          }
+        });
+      default:
+        await directory(result);
+    }
+  }
+
   Future<void> workspaceAction() async {
     final path = workspace;
     if (current == null || path == null) return directory();
@@ -197,6 +279,7 @@ class _DesktopState extends State<Desktop> {
     final result = await showAideaMenu<String>(
       anchor,
       width: 260,
+      alignRight: false,
       items: [
         const AideaMenuEntry(
           '添加工作区文件',
@@ -245,7 +328,7 @@ class _DesktopState extends State<Desktop> {
   }
 
   _DraftScope? get _scope {
-    final root = current == null ? _resolvedRoot : info?.workspace;
+    final root = current == null ? _resolvedRoot : session?.workspace.path;
     return root == null ? null : (current, root);
   }
 
@@ -327,7 +410,8 @@ class _DesktopState extends State<Desktop> {
   AgentSession? get session => opened[current];
   SessionInfo? get info =>
       agent.sessions.where((s) => s.id == current).firstOrNull;
-  String? get workspace => info?.workspace ?? settings.workspace;
+  String? get workspace =>
+      session?.workspace.path ?? info?.workspace ?? settings.workspace;
   bool archived = false, creating = false, allTasks = false;
   int selection = 0, accessRevision = 0;
   @override
@@ -347,6 +431,7 @@ class _DesktopState extends State<Desktop> {
   @override
   void dispose() {
     settings.removeListener(syncWorkspace);
+    app.showSession(null);
     input.dispose();
     search.dispose();
     hud.dispose();
@@ -362,6 +447,7 @@ class _DesktopState extends State<Desktop> {
       resetPanel();
       allTasks = false;
       current = null;
+      app.showSession(null);
       _load(null);
       archived = false;
       search.clear();
@@ -372,6 +458,7 @@ class _DesktopState extends State<Desktop> {
       guard(context, () async {
         if (!_canLeaveEditor()) return;
         final ticket = ++selection;
+        final previousRoot = workspace;
         try {
           await agent.select(
             id,
@@ -381,9 +468,12 @@ class _DesktopState extends State<Desktop> {
               // No await since canCommit. Include edits made during the flush.
               _saveEditor();
               opened[id] = next;
-              if (current != id) resetPanel();
+              if (current != id || previousRoot != next.workspace.path) {
+                resetPanel();
+              }
               allTasks = false;
               current = id;
+              app.showSession(next);
               if (reveal) {
                 final target = agent.info(id);
                 archived = target.archived;
@@ -404,10 +494,32 @@ class _DesktopState extends State<Desktop> {
     padding: EdgeInsets.zero,
   );
   void account() => showAccount(context, app, () => preferences(1));
-  Future<void> directory() => guard(context, () async {
-    final dir = await choose();
-    if (dir != null && mounted) {
-      await settings.save(workspace: dir);
+  Future<void> directory([String? recent]) => guard(context, () async {
+    if (allTasks || switching) return;
+    final ticket = selection;
+    final id = current, old = workspace;
+    final dir = recent ?? await choose();
+    if (dir == null || !mounted || ticket != selection || old != workspace) {
+      return;
+    }
+    if (id != null && !_canLeaveEditor()) return;
+    setState(() => switching = true);
+    try {
+      await app.useWorkspace(id, dir);
+    } finally {
+      if (mounted) {
+        setState(() {
+          switching = false;
+          if (current == id && old != workspace) {
+            if (id != null) {
+              _saveEditor();
+              resetPanel();
+              final queue = _drafts[_scope];
+              _load(queue == null || queue.isEmpty ? null : queue.removeAt(0));
+            }
+          }
+        });
+      }
     }
   });
   Future<void> reauthorize(String path) => guard(context, () async {
@@ -449,7 +561,7 @@ class _DesktopState extends State<Desktop> {
     }
   });
   Future<void> send(String text) => guard(context, () async {
-    if (creating || session?.busy == true) return;
+    if (creating || switching || session?.busy == true) return;
     if (session?.acceptsText == false) {
       input.text = text;
       return;
@@ -546,6 +658,7 @@ class _DesktopState extends State<Desktop> {
           resetPanel();
           current = id;
           opened[id!] = next;
+          app.showSession(next);
           archived = false;
         });
       } catch (_) {
@@ -561,96 +674,137 @@ class _DesktopState extends State<Desktop> {
       } else {
         await agent.send(id, message);
       }
-    } on ModelUnavailable {
+    } on StateError {
+      // Admission can fail after another window switches the journal.
+      // Keep the original root even if the index was refreshed meanwhile.
       _restore(recovery, draft);
       rethrow;
     }
   });
-  Future<void> menu(SessionInfo s) => guard(context, () async {
-    final action = await modal<String>(
-      context,
-      Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(
-            s.title,
-            style: context.type.heading,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-          Text(s.workspace, style: context.type.caption),
-          for (final item in [
-            if (s.id == current && !allTasks) '任务详情',
-            '重命名',
-            s.pinned ? '取消置顶' : '置顶',
-            s.archived ? '取消归档' : '归档',
-            '删除',
-          ])
-            AideaButtonListItem(
-              item,
-              danger: item == '删除',
-              onPressed: () => Navigator.pop(context, item),
+  Future<void> menu(SessionInfo s, [BuildContext? row]) =>
+      guard(context, () async {
+        final anchor = row ?? moreKey.currentContext!;
+        final action = await showAideaMenu<String>(
+          anchor,
+          width: 236,
+          alignRight: row == null,
+          items: [
+            const AideaMenuEntry('重命名', value: '重命名', icon: LucideIcons.pencil),
+            AideaMenuEntry(
+              s.pinned ? '取消置顶' : '置顶',
+              value: '置顶',
+              icon: s.pinned ? LucideIcons.pinOff : LucideIcons.pin,
             ),
-        ],
-      ),
-    );
-    if (!mounted || action == null) return;
-    switch (action) {
-      case '任务详情':
-        if (current == s.id) await showTaskDetails();
-      case '重命名':
-        var title = s.title;
-        final result = await modal<String>(
-          context,
-          Column(
-            mainAxisSize: MainAxisSize.min,
-            spacing: gap,
-            children: [
-              AideaTextField(
-                placeholder: s.title,
-                onChanged: (v) => title = v.trim(),
-                onSubmitted: (v) => Navigator.pop(context, v.trim()),
+            AideaMenuEntry(
+              row == null ? '导出对话为 Markdown' : '导出为 Markdown',
+              value: 'export',
+              icon: LucideIcons.download,
+            ),
+            if (s.id == current && !allTasks)
+              const AideaMenuEntry(
+                '任务详情',
+                value: '任务详情',
+                icon: LucideIcons.listChecks,
               ),
-              AideaButton('保存', onPressed: () => Navigator.pop(context, title)),
-            ],
-          ),
-        );
-        if (result != null && result.isNotEmpty) {
-          await agent.edit(s.id, title: result);
-        }
-      case '删除':
-        if (await showAideaDialog(
-              context,
-              title: '删除对话？',
-              message: s.title,
+            if (!desktopPlatform && row == null)
+              AideaMenuEntry(
+                '工作区 · ${p.basename(s.workspace)}',
+                subtitle: displayPath(s.workspace),
+                value: 'workspace',
+                icon: LucideIcons.folder,
+              ),
+            AideaMenuEntry(
+              s.archived ? '取消归档' : '归档',
+              value: 'archive',
+              icon: LucideIcons.archive,
+            ),
+            const AideaMenuEntry.divider(),
+            AideaMenuEntry(
+              row == null ? '删除对话' : '删除',
+              value: '删除',
               danger: true,
-              confirm: '删除',
-            ) ==
-            true) {
-          if (!mounted) return;
-          // Detach listeners before the service disposes the session.
-          setState(() => opened.remove(s.id));
-          if (current == s.id) start();
-          _drafts.removeWhere((key, _) => key.$1 == s.id);
-          await agent.delete(s.id);
+              icon: LucideIcons.trash2,
+            ),
+          ],
+        );
+        if (!mounted || action == null) return;
+        switch (action) {
+          case 'workspace':
+            if (anchor.mounted) await workspaceMenu(anchor, right: true);
+          case 'export':
+            final chat = await agent.open(s.id);
+            if (mounted) {
+              await exportMarkdown(
+                context,
+                s.title,
+                [
+                  '# ${s.title}',
+                  for (final m in chat.conversation.messages)
+                    '## ${m.role == 'user' ? '我' : 'AIdea'}\n\n${m.text}',
+                ].join('\n\n'),
+              );
+            }
+          case '任务详情':
+            if (current == s.id) await showTaskDetails();
+          case '重命名':
+            var title = s.title;
+            final result = await modal<String>(
+              context,
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                spacing: gap,
+                children: [
+                  AideaTextField(
+                    placeholder: s.title,
+                    onChanged: (v) => title = v.trim(),
+                    onSubmitted: (v) => Navigator.pop(context, v.trim()),
+                  ),
+                  AideaButton(
+                    '保存',
+                    onPressed: () => Navigator.pop(context, title),
+                  ),
+                ],
+              ),
+            );
+            if (result != null && result.isNotEmpty) {
+              await agent.edit(s.id, title: result);
+            }
+          case '删除':
+            if (await showAideaDialog(
+                  context,
+                  title: '删除对话？',
+                  message: s.title,
+                  danger: true,
+                  confirm: '删除',
+                ) ==
+                true) {
+              if (!mounted) return;
+              // Detach listeners before the service disposes the session.
+              setState(() => opened.remove(s.id));
+              if (current == s.id) start();
+              _drafts.removeWhere((key, _) => key.$1 == s.id);
+              await agent.delete(s.id);
+            }
+          case '置顶':
+            await agent.edit(s.id, pinned: !s.pinned);
+          default:
+            await agent.edit(s.id, archived: !s.archived);
         }
-      case '置顶' || '取消置顶':
-        await agent.edit(s.id, pinned: !s.pinned);
-      default:
-        await agent.edit(s.id, archived: !s.archived);
-    }
-  });
+      });
   void showTasks() {
     selection++;
     setState(() {
       resetPanel();
       allTasks = true;
+      // Keep the editor bound to its draft, but the chat is no longer visible.
+      app.showSession(null);
     });
   }
 
   Future<void> tasks() async {
     final result = await showAideaPopover<({String? id})>(
       tasksKey.currentContext!,
+      alignRight: true,
       width: 380,
       builder: (c) => _Tasks(
         agent,
@@ -665,7 +819,7 @@ class _DesktopState extends State<Desktop> {
   }
 
   bool _matchesSearch(SessionInfo s) =>
-      s.title.toLowerCase().contains(search.text.toLowerCase());
+      s.title.toLowerCase().contains(search.text.trim().toLowerCase());
 
   AideaSidebar sidebar() {
     final user = app.account.user?.user;
@@ -676,10 +830,13 @@ class _DesktopState extends State<Desktop> {
       0,
       (n, s) => n + s.approvals.length,
     );
-    final running = opened.values.where((s) => s.busy).length;
+    final running = opened.values
+        .where((s) => s.busy && s.approvals.isEmpty)
+        .length;
     final paused = opened.values
         .where((s) => taskStatus(s) == AideaTaskStatus.paused)
         .length;
+    final taskCount = pending + running + paused;
     final now = DateTime.now();
     final today = DateTime.utc(now.year, now.month, now.day);
     String group(SessionInfo s) {
@@ -774,13 +931,28 @@ class _DesktopState extends State<Desktop> {
           AideaNavItem(
             '任务',
             icon: LucideIcons.listChecks,
-            trailing: pending > 0
-                ? AideaBadge('$pending')
-                : running > 0
-                ? Text('$running 进行中', style: context.type.caption)
-                : paused > 0
-                ? Text('$paused 已暂停', style: context.type.caption)
-                : null,
+            trailing: taskCount == 0
+                ? null
+                : Container(
+                    constraints: const BoxConstraints(
+                      minWidth: 18,
+                      minHeight: 18,
+                    ),
+                    padding: const EdgeInsets.symmetric(horizontal: 5),
+                    decoration: BoxDecoration(
+                      color: context.colors.critical,
+                      borderRadius: context.aidea.radii.pill,
+                    ),
+                    child: Text(
+                      taskCount > 99 ? '99+' : '$taskCount',
+                      textAlign: TextAlign.center,
+                      style: context.type.control.copyWith(
+                        fontSize: 11,
+                        height: 1.6,
+                        color: context.colors.onAccent,
+                      ),
+                    ),
+                  ),
             selected: allTasks,
             onPressed: showTasks,
           ),
@@ -813,6 +985,11 @@ class _DesktopState extends State<Desktop> {
       ),
       child: Column(
         children: [
+          if (groups.isEmpty && search.text.trim().isNotEmpty)
+            Padding(
+              padding: inset,
+              child: Text('没有匹配的对话', style: context.type.caption),
+            ),
           for (final title in ['置顶', '今天', '昨天', '前 7 天', '更早'])
             if (groups[title] case final items?)
               AideaSection(
@@ -826,7 +1003,7 @@ class _DesktopState extends State<Desktop> {
                         session: opened[s.id],
                         selected: !allTasks && s.id == current,
                         onSelect: () => select(s.id),
-                        onMenu: () => menu(s),
+                        onMenu: (anchor) => menu(s, anchor),
                       ),
                   ],
                 ),
@@ -868,7 +1045,7 @@ class _DesktopState extends State<Desktop> {
         0,
         (n, v) => n + v.approvals.length,
       );
-      final busy = creating || s?.busy == true;
+      final busy = creating || switching || s?.busy == true;
       final profile = settings.profile(meta?.model ?? settings.model);
       final thinking = profile.resolve(meta?.thinking ?? settings.thinking);
       final tools = settings.approval == ApprovalMode.deny
@@ -881,8 +1058,30 @@ class _DesktopState extends State<Desktop> {
       return CallbackShortcuts(
         bindings: {
           const SingleActivator(LogicalKeyboardKey.keyN, meta: true): start,
-          const SingleActivator(LogicalKeyboardKey.keyK, meta: true):
-              focus.requestFocus,
+          const SingleActivator(LogicalKeyboardKey.keyK, meta: true): () {
+            shell.currentState?.showSidebar(true);
+            void focusSearch(Duration _) {
+              if (!mounted || shell.currentState?.sidebarOpen != true) return;
+              // The first animation frame can still have zero sidebar width.
+              if (focus.context == null || !focus.canRequestFocus) {
+                WidgetsBinding.instance.addPostFrameCallback(focusSearch);
+                return;
+              }
+              focus.requestFocus();
+              search.selection = TextSelection(
+                baseOffset: 0,
+                extentOffset: search.text.length,
+              );
+            }
+
+            WidgetsBinding.instance.addPostFrameCallback(focusSearch);
+          },
+          if (!allTasks && desktopPlatform)
+            const SingleActivator(LogicalKeyboardKey.keyO, meta: true):
+                directory,
+          if (!allTasks && Theme.of(context).platform == TargetPlatform.windows)
+            const SingleActivator(LogicalKeyboardKey.keyO, control: true):
+                directory,
           const SingleActivator(LogicalKeyboardKey.comma, meta: true):
               preferences,
         },
@@ -891,6 +1090,7 @@ class _DesktopState extends State<Desktop> {
           child: AideaAppShell(
             key: shell,
             tasksKey: tasksKey,
+            moreKey: moreKey,
             onTasks: tasks,
             taskCount: approvals,
             taskProgress: running.isEmpty
@@ -912,20 +1112,41 @@ class _DesktopState extends State<Desktop> {
             extendBody: !allTasks && (s == null || meta == null),
             toolbar: allTasks
                 ? null
-                : Row(
-                    spacing: gap,
-                    children: [
-                      Flexible(child: _Models(app, meta, () => preferences(1))),
-                      Flexible(
-                        child: AideaWorkspacePill(
-                          workspace == null ? '选择工作区' : p.basename(workspace!),
-                          tooltip: workspace == null
-                              ? '选择工作区'
-                              : displayPath(workspace!),
-                          onPressed: workspaceAction,
-                        ),
-                      ),
-                    ],
+                : LayoutBuilder(
+                    builder: (context, box) {
+                      final narrow = box.maxWidth < 640;
+                      return Row(
+                        spacing: gap,
+                        children: [
+                          Flexible(
+                            child: _Models(app, meta, () => preferences(1)),
+                          ),
+                          if (desktopPlatform)
+                            Flexible(
+                              child: ConstrainedBox(
+                                constraints: BoxConstraints(
+                                  maxWidth: narrow ? 42 : 204,
+                                ),
+                                child: IconTheme.merge(
+                                  data: IconThemeData(
+                                    color: context.colors.blue,
+                                  ),
+                                  child: AideaWorkspacePill(
+                                    workspace == null
+                                        ? '选择工作区'
+                                        : p.basename(workspace!),
+                                    key: workspaceKey,
+                                    tooltip: workspace ?? '选择工作区',
+                                    onPressed: () => workspaceMenu(
+                                      workspaceKey.currentContext!,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      );
+                    },
                   ),
             inspector: !canInspect
                 ? null
@@ -1188,13 +1409,14 @@ class _SessionRow extends StatefulWidget {
   final AgentSession? session;
   final bool selected;
   final VoidCallback onSelect;
-  final Future<void> Function() onMenu;
+  final Future<void> Function(BuildContext) onMenu;
   @override
   State<_SessionRow> createState() => _SessionRowState();
 }
 
 class _SessionRowState extends State<_SessionRow> {
   bool menuOpen = false;
+  final moreKey = GlobalKey();
   @override
   Widget build(BuildContext context) {
     final s = widget.info;
@@ -1210,10 +1432,11 @@ class _SessionRowState extends State<_SessionRow> {
         onPressed: widget.onSelect,
         moreTooltip: '对话操作',
         menuOpen: menuOpen,
+        moreKey: moreKey,
         onMore: () async {
           setState(() => menuOpen = true);
           try {
-            await widget.onMenu();
+            await widget.onMenu(moreKey.currentContext!);
           } finally {
             if (mounted) setState(() => menuOpen = false);
           }
