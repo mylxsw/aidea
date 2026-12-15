@@ -1,3 +1,5 @@
+import 'dart:convert';
+import 'dart:ffi' as ffi;
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_agent_harness/harness.dart';
@@ -9,6 +11,30 @@ import '../models/router.dart';
 import '../settings/store.dart';
 import 'session.dart';
 import 'session_lock.dart';
+
+// Darwin <sys/fcntl.h> and <sys/unistd.h>. Ask the kernel about the
+// effective user and ACLs without creating probe files in the workspace.
+@ffi.Native<
+  ffi.Int Function(ffi.Int, ffi.Pointer<ffi.Uint8>, ffi.Int, ffi.Int)
+>(symbol: 'faccessat', isLeaf: true)
+external int _accessAt(
+  int fd,
+  ffi.Pointer<ffi.Uint8> path,
+  int mode,
+  int flags,
+);
+
+bool _canUseWorkspace(String path) {
+  if (Platform.isMacOS) {
+    const atFdcwd = -2, atEaccess = 0x10, readWriteSearch = 4 | 2 | 1;
+    final bytes = utf8.encode('$path\x00');
+    return _accessAt(atFdcwd, bytes.address, readWriteSearch, atEaccess) == 0;
+  }
+  if (Platform.isWindows) return true;
+  final mode = Directory(path).statSync().mode;
+  const read = 0x124, write = 0x92, search = 0x49;
+  return (mode & read) != 0 && (mode & write) != 0 && (mode & search) != 0;
+}
 
 class SessionInfo {
   SessionInfo(Json j, V3SettingsStore settings)
@@ -44,7 +70,7 @@ class AgentService extends ChangeNotifier {
   Iterable<String> get busyWorkspaces => [
     for (final entry in _sessions.entries)
       if (entry.value.session.busy && _index.data.containsKey(entry.key))
-        info(entry.key).workspace,
+        entry.value.session.workspace.path,
   ];
   AgentSession? loaded(String id) => _sessions[id]?.session;
 
@@ -115,11 +141,7 @@ class AgentService extends ChangeNotifier {
   String validateWorkspace(Directory root) {
     if (!root.existsSync()) throw StateError('工作区不可用，请重新选择文件夹');
     final canonical = root.resolveSymbolicLinksSync();
-    // Reject read-only roots even when the process has elevated privileges.
-    final mode = Directory(canonical).statSync().mode;
-    const read = 0x124, write = 0x92, search = 0x49; // POSIX 0444, 0222, 0111
-    if (!Platform.isWindows &&
-        ((mode & read) == 0 || (mode & write) == 0 || (mode & search) == 0)) {
+    if (!_canUseWorkspace(canonical)) {
       throw StateError('工作区需要读取和写入权限');
     }
     final privateRoot = capabilities.support.resolveSymbolicLinksSync();

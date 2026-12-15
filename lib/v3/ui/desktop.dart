@@ -431,6 +431,7 @@ class _DesktopState extends State<Desktop> {
   @override
   void dispose() {
     settings.removeListener(syncWorkspace);
+    app.showSession(null);
     input.dispose();
     search.dispose();
     hud.dispose();
@@ -446,6 +447,7 @@ class _DesktopState extends State<Desktop> {
       resetPanel();
       allTasks = false;
       current = null;
+      app.showSession(null);
       _load(null);
       archived = false;
       search.clear();
@@ -471,6 +473,7 @@ class _DesktopState extends State<Desktop> {
               }
               allTasks = false;
               current = id;
+              app.showSession(next);
               if (reveal) {
                 final target = agent.info(id);
                 archived = target.archived;
@@ -655,6 +658,7 @@ class _DesktopState extends State<Desktop> {
           resetPanel();
           current = id;
           opened[id!] = next;
+          app.showSession(next);
           archived = false;
         });
       } catch (_) {

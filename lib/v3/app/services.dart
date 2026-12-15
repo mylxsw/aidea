@@ -6,6 +6,7 @@ import 'package:flutter_agent_harness/http_io.dart';
 import 'package:path/path.dart' as p;
 import '../account/controller.dart';
 import '../agent/service.dart';
+import '../agent/session.dart';
 import '../capabilities/service.dart';
 import '../models/router.dart';
 import '../security/secret_store.dart';
@@ -80,6 +81,10 @@ class V3AppServices {
       agent,
     );
     if (services._native) {
+      // The index is shared. Only use its selection to restore this window.
+      if (agent.selected case final id?) {
+        services._restoringWorkspace = agent.info(id).workspace;
+      }
       await services.syncDirectories();
       settings.addListener(services.syncDirectories);
       agent.addListener(services.syncDirectories);
@@ -116,6 +121,15 @@ class V3AppServices {
     }
   }
 
+  String? _restoringWorkspace;
+  AgentSession? _visibleSession;
+
+  void showSession(AgentSession? session) {
+    _restoringWorkspace = null;
+    _visibleSession = session;
+    if (_native && _closing == null) syncDirectories();
+  }
+
   int _syncSequence = 0;
   Future<void> syncDirectories() async {
     final sequence = ++_syncSequence;
@@ -123,7 +137,8 @@ class V3AppServices {
       ?settings.workspace,
       ?_candidate,
       ...settings.skillDirectories,
-      if (agent.selected case final String id) agent.info(id).workspace,
+      ?_restoringWorkspace,
+      ?_visibleSession?.workspace.path,
       ...agent.busyWorkspaces,
     }.toList();
     List<String> failures;

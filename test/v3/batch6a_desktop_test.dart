@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:askaide/v3/app/services.dart';
 import 'package:askaide/v3/security/secret_store.dart';
 import 'package:aidea_design/aidea_design.dart';
 import 'package:flutter/material.dart';
@@ -32,7 +33,141 @@ Future<void> pickWorkspace(WidgetTester t, Fixture f, String picked) async {
   }
 }
 
+class _NativeFixture extends Fixture {
+  @override
+  Future<void> boot() async {
+    app = await V3AppServices.bootstrap(
+      home: root,
+      secrets: memory,
+      apiBaseUrl: url,
+    );
+  }
+}
+
 void main() {
+  for (final peerSelectsOtherChat in [false, true]) {
+    testWidgets(
+      'a new workspace stays active after picker, peer selected another chat=$peerSelectsOtherChat',
+      (t) async {
+        final f = _NativeFixture();
+        final a = f.work.resolveSymbolicLinksSync();
+        final b = (Directory(
+          '${f.root.path}/B',
+        )..createSync()).resolveSymbolicLinksSync();
+        Set<String> active = {};
+        bool? opened;
+        final channel =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        channel.setMockMethodCallHandler(MacSecretStore.channel, (call) async {
+          switch (call.method) {
+            case 'support':
+              return f.root.path;
+            case 'directory':
+              return b;
+            case 'directories':
+              // MainFlutterWindow.swift:87-117 removes roots absent from this set.
+              // Treat all requested bookmarks as valid, even after a reselect.
+              active = (call.arguments as List)
+                  .cast<String>()
+                  .map((p) => Directory(p).resolveSymbolicLinksSync())
+                  .toSet();
+              return <String>[];
+            case 'workspaceAccess':
+              return active.contains(call.arguments);
+            case 'openDirectory':
+              expect(call.arguments, b);
+              opened = active.contains(call.arguments);
+              return opened;
+            default:
+              throw StateError('Unexpected method ${call.method}');
+          }
+        });
+        addTearDown(
+          () => channel.setMockMethodCallHandler(MacSecretStore.channel, null),
+        );
+        late String x, y;
+        late V3AppServices other;
+        await io(t, () async {
+          await ui.start(f, signedIn: false);
+          await f.app.settings.save(workspace: a);
+          y = await f.app.agent.create('Other');
+          x = await f.app.agent.create('Visible');
+          other = await V3AppServices.bootstrap(
+            directory: Directory('${f.root.path}/AIdea/V3'),
+            home: f.root,
+            secrets: f.memory,
+            apiBaseUrl: f.url,
+          );
+        });
+        addTearDown(other.dispose);
+        await ui.mount(t, f);
+        expect(f.app.agent.selected, x);
+        if (peerSelectsOtherChat) {
+          await io(t, () async {
+            await other.agent.select(y);
+          });
+        }
+        Future<void> click(String item) async {
+          await io(t, () => t.tap(find.byType(AideaWorkspacePill)));
+          await t.pumpAndSettle();
+          await io(t, () => t.tap(find.text(item)));
+          await t.pumpAndSettle();
+        }
+
+        await click('选择其他文件夹…');
+        await ui.flush(
+          t,
+          () =>
+              f.app.agent.info(x).workspace == b &&
+              !t.widget<AideaComposer>(find.byType(AideaComposer)).busy,
+        );
+        expect(f.app.agent.loaded(x)!.workspace.path, b);
+        expect(f.app.agent.info(y).workspace, a);
+        expect(
+          t.widget<AideaWorkspacePill>(find.byType(AideaWorkspacePill)).label,
+          'B',
+        );
+        await click('在访达中打开');
+        expect(opened, isTrue);
+        expect(find.text('无法打开文件夹'), findsNothing);
+        expect(f.app.agent.selected, peerSelectsOtherChat ? y : x);
+        // Leaving X must release B again. Keeping every loaded chat active
+        // would pass the Finder check but leak the old scope.
+        await io(t, () => t.tap(find.text('Other').first));
+        await ui.flush(t, () => !active.contains(b));
+        expect(active, contains(a));
+        await t.pumpWidget(const SizedBox());
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+    );
+  }
+
+  test(
+    'owner without write access cannot change the workspace index',
+    () async {
+      final f = Fixture();
+      await ui.start(f);
+      final agent = f.app.agent;
+      final id = await agent.create('permission');
+      final session = await agent.open(id);
+      final original = session.workspace.path;
+      final index = File('${f.support.path}/index.json');
+      final before = index.readAsBytesSync();
+      final folder = Directory('${f.root.path}/group-writable')..createSync();
+      expect(Process.runSync('/bin/chmod', ['0575', folder.path]).exitCode, 0);
+      try {
+        expect(Process.runSync('/bin/test', ['-w', folder.path]).exitCode, 1);
+        await expectLater(agent.changeWorkspace(id, folder), throwsStateError);
+        expect(session.workspace.path, original);
+        expect(agent.info(id).workspace, original);
+        expect(index.readAsBytesSync(), before);
+      } finally {
+        Process.runSync('/bin/chmod', ['0755', folder.path]);
+      }
+    },
+    skip: !Platform.isMacOS,
+  );
+
   testWidgets('switching workspaces parks text and attachments together', (
     t,
   ) async {
