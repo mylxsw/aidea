@@ -32,11 +32,13 @@ final _brands = <AideaProvider, RegExp>{
   AideaProvider.qwen: RegExp(r'qwen|通义|千问'),
   AideaProvider.deepSeek: RegExp(r'deep[-_ ]?seek|深度求索'),
   AideaProvider.claude: RegExp(r'claude|anthropic'),
-  AideaProvider.gpt: RegExp(r'gpt|openai|^o[134](?:$|mini|[-_ ])'),
+  AideaProvider.gpt: RegExp(
+    r'\b(?:chat)?gpt(?![a-z])|openai|\bo[134](?:mini)?\b',
+  ),
   AideaProvider.gemini: RegExp(r'gemini|google'),
-  AideaProvider.grok: RegExp(r'grok|x[. ]?ai'),
+  AideaProvider.grok: RegExp(r'grok|\bx[. ]?ai\b'),
   AideaProvider.kimi: RegExp(r'kimi|moonshot|月之暗面'),
-  AideaProvider.glm: RegExp(r'glm|zhipu|智谱'),
+  AideaProvider.glm: RegExp(r'\b(?:chat)?glm(?![a-z])|zhipu|智谱'),
   AideaProvider.doubao: RegExp(r'doubao|豆包'),
   AideaProvider.miniMax: RegExp(r'minimax'),
   AideaProvider.openRouter: RegExp(r'openrouter'),
@@ -52,10 +54,18 @@ AideaProvider modelMark(ModelDescriptor model) {
     ?model.category,
     ...parts.reversed.skip(1),
   ]) {
-    final key = value.trim().toLowerCase();
+    final key = value.trim().toLowerCase().replaceAll('_', ' ');
+    // A distilled model can name another family later in the same ID.
+    AideaProvider? family;
+    var first = key.length;
     for (final brand in _brands.entries) {
-      if (brand.value.hasMatch(key)) return brand.key;
+      final match = brand.value.firstMatch(key);
+      if (match != null && match.start < first) {
+        first = match.start;
+        family = brand.key;
+      }
     }
+    if (family != null) return family;
   }
   return AideaProvider.custom;
 }

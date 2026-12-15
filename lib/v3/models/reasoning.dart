@@ -63,8 +63,13 @@ enum ModelReasoning {
   AideaReasoning resolve(ThinkingLevel level) =>
       levels.where((r) => r.slot == level).firstOrNull ?? read(level.name);
 
+  // Strip model tags before resolving colon-delimited gateway prefixes.
+  static final _tags = RegExp(r'(?::(?:free|online|[0-9]+(?:\.[0-9]+)?b))+$');
+
   static String keyOf(String value) => value
+      .trim()
       .toLowerCase()
+      .replaceFirst(_tags, '')
       .split(RegExp('[:/]'))
       .last
       .replaceAll(RegExp('通义千问|通义|千问'), 'qwen')
