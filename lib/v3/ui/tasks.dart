@@ -3,6 +3,7 @@ part of 'desktop.dart';
 typedef _Task = ({
   List<TimelineEntry> tools,
   String? request,
+  String? runId,
   String prompt,
   AideaTaskStatus status,
 });
@@ -31,6 +32,7 @@ List<_Task> _runs(Iterable<Map<String, dynamic>> events) {
         ? _attachmentMessage(message)?.text ?? message
         : '';
     tasks[id] = (
+      runId: id,
       tools: tasks[id]?.tools ?? [],
       request: tasks[id]?.request ?? e['requestId'] as String?,
       prompt: tasks[id]?.prompt ?? prompt,
@@ -122,7 +124,12 @@ class _TasksState extends State<_Tasks> {
     builder: (context, _) {
       final compact = widget.onViewAll != null;
       final groups = <AideaTaskStatus, List<Widget>>{};
-      for (final info in widget.agent.sessions.reversed) {
+      final sessions = widget.agent.sessions.reversed.toList();
+      final names = <String, int>{};
+      for (final session in sessions) {
+        names.update(session.title, (n) => n + 1, ifAbsent: () => 1);
+      }
+      for (final (position, info) in sessions.indexed) {
         final live = widget.agent.loaded(info.id);
         final runs = live == null
             ? history[info.id] ?? const <_Task>[]
@@ -133,6 +140,7 @@ class _TasksState extends State<_Tasks> {
                 runs.last.status == AideaTaskStatus.done ||
                 runs.last.status == AideaTaskStatus.failed)) {
           runs.add((
+            runId: null,
             tools: [],
             request: live?.requestId,
             prompt: '',
@@ -280,14 +288,38 @@ class _TasksState extends State<_Tasks> {
               : run.status;
           if (!matches(status) ||
               compact &&
-                  (status == AideaTaskStatus.done ||
-                      status == AideaTaskStatus.failed)) {
+                  (status == AideaTaskStatus.failed ||
+                      status == AideaTaskStatus.done &&
+                          (groups[status]?.length ?? 0) >= 3))
             continue;
-          }
           void openTask() => widget.select(info.id);
           final confirm = status == AideaTaskStatus.waitingConfirm;
           final current = i == 0 && live != null && active != null;
-          final source = p.basename(info.workspace);
+          final measured = info.measurements[run.runId];
+          final model = switch (measured) {
+            {'provider': String provider, 'id': String id} => ModelDescriptor(
+              provider,
+              id,
+            ),
+            _ => info.model,
+          };
+          final elapsed = switch (measured) {
+            {'ms': int ms} when ms >= 1000 =>
+              '${(ms / 1000).toStringAsFixed(1)} 秒',
+            {'ms': int ms} when ms >= 0 => '$ms 毫秒',
+            _ => '耗时未记录',
+          };
+          final source = names[info.title]! > 1
+              ? '${info.title} · 会话 ${sessions.length - position}'
+              : info.title;
+          final brand = model.official
+              ? 'AIdea'
+              : widget.agent.router.settings.providers
+                        .where((p) => p.id == model.provider)
+                        .firstOrNull
+                        ?.displayName ??
+                    model.provider;
+
           final progress = current ? taskProgress(live) : null;
           final steps = taskSteps(
             run.tools,
@@ -308,7 +340,7 @@ class _TasksState extends State<_Tasks> {
                   : '$step · ${((progress ?? 0) * 100).round()}%',
             AideaTaskStatus.paused =>
               live?.pendingQuestion != null ? '等待回答' : step,
-            _ => info.model.name ?? info.model.id,
+            _ => model.name ?? model.id,
           };
           final running =
               current && status == AideaTaskStatus.running && live.canHold;
@@ -325,11 +357,16 @@ class _TasksState extends State<_Tasks> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 AideaButtonListItem(
-                  compact || run.prompt.isEmpty
+                  (compact && status != AideaTaskStatus.done) ||
+                          run.prompt.isEmpty
                       ? info.title
                       : taskIntentSummary(run.prompt),
                   leading: AideaTaskStatusGlyph(status, progress: progress),
-                  subtitle: '$detail · $source',
+                  subtitle: status == AideaTaskStatus.done
+                      ? '已完成 · ${details.length} 步 · $elapsed'
+                      : status == AideaTaskStatus.running
+                      ? '第 ${details.length} 步 · $detail'
+                      : '$detail · ${p.basename(info.workspace)}',
                   trailing: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -401,6 +438,23 @@ class _TasksState extends State<_Tasks> {
                     ],
                   ),
                   onPressed: openTask,
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+                  child: Row(
+                    spacing: gap,
+                    children: [
+                      AideaProviderMark(modelMark(model), size: 16),
+                      Expanded(
+                        child: Text(
+                          '$brand · $source · 第 ${runs.length - i} 次',
+                          style: context.type.caption,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
                 AideaTaskCard(
                   title: '步骤明细',

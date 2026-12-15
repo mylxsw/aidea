@@ -103,6 +103,9 @@ class SessionInfo {
   SessionInfo(Json j, V3SettingsStore settings)
     : id = j['id'],
       plan = TaskPlan.read(j['plan']),
+      measurements = j['taskMeasurements'] is Json
+          ? j['taskMeasurements']
+          : const <String, dynamic>{},
       weekly = WeeklyReview.read(j['weekly']),
       title = j['title'],
       workspace = j['workspace'],
@@ -114,6 +117,7 @@ class SessionInfo {
   }
   final TaskPlan? plan;
   final WeeklyReview? weekly;
+  final Json measurements;
   final String id, title, workspace;
   final bool pinned, archived;
   final ModelDescriptor model;
@@ -577,6 +581,38 @@ class AgentService extends ChangeNotifier {
     return session;
   }
 
+  // Harness run boundaries do not always have timestamps. Measure each
+  // submission once, excluding time waiting between separate resume calls.
+  Future<TurnOutcome?> _measure(
+    SessionInfo info,
+    Future<TurnOutcome?> Function() submit,
+  ) async {
+    final watch = Stopwatch()..start();
+    final result = await submit();
+    watch.stop();
+    if (result == null || result.duplicate || _closed) return result;
+    try {
+      await _index.update((index) {
+        final row = index[info.id];
+        if (row is! Json || row['workspace'] != info.workspace) return;
+        final measurements = Map<String, dynamic>.of(
+          row['taskMeasurements'] ?? <String, dynamic>{},
+        );
+        final previous = measurements[result.turnId]?['ms'];
+        measurements[result.turnId] = {
+          'ms': watch.elapsedMilliseconds + (previous is int ? previous : 0),
+          'provider': info.model.provider,
+          'id': info.model.id,
+        };
+        row['taskMeasurements'] = measurements;
+      });
+    } catch (_) {
+      // A failed optional summary write must never cause a request retry.
+      debugPrint('Task duration unavailable');
+    }
+    return result;
+  }
+
   Future<TurnOutcome?> send(
     String id,
     String text, {
@@ -584,17 +620,23 @@ class AgentService extends ChangeNotifier {
   }) async {
     final session = await open(id);
     final meta = info(id);
-    return session.send(meta.model, meta.thinking, text, resume: resume);
+    return _measure(
+      meta,
+      () => session.send(meta.model, meta.thinking, text, resume: resume),
+    );
   }
 
   /// Bind a retry button to the failedRequestId it was rendered for.
   Future<TurnOutcome?> retry(String id, {String? expectedRequestId}) async {
     final session = await open(id);
     final meta = info(id);
-    return session.retry(
-      meta.model,
-      meta.thinking,
-      expectedRequestId: expectedRequestId,
+    return _measure(
+      meta,
+      () => session.retry(
+        meta.model,
+        meta.thinking,
+        expectedRequestId: expectedRequestId,
+      ),
     );
   }
 
@@ -607,12 +649,15 @@ class AgentService extends ChangeNotifier {
   ) async {
     final session = await open(id);
     final meta = info(id);
-    return session.send(
-      meta.model,
-      meta.thinking,
-      '',
-      resume: true,
-      answer: answer,
+    return _measure(
+      meta,
+      () => session.send(
+        meta.model,
+        meta.thinking,
+        '',
+        resume: true,
+        answer: answer,
+      ),
     );
   }
 
