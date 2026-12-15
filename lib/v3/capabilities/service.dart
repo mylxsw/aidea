@@ -16,7 +16,28 @@ typedef SkillInfo = ({
 });
 typedef McpTool = ({String name, String description, Json inputSchema});
 
-enum ProbeState { online, failed, cancelled }
+enum ProbeState { online, unauthorized, failed, cancelled }
+
+// Harness collapses HTTP failures into mcpHttpError. Observe only the status
+// of its own requests in the probe zone, without sending a second request.
+class _ProbeHttp implements HttpClient {
+  _ProbeHttp(this.client);
+  final HttpClient client;
+  bool unauthorized = false;
+  @override
+  Future<HttpClientRequest> openUrl(String method, Uri url) async {
+    final request = await client.openUrl(method, url);
+    request.done.then((response) {
+      if (response.statusCode == HttpStatus.unauthorized) unauthorized = true;
+    }).ignore();
+    return request;
+  }
+
+  @override
+  void close({bool force = false}) => client.close(force: force);
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
 
 typedef ProbeResult = ({ProbeState state, List<McpTool> tools});
 
@@ -195,7 +216,7 @@ class CapabilityService {
         previous[key] = await _store.read(key);
         await secret(next, entry.key, entry.value);
       }
-      prior = await settings.replaceServer(next.id, next);
+      prior = await settings.replaceServer(next.id, next, verified: true);
     } catch (_) {
       for (final entry in previous.entries) {
         if (entry.value == null) {
@@ -227,6 +248,7 @@ class CapabilityService {
   }
 
   Future<bool> needsLogin(McpServer server) async {
+    if (settings.loginRequired(server.id)) return true;
     for (final key in server.secretEnv) {
       if ((await _store.read(_key(server, key)) ?? '').isEmpty) return true;
     }
@@ -350,6 +372,17 @@ class CapabilityService {
     );
   }
 
+  Future<ProbeResult> probeSaved(Directory workspace, McpServer server) async {
+    final result = await probe(workspace, server);
+    if (result.state == ProbeState.online ||
+        result.state == ProbeState.unauthorized) {
+      final required = result.state == ProbeState.unauthorized;
+      if (settings.loginRequired(server.id) != required)
+        await settings.recordLogin(server, required);
+    }
+    return result;
+  }
+
   Future<ProbeResult> probe(
     Directory workspace,
     McpServer server, {
@@ -373,6 +406,7 @@ class CapabilityService {
     Map<String, String> draft,
   ) async {
     LocalCapabilities? local;
+    _ProbeHttp? observer;
     try {
       server.toJson();
       final env = draft.isEmpty
@@ -385,12 +419,22 @@ class CapabilityService {
         return (state: ProbeState.cancelled, tools: <McpTool>[]);
       }
       local = LocalCapabilities({}, environment: env);
-      final rows = await local.probeMcpServer(
+      Future<List<Json>> list() => local!.probeMcpServer(
         server.source,
         policy: _gate(workspace),
         cancellation: token,
         timeout: timeout,
       );
+      final List<Json> rows;
+      if (server.type == McpType.stdio) {
+        rows = await list();
+      } else {
+        final http = observer = _ProbeHttp(HttpClient());
+        rows = await HttpOverrides.runZoned(
+          list,
+          createHttpClient: (_) => http,
+        );
+      }
       return (
         state: ProbeState.online,
         tools: [
@@ -404,10 +448,15 @@ class CapabilityService {
       );
     } catch (_) {
       return (
-        state: token.cancelled ? ProbeState.cancelled : ProbeState.failed,
+        state: token.cancelled
+            ? ProbeState.cancelled
+            : observer?.unauthorized == true
+            ? ProbeState.unauthorized
+            : ProbeState.failed,
         tools: <McpTool>[],
       );
     } finally {
+      observer?.close(force: true);
       await local?.close();
     }
   }

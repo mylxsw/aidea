@@ -89,13 +89,27 @@ class McpServer {
 
   // The editor imports one server per draft. Never silently drop other servers
   // or copy literal environment secrets into the persisted configuration.
-  factory McpServer.importJson(Json json) {
+  factory McpServer.importJson(Json json, {Map<String, String>? values}) {
     final servers = json['mcpServers'];
     if (servers != null) {
       final entry = (servers as Json).entries.single;
       json = {...entry.value as Json, 'id': entry.key};
     }
-    if (json.containsKey('env')) throw const FormatException('请单独填写环境变量');
+    // Treat every imported value as private, including innocuous LANG.
+    // Only variable names can reach the serializable server descriptor.
+    final env = Map<String, String>.from(json['env'] ?? {});
+    if (env.isNotEmpty) {
+      if (values == null || env.values.any((value) => value.isEmpty))
+        throw const FormatException('请检查环境变量');
+      values.addAll(env);
+      json = {
+        ...json,
+        'secretEnv': {
+          ...List<String>.from(json['secretEnv'] ?? []),
+          ...env.keys,
+        }.toList(),
+      };
+    }
     return McpServer.fromJson({
       ...json,
       'type': switch (json['type']) {

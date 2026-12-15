@@ -147,7 +147,26 @@ class V3SettingsStore extends ChangeNotifier {
     }
     j['disabledSkills'] = disabled.toList();
   });
-  Future<McpServer?> replaceServer(String id, McpServer? next) async {
+  bool loginRequired(String id) =>
+      (_data['mcpLogin'] as List? ?? []).contains(id);
+  Future<void> recordLogin(McpServer server, bool required) =>
+      _file.update((j) {
+        final rows = (j['servers'] as List? ?? []).cast<Json>();
+        if (!rows.any((row) => jsonEncode(row) == jsonEncode(server.toJson())))
+          return;
+        final ids = Set<String>.from(j['mcpLogin'] ?? []);
+        if (required) {
+          ids.add(server.id);
+        } else {
+          ids.remove(server.id);
+        }
+        j['mcpLogin'] = ids.toList();
+      });
+  Future<McpServer?> replaceServer(
+    String id,
+    McpServer? next, {
+    bool verified = false,
+  }) async {
     McpServer? old;
     await _file.update((j) {
       final list = (j['servers'] as List? ?? [])
@@ -159,6 +178,11 @@ class V3SettingsStore extends ChangeNotifier {
       if (next != null) list.add(next);
       if (list.length > 32) throw StateError('最多可配置 32 个 MCP 服务');
       j['servers'] = list;
+      if (verified ||
+          next == null ||
+          jsonEncode(old?.source) != jsonEncode(next.source)) {
+        j['mcpLogin'] = List<String>.from(j['mcpLogin'] ?? [])..remove(id);
+      }
     });
     return old;
   }

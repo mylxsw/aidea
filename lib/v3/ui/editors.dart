@@ -795,6 +795,8 @@ class _EditorState extends State<_Editor> {
         draft: values,
         timeout: const Duration(seconds: 15),
       );
+      if (reply.state == ProbeState.unauthorized)
+        throw StateError('需要登录 · HTTP 401，请重新授权');
       if (reply.state != ProbeState.online) {
         throw StateError('连接失败，请检查服务、授权和工作区');
       }
@@ -987,9 +989,16 @@ class _EditorState extends State<_Editor> {
           '按 JSON 填写上面的表单',
           onPressed: () => setState(() {
             try {
-              final next = McpServer.importJson(jsonDecode(read('JSON')));
+              final values = <String, String>{};
+              final next = McpServer.importJson(
+                jsonDecode(read('JSON')),
+                values: values,
+              );
               next.toJson();
               fill(next);
+              for (final i in variables) {
+                assign('值 $i', values[read('变量 $i')] ?? '');
+              }
               advanced = true;
               jsonOpen = false;
             } catch (_) {

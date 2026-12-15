@@ -803,7 +803,7 @@ class _PreferencesState extends State<_Preferences> {
     bool current() =>
         mounted && testing[server.id] == request && scope == startScope;
     try {
-      final result = await app.capabilities.probe(Directory(dir), server);
+      final result = await app.capabilities.probeSaved(Directory(dir), server);
       if (current()) results[server.id] = result;
     } catch (_) {
       if (current()) rethrow;
@@ -850,7 +850,10 @@ class _PreferencesState extends State<_Preferences> {
                     ? '已停用'
                     : snapshot.hasError
                     ? '无法读取凭据'
-                    : snapshot.data == true
+                    : s.loginRequired(server.id) ||
+                          results[server.id]?.state ==
+                              ProbeState.unauthorized ||
+                          snapshot.data == true
                     ? '需要登录'
                     : results[server.id]?.state == ProbeState.online
                     ? '已连接'
@@ -864,7 +867,7 @@ class _PreferencesState extends State<_Preferences> {
               spacing: gap,
               children: [
                 AideaButton(
-                  '编辑',
+                  s.loginRequired(server.id) ? '重新授权' : '编辑',
                   role: AideaButtonRole.secondary,
                   onPressed: testing.containsKey(server.id)
                       ? null
@@ -881,7 +884,9 @@ class _PreferencesState extends State<_Preferences> {
               Text(
                 result.state == ProbeState.online
                     ? '连接成功 · ${result.tools.length} 个工具'
-                    : '连接失败',
+                    : result.state == ProbeState.unauthorized
+                    ? '凭据失效，请重新授权'
+                    : '连接失败，请检查地址和网络',
               ),
               for (final tool in result.tools) ...[
                 Text(_mcpLabel(tool.name), style: context.type.control),
