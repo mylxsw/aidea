@@ -372,6 +372,10 @@ class _CodeState extends State<AideaCodeBlock> {
   static final tokens = RegExp(
     r'''//[^\n]*|#[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\b(?:async|await|import|from|return|const|let|var|final|void|def|class|if|else|for|while|function|func|int|String|true|false|null|print|\d+(?:\.\d+)?)\b''',
   );
+  static final sourceTokens = RegExp(
+    '${tokens.pattern}|${r"(\b[A-Za-z_]\w*)(?=[ \t]*\()"}',
+  );
+
   @override
   void dispose() {
     reset?.cancel();
@@ -406,14 +410,20 @@ class _CodeState extends State<AideaCodeBlock> {
     final t = context.aidea, c = t.colors;
     final spans = <InlineSpan>[];
     final lineCount = '\n'.allMatches(widget.source).length + 1;
+    final sourcePreview = widget.filename != null;
+    final codeStyle = sourcePreview
+        ? t.typography.mono.copyWith(fontSize: 12, height: 1.7)
+        : t.typography.mono;
     widget.source.splitMapJoin(
-      tokens,
+      sourcePreview ? sourceTokens : tokens,
       onMatch: (match) {
         final token = match[0]!;
         final color = switch (token[0]) {
           '/' || '#' => c.labelSecondary,
           '"' || "'" => c.isDark ? const Color(0xFFFF8A70) : const Color(0xFFB8401B),
           _ when double.tryParse(token) != null => c.isDark ? const Color(0xFFD9C97C) : c.blue,
+          _ when sourcePreview && match[1] != null =>
+            c.isDark ? const Color(0xFF6BD1C6) : const Color(0xFF2F7D86),
           _ => c.isDark ? const Color(0xFFFF7AB2) : c.purple,
         };
         spans.add(
@@ -501,11 +511,11 @@ class _CodeState extends State<AideaCodeBlock> {
                           (i) => '${i + 1}',
                         ).join('\n'),
                         textAlign: TextAlign.right,
-                        style: t.typography.mono.copyWith(color: c.labelTertiary),
+                        style: codeStyle.copyWith(color: c.labelTertiary),
                       ),
                     ),
                   ),
-                Text.rich(TextSpan(children: spans), style: t.typography.mono),
+                Text.rich(TextSpan(children: spans), style: codeStyle),
               ],
             ),
           ),

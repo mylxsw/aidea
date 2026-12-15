@@ -112,6 +112,69 @@ class AideaArtifactHeader extends StatelessWidget {
   }
 }
 
+/// Table and chart controls for an artifact dataset.
+class AideaArtifactViewToggle extends StatelessWidget {
+  const AideaArtifactViewToggle({super.key, required this.chart, required this.onChanged});
+
+  final bool chart;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.aidea;
+    final c = t.colors;
+    return DecoratedBox(
+      decoration: BoxDecoration(color: c.fillSecondary, borderRadius: t.radii.pill),
+      child: Padding(
+        padding: const EdgeInsets.all(2),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final (data, icon, label) in [
+              (false, LucideIcons.table, '表格'),
+              (true, LucideIcons.chartLine, '图表'),
+            ])
+              Flexible(
+                child: AideaAction(
+                  selected: chart == data,
+                  onPressed: () => onChanged(data),
+                  child: AnimatedContainer(
+                    duration: t.motion.feedback,
+                    constraints: const BoxConstraints(minHeight: 26),
+                    padding: const EdgeInsets.symmetric(horizontal: 9),
+                    decoration: BoxDecoration(
+                      color: chart == data ? (c.isDark ? Colors.white.withValues(alpha: .16) : c.card) : null,
+                      border: Border.all(color: chart == data ? c.hairline : Colors.transparent, width: .5),
+                      borderRadius: t.radii.pill,
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      spacing: 5,
+                      children: [
+                        Icon(icon, size: 12, color: c.labelSecondary),
+                        Flexible(
+                          child: Text(
+                            label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: t.typography.control.copyWith(
+                              color: chart == data ? c.label : c.labelSecondary,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 /// Compact metric selector for the artifact chart toolbar.
 class AideaArtifactMetricChip extends StatelessWidget {
   const AideaArtifactMetricChip(this.label, {super.key, required this.selected, required this.onPressed});

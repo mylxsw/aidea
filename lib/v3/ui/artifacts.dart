@@ -28,6 +28,15 @@ class _Preview {
     if (answer == null) diskRefresh++;
     return this;
   }
+
+  _Preview selectVersion(ArtifactVersion? version) {
+    final next = reselect(_Preview.file(path, version));
+    if (version != null && version == _displayedRevision?.$1) {
+      next._displayedRevision = _displayedRevision;
+      next.datasetView = datasetView;
+    }
+    return next;
+  }
 }
 
 Future<void> exportMarkdown(BuildContext context, String name, String body) =>
@@ -563,11 +572,9 @@ class _ArtifactDataset extends StatelessWidget {
             spacing: 8,
             overflowSpacing: 8,
             children: [
-              AideaSegmentedControl<bool>(
-                items: const {false: '表格', true: '图表'},
-                value: chart,
+              AideaArtifactViewToggle(
+                chart: chart,
                 onChanged: (value) => change(showChart: value),
-                style: AideaSegmentStyle.flat,
               ),
               if (chart)
                 Wrap(
@@ -595,9 +602,9 @@ class _ArtifactDataset extends StatelessWidget {
               border: Border.all(color: tone.hairline, width: .5),
             ),
             child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 10),
+              padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 16),
               child: Column(
-                spacing: 10,
+                spacing: 11,
                 children: [
                   for (final row in visible)
                     _DatasetBar(
@@ -612,14 +619,39 @@ class _ArtifactDataset extends StatelessWidget {
                       zero: position(0),
                       best: values[row] == best,
                     ),
-                  if (visible.isNotEmpty)
+                  if (visible.isNotEmpty) ...[
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      spacing: 10,
+                      children: [
+                        Expanded(
+                          child: Text(
+                            '${table.headers[metric!]} · ${series!.lowerBetter ? '越低越好' : '越高越好'}',
+                            style: context.type.caption.copyWith(
+                              color: tone.labelTertiary,
+                              fontSize: 11,
+                            ),
+                          ),
+                        ),
+                        Text(
+                          visible.any((row) => values[row] == best)
+                              ? (series.lowerBetter ? '最低已标出' : '最高已标出')
+                              : (series.lowerBetter ? '最低值见其他页' : '最高值见其他页'),
+                          style: context.type.caption.copyWith(
+                            color: tone.labelTertiary,
+                            fontSize: 11,
+                          ),
+                        ),
+                      ],
+                    ),
                     Align(
                       alignment: Alignment.centerLeft,
                       child: Text(
-                        series!.lowerBetter ? '暖橙色 · 指标最低' : '暖橙色 · 指标最高',
+                        series.lowerBetter ? '暖橙色 · 指标最低' : '暖橙色 · 指标最高',
                         style: context.type.caption,
                       ),
                     ),
+                  ],
                 ],
               ),
             ),
@@ -636,6 +668,15 @@ class _ArtifactDataset extends StatelessWidget {
                   recommended - first,
               },
               highlightLabel: '推荐',
+            ),
+          ),
+        if (table.metrics.isNotEmpty)
+          Text(
+            '自动识别出 ${table.metrics.length} 个数值列'
+            '（${table.metrics.keys.map((i) => table.headers[i].isEmpty ? '第 ${i + 1} 列' : table.headers[i]).join('、')}），可以直接切换成图表',
+            style: context.type.caption.copyWith(
+              color: tone.labelTertiary,
+              fontSize: 11.5,
             ),
           ),
         if (pageCount > 1)
@@ -674,85 +715,91 @@ class _DatasetBar extends StatelessWidget {
   final double position, zero;
   final bool best;
   @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    final style = context.type.caption.copyWith(
-      color: best ? c.accentInk : c.labelSecondary,
-      fontWeight: best ? FontWeight.w700 : FontWeight.w500,
-      fontFeatures: AideaTypography.tabularFigures,
-    );
-    return Row(
-      spacing: 8,
-      children: [
-        Expanded(
-          flex: 3,
-          child: Tooltip(
-            message: label,
-            child: Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: style,
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final c = context.colors;
+      final compact = constraints.maxWidth < 320;
+      final scale = math.min(1.0, constraints.maxWidth / 220);
+      final style = context.type.caption.copyWith(
+        color: c.label,
+        fontSize: compact ? 13 : 12.5,
+        fontWeight: best ? FontWeight.w700 : FontWeight.w500,
+      );
+      return Row(
+        spacing: 10 * scale,
+        children: [
+          SizedBox(
+            width: (compact ? 92.0 : 132.0) * scale,
+            child: Tooltip(
+              message: label,
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: style,
+              ),
             ),
           ),
-        ),
-        Expanded(
-          flex: 4,
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(7),
-            child: SizedBox(
-              height: 14,
-              child: ColoredBox(
-                color: c.fillSecondary,
-                child: LayoutBuilder(
-                  builder: (context, box) => Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      if (zero > 0 && zero < 1)
+          Expanded(
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(7),
+              child: SizedBox(
+                height: 14,
+                child: ColoredBox(
+                  color: c.fillSecondary,
+                  child: LayoutBuilder(
+                    builder: (context, box) => Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        if (zero > 0 && zero < 1)
+                          Positioned(
+                            left: zero * box.maxWidth,
+                            top: 0,
+                            bottom: 0,
+                            width: .5,
+                            child: ColoredBox(color: c.labelTertiary),
+                          ),
                         Positioned(
-                          left: zero * box.maxWidth,
+                          left: math.min(position, zero) * box.maxWidth,
+                          width: (position - zero).abs() * box.maxWidth,
                           top: 0,
                           bottom: 0,
-                          width: .5,
-                          child: ColoredBox(color: c.labelTertiary),
-                        ),
-                      Positioned(
-                        left: math.min(position, zero) * box.maxWidth,
-                        width: (position - zero).abs() * box.maxWidth,
-                        top: 0,
-                        bottom: 0,
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            color: best
-                                ? c.accent
-                                : c.blue.withValues(alpha: .62),
-                            borderRadius: BorderRadius.circular(7),
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              color: best
+                                  ? c.accent
+                                  : c.blue.withValues(alpha: .62),
+                              borderRadius: BorderRadius.circular(7),
+                            ),
                           ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),
             ),
           ),
-        ),
-        Expanded(
-          flex: 2,
-          child: Tooltip(
-            message: value,
-            child: Text(
-              value,
-              textAlign: TextAlign.right,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: style,
+          SizedBox(
+            width: (compact ? 62.0 : 76.0) * scale,
+            child: Tooltip(
+              message: value,
+              child: Text(
+                value,
+                textAlign: TextAlign.right,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: style.copyWith(
+                  color: best ? c.label : c.labelSecondary,
+                  fontFeatures: AideaTypography.tabularFigures,
+                ),
+              ),
             ),
           ),
-        ),
-      ],
-    );
-  }
+        ],
+      );
+    },
+  );
 }
 
 typedef _Disk = ({String? body, String? hash});
@@ -822,12 +869,13 @@ class _ArtifactPreviewState extends State<_ArtifactPreview> {
 
   Future<_Disk> read() async {
     if (widget.target.answer case final body?) return (body: body, hash: null);
+    final pinned = widget.target.version != null;
     final bytes = await File(
       resolve(),
     ).openRead(0, previewLimit + 1).expand((chunk) => chunk).toList();
     if (bytes.length > previewLimit) return (body: null, hash: null);
     final hash = sha256.convert(bytes).toString();
-    if (!bytes.contains(0)) {
+    if (!pinned && !bytes.contains(0)) {
       try {
         return (body: utf8.decode(bytes), hash: hash);
       } on FormatException {
@@ -922,13 +970,8 @@ class _ArtifactPreviewState extends State<_ArtifactPreview> {
                 subtitle: file ? '$label · $status' : status,
                 versions: [...versions.keys, if (!match && file) diskLabel],
                 version: label,
-                onVersionChanged: (v) => widget.select(
-                  widget.target.reselect(
-                    v == label
-                        ? widget.target
-                        : _Preview.file(path, versions[v]),
-                  ),
-                ),
+                onVersionChanged: (v) =>
+                    widget.select(widget.target.selectVersion(versions[v])),
                 copyTooltip: copyLabel,
                 onCopyMarkdown: body == null
                     ? null
