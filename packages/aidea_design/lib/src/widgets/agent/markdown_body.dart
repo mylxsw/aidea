@@ -14,10 +14,11 @@ import '../surface/materials.dart';
 
 /// Renders the latest accumulated message synchronously. No HTML or network images.
 class AideaMarkdownBody extends StatefulWidget {
-  const AideaMarkdownBody(this.source, {super.key, this.onLink, this.onQuote});
+  const AideaMarkdownBody(this.source, {super.key, this.onLink, this.onQuote, this.canCopyCode});
   final ValueChanged<String>? onQuote;
   final String source;
   final ValueChanged<String>? onLink;
+  final bool Function()? canCopyCode;
   @override
   State<AideaMarkdownBody> createState() => _MarkdownState();
 }
@@ -63,6 +64,7 @@ class _MarkdownState extends State<AideaMarkdownBody> {
         return AideaCodeBlock(
           code.textContent.replaceFirst(RegExp(r'\n$'), ''),
           code.attributes['class']?.replaceFirst('language-', '') ?? 'text',
+          canCopy: widget.canCopyCode,
         );
       case 'table':
         final rows = _tableCells(node);
@@ -358,10 +360,12 @@ class AideaCodeBlock extends StatefulWidget {
     this.lineNumbers = false,
     this.showCopy = true,
     this.filename,
+    this.canCopy,
   });
   final bool lineNumbers, showCopy;
   final String source, language;
   final String? filename;
+  final bool Function()? canCopy;
   @override
   State<AideaCodeBlock> createState() => _CodeState();
 }
@@ -444,6 +448,7 @@ class _CodeState extends State<AideaCodeBlock> {
   }
 
   Future<void> copy() async {
+    if (!mounted || widget.canCopy?.call() == false) return;
     final source = widget.source;
     var result = '已复制';
     try {

@@ -39,7 +39,7 @@ void main() {
     final anchor = t.getRect(more);
     await r2.tap(t, more);
     expect(
-      t.getRect(find.byType(AideaMenu<String>)).right,
+      t.getRect(find.byWidgetPredicate((w) => w is AideaMenu<String>)).right,
       closeTo(anchor.right, 1),
     );
     await r2.tap(t, find.text('复制为 Markdown'));

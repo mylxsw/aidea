@@ -202,7 +202,8 @@ class _Thread extends StatelessWidget {
     final idle = !session.busy && session.conversation.status != 'paused';
     final canPrompt = idle && last;
     final reply = _Preview.answer(session, m.runId);
-    String? visibleBody() => reply.readReply(session, session.workspace.path);
+    String? visibleBody() =>
+        reply.readReply(session, session.workspace.path)?.body;
     Future<void> copyAnswer() => guard(context, () async {
       final body = visibleBody();
       if (!context.mounted || body == null) return;
@@ -273,6 +274,11 @@ class _Thread extends StatelessWidget {
       onMoreMenu: (anchor) async {
         final action = await showAideaTrailingMenu<String>(
           anchor,
+          providers: {
+            if (idle && canRetry)
+              for (final (index, candidate) in alternateModels.indexed)
+                'retry:$index': modelMark(candidate),
+          },
           items: [
             if (idle && canRetry && alternateModels.isNotEmpty) ...[
               const AideaMenuEntry.header('用其他模型重试'),
@@ -280,7 +286,6 @@ class _Thread extends StatelessWidget {
                 AideaMenuEntry(
                   candidate.name ?? candidate.id,
                   value: 'retry:$index',
-                  leading: AideaProviderMark(modelMark(candidate), size: 16),
                   disabled: !canEdit,
                 ),
               const AideaMenuEntry.divider(),

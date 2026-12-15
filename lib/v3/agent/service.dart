@@ -95,9 +95,44 @@ class AgentService extends ChangeNotifier {
   List<SessionInfo> get sessions {
     final items = _index.data.values
         .whereType<Json>()
-        .map((j) => SessionInfo(_visibleRoute(j), router.settings))
+        .map(_sidebarSession)
+        .nonNulls
         .toList();
     return [...items.where((s) => s.pinned), ...items.where((s) => !s.pinned)];
+  }
+
+  SessionInfo? _sidebarSession(Json row) {
+    try {
+      return SessionInfo(_visibleRoute(row), router.settings);
+    } on FileSystemException catch (error) {
+      return _unreadableSidebarRoute(row, error);
+    } on FormatException catch (error) {
+      return _unreadableSidebarRoute(row, error);
+    } on StateError catch (error) {
+      if (error.message != 'Unknown session') rethrow;
+      return _unreadableSidebarRoute(row, error);
+    }
+  }
+
+  SessionInfo? _unreadableSidebarRoute(Json row, Object error) {
+    // A peer removes the index row before deleting its journal. Check the
+    // committed index without notifying listeners from a widget build.
+    try {
+      final committed =
+          jsonDecode(
+                File(
+                  p.join(_store.directory.parent.path, 'index.json'),
+                ).readAsStringSync(),
+              )
+              as Json;
+      if (!committed.containsKey(row['id'])) return null;
+    } on FileSystemException catch (indexError) {
+      debugPrint('Could not read the chat index: $indexError');
+    } on FormatException catch (indexError) {
+      debugPrint('Could not read the chat index: $indexError');
+    }
+    debugPrint('Could not resolve the route for chat ${row['id']}: $error');
+    return SessionInfo(row, router.settings);
   }
 
   Json _requireSession(Json index, String id) {
@@ -163,6 +198,17 @@ class AgentService extends ChangeNotifier {
       },
     };
   });
+
+  // Invoked under the same chat lock after checking the durable reply log.
+  Future<void> discardReplyRoute(String id, ReplyHistoryEdit edit) =>
+      _index.update((index) {
+        final row = index[id];
+        if (row is Json &&
+            row['workspace'] == edit.expected.workspace &&
+            row['replyRoute']?['binding'] == edit.modelBinding) {
+          index[id] = {...row}..remove('replyRoute');
+        }
+      });
 
   Future<String> create(
     String title, {

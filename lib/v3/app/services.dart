@@ -170,6 +170,9 @@ class V3AppServices {
       prepareRoute: adoptModel && edit.model != null
           ? (thinking) => agent.prepareReplyRoute(id, edit, thinking)
           : null,
+      discardRoute: adoptModel && edit.model != null
+          ? () => agent.discardReplyRoute(id, edit)
+          : null,
     );
   }
 

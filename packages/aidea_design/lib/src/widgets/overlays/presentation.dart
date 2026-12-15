@@ -385,7 +385,6 @@ class AideaMenuEntry<T> {
     this.label, {
     required this.value,
     this.icon,
-    this.leading,
     this.shortcut,
     this.subtitle,
     this.checked = false,
@@ -394,7 +393,6 @@ class AideaMenuEntry<T> {
   }) : divider = false;
   const AideaMenuEntry.header(this.label, {this.subtitle, this.icon})
     : value = null,
-      leading = null,
       shortcut = null,
       checked = false,
       danger = false,
@@ -405,7 +403,6 @@ class AideaMenuEntry<T> {
       subtitle = null,
       value = null,
       icon = null,
-      leading = null,
       shortcut = null,
       checked = false,
       danger = false,
@@ -414,7 +411,6 @@ class AideaMenuEntry<T> {
   final String label;
   final T? value;
   final IconData? icon;
-  final Widget? leading;
   final String? shortcut, subtitle;
   final bool checked, danger, disabled, divider;
 }
@@ -488,7 +484,7 @@ class AideaMenu<T> extends StatelessWidget {
               AideaButtonListItem(
                 e.label,
                 subtitle: e.subtitle,
-                leading: e.leading ?? Icon(e.icon ?? LucideIcons.circle),
+                leading: Icon(e.icon ?? LucideIcons.circle),
                 trailing: e.shortcut == null ? null : AideaKeycap(e.shortcut!),
                 danger: e.danger,
                 disabled: e.disabled,

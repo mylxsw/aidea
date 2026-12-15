@@ -85,7 +85,7 @@ List<String> _inputs(Map<String, dynamic> request) => [
       row['content'] as String,
 ];
 
-Future<V3AppServices> _peer(Fixture f) => V3AppServices.bootstrap(
+Future<V3AppServices> openReplyPeer(Fixture f) => V3AppServices.bootstrap(
   directory: f.support,
   home: f.root,
   secrets: f.memory,
@@ -145,7 +145,7 @@ void main() {
         'after edit',
       ]);
 
-      final peer = await _peer(f);
+      final peer = await openReplyPeer(f);
       addTearDown(peer.dispose);
       final peerSession = await peer.agent.open(id);
       final stale = peerSession.replyHistoryRevision!;
@@ -240,6 +240,10 @@ void main() {
       final session = await f.app.agent.open(id);
       final before = session.conversation.messages;
       final runId = before.last.runId;
+      Map row() =>
+          (jsonDecode(File('${f.support.path}/index.json').readAsStringSync())
+                  as Map)[id]
+              as Map;
       Future<bool> regenerate() => f.app.regenerateReply(
         id,
         session.replyHistoryRevision!,
@@ -251,15 +255,18 @@ void main() {
       await expectLater(regenerate(), throwsStateError);
       expect(f.app.agent.info(id).model.id, host.chat.id);
       expect(session.conversation.messages, before);
+      expect(row().containsKey('replyRoute'), isFalse);
       server.failure = null;
       final entered = Completer<void>(), release = Completer<void>();
       server.stalled = (entered, release);
       final pending = regenerate();
       await entered.future;
+      expect(row().containsKey('replyRoute'), isTrue);
       final stopped = session.cancelAsync();
       release.complete();
       await stopped;
       expect(await pending, isFalse);
+      expect(row().containsKey('replyRoute'), isFalse);
       expect(f.app.agent.info(id).model.id, host.chat.id);
       expect(session.conversation.messages, before);
       server.stalled = null;
@@ -298,7 +305,7 @@ void main() {
       await f.app.agent.send(id, 'later');
       final session = await f.app.agent.open(id);
       final originals = session.conversation.messages;
-      final peer = await _peer(f);
+      final peer = await openReplyPeer(f);
       addTearDown(peer.dispose);
       final peerSession = await peer.agent.open(id);
       final revision = session.replyHistoryRevision!;
@@ -436,7 +443,7 @@ void main() {
         await t.pump();
         late V3AppServices peer;
         await io(t, () async {
-          peer = await _peer(f);
+          peer = await openReplyPeer(f);
           final other = await peer.agent.open(id);
           expect(
             await peer.regenerateReply(
@@ -485,4 +492,49 @@ void main() {
       variant: TargetPlatformVariant.only(TargetPlatform.macOS),
     );
   }
+  durableTest(
+    'an unreadable and then deleted prepared chat does not block an unloaded peer sidebar',
+    () async {
+      final (f, _) = await _fixture();
+      final x = await f.app.agent.create('X');
+      final session = await f.app.agent.open(x);
+      final first = await f.app.agent.send(x, 'first');
+      final edit = ReplyHistoryEdit.regenerate(
+        operationId: newId(),
+        expected: session.replyHistoryRevision!,
+        runId: first!.turnId,
+        model: second,
+      );
+      // Simulate an interruption before the reply commit. A peer that never
+      // opens X still has to render every other conversation.
+      await f.app.agent.prepareReplyRoute(x, edit, ThinkingLevel.off);
+      final y = await f.app.agent.create('Y');
+      final peer = await openReplyPeer(f);
+      addTearDown(peer.dispose);
+      await peer.agent.select(y);
+      expect(peer.agent.loaded(x), isNull);
+
+      final journal = File('${f.support.path}/sessions/$x/events.jsonl');
+      final mode = (journal.statSync().mode & 0x1ff).toRadixString(8);
+      expect((await Process.run('chmod', ['000', journal.path])).exitCode, 0);
+      try {
+        expect(journal.readAsBytesSync, throwsA(isA<FileSystemException>()));
+        expect(
+          peer.agent.sessions.singleWhere((row) => row.id == x).model.id,
+          host.chat.id,
+        );
+        expect(peer.agent.sessions.map((row) => row.id), contains(y));
+      } finally {
+        expect((await Process.run('chmod', [mode, journal.path])).exitCode, 0);
+      }
+
+      await f.app.agent.delete(x);
+      expect(peer.agent.sessions.map((row) => row.id), [y]);
+      final created = await peer.agent.create('新对话');
+      expect(
+        peer.agent.sessions.map((row) => row.id),
+        containsAll([y, created]),
+      );
+    },
+  );
 }

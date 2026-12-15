@@ -7,7 +7,10 @@ import '../../foundation/action.dart';
 import '../../foundation/glass_fade.dart';
 import '../../foundation/provider_mark.dart';
 import '../../theme/aidea_theme.dart';
+import '../../tokens/metrics.dart';
 import '../controls/buttons.dart';
+import '../controls/indicators.dart';
+import '../controls/lists.dart';
 import '../controls/selection.dart';
 import '../overlays/presentation.dart';
 
@@ -279,7 +282,11 @@ class _ActionsState extends State<AideaMessageActions> {
 }
 
 /// AppKit-style trailing placement for a message's contextual actions.
-Future<T?> showAideaTrailingMenu<T>(BuildContext anchor, {required List<AideaMenuEntry<T>> items}) {
+Future<T?> showAideaTrailingMenu<T>(
+  BuildContext anchor, {
+  required List<AideaMenuEntry<T>> items,
+  Map<T, AideaProvider> providers = const {},
+}) {
   final navigator = Navigator.of(anchor);
   final overlay = navigator.overlay!.context.findRenderObject()! as RenderBox;
   final box = anchor.findRenderObject()! as RenderBox;
@@ -298,7 +305,13 @@ Future<T?> showAideaTrailingMenu<T>(BuildContext anchor, {required List<AideaMen
         type: MaterialType.transparency,
         child: CustomSingleChildLayout(
           delegate: _TrailingMenuLayout(rect, MediaQuery.paddingOf(context)),
-          child: AideaMenu<T>(items: items, onSelected: (value) => Navigator.of(context).pop(value)),
+          child: providers.isEmpty
+              ? AideaMenu<T>(items: items, onSelected: (value) => Navigator.of(context).pop(value))
+              : _ProviderActionMenu<T>(
+                  items: items,
+                  providers: providers,
+                  onSelected: (value) => Navigator.of(context).pop(value),
+                ),
         ),
       ),
     ),
@@ -311,6 +324,61 @@ Future<T?> showAideaTrailingMenu<T>(BuildContext anchor, {required List<AideaMen
         ),
         scale: Tween(begin: .96, end: 1.0).animate(animation),
         child: child,
+      ),
+    ),
+  );
+}
+
+// Provider branding belongs to reply actions. The other menu entry points
+// keep the shared menu renderer.
+class _ProviderActionMenu<T> extends AideaMenu<T> {
+  const _ProviderActionMenu({
+    required super.items,
+    required super.onSelected,
+    required this.providers,
+  });
+
+  final Map<T, AideaProvider> providers;
+
+  @override
+  Widget build(BuildContext context) => AideaOverlaySurface(
+    tier: AideaGlassTier.thick,
+    radius: BorderRadius.circular(context.aidea.radii.menu),
+    child: SingleChildScrollView(
+      padding: const EdgeInsets.all(5),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final entry in items)
+            if (entry.divider)
+              Divider(indent: 8, endIndent: 8, thickness: .5, height: 10, color: context.colors.separator)
+            else if (entry.value == null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(10, 6, 10, 4),
+                child: Text(
+                  entry.label,
+                  style: context.aidea.typography.caption.copyWith(
+                    fontWeight: FontWeight.w600,
+                    fontSize: context.aidea.touch ? 13 : 11,
+                  ),
+                ),
+              )
+            else
+              AideaButtonListItem(
+                entry.label,
+                subtitle: entry.subtitle,
+                leading: switch (providers[entry.value]) {
+                  final provider? => AideaProviderMark(provider, size: 16),
+                  null => Icon(entry.icon ?? LucideIcons.circle),
+                },
+                trailing: entry.shortcut == null ? null : AideaKeycap(entry.shortcut!),
+                danger: entry.danger,
+                disabled: entry.disabled,
+                checked: entry.checked,
+                onPressed: () => onSelected(entry.value as T),
+              ),
+        ],
       ),
     ),
   );

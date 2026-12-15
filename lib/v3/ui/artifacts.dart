@@ -24,7 +24,7 @@ class _Preview {
     return session.conversation.replyBody(scope.runId);
   }
 
-  String? readReply(AgentSession session, String workspace) {
+  VisibleReply? readReply(AgentSession session, String workspace) {
     final scope = reply;
     if (scope == null ||
         scope.session != session ||
@@ -965,8 +965,32 @@ class _ArtifactPreviewState extends State<_ArtifactPreview> {
             if (target.replyBody(widget.session, widget.root) != body) {
               return null;
             }
-            final current = target.readReply(widget.session, widget.root);
+            final current = target.readReply(widget.session, widget.root)?.body;
             return mounted && identical(target, widget.target) ? current : null;
+          }
+
+          final preview = widget.target;
+          final reply = preview.reply;
+          final revision = reply == null
+              ? null
+              : widget.session.visibleReply(reply.runId);
+          bool canCopyReplyCode() {
+            if (!mounted ||
+                !identical(preview, widget.target) ||
+                revision == null) {
+              return false;
+            }
+            try {
+              return preview.readReply(widget.session, widget.root) == revision;
+            } on StateError {
+              return false;
+            } on FileSystemException catch (error) {
+              debugPrint('Could not verify the reply for code copy: $error');
+              return false;
+            } on FormatException catch (error) {
+              debugPrint('Could not verify the reply for code copy: $error');
+              return false;
+            }
           }
 
           if (file) {
@@ -1130,6 +1154,7 @@ class _ArtifactPreviewState extends State<_ArtifactPreview> {
                                     ? body.substring(heading.end)
                                     : body,
                                 onQuote: widget.onQuote,
+                                canCopyCode: file ? null : canCopyReplyCode,
                               )
                             else
                               AideaQuoteSelection(

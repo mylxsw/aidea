@@ -172,7 +172,7 @@ void main() {
       final right = t.getTopRight(more).dx;
       await tap(more);
       expect(
-        t.getTopRight(find.byType(AideaMenu<String>)).dx,
+        t.getTopRight(find.byWidgetPredicate((w) => w is AideaMenu<String>)).dx,
         closeTo(right, .001),
       );
       await tap(find.text('引用回复'));

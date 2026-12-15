@@ -58,6 +58,8 @@ class ReplyHistoryEdit {
       jsonEncode([model!.provider, model!.id, operationId]);
 }
 
+typedef VisibleReply = ({String body, int? version});
+
 typedef SessionRoute = (ModelDescriptor, ThinkingLevel);
 
 typedef ReplyHistoryCommit = ({Transcript history, String? deleteOperationId});
@@ -188,6 +190,7 @@ class AgentSession extends ChangeNotifier {
   ReplyHistoryRevision? get replyHistoryRevision => _replyHistoryRevision;
 
   Set<String> _replyRouteCommits = const {};
+  Map<String, int> _replyVersions = const {};
   bool hasReplyRouteCommit(String binding) =>
       _replyRouteCommits.contains(binding);
 
@@ -201,6 +204,10 @@ class AgentSession extends ChangeNotifier {
 
   void _project(Transcript history, bool official) {
     _recordReplyRouteCommits(history);
+    _replyVersions = {
+      for (final turn in history.visibleTurns)
+        if (turn.answer != null) turn.runId: turn.version,
+    };
     _replyHistoryRevision = (
       workspace: workspace.path,
       sequence: history.sequence,
@@ -370,6 +377,7 @@ class AgentSession extends ChangeNotifier {
     ReplyHistoryEdit edit,
     ThinkingLevel Function() resolveThinking, {
     Future<void> Function(ThinkingLevel)? prepareRoute,
+    Future<void> Function()? discardRoute,
   }) async {
     if (_closed || busy || _switching) throw StateError('会话正忙或已关闭');
     if (edit.target.isEmpty || edit.operationId.isEmpty) {
@@ -412,10 +420,15 @@ class AgentSession extends ChangeNotifier {
             }..remove('');
             client = wire;
           }
+          var prepared = false;
+          Transcript? latest;
           try {
-            // A failed route preparation must occur before the Harness can
-            // replace the answer. Only the committed reply activates it.
-            if (prepareRoute != null) await prepareRoute(thinking);
+            // Prepare the route before the Harness can replace the answer.
+            // Only the corresponding committed reply activates the route.
+            if (prepareRoute != null) {
+              await prepareRoute(thinking);
+              prepared = true;
+            }
             if (token.cancelled) return null;
             final committed = await writer.apply(
               _session,
@@ -423,20 +436,31 @@ class AgentSession extends ChangeNotifier {
               cancel: token,
               client: client,
             );
+            latest = committed?.history;
             if (!_closed) {
               if (committed == null) {
-                await _refresh(marker, _official, replyWriter: writer);
+                latest = await _refresh(marker, _official, replyWriter: writer);
               } else {
                 _project(committed.history, _official);
               }
             }
             return committed;
           } catch (_) {
-            // Failed edits can still append accounting evidence.
+            // Failed edits can still append accounting evidence, and a fault
+            // after the journal commit must preserve the prepared route.
             if (!_closed) {
-              await _refresh(marker, _official, replyWriter: writer);
+              latest = await _refresh(marker, _official, replyWriter: writer);
             }
             rethrow;
+          } finally {
+            if (prepared && discardRoute != null) {
+              await _discardUncommittedRoute(
+                writer,
+                edit,
+                latest,
+                discardRoute,
+              );
+            }
           }
         } finally {
           _private.clear();
@@ -445,6 +469,29 @@ class AgentSession extends ChangeNotifier {
       waiting: token,
       expectedWorkspace: edit.expected.workspace,
     );
+  }
+
+  Future<void> _discardUncommittedRoute(
+    ReplyHistoryWriter writer,
+    ReplyHistoryEdit edit,
+    Transcript? latest,
+    Future<void> Function() discard,
+  ) async {
+    try {
+      final history = latest ?? await writer.read(_session);
+      final committed = history.events.any(
+        (event) =>
+            event['type'] == 'replyRegenerated' &&
+            event['model'] == edit.modelBinding,
+      );
+      if (!committed) await discard();
+    } on FileSystemException catch (error) {
+      // If the journal or index is unavailable, leave the prepared record for
+      // recovery rather than replacing the original failure or cancellation.
+      debugPrint('Could not discard the uncommitted reply route: $error');
+    } on FormatException catch (error) {
+      debugPrint('Could not discard the uncommitted reply route: $error');
+    }
   }
 
   bool _official = false;
@@ -462,7 +509,12 @@ class AgentSession extends ChangeNotifier {
         await action();
       });
 
-  String? readVisibleReply(String expectedWorkspace, String runId) {
+  VisibleReply? visibleReply(String runId) {
+    final body = conversation.replyBody(runId);
+    return body == null ? null : (body: body, version: _replyVersions[runId]);
+  }
+
+  VisibleReply? readVisibleReply(String expectedWorkspace, String runId) {
     if (_closed ||
         workspace.path != expectedWorkspace ||
         (currentWorkspace?.call() ?? workspace.path) != expectedWorkspace) {
@@ -476,16 +528,17 @@ class AgentSession extends ChangeNotifier {
     }
     final projected = replyHistoryRevision?.sequence ?? 0;
     final sequence = events.lastOrNull?['sequence'] as int? ?? 0;
-    if (sequence == projected) return conversation.replyBody(runId);
+    if (sequence == projected) return visibleReply(runId);
     final history = Transcript.fold(events);
     if (!busy && history.sequence > projected) {
       _project(history, _official);
       notifyListeners();
     }
-    return history.visibleTurns
+    final turn = history.visibleTurns
         .where((turn) => turn.runId == runId)
-        .firstOrNull
-        ?.answer;
+        .firstOrNull;
+    final body = turn?.answer;
+    return body == null ? null : (body: body, version: turn!.version);
   }
 
   Future<void> restore(bool official) => _exclusive((marker) async {
