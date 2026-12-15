@@ -385,6 +385,7 @@ class _PreferencesState extends State<_Preferences> {
         app,
         tab,
         () => change(1),
+        onUsage: () => change(6),
         key: ValueKey((tab, app.account.signedIn, app.account.user?.user.id)),
       ),
     ],

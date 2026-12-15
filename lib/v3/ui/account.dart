@@ -1,20 +1,34 @@
 part of 'desktop.dart';
 
+Future<bool> _confirmLogout(BuildContext context) async =>
+    await showAideaDialog(
+      context,
+      title: '退出登录？',
+      message: '退出此设备上的 AIdea 账户',
+    ) ==
+    true;
+
 void showAccount(
   BuildContext context,
   V3AppServices app,
   VoidCallback byok, {
   bool reauth = false,
+  bool purchase = false,
 }) {
   showAideaGlassDialog<void>(
     context: context,
-    builder: (_) => _Account(app, byok, reauth: reauth),
+    builder: (_) => _Account(app, byok, reauth: reauth, purchase: purchase),
   );
 }
 
 class _Account extends StatefulWidget {
-  const _Account(this.app, this.byok, {required this.reauth});
-  final bool reauth;
+  const _Account(
+    this.app,
+    this.byok, {
+    required this.reauth,
+    required this.purchase,
+  });
+  final bool reauth, purchase;
   final V3AppServices app;
   final VoidCallback byok;
   @override
@@ -96,12 +110,18 @@ class _AccountState extends State<_Account> {
     await widget.app.models.refreshCatalog();
     if (mounted && widget.reauth) Navigator.pop(context);
   });
+  @override
+  void initState() {
+    super.initState();
+    if (widget.purchase && account.signedIn) products();
+  }
+
   void usage() => run(() async {
     rows = [
       for (final item in await account.usage())
         AideaButtonListItem(
           item.date,
-          value: '${item.used}',
+          value: item.usageLabel,
           chevron: true,
           onPressed: () => details(item.date, 0),
         ),
@@ -116,7 +136,7 @@ class _AccountState extends State<_Account> {
         AideaButtonListItem(
           item.type,
           subtitle: item.createdAt,
-          value: '${item.used}',
+          value: item.balanceChange,
         ),
       Wrap(
         spacing: gap,
@@ -290,7 +310,10 @@ class _AccountState extends State<_Account> {
                   Stack(
                     alignment: Alignment.center,
                     children: [
-                      Text('智慧果', style: context.type.heading),
+                      Text(
+                        widget.purchase ? '选择套餐' : '智慧果',
+                        style: context.type.heading,
+                      ),
                       Row(
                         children: [
                           AideaIconButton.close(
@@ -300,40 +323,45 @@ class _AccountState extends State<_Account> {
                           AideaIconButton(
                             LucideIcons.refreshCw,
                             tooltip: '刷新',
-                            onPressed: () => run(account.refresh),
+                            onPressed: widget.purchase
+                                ? products
+                                : () => run(account.refresh),
                           ),
                         ],
                       ),
                     ],
                   ),
-                  AideaBalanceCard(
-                    balance: account.quota?.total,
-                    name: account.user?.user.displayName() ?? 'AIdea',
-                    onBuy: products,
-                    onHistory: usage,
-                  ),
-                  AideaGroupedSurface(
-                    children: [
-                      for (final item in account.quota?.details ?? [])
-                        AideaButtonListItem(
-                          item.note ?? '配额',
-                          leading: AideaSettingIcon(
-                            LucideIcons.gift,
-                            color: context.colors.accentFill,
+                  if (!widget.purchase) ...[
+                    AideaBalanceCard(
+                      balance: account.quota?.total,
+                      name: account.user?.user.displayName() ?? 'AIdea',
+                      onBuy: products,
+                      onHistory: usage,
+                    ),
+                    AideaGroupedSurface(
+                      children: [
+                        for (final item in account.quota?.details ?? [])
+                          AideaButtonListItem(
+                            item.note ?? '配额',
+                            leading: AideaSettingIcon(
+                              LucideIcons.gift,
+                              color: context.colors.accentFill,
+                            ),
+                            value: '${item.rest} / ${item.quota}',
                           ),
-                          value: '${item.rest} / ${item.quota}',
+                        AideaButtonListItem(
+                          '系统通知',
+                          leading: AideaSettingIcon(
+                            LucideIcons.bell,
+                            color: context.colors.critical,
+                          ),
+                          chevron: true,
+                          onPressed: notifications,
                         ),
-                      AideaButtonListItem(
-                        '系统通知',
-                        leading: AideaSettingIcon(
-                          LucideIcons.bell,
-                          color: context.colors.critical,
-                        ),
-                        chevron: true,
-                        onPressed: notifications,
-                      ),
-                    ],
-                  ),
+                      ],
+                    ),
+                  ],
+                  if (widget.purchase) ...rows,
                   AideaTextField(
                     placeholder: '输入订单号，回车查询支付状态',
                     onSubmitted: payment,
@@ -341,18 +369,24 @@ class _AccountState extends State<_Account> {
                   if (busy) const AideaProgressRing(),
                   if (error != null || account.error != null)
                     Text(error ?? account.error!),
-                  ...rows,
-                  AideaButton(
-                    '退出登录',
-                    role: AideaButtonRole.danger,
-                    onPressed: () => run(() async {
-                      await account.logout();
-                      mode = AideaAuthMode.account;
-                      rows = [];
-                      newAccount = false;
-                      codeId = null;
-                    }),
-                  ),
+                  if (!widget.purchase) ...rows,
+                  if (!widget.purchase)
+                    AideaButton(
+                      '退出登录',
+                      role: AideaButtonRole.danger,
+                      onPressed: () => run(() async {
+                        final epoch = account.sessionEpoch;
+                        if (!await _confirmLogout(context) ||
+                            !mounted ||
+                            account.sessionEpoch != epoch)
+                          return;
+                        await account.logout();
+                        mode = AideaAuthMode.account;
+                        rows = [];
+                        newAccount = false;
+                        codeId = null;
+                      }),
+                    ),
                 ],
               ),
             ),
@@ -417,7 +451,14 @@ class _PendingDeletionState extends State<_PendingDeletion> {
 }
 
 class _AccountSettings extends StatefulWidget {
-  const _AccountSettings(this.app, this.tab, this.byok, {super.key});
+  const _AccountSettings(
+    this.app,
+    this.tab,
+    this.byok, {
+    required this.onUsage,
+    super.key,
+  });
+  final VoidCallback onUsage;
   final V3AppServices app;
   final int tab;
   final VoidCallback byok;
@@ -674,7 +715,9 @@ class _AccountSettingsState extends State<_AccountSettings> {
     if (!mounted) return [];
     if (days.isEmpty) return [...quotas, const Text('暂无使用记录')];
     final recent = days.reversed.take(7).toList().reversed;
-    final peak = recent.fold<int>(1, (max, d) => math.max(max, d.used));
+    final peak = recent
+        .where((d) => !d.pending)
+        .fold<int>(1, (max, d) => math.max(max, d.used));
     return [
       ...quotas,
       if (days.length > 1)
@@ -691,15 +734,16 @@ class _AccountSettingsState extends State<_AccountSettings> {
                     Expanded(
                       child: Column(
                         children: [
-                          Text('${day.used}', style: context.type.caption),
-                          Container(
-                            width: 22,
-                            height: math.max(2.0, day.used * 72 / peak),
-                            decoration: BoxDecoration(
-                              color: context.colors.accentFill,
-                              borderRadius: BorderRadius.circular(5),
+                          Text(day.usageLabel, style: context.type.caption),
+                          if (!day.pending)
+                            Container(
+                              width: 22,
+                              height: math.max(2.0, day.used * 72 / peak),
+                              decoration: BoxDecoration(
+                                color: context.colors.accentFill,
+                                borderRadius: BorderRadius.circular(5),
+                              ),
                             ),
-                          ),
                           Text(
                             day.date.split('-').last,
                             style: context.type.caption,
@@ -718,7 +762,7 @@ class _AccountSettingsState extends State<_AccountSettings> {
           for (final d in days.reversed)
             AideaButtonListItem(
               d.date,
-              value: '${d.used}',
+              value: d.usageLabel,
               chevron: true,
               onPressed: () => detail(d.date, 0),
             ),
@@ -733,7 +777,11 @@ class _AccountSettingsState extends State<_AccountSettings> {
       Text(day),
       if (items.isEmpty) const Text('暂无消费明细'),
       for (final d in items.take(20))
-        AideaButtonListItem(d.type, subtitle: d.createdAt, value: '${-d.used}'),
+        AideaButtonListItem(
+          d.type,
+          subtitle: d.createdAt,
+          value: d.balanceChange,
+        ),
       if (offset > 0)
         AideaButton('上一页', onPressed: () => detail(day, offset - 20)),
       if (items.length > 20)
@@ -1155,6 +1203,11 @@ class _AccountSettingsState extends State<_AccountSettings> {
                 value: user?.email?.isNotEmpty == true ? '已绑定' : '未绑定',
               ),
               AideaButtonListItem(
+                '使用明细',
+                chevron: true,
+                onPressed: widget.onUsage,
+              ),
+              AideaButtonListItem(
                 '系统通知与账户管理',
                 chevron: true,
                 onPressed: () {
@@ -1166,12 +1219,10 @@ class _AccountSettingsState extends State<_AccountSettings> {
                 '退出登录',
                 danger: true,
                 onPressed: () => guard(context, () async {
-                  if (await showAideaDialog(
-                        context,
-                        title: '退出登录？',
-                        message: '退出此设备上的 AIdea 账户',
-                      ) ==
-                      true) {
+                  final epoch = account.sessionEpoch;
+                  if (await _confirmLogout(context) &&
+                      context.mounted &&
+                      epoch == account.sessionEpoch) {
                     await account.logout();
                   }
                 }),
@@ -1182,7 +1233,7 @@ class _AccountSettingsState extends State<_AccountSettings> {
           AideaBalanceCard(
             balance: account.quota?.total,
             name: user?.displayName() ?? 'AIdea',
-            onBuy: profile,
+            onBuy: () => showAccount(context, app, widget.byok, purchase: true),
             onHistory: usage,
           ),
           if (account.user?.quota case final daily?)

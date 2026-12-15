@@ -495,7 +495,14 @@ class _DesktopState extends State<Desktop> {
     width: 800,
     padding: EdgeInsets.zero,
   );
-  void account() => showAccount(context, app, () => preferences(1));
+  void account() {
+    if (app.account.signedIn) {
+      preferences(5);
+    } else {
+      showAccount(context, app, () => preferences(1));
+    }
+  }
+
   Future<void> directory([String? recent]) => guard(context, () async {
     if (allTasks || switching) return;
     final ticket = selection;
