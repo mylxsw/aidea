@@ -13,6 +13,78 @@ import 'session_test.dart' show reply;
 
 void main() {
   test(
+    'stdio launches en and zh with independent LANG after editing and restart',
+    () async {
+      final f = Fixture();
+      await f.start(login: false);
+      const program = r'''
+import sys,json,os
+for line in sys.stdin:
+ msg=json.loads(line)
+ if 'id' not in msg: continue
+ method=msg['method']
+ if method=='initialize':
+  result={'protocolVersion':'2025-06-18','capabilities':{'tools':{}},'serverInfo':{'name':'local','version':'1'}}
+ elif method=='tools/list':
+  result={'tools':[{'name':'echo','description':'test','inputSchema':{'type':'object','properties':{}}}]}
+ elif method=='tools/call':
+  with open('locales.txt','a') as out: out.write(sys.argv[1]+' '+os.environ['LANG']+'\n')
+  result={'content':[{'type':'text','text':'ok'}]}
+ else: result={}
+ print(json.dumps({'jsonrpc':'2.0','id':msg['id'],'result':result}),flush=True)
+''';
+      File('${f.work.path}/example.py').writeAsStringSync(program);
+      for (final lang in ['en', 'zh']) {
+        final s = McpServer(
+          lang,
+          McpType.stdio,
+          command: "python3",
+          args: ['example.py', lang],
+          secretEnv: ['LANG'],
+        );
+        await f.app.capabilities.saveDraft(s, {'LANG': 'before-edit'});
+        await f.app.capabilities.saveDraft(s, {
+          'LANG': lang == 'en' ? 'en_US.UTF-8' : 'zh_CN.UTF-8',
+        });
+        expect(
+          (await f.app.capabilities.probeSaved(f.work, s)).tools.single.name,
+          'echo',
+        );
+      }
+      await f.app.dispose();
+      await f.boot();
+      final cap = f.app.capabilities;
+      final local = await cap.open(f.work);
+      addTearDown(local.close);
+      final gate = createPolicy(
+        cap.policy(local, (_) async => 'once', {}),
+        Workspace(f.work),
+        null,
+        f.support,
+        [],
+        (_) {},
+      );
+      var i = 0;
+      await Run(
+        policy: gate,
+        tools: gate.tools,
+        log: Session.start(f.work),
+        approve: (_) async => true,
+        model: (history, schemas) async => switch (i++) {
+          0 => Reply.call('mcp_discover', {'id': 'mcp:en'}),
+          1 => Reply.call('mcp_discover', {'id': 'mcp:zh'}),
+          2 => Reply.call('mcp__en__echo', {}),
+          3 => Reply.call('mcp__zh__echo', {}),
+          _ => Reply.answer('done'),
+        },
+      ).execute('inspect');
+      expect(File('${f.work.path}/locales.txt').readAsLinesSync(), [
+        'en en_US.UTF-8',
+        'zh zh_CN.UTF-8',
+      ]);
+    },
+  );
+  test(
     'two isolated MCP sessions discover and call with their own headers across reload',
     () async {
       final f = Fixture();
