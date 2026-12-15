@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:flutter_agent_harness/harness.dart';
 import 'package:flutter_agent_harness/local_capabilities.dart'
     show validMcpSource;
@@ -86,6 +87,25 @@ class McpServer {
     };
   }
 
+  // The editor imports one server per draft. Never silently drop other servers
+  // or copy literal environment secrets into the persisted configuration.
+  factory McpServer.importJson(Json json) {
+    final servers = json['mcpServers'];
+    if (servers != null) {
+      final entry = (servers as Json).entries.single;
+      json = {...entry.value as Json, 'id': entry.key};
+    }
+    if (json.containsKey('env')) throw const FormatException('请单独填写环境变量');
+    return McpServer.fromJson({
+      ...json,
+      'type': switch (json['type']) {
+        'http' => 'streamable-http',
+        null => json.containsKey('command') ? 'stdio' : 'streamable-http',
+        final value => value,
+      },
+    });
+  }
+
   factory McpServer.fromJson(Json j) => McpServer(
     j['id'],
     j['type'] == 'streamable-http'
@@ -142,8 +162,8 @@ class SkillDraft {
   final Set<String> tools;
   String get markdown => [
     '---',
-    'name: $name',
-    'description: ${triggers.join("、")}',
+    'name: ${jsonEncode(name)}',
+    'description: ${jsonEncode(triggers.join("、"))}',
     '---',
     '',
     for (final (i, step) in steps.indexed) '${i + 1}. $step',
@@ -152,7 +172,8 @@ class SkillDraft {
     '',
   ].join('\n');
   void validate() {
-    if (!RegExp(r'^[a-z0-9][a-z0-9-]{0,62}$').hasMatch(name)) {
+    if (name.length > 64 ||
+        !RegExp(r'^[a-z0-9]+(?:-[a-z0-9]+)*$').hasMatch(name)) {
       throw StateError('名称请使用小写英文、数字和连字符');
     }
     if (triggers.isEmpty ||

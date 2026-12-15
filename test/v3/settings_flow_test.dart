@@ -130,7 +130,22 @@ void main() {
       expect(result.tools.single.name, 'list');
       expect(f.memory.data, isEmpty);
       expect(f.app.settings.servers, isEmpty);
-      await service.saveDraft(next, {'NOTE_TOKEN': 'demo'});
+      expect(await service.needsLogin(next), isTrue);
+      final imported = McpServer.importJson({
+        'mcpServers': {
+          'notes': Map.of(next.toJson())
+            ..remove('type')
+            ..remove('id'),
+        },
+      });
+      expect(imported.toJson(), next.toJson());
+      await service.saveDraft(imported, {'NOTE_TOKEN': 'demo'});
+      await f.app.dispose();
+      await f.boot();
+      expect(
+        await f.app.capabilities.needsLogin(f.app.settings.servers.single),
+        isFalse,
+      );
       final server = f.app.settings.servers.single;
       expect(server.modeFor('list'), ApprovalMode.auto);
       expect(server.modeFor('delete'), ApprovalMode.deny);
@@ -191,6 +206,19 @@ void main() {
           '${f.work.path}/.agents/skills/weekly-report/SKILL.md',
         ).existsSync(),
         isTrue,
+      );
+      await ui.flush(t, () => find.text('查看 Skill').evaluate().isNotEmpty);
+      await tap('查看 Skill');
+      expect(find.text('编辑 Skill'), findsOneWidget);
+      await tap('添加步骤');
+      await t.enterText(find.byType(EditableText).last, '复核');
+      await press(t, '保存');
+      await ui.flush(t, () => find.text('保存').evaluate().isEmpty);
+      expect(
+        File(
+          '${f.work.path}/.agents/skills/weekly-report/SKILL.md',
+        ).readAsStringSync(),
+        contains('4. 复核'),
       );
       await tap('工具与审批');
       final read = find.widgetWithText(AideaButtonListItem, '读取文件');

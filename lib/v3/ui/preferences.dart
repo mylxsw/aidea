@@ -721,7 +721,10 @@ class _PreferencesState extends State<_Preferences> {
                 AideaCapabilityCard(
                   skill.name,
                   enabled: !s.disabledSkills.contains(skill.name),
-                  tags: [skill.description],
+                  tags: [
+                    p.isWithin(workspace ?? '', skill.path) ? '工作区' : '外部目录',
+                    skill.description,
+                  ],
                   onChanged: (v) => guard(
                     context,
                     () => app.capabilities.enableSkill(skill.name, v),
@@ -787,17 +790,25 @@ class _PreferencesState extends State<_Preferences> {
                 ),
               ],
             ),
-            Text(
-              !server.enabled
-                  ? '已停用'
-                  : results[server.id]?.state == ProbeState.online
-                  ? '已连接'
-                  : results[server.id]?.state == ProbeState.failed
-                  ? '连接失败'
-                  : server.secretEnv.isNotEmpty
-                  ? '需要登录'
-                  : '待连接',
-              style: context.type.caption,
+            FutureBuilder<bool>(
+              key: ValueKey(jsonEncode(server.toJson())),
+              future: server.enabled && server.secretEnv.isNotEmpty
+                  ? app.capabilities.needsLogin(server)
+                  : null,
+              builder: (_, snapshot) => Text(
+                !server.enabled
+                    ? '已停用'
+                    : snapshot.hasError
+                    ? '无法读取凭据'
+                    : snapshot.data == true
+                    ? '需要登录'
+                    : results[server.id]?.state == ProbeState.online
+                    ? '已连接'
+                    : results[server.id]?.state == ProbeState.failed
+                    ? '连接失败'
+                    : '待连接',
+                style: context.type.caption,
+              ),
             ),
             Wrap(
               spacing: gap,
@@ -825,10 +836,6 @@ class _PreferencesState extends State<_Preferences> {
               for (final tool in result.tools) ...[
                 Text(tool.name, style: context.type.control),
                 Text(tool.description),
-                SelectableText(
-                  jsonEncode(tool.inputSchema),
-                  style: context.type.mono,
-                ),
               ],
             ],
           ],
@@ -845,7 +852,7 @@ Widget toolRows(
   children: [
     for (final name in tools)
       AideaButtonListItem(
-        name,
+        toolLabels[name]?.$1 ?? name,
         leading: AideaSettingIcon(
           switch (name) {
             'read_file' => LucideIcons.fileText,

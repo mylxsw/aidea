@@ -703,11 +703,14 @@ class _EditorState extends State<_Editor> {
       throw StateError('服务器已存在');
     }
     final next = draft();
+    final values = secrets(next);
     if (discovery == null &&
-        (!editing || jsonEncode(server!.source) != jsonEncode(next.source))) {
+        (values.isNotEmpty ||
+            !editing ||
+            jsonEncode(server!.source) != jsonEncode(next.source))) {
       throw StateError('请先连接服务器');
     }
-    await app.capabilities.saveDraft(next, secrets(next));
+    await app.capabilities.saveDraft(next, values);
   }
 
   Future<void> discoverTools() async {
@@ -735,6 +738,7 @@ class _EditorState extends State<_Editor> {
         return;
       }
       if (!mounted) return;
+      final watch = Stopwatch()..start();
       final reply = await app.capabilities.probe(
         Directory(path),
         next,
@@ -745,7 +749,8 @@ class _EditorState extends State<_Editor> {
         throw StateError('连接失败，请检查服务、授权和工作区');
       }
       discovery = reply;
-      result = '已连接 · 发现 ${reply.tools.length} 个工具';
+      result =
+          '已连接 · ${watch.elapsedMilliseconds} ms · 发现 ${reply.tools.length} 个工具';
     } catch (e) {
       error = e is StateError ? e.message : '请检查服务器配置';
     } finally {
@@ -810,7 +815,24 @@ class _EditorState extends State<_Editor> {
                           size: 18,
                           color: context.colors.accent,
                         ),
-                        Text(e.value),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(e.value),
+                              Text(switch (e.key) {
+                                'filesystem' => '读取与整理本地文件',
+                                'github' => '查看仓库与管理议题',
+                                'notion' => '搜索和整理笔记',
+                                'slack' => '查询频道与团队消息',
+                                'postgres' => '分析数据库中的记录',
+                                'browser' => '在浏览器中操作网页',
+                                'fetch' => '读取指定网页内容',
+                                _ => '命令、HTTP 或 JSON 配置',
+                              }, style: context.type.caption),
+                            ],
+                          ),
+                        ),
                       ],
                     ),
                   ),
@@ -829,6 +851,13 @@ class _EditorState extends State<_Editor> {
             : AideaButton('更换', onPressed: () => setState(() => preset = null)),
       ),
       Text('②  连接', style: context.type.heading),
+      if (!advanced && variables.isNotEmpty)
+        Text(switch (preset) {
+          'github' => '在 GitHub 开发者设置中创建仅授权所需仓库的个人访问令牌。',
+          'notion' => '请使用已获授权的访问令牌，当前连接器不支持浏览器登录。',
+          'slack' => '在 Slack 应用设置中授权工作区，填写机器人令牌和团队 ID。',
+          _ => '连接成功后点击保存，凭据将存入本机钥匙串。',
+        }, style: context.type.caption),
       if (!advanced && preset == 'filesystem' && arguments.isNotEmpty)
         AideaButtonListItem(
           '文件夹',
@@ -908,10 +937,9 @@ class _EditorState extends State<_Editor> {
           '按 JSON 填写上面的表单',
           onPressed: () => setState(() {
             try {
-              final next = McpServer.fromJson(jsonDecode(read('JSON')));
+              final next = McpServer.importJson(jsonDecode(read('JSON')));
               next.toJson();
               fill(next);
-              modes.clear();
               advanced = true;
               jsonOpen = false;
             } catch (_) {
@@ -929,8 +957,14 @@ class _EditorState extends State<_Editor> {
         Text('③  工具执行方式', style: context.type.heading),
         for (final tool in data.tools)
           AideaButtonListItem(
-            tool.name,
-            subtitle: tool.description,
+            toolLabels[tool.name]?.$1 ??
+                switch (tool.name) {
+                  'list_repositories' => '列出仓库',
+                  'create_issue' => '创建议题',
+                  _ => tool.name,
+                },
+            subtitle:
+                '${RegExp(r"^(read|list|get|search)_").hasMatch(tool.name) ? "查询" : "操作"} · ${tool.description}',
             trailing: _modeButton(
               draft().modeFor(tool.name),
               requiresConfirmation('${read("ID")}:${tool.name}')
@@ -1025,7 +1059,7 @@ class _SkillEditorState extends State<_SkillEditor> {
   final name = TextEditingController(), trigger = TextEditingController();
   final steps = <TextEditingController>[];
   final tags = <String>{}, tools = <String>{};
-  bool raw = false, busy = false;
+  bool raw = false, busy = false, editingLocal = false;
   late bool readOnly = widget.source != null;
   String? error;
   @override
@@ -1050,6 +1084,18 @@ class _SkillEditorState extends State<_SkillEditor> {
           );
         }
       }
+      // Only edit documents our form can round-trip losslessly.
+      final local = p.join(
+        widget.root.resolveSymbolicLinksSync(),
+        '.agents',
+        'skills',
+        item.name,
+        'SKILL.md',
+      );
+      name.text = item.name;
+      editingLocal = item.path == local && widget.content == draft.markdown;
+      readOnly = !editingLocal;
+      if (readOnly) name.text = '${item.name}-copy';
     } else {
       template('周报');
     }
@@ -1077,7 +1123,9 @@ class _SkillEditorState extends State<_SkillEditor> {
     name.text.trim(),
     [...tags, if (trigger.text.trim().isNotEmpty) trigger.text.trim()],
     steps.map((c) => c.text.trim()).toList(),
-    tools,
+    tools
+        .where((id) => widget.app.capabilities.modeFor(id) != ApprovalMode.deny)
+        .toSet(),
   );
   @override
   void dispose() {
@@ -1093,7 +1141,11 @@ class _SkillEditorState extends State<_SkillEditor> {
       widget.host.saving = true;
     });
     try {
-      await widget.app.capabilities.createSkill(widget.root, draft);
+      await widget.app.capabilities.createSkill(
+        widget.root,
+        draft,
+        original: editingLocal ? widget.content : null,
+      );
       if (mounted) widget.host.finishEditor();
     } catch (e) {
       if (mounted) {
@@ -1116,7 +1168,11 @@ class _SkillEditorState extends State<_SkillEditor> {
           children: [
             Expanded(
               child: Text(
-                readOnly ? widget.source!.name : '新建 Skill',
+                readOnly
+                    ? widget.source!.name
+                    : editingLocal
+                    ? '编辑 Skill'
+                    : '新建 Skill',
                 style: context.type.heading,
               ),
             ),
@@ -1127,17 +1183,21 @@ class _SkillEditorState extends State<_SkillEditor> {
           ],
         ),
         if (!readOnly) ...[
-          Wrap(
-            spacing: gap,
-            children: [
-              for (final label in ['周报', '空白'])
-                AideaButton(
-                  '$label模板',
-                  onPressed: () => setState(() => template(label)),
-                ),
-            ],
-          ),
+          if (!editingLocal)
+            AideaCard(
+              child: Wrap(
+                spacing: gap,
+                children: [
+                  for (final label in ['周报', '空白'])
+                    AideaButton(
+                      '$label模板',
+                      onPressed: () => setState(() => template(label)),
+                    ),
+                ],
+              ),
+            ),
           AideaTextField(
+            enabled: !editingLocal,
             controller: name,
             label: '名称',
             onChanged: (_) => setState(() {}),
@@ -1206,8 +1266,10 @@ class _SkillEditorState extends State<_SkillEditor> {
                     (widget.app.capabilities.modeFor(id) == ApprovalMode.ask
                         ? ' · 需确认'
                         : ''),
-                selected: tools.contains(id),
-                onPressed: readOnly
+                selected: draft.tools.contains(id),
+                onPressed:
+                    readOnly ||
+                        widget.app.capabilities.modeFor(id) == ApprovalMode.deny
                     ? null
                     : () => setState(() {
                         if (!tools.add(id)) tools.remove(id);

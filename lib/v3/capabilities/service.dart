@@ -121,7 +121,11 @@ class CapabilityService {
     }
   }
 
-  Future<void> createSkill(Directory workspace, SkillDraft draft) async {
+  Future<void> createSkill(
+    Directory workspace,
+    SkillDraft draft, {
+    String? original,
+  }) async {
     draft.validate();
     if (utf8.encode(draft.markdown).length > 65536) {
       throw StateError('Skill 内容过长');
@@ -140,15 +144,33 @@ class CapabilityService {
       throw StateError('请检查工作区路径');
     }
     final file = File(p.join(dir.path, 'SKILL.md'));
-    try {
-      await file.create(exclusive: true);
-    } on FileSystemException {
-      throw StateError('名称已存在或目录不可写');
+    if (await FileSystemEntity.isLink(file.path)) throw StateError('不支持链接文件');
+    if (original != null) {
+      if (!await file.exists() || await file.readAsString() != original) {
+        throw StateError('文件已变化，请重新打开');
+      }
+    } else {
+      try {
+        await file.create(exclusive: true);
+      } on FileSystemException {
+        throw StateError('名称已存在或目录不可写');
+      }
     }
     try {
       await file.writeAsString(draft.markdown, flush: true);
+      if (!(await scan(workspace)).any(
+        (item) =>
+            item.path == file.path &&
+            item.description == draft.triggers.join('、'),
+      )) {
+        throw StateError('无法读回 Skill，请检查名称和触发说法');
+      }
     } catch (_) {
-      await file.delete();
+      if (original == null) {
+        await file.delete();
+      } else {
+        await file.writeAsString(original, flush: true);
+      }
       rethrow;
     }
   }
@@ -202,6 +224,13 @@ class CapabilityService {
     for (final name in old.secretEnv) {
       await _store.delete(_key(old, name));
     }
+  }
+
+  Future<bool> needsLogin(McpServer server) async {
+    for (final key in server.secretEnv) {
+      if ((await _store.read(_key(server, key)) ?? '').isEmpty) return true;
+    }
+    return false;
   }
 
   Future<Map<String, String>> _env(Iterable<McpServer> servers) async {
