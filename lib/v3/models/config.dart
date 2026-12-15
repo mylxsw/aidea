@@ -56,6 +56,7 @@ class ModelProviderConfig {
     this.baseUrl, {
     this.displayName,
     this.inactive = const [],
+    this.nonChat = const [],
     this.manual = const [],
     this.legacy = const [],
     this.protocol = Protocol.chat,
@@ -65,7 +66,8 @@ class ModelProviderConfig {
   });
   final String id, baseUrl;
   final String? displayName;
-  final List<String> inactive, manual;
+  final List<String> inactive, manual, nonChat;
+  bool allowsChat(String model) => !nonChat.contains(model);
 
   // Null means the configuration predates model provenance. Keep it null
   // until the editor can reconcile the separately stored active model IDs.
@@ -118,6 +120,7 @@ class ModelProviderConfig {
       if (legacy != null) 'modelSourceVersion': 1,
       if (legacy?.isNotEmpty == true) 'legacy': legacy,
       if (manual.isNotEmpty) 'manual': manual,
+      if (nonChat.isNotEmpty) 'nonChat': nonChat,
       if (inactive.isNotEmpty) 'inactive': inactive,
       'protocol': protocol.name,
       'endpointPath': endpointPath,
@@ -134,6 +137,7 @@ class ModelProviderConfig {
     legacy: j['modelSourceVersion'] == 1
         ? List<String>.from(j['legacy'] ?? [])
         : null,
+    nonChat: List<String>.from(j['nonChat'] ?? []),
     inactive: List<String>.from(j['inactive'] ?? []),
     protocol: Protocol.values.byName(j['protocol']),
     endpointPath: j['endpointPath'],

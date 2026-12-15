@@ -29,6 +29,36 @@ class ModelUnavailable extends StateError {
   ModelUnavailable() : super('模型配置已变更，请重新选择模型');
 }
 
+typedef ChatDirectory = ({List<String> ids, Set<String> excluded});
+
+/// A missing capability is normal for OpenAI-compatible catalogs. Explicit
+/// denials win even if the endpoint repeats an ID with inconsistent flags.
+ChatDirectory chatDirectory(List rows, {required bool gemini}) {
+  final ids = <String>{}, excluded = <String>{};
+  for (final row in rows.whereType<Map>()) {
+    final raw = row[gemini ? 'name' : 'id'];
+    if (raw is! String) continue;
+    final id = gemini
+        ? raw.trim().replaceFirst(RegExp(r'^models/'), '')
+        : raw.trim();
+    if (id.isEmpty) continue;
+    final methods = row['supportedGenerationMethods'];
+    if (row['is_chat'] == false ||
+        row['is_chat'] == 0 ||
+        row['is_chat'] == 'false' ||
+        row['disabled'] == true ||
+        (gemini &&
+            methods is List &&
+            !methods.contains('generateContent') &&
+            !methods.contains('streamGenerateContent'))) {
+      excluded.add(id);
+    } else {
+      ids.add(id);
+    }
+  }
+  return (ids: ids.difference(excluded).toList(), excluded: excluded);
+}
+
 class ModelRouter {
   ModelRouter(this.account, this.settings, this._store);
   final AccountController account;
@@ -83,6 +113,14 @@ class ModelRouter {
     String key = '',
     Map<String, String> headers = const {},
     bool reuse = false,
+  }) async =>
+      (await discoverChat(p, key: key, headers: headers, reuse: reuse)).ids;
+
+  Future<ChatDirectory> discoverChat(
+    ModelProviderConfig p, {
+    String key = '',
+    Map<String, String> headers = const {},
+    bool reuse = false,
   }) async {
     p.transport();
     if (reuse && key.isEmpty && headers.isEmpty) {
@@ -100,7 +138,7 @@ class ModelRouter {
         ? '/v1/models'
         : '/models';
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
-    Future<List<String>> fetch() async {
+    Future<ChatDirectory> fetch() async {
       final request = await client.getUrl(base.replace(path: path + suffix));
       request.followRedirects = false;
       headers.forEach((k, v) => request.headers.set(k, v));
@@ -129,12 +167,7 @@ class ModelRouter {
       final body = jsonDecode(utf8.decode(bytes));
       final gemini = p.protocol == Protocol.gemini;
       final rows = body[gemini ? 'models' : 'data'] as List;
-      return {
-        for (final row in rows.whereType<Map>())
-          if (row[gemini ? 'name' : 'id'] case final String id
-              when id.trim().isNotEmpty)
-            gemini ? id.replaceFirst(RegExp(r'^models/'), '') : id,
-      }.toList();
+      return chatDirectory(rows, gemini: gemini);
     }
 
     try {
@@ -178,6 +211,7 @@ class ModelRouter {
           .where((p) => p.id == model.provider)
           .firstOrNull;
       if (provider != null &&
+          provider.allowsChat(model.id) &&
           (expected == null || jsonEncode(provider) == jsonEncode(expected)) &&
           settings.customModels.any(
             (m) => m.provider == provider.id && m.id == model.id,

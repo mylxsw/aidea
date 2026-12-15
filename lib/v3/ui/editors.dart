@@ -83,6 +83,14 @@ class _EditorState extends State<_Editor> {
       return;
     }
     error = null;
+    if (nonChat.contains(id)) {
+      error = '该模型不支持对话';
+      return;
+    }
+    if (ids.contains(id)) {
+      error = '模型已存在';
+      return;
+    }
     manualIds.add(id);
     legacyIds.remove(id);
     ids.add(id);
@@ -131,6 +139,7 @@ class _EditorState extends State<_Editor> {
         },
       );
   ModelProviderConfig? discoveredAt;
+  late final nonChat = {...?old?.nonChat};
   final manualIds = <String>{};
   final legacyIds = <String>{};
   late bool needsCheck = !editing;
@@ -269,6 +278,7 @@ class _EditorState extends State<_Editor> {
       read('Base URL'),
       displayName: optional('显示名称'),
       protocol: protocol,
+      nonChat: nonChat.toList(),
       inactive: ids.difference(enabled).toList(),
       manual: manualIds.toList(),
       legacy: legacyIds.toList(),
@@ -301,6 +311,7 @@ class _EditorState extends State<_Editor> {
       fields['Base URL']!.text = p.baseUrl;
       preset = p.id;
       protocol = p.id == 'openai' ? Protocol.responses : p.protocol;
+      nonChat.clear();
       manualIds.clear();
       legacyIds.clear();
       needsCheck = true;
@@ -327,7 +338,7 @@ class _EditorState extends State<_Editor> {
     final timer = Stopwatch()..start();
     try {
       final next = config(read('ID'));
-      final found = await app.models.discover(
+      final directory = await app.models.discoverChat(
         next,
         key: read('API Key'),
         headers: map('Extra Headers'),
@@ -337,7 +348,12 @@ class _EditorState extends State<_Editor> {
       );
       if (!mounted) return;
       needsCheck = false;
+      final found = directory.ids;
       final same = discoveredAt?.sameEndpoint(next) == true;
+      if (!same) nonChat.clear();
+      nonChat
+        ..removeAll(found)
+        ..addAll(directory.excluded);
       discoveredAt = next;
       if (editing && same) {
         added.addAll(found.where((id) => !ids.contains(id)));
@@ -385,9 +401,15 @@ class _EditorState extends State<_Editor> {
         enabled.retainAll(available);
         if (!available.contains(selected)) selected = null;
       }
-      ids.addAll(found);
+      ids
+        ..addAll(found)
+        ..removeAll(nonChat);
+      enabled.removeAll(nonChat);
+      added.removeAll(nonChat);
+      if (nonChat.contains(selected)) selected = enabled.firstOrNull;
       result =
-          '连接成功 · ${timer.elapsedMilliseconds} ms · 发现 ${found.length} 个模型';
+          '连接成功 · ${timer.elapsedMilliseconds} ms · 发现 ${found.length} 个模型'
+          '${directory.excluded.isEmpty ? '' : ' · 已隐藏 ${directory.excluded.length} 个非对话模型'}';
     } catch (e) {
       error = e is StateError ? e.message : '连接失败，请检查地址、密钥和网络';
     } finally {

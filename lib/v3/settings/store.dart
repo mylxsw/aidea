@@ -216,8 +216,17 @@ class V3SettingsStore extends ChangeNotifier {
   });
 
   String? get workspace => _data['workspace'];
-  ModelDescriptor? get model =>
-      _data['model'] == null ? null : ModelDescriptor.fromJson(_data['model']);
+  ModelDescriptor? get model {
+    if (_data['model'] == null) return null;
+    final current = ModelDescriptor.fromJson(_data['model']);
+    if (!current.official &&
+        providers.any(
+          (p) => p.id == current.provider && !p.allowsChat(current.id),
+        ))
+      return null;
+    return current;
+  }
+
   ModelReasoning profile(ModelDescriptor? m) => _profile(m, _data);
 
   static ModelReasoning _profile(ModelDescriptor? m, Json data) {
@@ -274,8 +283,14 @@ class V3SettingsStore extends ChangeNotifier {
       _list('providers', ModelProviderConfig.fromJson);
   List<ModelDescriptor> get catalog =>
       _list('catalog', ModelDescriptor.fromJson);
-  List<ModelDescriptor> get customModels =>
-      _list('customModels', ModelDescriptor.fromJson);
+  List<ModelDescriptor> get customModels {
+    final blocked = {
+      for (final p in providers)
+        if (p.nonChat.isNotEmpty) p.id: p.nonChat.toSet(),
+    };
+    return _list('customModels', ModelDescriptor.fromJson)
+      ..removeWhere((m) => blocked[m.provider]?.contains(m.id) == true);
+  }
 
   Future<void> resetPreferences() => _file.update((j) {
     for (final key in [
