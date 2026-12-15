@@ -76,6 +76,21 @@ class _EditorState extends State<_Editor> {
     super.dispose();
   }
 
+  void addModel() => setState(() {
+    final id = read('模型 ID');
+    if (id.isEmpty || RegExp(r'[,\s，]').hasMatch(id)) {
+      error = '请一次填写一个模型 ID';
+      return;
+    }
+    error = null;
+    manualIds.add(id);
+    legacyIds.remove(id);
+    ids.add(id);
+    enabled.add(id);
+    only = false;
+    fields['模型 ID']!.clear();
+  });
+
   String read(String label) => fields[label]?.text.trim() ?? '';
   String? optional(String label) => read(label).isEmpty ? null : read(label);
   Map<String, String> map(String label) =>
@@ -95,6 +110,7 @@ class _EditorState extends State<_Editor> {
         placeholder: hint,
         enabled: !busy && (name != 'ID' || !editing),
         obscureText: secret,
+        onSubmitted: name == '模型 ID' ? (_) => addModel() : null,
         onChanged: (_) {
           if (!widget.mcp &&
               const {
@@ -460,6 +476,31 @@ class _EditorState extends State<_Editor> {
       ),
       Text('②  连接账户', style: context.type.heading),
       if (custom) ...[
+        if (!editing)
+          Wrap(
+            spacing: gap,
+            children: [
+              for (final entry in {'Ollama': 11434, 'LM Studio': 1234}.entries)
+                AideaButton(
+                  entry.key,
+                  size: AideaSize.small,
+                  onPressed: busy
+                      ? null
+                      : () => setState(() {
+                          invalidateConnection();
+                          assign('显示名称', entry.key);
+                          assign(
+                            'Base URL',
+                            'http://localhost:${entry.value}/v1',
+                          );
+                          assign('API Key', '');
+                          assign('Extra Headers', '');
+                          assign('Endpoint Path', '');
+                          protocol = Protocol.chat;
+                        }),
+                ),
+            ],
+          ),
         field('显示名称'),
         field('Base URL', hint: 'https://api.example.com/v1'),
       ],
@@ -482,111 +523,95 @@ class _EditorState extends State<_Editor> {
             ),
           ),
         ),
-      Text('③  选择模型 · 已选 ${enabled.length} 个', style: context.type.heading),
-      if (ids.isNotEmpty) ...[
-        AideaTextField(
-          placeholder: '搜索 ${ids.length} 个模型',
-          onChanged: (v) => setState(() => query = v.trim().toLowerCase()),
-        ),
-        Wrap(
-          spacing: gap,
-          children: [
-            AideaButton(
-              '全选推荐',
-              onPressed: () => setState(
-                () => enabled.addAll(
-                  ids.where(
-                    (id) => recommended.contains(id) && !legacyIds.contains(id),
+      if (editing || !needsCheck || manualIds.isNotEmpty) ...[
+        Text('③  选择模型 · 已选 ${enabled.length} 个', style: context.type.heading),
+        if (ids.isNotEmpty) ...[
+          AideaTextField(
+            placeholder: '搜索 ${ids.length} 个模型',
+            onChanged: (v) => setState(() => query = v.trim().toLowerCase()),
+          ),
+          Wrap(
+            spacing: gap,
+            children: [
+              AideaButton(
+                '全选推荐',
+                onPressed: () => setState(
+                  () => enabled.addAll(
+                    ids.where(
+                      (id) =>
+                          recommended.contains(id) && !legacyIds.contains(id),
+                    ),
                   ),
                 ),
               ),
-            ),
-            AideaChip(
-              '仅看推荐',
-              selected: only,
-              onPressed: () => setState(() => only = !only),
-            ),
-          ],
-        ),
-        if (visible.isEmpty) const Text('没有匹配的模型'),
-        if (visible.isNotEmpty)
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 280),
-            child: ListView.builder(
-              primary: false,
-              shrinkWrap: true,
-              itemCount: visible.length,
-              itemBuilder: (_, i) {
-                final id = visible[i];
-                final profile = ModelReasoning.identify(id);
-                return AideaButtonListItem(
-                  id,
-                  subtitle: legacyIds.contains(id)
-                      ? enabled.contains(id)
-                            ? '旧配置 · 来源未知'
-                            : '旧配置 · 确认可用后再启用'
-                      : added.contains(id)
-                      ? '新'
-                      : [
-                          if (recommended.contains(id)) '推荐',
-                          if (profile?.supportsTools == true) '工具',
-                          if ((profile?.levels.length ?? 0) > 1) '思考',
-                        ].join(' · '),
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      AideaButton(
-                        selected == id ? '默认' : '设为默认',
-                        role: AideaButtonRole.text,
-                        size: AideaSize.small,
-                        onPressed: () => setState(() {
-                          selected = id;
-                          enabled.add(id);
-                        }),
-                      ),
-                      AideaSwitch(
-                        value: enabled.contains(id),
-                        onChanged: (v) => setState(() {
-                          if (v) {
-                            enabled.add(id);
-                          } else {
-                            enabled.remove(id);
-                            if (selected == id) selected = null;
-                          }
-                        }),
-                      ),
-                    ],
-                  ),
-                );
-              },
-            ),
+              AideaChip(
+                '仅看推荐',
+                selected: only,
+                onPressed: () => setState(() => only = !only),
+              ),
+            ],
           ),
+          if (visible.isEmpty) const Text('没有匹配的模型'),
+          if (visible.isNotEmpty)
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 280),
+              child: ListView.builder(
+                primary: false,
+                shrinkWrap: true,
+                itemCount: visible.length,
+                itemBuilder: (_, i) {
+                  final id = visible[i];
+                  final profile = ModelReasoning.identify(id);
+                  return AideaButtonListItem(
+                    id,
+                    subtitle: legacyIds.contains(id)
+                        ? enabled.contains(id)
+                              ? '旧配置 · 来源未知'
+                              : '旧配置 · 确认可用后再启用'
+                        : added.contains(id)
+                        ? '新'
+                        : [
+                            if (recommended.contains(id)) '推荐',
+                            if (profile?.supportsTools == true) '工具',
+                            if ((profile?.levels.length ?? 0) > 1) '思考',
+                          ].join(' · '),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        AideaButton(
+                          selected == id ? '默认' : '设为默认',
+                          role: AideaButtonRole.text,
+                          size: AideaSize.small,
+                          onPressed: () => setState(() {
+                            selected = id;
+                            enabled.add(id);
+                          }),
+                        ),
+                        AideaSwitch(
+                          value: enabled.contains(id),
+                          onChanged: (v) => setState(() {
+                            if (v) {
+                              enabled.add(id);
+                            } else {
+                              enabled.remove(id);
+                              if (selected == id) selected = null;
+                            }
+                          }),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ),
+        ],
       ],
       AideaButtonListItem(
         '没找到？手动补充模型 ID',
         chevron: true,
         onPressed: () => setState(() => manual = !manual),
       ),
-      if (manual) ...[
-        field('模型 ID'),
-        AideaButton(
-          '添加模型',
-          onPressed: () => setState(() {
-            final id = read('模型 ID');
-            if (id.isEmpty || RegExp(r'[,\s，]').hasMatch(id)) {
-              error = '请一次填写一个模型 ID';
-              return;
-            }
-            error = null;
-            manualIds.add(id);
-            legacyIds.remove(id);
-            ids.add(id);
-            enabled.add(id);
-            only = false;
-            fields['模型 ID']!.clear();
-          }),
-        ),
-      ],
+      if (manual) ...[field('模型 ID'), AideaButton('添加模型', onPressed: addModel)],
       AideaButtonListItem(
         '高级选项',
         subtitle: '接口协议、内部标识、请求路径与请求头',
@@ -924,6 +949,10 @@ class _EditorState extends State<_Editor> {
                       children: [
                         Icon(
                           switch (e.key) {
+                            'github' => LucideIcons.code,
+                            'notion' => LucideIcons.fileText,
+                            'slack' => LucideIcons.messagesSquare,
+                            'fetch' => LucideIcons.download,
                             'filesystem' => LucideIcons.folder,
                             'postgres' => LucideIcons.database,
                             'browser' => LucideIcons.globe,
@@ -1249,7 +1278,23 @@ class _SkillEditorState extends State<_SkillEditor> {
       tags.addAll(['写周报', '总结本周工作']);
       tools.addAll(['read_file', 'list_dir']);
     }
-    for (final step in weekly ? ['整理本周工作记录', '按进展和风险分组', '列出下周计划'] : ['']) {
+    trigger.clear();
+    if (key == '读论文') {
+      name.text = 'read-paper';
+      tags.add('帮我读这篇论文');
+      tools.add('read_file');
+    } else if (key == '旅行规划') {
+      name.text = 'travel-plan';
+      tags.addAll(['规划一次旅行', '带爸妈出游', '排个行程']);
+      tools.add('ask_user');
+    }
+    final plan = switch (key) {
+      '周报' => ['整理本周工作记录', '按进展和风险分组', '列出下周计划'],
+      '读论文' => ['通读摘要、方法与结论', '整理研究问题与关键数据', '指出局限与可借鉴之处', '输出一页笔记'],
+      '旅行规划' => ['确认日期、人数和限制条件', '核对天气、开放时间与交通', '按每天的体力分配景点', '生成行程单并估算预算'],
+      _ => [''],
+    };
+    for (final step in plan) {
       steps.add(TextEditingController(text: step));
     }
   }
@@ -1334,7 +1379,7 @@ class _SkillEditorState extends State<_SkillEditor> {
               child: Wrap(
                 spacing: gap,
                 children: [
-                  for (final label in ['周报', '空白'])
+                  for (final label in ['周报', '读论文', '旅行规划', '空白'])
                     AideaButton(
                       '$label模板',
                       onPressed: () => setState(() => template(label)),

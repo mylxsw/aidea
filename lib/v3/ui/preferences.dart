@@ -460,6 +460,13 @@ class _PreferencesState extends State<_Preferences> {
             onChanged: (v) => guard(context, () => s.save(completionAlerts: v)),
           ),
         ),
+        AideaButtonListItem(
+          '对外操作始终需确认',
+          leading: const Icon(LucideIcons.lock),
+          subtitle: '日历和邮件 · 查看工具与审批',
+          chevron: true,
+          onPressed: () => change(2),
+        ),
         directory(),
       ],
     ),
