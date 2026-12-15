@@ -9,6 +9,8 @@ import '../../tokens/colors.dart';
 import '../../tokens/metrics.dart';
 import '../controls/buttons.dart';
 import '../controls/selection.dart';
+import '../overlays/presentation.dart';
+import 'message_parts.dart';
 
 /// Version, clipboard and export actions belong to the host of the preview.
 class AideaArtifactHeader extends StatelessWidget {
@@ -22,8 +24,11 @@ class AideaArtifactHeader extends StatelessWidget {
     this.versions = const [],
     this.version,
     this.onVersionChanged,
+    this.copyTooltip = '复制为 Markdown',
+    this.exportFormats = const {},
   });
-  final String title, subtitle;
+  final String title, subtitle, copyTooltip;
+  final Map<String, VoidCallback> exportFormats;
   final VoidCallback? onCopyMarkdown, onExport;
   final VoidCallback onClose;
   final List<String> versions;
@@ -62,8 +67,26 @@ class AideaArtifactHeader extends StatelessWidget {
             onChanged: onVersionChanged,
             style: AideaSegmentStyle.flat,
           ),
-        AideaIconButton(LucideIcons.copy, tooltip: '复制为 Markdown', iconSize: 15, onPressed: onCopyMarkdown),
-        AideaIconButton(LucideIcons.download, tooltip: '导出', iconSize: 15, onPressed: onExport),
+        AideaIconButton(LucideIcons.copy, tooltip: copyTooltip, iconSize: 15, onPressed: onCopyMarkdown),
+        Builder(
+          builder: (anchor) => AideaIconButton(
+            LucideIcons.download,
+            tooltip: '导出',
+            iconSize: 15,
+            onPressed: exportFormats.isEmpty
+                ? onExport
+                : () async {
+                    final format = await showAideaTrailingMenu(
+                      anchor,
+                      items: [
+                        for (final name in exportFormats.keys)
+                          AideaMenuEntry('导出 $name', icon: LucideIcons.download, value: name),
+                      ],
+                    );
+                    if (anchor.mounted) exportFormats[format]?.call();
+                  },
+          ),
+        ),
         AideaIconButton.close(onPressed: onClose),
       ],
     );

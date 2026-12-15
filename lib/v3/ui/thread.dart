@@ -85,7 +85,12 @@ class _Thread extends StatelessWidget {
                 ),
               ...userMessage(m.text),
               if (events[m.runId] case final list?)
-                ...activity(list, c, messages.last.runId == m.runId),
+                ...activity(
+                  list,
+                  c,
+                  messages.last.runId == m.runId,
+                  taskIntentSummary(_attachmentMessage(m.text)?.text ?? m.text),
+                ),
             ] else
               answer(
                 context,
@@ -170,29 +175,27 @@ class _Thread extends StatelessWidget {
       ),
       _ => null,
     };
-    final level = response == null
-        ? null
-        : session.conversation.levelOf(response);
     // A balance refresh includes other sessions. Only show a per-response receipt.
     final cost = response?.data['usage']?['wisdomFruit'];
     final idle = !session.busy && session.conversation.status != 'paused';
     final canPrompt = idle && last;
     void previewAnswer() => onPreview(_Preview.answer(m));
     return AideaMessageActions(
-      alwaysVisible: true,
+      alwaysVisible: last,
       meta: origin == null
           ? null
           : AideaMessageMeta(
               provider: modelMark(origin),
               model: origin.name ?? origin.id,
-              thinking: level?.label,
               byok: !origin.official,
               cost: cost is int && cost >= 0 ? cost : null,
             ),
       actions: {
-        AideaMessageAction.copy: () =>
-            Clipboard.setData(ClipboardData(text: m.text)),
-        if (idle && prompt != null)
+        AideaMessageAction.copy: () => guard(context, () async {
+          await Clipboard.setData(ClipboardData(text: m.text));
+          if (context.mounted) AideaHudOverlay.of(context).show('已复制');
+        }),
+        if (idle && prompt != null && !events.any((e) => e.toolCallId != null))
           AideaMessageAction.retry: () => guard(context, () async {
             if (await showAideaDialog(
                       context,
@@ -208,7 +211,7 @@ class _Thread extends StatelessWidget {
           }),
       },
       onMoreMenu: (anchor) async {
-        final action = await showAideaMenu<String>(
+        final action = await showAideaTrailingMenu<String>(
           anchor,
           items: [
             const AideaMenuEntry(
@@ -237,7 +240,9 @@ class _Thread extends StatelessWidget {
       suggestions: {
         if (canPrompt)
           for (final label
-              in m.text.contains('|')
+              in AideaTableData.fromMarkdown(m.text) != null ||
+                      (m.text.contains('|') &&
+                          ReportSeries.parse(m.text) != null)
                   ? ['分析变化趋势', '整理成周报']
                   : ['提炼关键要点', '列出下一步行动'])
             label: () => suggest(label),
@@ -250,6 +255,7 @@ class _Thread extends StatelessWidget {
     List<TimelineEntry> list,
     Conversation c,
     bool latest,
+    String intent,
   ) sync* {
     final tools = <TimelineEntry>[];
     final status = latest ? c.status : null;
@@ -259,7 +265,7 @@ class _Thread extends StatelessWidget {
         continue;
       }
       if (tools.isNotEmpty) {
-        yield* tasks(tools, status, c);
+        yield* tasks(tools, status, c, intent);
         tools.clear();
       }
       if (c.thought(e) case final thought?) {
@@ -271,7 +277,7 @@ class _Thread extends StatelessWidget {
         );
       }
     }
-    if (tools.isNotEmpty) yield* tasks(tools, status, c);
+    if (tools.isNotEmpty) yield* tasks(tools, status, c, intent);
   }
 
   Iterable<Widget> userMessage(String message) sync* {
@@ -301,12 +307,14 @@ class _Thread extends StatelessWidget {
     List<TimelineEntry> entries,
     String? status,
     Conversation c,
+    String intent,
   ) sync* {
     final steps = taskSteps(entries, status);
+    if (steps.isEmpty) return;
     final states = steps.map((s) => s.status).toSet();
     yield AideaTaskCard(
       key: ValueKey(entries.first.toolCallId),
-      title: '工具调用',
+      title: intent,
       steps: steps,
       progress: AideaTaskStep.overallProgress(steps),
       status: [
@@ -366,48 +374,96 @@ class _Thread extends StatelessWidget {
       {'kind': 'path', 'path': String path, 'match': 'exact'} => '仅限 $path',
       _ => jsonEncode(scope),
     };
+    final name = proposal['name'] as String?;
+    final terminal = name == 'run_command' || name == 'run_shell';
     final details = <String, String>{};
-    // Never let a tool argument hide another argument or an authorization scope.
-    void addDetail(String name, String value) {
+    final longContent = <String, String>{};
+    // Keep overlapping names visible, including permission scopes.
+    void addDetail(Map<String, String> target, String name, String value) {
       var key = name;
-      for (var n = 2; details.containsKey(key); n++) {
+      for (var n = 2; target.containsKey(key); n++) {
         key = '$name ($n)';
       }
-      details[key] = value;
+      target[key] = value;
     }
 
     for (final entry in arguments.entries) {
-      final key =
-          const {
-            'path': '文件',
-            'content': '内容',
-            'command': '命令',
-            'args': '参数',
-            'oldText': '原文',
-            'newText': '替换为',
-            'expectedVersion': '原版本',
-          }[entry.key] ??
-          entry.key.toString();
+      final key = entry.key;
+      final value = entry.value is String
+          ? entry.value as String
+          : jsonEncode(entry.value);
+      if (terminal &&
+          (key == 'command' || key == 'executable' || key == 'args')) {
+        continue;
+      }
+      if ({'content', 'oldText', 'newText'}.contains(key) &&
+          entry.value is String) {
+        final label = const {
+          'content': '内容',
+          'oldText': '原文',
+          'newText': '替换为',
+        }[key]!;
+        addDetail(longContent, label, value);
+        if (key == 'content') {
+          addDetail(details, '大小', '${utf8.encode(value).length} 字节');
+        }
+        continue;
+      }
       addDetail(
-        key,
-        entry.value is String ? entry.value : jsonEncode(entry.value),
+        details,
+        const {
+              'path': '位置',
+              'cwd': '工作目录',
+              'args': '参数',
+              'expectedVersion': '原版本',
+              'env': '环境变量',
+              'timeoutMs': '超时（毫秒）',
+              'network': '网络',
+              'background': '后台运行',
+            }[key] ??
+            key.toString(),
+        value,
       );
     }
-    if (proposal['launchPreview'] case final preview?) {
-      addDetail('启动预览', preview.toString());
+    if (terminal && !arguments.containsKey('cwd')) {
+      addDetail(details, '工作目录', session.workspace.path);
     }
-    if (item.supportsSession && scope != null) addDetail('本会话放行范围', scopeLabel);
-    final c = context.colors;
-    final colors = [c.accent, c.blue, c.positive, c.purple];
+    if (proposal['launchPreview'] case final preview?) {
+      addDetail(
+        details,
+        '启动预览',
+        preview is String ? preview : jsonEncode(preview),
+      );
+    }
+    if (item.supportsSession && scope != null) {
+      addDetail(details, '本会话放行范围', scopeLabel);
+    }
+    final command = switch (name) {
+      'run_shell' => arguments['command']?.toString(),
+      'run_command' => [
+        if (arguments.containsKey('executable'))
+          arguments['executable'].toString(),
+        if (arguments.containsKey('args')) jsonEncode(arguments['args']),
+      ].join(' '),
+      _ => null,
+    };
+    final impact = switch (name) {
+      'write_file' => '创建文件，或覆盖同名文件。',
+      'edit_file' => '替换现有文件中的指定内容。',
+      'delete_file' => '删除指定文件。',
+      'run_command' || 'run_shell' => '命令可能修改文件或启动进程。',
+      'read_file' => '读取指定文件。',
+      _ => '按上方参数执行操作。',
+    };
     return AideaConfirmCard(
       key: ObjectKey(item),
       title: toolSummary(proposal),
-      tool: proposal['name'],
+      tool: toolDisplayName(name),
       details: details,
-      detailColors: {
-        for (final (i, k) in details.keys.indexed) k: colors[i % colors.length],
-      },
-      safetyNote: '请核对操作与目标，批准仅限本次',
+      longContent: longContent,
+      command: command,
+      impact: impact,
+      undo: name == 'read_file' ? null : '操作完成后不会自动撤销。',
       onApproveSession: item.supportsSession
           ? () => session.decide(item, Decision.session)
           : null,
@@ -768,17 +824,20 @@ class _MessageListState extends State<_MessageList> {
 }
 
 String toolSummary(Map proposal) {
-  final path = proposal['arguments']?['path'] ?? '';
-  return switch (proposal['name']) {
-    'write_file' => '写入文件 $path',
-    'edit_file' => '编辑文件 $path',
-    'delete_file' => '删除文件 $path',
-    'read_file' => '读取文件 $path',
-    'run_command' || 'run_shell' => '运行命令',
-    'mcp_discover' => '获取 MCP 服务器的工具列表',
-    'ask_user' => '询问用户',
-    _ => '调用工具 ${proposal['name']}',
-  };
+  final name = proposal['name'] as String?;
+  final path = proposal['arguments']?['path'];
+  if (path is String &&
+      path.isNotEmpty &&
+      const {
+        'write_file',
+        'edit_file',
+        'delete_file',
+        'read_file',
+      }.contains(name)) {
+    return '${toolDisplayName(name)} $path';
+  }
+  if (name == 'run_shell' || name == 'run_command') return '运行命令';
+  return toolDisplayName(name);
 }
 
 AideaTaskStatus? taskStatus(AgentSession? session) {
@@ -802,33 +861,48 @@ double taskProgress(AgentSession session) {
 }
 
 List<AideaTaskStep> taskSteps(Iterable<TimelineEntry> entries, String? status) {
-  final latest = {for (final e in entries) e.toolCallId: e};
+  final latest = <String?, TimelineEntry>{};
+  final original = <String?, TimelineEntry>{};
+  for (final entry in entries) {
+    original.putIfAbsent(entry.toolCallId, () => entry);
+    latest[entry.toolCallId] = entry;
+  }
   return latest.values.map((e) {
-    final result = e.data['result']?['status'];
+    final result = e.data['result'];
+    final resultStatus = result is Map ? result['status'] : null;
     final state = switch (e.kind) {
       TimelineKind.approvalRequested when status == 'running' =>
         AideaTaskStatus.waitingConfirm,
       TimelineKind.approvalDecided when e.data['approved'] == false =>
         AideaTaskStatus.denied,
-      TimelineKind.toolFinished => switch (result) {
+      TimelineKind.toolFinished => switch (resultStatus) {
         'answered' ||
         'declined' when e.tool == 'ask_user' => AideaTaskStatus.done,
         null || 'ok' => AideaTaskStatus.done,
-        'denied' => AideaTaskStatus.denied,
+        'denied' || 'skipped' => AideaTaskStatus.denied,
         _ => AideaTaskStatus.failed,
       },
       _ =>
         status == 'running' ? AideaTaskStatus.running : AideaTaskStatus.paused,
     };
+    final before = original[e.toolCallId]!;
+    final proposal = {...before.data, ...e.data};
+    final reason = result is Map ? result['reason'] : null;
+    final detail = switch (resultStatus) {
+      'skipped' when reason is String && reason.isNotEmpty => '已跳过 · $reason',
+      'declined' || 'skipped' => '已跳过',
+      _ => state.label,
+    };
     return AideaTaskStep(
-      toolSummary(e.data),
+      toolSummary(proposal),
       state,
-      tool: e.tool,
-      detail: result == 'declined' ? '已跳过' : state.label,
+      tool: toolDisplayName(proposal['name'] as String?),
+      detail: detail,
       description: [
-        for (final arg in (e.data['arguments'] as Map? ?? {}).entries)
+        if (proposal['name'] case final String name) name,
+        for (final arg in (proposal['arguments'] as Map? ?? {}).entries)
           '${arg.key}: ${arg.value.toString().characters.take(200)}',
-        result ?? state.label,
+        detail,
       ].join('\n'),
     );
   }).toList();

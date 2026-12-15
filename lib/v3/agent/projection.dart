@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import 'package:aidea_design/reasoning.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show StringCharacters;
 import 'package:flutter_agent_harness/harness.dart';
 import '../models/router.dart';
 
@@ -59,6 +60,32 @@ class TimelineEntry {
   int? get outputTokens => data['usage']?['outputTokens'];
   DateTime? get at => DateTime.tryParse(data['at'] ?? '');
 }
+
+String taskIntentSummary(String prompt) {
+  final sentence = prompt
+      .split(RegExp(r'[\r\n。！？!?]'))
+      .map((part) => part.trim())
+      .firstWhere((part) => part.isNotEmpty, orElse: () => '');
+  final intent = sentence.replaceFirst(RegExp(r'^(请帮我|帮我|请你|麻烦你|请)\s*'), '');
+  if (intent.isEmpty) return '处理请求';
+  final characters = intent.characters;
+  return characters.length > 42 ? '${characters.take(42)}…' : intent;
+}
+
+String toolDisplayName(String? name) => switch (name) {
+  'write_file' || 'files.write' => '写入文件',
+  'edit_file' || 'files.edit' => '编辑文件',
+  'delete_file' || 'files.delete' => '删除文件',
+  'read_file' || 'files.read' => '读取文件',
+  'list_dir' => '列出文件',
+  'search_text' => '搜索文本',
+  'run_code' || 'execute_code' || 'code.execute' => '代码执行',
+  'run_command' || 'run_shell' || 'shell.run' => '终端命令',
+  'mcp_discover' => '获取工具列表',
+  'mcp_call' => '调用外部工具',
+  'ask_user' => '询问用户',
+  _ => '调用工具',
+};
 
 typedef Thought = ({
   String runId,

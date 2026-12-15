@@ -8,6 +8,7 @@ import '../../foundation/provider_mark.dart';
 import '../../theme/aidea_theme.dart';
 import '../controls/buttons.dart';
 import '../controls/selection.dart';
+import '../overlays/presentation.dart';
 
 class AideaThinkingBlock extends StatefulWidget {
   const AideaThinkingBlock(this.text, {super.key, required this.elapsed, this.live = false, this.summary});
@@ -274,6 +275,76 @@ class _ActionsState extends State<AideaMessageActions> {
       ),
     );
   }
+}
+
+/// AppKit-style trailing placement for a message's contextual actions.
+Future<T?> showAideaTrailingMenu<T>(BuildContext anchor, {required List<AideaMenuEntry<T>> items}) {
+  final navigator = Navigator.of(anchor);
+  final overlay = navigator.overlay!.context.findRenderObject()! as RenderBox;
+  final box = anchor.findRenderObject()! as RenderBox;
+  final rect = box.localToGlobal(Offset.zero, ancestor: overlay) & box.size;
+  final theme = anchor.aidea;
+  final captured = InheritedTheme.capture(from: anchor, to: navigator.context);
+  return showGeneralDialog<T>(
+    context: anchor,
+    useRootNavigator: false,
+    barrierLabel: '关闭',
+    barrierDismissible: true,
+    barrierColor: Colors.transparent,
+    transitionDuration: theme.motion.feedback,
+    pageBuilder: (context, _, _) => captured.wrap(
+      Material(
+        type: MaterialType.transparency,
+        child: CustomSingleChildLayout(
+          delegate: _TrailingMenuLayout(rect, MediaQuery.paddingOf(context)),
+          child: AideaMenu<T>(items: items, onSelected: (value) => Navigator.of(context).pop(value)),
+        ),
+      ),
+    ),
+    transitionBuilder: (context, animation, _, child) => FadeTransition(
+      opacity: animation,
+      child: ScaleTransition(
+        alignment: Alignment(
+          (2 * rect.right / overlay.size.width - 1).clamp(-1.0, 1.0),
+          (2 * rect.bottom / overlay.size.height - 1).clamp(-1.0, 1.0),
+        ),
+        scale: Tween(begin: .96, end: 1.0).animate(animation),
+        child: child,
+      ),
+    ),
+  );
+}
+
+class _TrailingMenuLayout extends SingleChildLayoutDelegate {
+  const _TrailingMenuLayout(this.anchor, this.padding);
+  final Rect anchor;
+  final EdgeInsets padding;
+  static const double _gap = 6;
+
+  @override
+  BoxConstraints getConstraintsForChild(BoxConstraints constraints) {
+    final available = max(anchor.top - padding.top, constraints.maxHeight - padding.bottom - anchor.bottom);
+    final width = (constraints.maxWidth - padding.horizontal - 2 * _gap).clamp(0.0, 196.0);
+    return BoxConstraints.tightFor(width: width).copyWith(maxHeight: max(0, available - _gap * 2));
+  }
+
+  @override
+  Offset getPositionForChild(Size size, Size childSize) {
+    final left = padding.left + _gap;
+    final right = max(left, size.width - padding.right - _gap - childSize.width);
+    final bottom = size.height - padding.bottom - _gap;
+    final below = anchor.bottom + _gap;
+    return Offset(
+      (anchor.right - childSize.width).clamp(left, right),
+      below + childSize.height <= bottom
+          ? below
+          : max(padding.top + _gap, anchor.top - childSize.height - _gap),
+    );
+  }
+
+  @override
+  bool shouldRelayout(_TrailingMenuLayout oldDelegate) =>
+      oldDelegate.anchor != anchor || oldDelegate.padding != padding;
 }
 
 class AideaAttachmentBar extends StatelessWidget {

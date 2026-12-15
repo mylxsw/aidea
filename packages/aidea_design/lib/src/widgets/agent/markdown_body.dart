@@ -60,37 +60,25 @@ class _MarkdownState extends State<AideaMarkdownBody> {
         );
       case 'pre':
         final code = children.first as md.Element;
-        return _CodeCard(
+        return AideaCodeBlock(
           code.textContent.replaceFirst(RegExp(r'\n$'), ''),
           code.attributes['class']?.replaceFirst('language-', '') ?? 'text',
         );
       case 'table':
-        final rows = children.whereType<md.Element>().expand(
-          (group) => group.children!.whereType<md.Element>(),
-        );
-        return SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Table(
-            defaultColumnWidth: const IntrinsicColumnWidth(),
-            border: TableBorder(horizontalInside: BorderSide(color: c.separator, width: .5)),
-            children: [
-              for (final row in rows)
-                TableRow(
-                  children: [
-                    for (final cell in row.children!.whereType<md.Element>())
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-                        child: Text.rich(
-                          _span(cell),
-                          style: cell.tag == 'th'
-                              ? t.typography.caption.copyWith(fontWeight: FontWeight.w600)
-                              : body,
-                        ),
-                      ),
-                  ],
-                ),
-            ],
-          ),
+        final rows = _tableCells(node);
+        return AideaDataTable(
+          data: AideaTableData([
+            for (final row in rows) [for (final cell in row) cell.textContent],
+          ]),
+          cellSpan: (row, column) => _span(rows[row][column]),
+          alignments: [
+            for (final cell in rows.first)
+              switch (cell.attributes['style'] ?? cell.attributes['align']) {
+                'text-align: right;' || 'right' => TextAlign.right,
+                'text-align: center;' || 'center' => TextAlign.center,
+                _ => TextAlign.start,
+              },
+          ],
         );
       case 'ul':
       case 'ol':
@@ -167,14 +155,180 @@ class _MarkdownState extends State<AideaMarkdownBody> {
   }
 }
 
-class _CodeCard extends StatefulWidget {
-  const _CodeCard(this.source, this.language);
-  final String source, language;
-  @override
-  State<_CodeCard> createState() => _CodeState();
+List<List<md.Element>> _tableCells(md.Element table) => [
+  for (final group in table.children!.whereType<md.Element>())
+    for (final row in group.children!.whereType<md.Element>()) row.children!.whereType<md.Element>().toList(),
+];
+
+/// The same cell model drives alignment in chat, artifact exports and charts.
+class AideaTableData {
+  AideaTableData(List<List<String>> rows) : rows = List.unmodifiable(rows.map(List<String>.unmodifiable));
+
+  final List<List<String>> rows;
+  List<String> get headers => rows.first;
+
+  static final _numeric = RegExp(
+    r'^([¥￥$€£]?)\s*([+−-]?(?:\d{1,3}(?:,\d{3})+|\d+|(?=\.\d))(?:\.\d+)?(?:[eE][+-]?\d+)?)\s*([%％a-zA-Z\u4e00-\u9fff°]*)$',
+  );
+
+  static (double, String)? _number(String cell) {
+    final match = _numeric.firstMatch(cell.trim());
+    if (match == null) return null;
+    final value = double.tryParse(match[2]!.replaceAll(',', '').replaceAll('−', '-'));
+    if (value == null || !value.isFinite) return null;
+    return (value, '${match[1]}${match[3]}'.replaceAll('％', '%').replaceAll('￥', '¥'));
+  }
+
+  late final Map<int, List<double>> metrics = Map.unmodifiable({
+    for (var i = 0; i < headers.length; i++)
+      if (_metric(i) case final values?) i: List<double>.unmodifiable(values),
+  });
+
+  List<double>? _metric(int column) {
+    String? unit;
+    final values = <double>[];
+    for (final row in rows.skip(1)) {
+      final number = _number(row[column]);
+      if (number == null || (unit != null && number.$2 != unit)) return null;
+      unit = number.$2;
+      values.add(number.$1);
+    }
+    return values.isEmpty ? null : values;
+  }
+
+  static AideaTableData? fromMarkdown(String source) {
+    final nodes = md.Document(extensionSet: md.ExtensionSet.gitHubFlavored, encodeHtml: false).parse(source);
+    // A document with prose or multiple tables keeps its original layout.
+    final tables = nodes.whereType<md.Element>().where((n) => n.tag == 'table');
+    if (tables.length != 1 || nodes.any((n) => n is! md.Element || !{'h1', 'table'}.contains(n.tag))) {
+      return null;
+    }
+    final rows = _tableCells(tables.single);
+    if (rows.length < 2 || rows.first.length < 2) return null;
+    return AideaTableData([
+      for (final row in rows) [for (final cell in row) cell.textContent],
+    ]);
+  }
+
+  String toCsv() {
+    String escape(String value) =>
+        value.contains(RegExp(r'[",\r\n]')) ? '"${value.replaceAll('"', '""')}"' : value;
+    return '${rows.map((r) => r.map(escape).join(',')).join('\r\n')}\r\n';
+  }
+
+  String toMarkdown() {
+    String escape(String value) => value
+        .replaceAllMapped(RegExp(r'[\\|*_`~\[\]<>]'), (m) => '\\${m[0]}')
+        .replaceAll(RegExp(r'\r\n?|\n'), '<br>');
+    String row(Iterable<String> cells) => '| ${cells.join(' | ')} |';
+    final output = [
+      row(headers.map(escape)),
+      row([for (var i = 0; i < headers.length; i++) metrics.containsKey(i) ? '---:' : '---']),
+      for (final values in rows.skip(1)) row(values.map(escape)),
+    ].join('\n');
+    return '$output\n';
+  }
 }
 
-class _CodeState extends State<_CodeCard> {
+class AideaDataTable extends StatelessWidget {
+  const AideaDataTable({
+    super.key,
+    required this.data,
+    this.cellSpan,
+    this.alignments = const [],
+    this.highlightedRows = const {},
+    this.startRow = 0,
+    this.rowCount,
+  });
+
+  final AideaTableData data;
+  final InlineSpan Function(int row, int column)? cellSpan;
+  final List<TextAlign> alignments;
+  final Set<int> highlightedRows;
+  final int startRow;
+  final int? rowCount;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.aidea, c = t.colors;
+    final border = (c.isDark ? Colors.white : Colors.black).withValues(alpha: c.isDark ? .16 : .10);
+    final stripe = c.isDark ? const Color(0x08FFFFFF) : const Color(0x063C3228);
+    final rows = data.rows.skip(startRow + 1).take(rowCount ?? data.rows.length);
+    return LayoutBuilder(
+      builder: (context, constraints) => DecoratedBox(
+        position: DecorationPosition.foreground,
+        decoration: BoxDecoration(
+          border: Border.all(color: border, width: .5),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(12),
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            primary: false,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(minWidth: constraints.hasBoundedWidth ? constraints.maxWidth : 0),
+              child: Table(
+                defaultColumnWidth: const IntrinsicColumnWidth(flex: 1),
+                defaultVerticalAlignment: TableCellVerticalAlignment.top,
+                border: TableBorder(horizontalInside: BorderSide(color: c.separator, width: .5)),
+                children: [
+                  for (final (i, row) in [data.headers, ...rows].indexed)
+                    TableRow(
+                      decoration: BoxDecoration(
+                        color: switch (i) {
+                          0 => c.isDark ? const Color(0xFF343437) : const Color(0xFFF3F1ED),
+                          _ when highlightedRows.contains(i - 1) => c.accent.withValues(alpha: .07),
+                          _ when i.isEven => stripe,
+                          _ => c.card,
+                        },
+                      ),
+                      children: [
+                        for (final (j, cell) in row.indexed)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                            child: Text.rich(
+                              cellSpan?.call(i == 0 ? i : i + startRow, j) ?? TextSpan(text: cell),
+                              textAlign: data.metrics.containsKey(j)
+                                  ? TextAlign.right
+                                  : j < alignments.length
+                                  ? alignments[j]
+                                  : TextAlign.start,
+                              style: (i == 0 ? t.typography.caption : t.typography.body).copyWith(
+                                height: 1.45,
+                                fontSize: (i == 0 ? 12 : 13) + (t.touch ? 1 : 0),
+                                fontWeight: i == 0 || j == 0 ? FontWeight.w600 : null,
+                                fontFeatures: AideaTypography.tabularFigures,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class AideaCodeBlock extends StatefulWidget {
+  const AideaCodeBlock(
+    this.source,
+    this.language, {
+    super.key,
+    this.lineNumbers = false,
+    this.showCopy = true,
+  });
+  final bool lineNumbers, showCopy;
+  final String source, language;
+  @override
+  State<AideaCodeBlock> createState() => _CodeState();
+}
+
+class _CodeState extends State<AideaCodeBlock> {
   Timer? reset;
   String label = '复制';
   static final tokens = RegExp(
@@ -187,7 +341,7 @@ class _CodeState extends State<_CodeCard> {
   }
 
   @override
-  void didUpdateWidget(_CodeCard oldWidget) {
+  void didUpdateWidget(AideaCodeBlock oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.source != widget.source) {
       reset?.cancel();
@@ -219,8 +373,9 @@ class _CodeState extends State<_CodeCard> {
         final token = match[0]!;
         final color = switch (token[0]) {
           '/' || '#' => c.labelSecondary,
-          '"' || "'" => c.positive,
-          _ => c.purple,
+          '"' || "'" => c.isDark ? const Color(0xFFFF8A70) : const Color(0xFFB8401B),
+          _ when double.tryParse(token) != null => c.isDark ? const Color(0xFFD9C97C) : c.blue,
+          _ => c.isDark ? const Color(0xFFFF7AB2) : c.purple,
         };
         spans.add(
           TextSpan(
@@ -252,13 +407,14 @@ class _CodeState extends State<_CodeCard> {
                 Expanded(
                   child: Text(widget.language, style: t.typography.caption, overflow: TextOverflow.ellipsis),
                 ),
-                AideaButton(
-                  label,
-                  leading: Icon(label == '已复制' ? LucideIcons.check : LucideIcons.copy),
-                  role: AideaButtonRole.text,
-                  size: AideaSize.small,
-                  onPressed: copy,
-                ),
+                if (widget.showCopy)
+                  AideaButton(
+                    label,
+                    leading: Icon(label == '已复制' ? LucideIcons.check : LucideIcons.copy),
+                    role: AideaButtonRole.text,
+                    size: AideaSize.small,
+                    onPressed: copy,
+                  ),
               ],
             ),
           ),
@@ -266,7 +422,26 @@ class _CodeState extends State<_CodeCard> {
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.all(14),
-            child: Text.rich(TextSpan(children: spans), style: t.typography.mono),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (widget.lineNumbers)
+                  SelectionContainer.disabled(
+                    child: Padding(
+                      padding: const EdgeInsets.only(right: 14),
+                      child: Text(
+                        List.generate(
+                          '\n'.allMatches(widget.source).length + 1,
+                          (i) => '${i + 1}',
+                        ).join('\n'),
+                        textAlign: TextAlign.right,
+                        style: t.typography.mono.copyWith(color: c.labelTertiary),
+                      ),
+                    ),
+                  ),
+                Text.rich(TextSpan(children: spans), style: t.typography.mono),
+              ],
+            ),
           ),
         ],
       ),

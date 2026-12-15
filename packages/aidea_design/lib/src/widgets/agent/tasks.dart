@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
@@ -6,6 +7,7 @@ import '../../tokens/metrics.dart';
 import '../../foundation/action.dart';
 import '../controls/indicators.dart';
 import '../controls/buttons.dart';
+import '../controls/selection.dart';
 import '../surface/materials.dart';
 
 enum AideaTaskStatus {
@@ -304,7 +306,7 @@ class _StepRowState extends State<_StepRow> {
                         ),
                       if (step.tool != null)
                         Container(
-                          constraints: const BoxConstraints(maxWidth: 72),
+                          constraints: const BoxConstraints(maxWidth: 100),
                           padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                           decoration: BoxDecoration(
                             color: waiting ? c.accentTint : c.fillSecondary,
@@ -330,7 +332,14 @@ class _StepRowState extends State<_StepRow> {
                 margin: const EdgeInsets.fromLTRB(30, 2, 0, 8),
                 padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
                 decoration: BoxDecoration(color: c.bgSecondary, borderRadius: BorderRadius.circular(10)),
-                child: SelectableText(step.description!, style: t.typography.caption.copyWith(height: 1.6)),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  spacing: 4,
+                  children: [
+                    Text('技术详情', style: t.typography.caption.copyWith(fontWeight: FontWeight.w600)),
+                    SelectableText(step.description!, style: t.typography.mono.copyWith(height: 1.6)),
+                  ],
+                ),
               ),
           ],
         ),
@@ -341,13 +350,17 @@ class _StepRowState extends State<_StepRow> {
 
 enum AideaDecision { pending, approved, rejected }
 
-class AideaConfirmCard extends StatelessWidget {
+class AideaConfirmCard extends StatefulWidget {
   const AideaConfirmCard({
     super.key,
     required this.title,
     required this.details,
     required this.onDecision,
     this.detailColors = const {},
+    this.longContent = const {},
+    this.command,
+    this.impact,
+    this.undo,
     this.tool,
     this.safetyNote,
     this.onApproveSession,
@@ -356,13 +369,36 @@ class AideaConfirmCard extends StatelessWidget {
   final String title;
   final String? tool, safetyNote;
   final VoidCallback? onApproveSession;
-  final Map<String, String> details;
+  final Map<String, String> details, longContent;
+  final String? command, impact, undo;
   final Map<String, Color> detailColors;
   final ValueChanged<AideaDecision> onDecision;
   final AideaDecision decision;
   @override
+  State<AideaConfirmCard> createState() => _ConfirmCardState();
+}
+
+class _ConfirmCardState extends State<AideaConfirmCard> {
+  bool remember = false;
+
+  @override
+  void didUpdateWidget(AideaConfirmCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.decision != widget.decision ||
+        oldWidget.title != widget.title ||
+        oldWidget.tool != widget.tool ||
+        oldWidget.command != widget.command ||
+        !mapEquals(oldWidget.details, widget.details) ||
+        !mapEquals(oldWidget.longContent, widget.longContent) ||
+        widget.onApproveSession == null) {
+      remember = false;
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final t = context.aidea, c = t.colors, pending = decision == AideaDecision.pending;
+    final t = context.aidea, c = t.colors;
+    final pending = widget.decision == AideaDecision.pending;
     return AideaCard(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
       shadows: pending
@@ -380,7 +416,7 @@ class AideaConfirmCard extends StatelessWidget {
                 Icon(LucideIcons.shieldAlert, color: c.accent, size: t.metrics.smallIcon),
                 Flexible(
                   child: Text(
-                    tool == null ? '需要你的确认' : '需要你确认 · $tool',
+                    widget.tool == null ? '需要你的确认' : '需要你确认 · ${widget.tool}',
                     style: t.typography.caption.copyWith(color: c.accent, fontWeight: FontWeight.w600),
                   ),
                 ),
@@ -391,7 +427,7 @@ class AideaConfirmCard extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(12),
-                color: decision == AideaDecision.approved
+                color: widget.decision == AideaDecision.approved
                     ? c.positive.withValues(alpha: .10)
                     : c.fillSecondary,
               ),
@@ -399,98 +435,200 @@ class AideaConfirmCard extends StatelessWidget {
                 spacing: 8,
                 children: [
                   Icon(
-                    decision == AideaDecision.approved ? LucideIcons.check : LucideIcons.x,
-                    color: decision == AideaDecision.approved ? c.positive : c.labelSecondary,
+                    widget.decision == AideaDecision.approved ? LucideIcons.check : LucideIcons.x,
+                    color: widget.decision == AideaDecision.approved ? c.positive : c.labelSecondary,
                   ),
-                  Text(decision == AideaDecision.approved ? '已批准' : '已拒绝', style: t.typography.control),
+                  Text(
+                    widget.decision == AideaDecision.approved ? '已批准' : '已拒绝',
+                    style: t.typography.control,
+                  ),
                 ],
               ),
             ),
-          Text(title, style: t.typography.heading),
+          Text(widget.title, style: t.typography.heading),
           if (pending) ...[
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-              decoration: BoxDecoration(color: c.bgSecondary, borderRadius: BorderRadius.circular(12)),
-              child: Column(
-                children: [
-                  for (final (i, e) in details.entries.indexed) ...[
-                    if (i > 0) Divider(height: .5, thickness: .5, color: c.separator),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 7),
-                      child: Row(
-                        spacing: 10,
-                        children: [
-                          if (detailColors[e.key] case final color?)
-                            Container(
-                              width: 3,
-                              height: 16,
-                              decoration: BoxDecoration(borderRadius: BorderRadius.circular(2), color: color),
-                            ),
-                          SizedBox(
-                            width: t.touch ? 84 : 72,
-                            child: Text(
-                              e.key,
-                              style: t.typography.caption.copyWith(
-                                color: c.isDark ? c.labelTertiary : c.labelSecondary,
-                                fontFeatures: AideaTypography.tabularFigures,
+            if (widget.details.isNotEmpty)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                decoration: BoxDecoration(color: c.bgSecondary, borderRadius: BorderRadius.circular(12)),
+                child: Column(
+                  children: [
+                    for (final (i, e) in widget.details.entries.indexed) ...[
+                      if (i > 0) Divider(height: .5, thickness: .5, color: c.separator),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 7),
+                        child: Row(
+                          spacing: 10,
+                          children: [
+                            if (widget.detailColors[e.key] case final color?)
+                              Container(
+                                width: 3,
+                                height: 16,
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(2),
+                                  color: color,
+                                ),
+                              ),
+                            SizedBox(
+                              width: t.touch ? 84 : 72,
+                              child: Text(
+                                e.key,
+                                style: t.typography.caption.copyWith(
+                                  color: c.isDark ? c.labelTertiary : c.labelSecondary,
+                                  fontFeatures: AideaTypography.tabularFigures,
+                                ),
                               ),
                             ),
-                          ),
-                          Expanded(
-                            child: SelectableText(
-                              e.value,
-                              style: t.typography.body.copyWith(fontSize: t.touch ? 14 : 12.5),
+                            Expanded(
+                              child: SelectableText(
+                                e.value,
+                                style: t.typography.body.copyWith(fontSize: t.touch ? 14 : 12.5),
+                              ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
-                    ),
+                    ],
                   ],
-                ],
+                ),
               ),
-            ),
-            LayoutBuilder(
-              builder: (context, box) {
-                final actions = Wrap(
-                  alignment: WrapAlignment.end,
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    AideaButton('拒绝', onPressed: () => onDecision(AideaDecision.rejected)),
-                    if (onApproveSession != null) AideaButton('本会话同类放行', onPressed: onApproveSession),
-                    AideaButton(
-                      '批准',
-                      role: AideaButtonRole.primary,
-                      onPressed: () => onDecision(AideaDecision.approved),
-                    ),
-                  ],
-                );
-                final note = Text(
-                  safetyNote ?? '',
-                  style: t.typography.caption.copyWith(color: c.isDark ? c.labelTertiary : c.labelSecondary),
-                );
-                if (safetyNote == null) return Align(alignment: Alignment.centerRight, child: actions);
-                if (onApproveSession != null ||
-                    box.maxWidth < (t.touch ? 340 : 260) ||
-                    MediaQuery.textScalerOf(context).scale(14) > 17) {
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    spacing: 8,
-                    children: [note, actions],
-                  );
-                }
-                return Row(
-                  spacing: 8,
-                  children: [
-                    Expanded(child: note),
-                    actions,
-                  ],
-                );
-              },
+            for (final entry in widget.longContent.entries)
+              _ApprovalArgument(key: ValueKey(entry.key), label: entry.key, value: entry.value),
+            if (widget.command case final command?)
+              _ApprovalArgument(label: '命令', value: command, command: true),
+            for (final line in [
+              if (widget.impact != null) '影响 · ${widget.impact}',
+              if (widget.undo != null) '撤销 · ${widget.undo}',
+            ])
+              Text(line, style: t.typography.caption.copyWith(color: c.labelSecondary)),
+            if (widget.onApproveSession != null)
+              AideaCheckbox(
+                label: '这个对话里，同类操作不再询问',
+                showLabel: true,
+                value: remember,
+                onChanged: (value) => setState(() => remember = value),
+              ),
+            if (widget.safetyNote case final note?)
+              Text(note, style: t.typography.caption.copyWith(color: c.labelSecondary)),
+            Wrap(
+              alignment: WrapAlignment.end,
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                AideaButton('拒绝', onPressed: () => widget.onDecision(AideaDecision.rejected)),
+                AideaButton(
+                  '批准',
+                  role: AideaButtonRole.primary,
+                  onPressed: remember && widget.onApproveSession != null
+                      ? widget.onApproveSession
+                      : () => widget.onDecision(AideaDecision.approved),
+                ),
+              ],
             ),
           ],
         ],
       ),
+    );
+  }
+}
+
+class _ApprovalArgument extends StatefulWidget {
+  const _ApprovalArgument({super.key, required this.label, required this.value, this.command = false});
+  final String label, value;
+  final bool command;
+  @override
+  State<_ApprovalArgument> createState() => _ApprovalArgumentState();
+}
+
+class _ApprovalArgumentState extends State<_ApprovalArgument> {
+  bool expanded = false;
+
+  @override
+  void didUpdateWidget(_ApprovalArgument oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.value != oldWidget.value) expanded = false;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.aidea, c = t.colors;
+    final lines = widget.value.split('\n');
+    final preview = widget.command ? lines.first + (lines.length > 1 ? ' …' : '') : lines.take(4).join('\n');
+    return LayoutBuilder(
+      builder: (context, box) {
+        final style = t.typography.mono.copyWith(height: 1.6);
+        final maxLines = widget.command ? 1 : 4;
+        final painter = TextPainter(
+          text: TextSpan(text: preview, style: style),
+          textDirection: Directionality.of(context),
+          textScaler: MediaQuery.textScalerOf(context),
+          maxLines: maxLines,
+        )..layout(maxWidth: (box.maxWidth - 24).clamp(0.0, double.infinity));
+        final foldable = lines.length > maxLines || painter.didExceedMaxLines;
+        painter.dispose();
+        final text = Text(
+          preview,
+          maxLines: maxLines,
+          overflow: widget.command ? TextOverflow.ellipsis : TextOverflow.clip,
+          style: style,
+        );
+        return DecoratedBox(
+          decoration: BoxDecoration(
+            color: c.code,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: c.hairline, width: .5),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                child: Text(widget.label, style: t.typography.caption),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+                child: expanded || !foldable
+                    ? ConstrainedBox(
+                        constraints: const BoxConstraints(maxHeight: 240),
+                        child: SingleChildScrollView(
+                          primary: false,
+                          child: SelectableText(widget.value, style: style),
+                        ),
+                      )
+                    : widget.command
+                    ? text
+                    : ShaderMask(
+                        blendMode: BlendMode.dstIn,
+                        shaderCallback: (rect) => const LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [Colors.white, Colors.transparent],
+                          stops: [.55, 1],
+                        ).createShader(rect),
+                        child: text,
+                      ),
+              ),
+              if (foldable) ...[
+                Divider(height: .5, thickness: .5, color: c.separator),
+                Semantics(
+                  expanded: expanded,
+                  child: AideaButton(
+                    expanded
+                        ? '收起${widget.label}'
+                        : widget.command
+                        ? '展开完整命令'
+                        : '展开全部 ${lines.length} 行',
+                    leading: Icon(expanded ? LucideIcons.chevronUp : LucideIcons.chevronDown),
+                    role: AideaButtonRole.text,
+                    size: AideaSize.small,
+                    onPressed: () => setState(() => expanded = !expanded),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        );
+      },
     );
   }
 }
