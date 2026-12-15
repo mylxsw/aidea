@@ -44,11 +44,17 @@ class _Thread extends StatelessWidget {
   final ModelDescriptor model;
   final ValueChanged<_Preview?> onPreview;
   final _Preview? preview;
+
   final ValueChanged<String> suggest, onQuote;
   final AgentService agent;
   final String id;
   final VoidCallback account, reauthenticate, start;
   final Widget models;
+  void openPreview(_Preview target) {
+    final current = preview;
+    onPreview(current != null && current.matches(target) ? current : target);
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = session.conversation;
@@ -179,7 +185,7 @@ class _Thread extends StatelessWidget {
     final cost = response?.data['usage']?['wisdomFruit'];
     final idle = !session.busy && session.conversation.status != 'paused';
     final canPrompt = idle && last;
-    void previewAnswer() => onPreview(_Preview.answer(m));
+    void previewAnswer() => openPreview(_Preview.answer(m));
     return AideaMessageActions(
       alwaysVisible: last,
       meta: origin == null
@@ -291,7 +297,7 @@ class _Thread extends StatelessWidget {
             for (final path in parsed.files)
               AideaAttachmentChip(
                 path,
-                onPreview: () => onPreview(_Preview.file(path)),
+                onPreview: () => openPreview(_Preview.file(path)),
               ),
           ]),
           if (parsed.text.isNotEmpty)
@@ -362,7 +368,7 @@ class _Thread extends StatelessWidget {
         selected:
             preview?.path == path &&
             preview?.version?.sequence == version?.sequence,
-        onPressed: () => onPreview(target),
+        onPressed: () => openPreview(target),
       );
     }
   }
@@ -904,10 +910,12 @@ List<AideaTaskStep> taskSteps(Iterable<TimelineEntry> entries, String? status) {
       'declined' || 'skipped' => '已跳过',
       _ => state.label,
     };
+    final tool = proposal['name'] as String?;
     return AideaTaskStep(
       toolSummary(proposal),
       state,
-      tool: toolDisplayName(proposal['name'] as String?),
+      tool: tool,
+      toolLabel: toolDisplayName(tool),
       detail: detail,
       description: [
         if (proposal['name'] case final String name) name,

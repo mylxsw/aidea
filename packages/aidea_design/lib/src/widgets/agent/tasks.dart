@@ -71,13 +71,14 @@ class AideaTaskStep {
     this.status, {
     this.detail,
     this.tool,
+    this.toolLabel,
     this.elapsed,
     this.description,
     this.progress,
   });
   final String title;
   final AideaTaskStatus status;
-  final String? detail, tool, description;
+  final String? detail, tool, toolLabel, description;
   final Duration? elapsed;
 
   /// Fraction of this step alone. The card tracks overall progress separately.
@@ -317,7 +318,7 @@ class _StepRowState extends State<_StepRow> {
                           '${step.elapsed!.inSeconds} 秒',
                           style: t.typography.caption.copyWith(fontFeatures: AideaTypography.tabularFigures),
                         ),
-                      if (step.tool != null)
+                      if ((step.toolLabel ?? step.tool) case final tool?)
                         Container(
                           constraints: const BoxConstraints(maxWidth: 100),
                           padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
@@ -326,7 +327,7 @@ class _StepRowState extends State<_StepRow> {
                             borderRadius: BorderRadius.circular(6),
                           ),
                           child: Text(
-                            step.tool!,
+                            tool,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: t.typography.caption.copyWith(

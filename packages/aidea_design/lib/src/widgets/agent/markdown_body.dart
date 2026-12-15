@@ -310,6 +310,7 @@ class AideaDataTable extends StatelessWidget {
     final t = context.aidea;
     final text = Text.rich(
       cellSpan?.call(row == 0 ? 0 : row + startRow, column) ?? TextSpan(text: cell),
+      softWrap: column != 0,
       textAlign: data.metrics.containsKey(column)
           ? TextAlign.right
           : column < alignments.length
@@ -324,8 +325,9 @@ class AideaDataTable extends StatelessWidget {
     );
     final label = highlightLabel;
     if (column != 0 || !highlightedRows.contains(row - 1) || label == null) return text;
-    return Wrap(
-      crossAxisAlignment: WrapCrossAlignment.center,
+    // A row includes both children in the column's intrinsic width.
+    return Row(
+      mainAxisSize: MainAxisSize.min,
       spacing: 6,
       children: [
         text,

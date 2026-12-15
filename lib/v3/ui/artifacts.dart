@@ -1,7 +1,7 @@
 part of 'desktop.dart';
 
 class _Preview {
-  const _Preview.file(this.path, [this.version]) : answer = null;
+  _Preview.file(this.path, [this.version]) : answer = null;
   _Preview.answer(Message message)
     : path = 'AIdea.md',
       answer = message.text,
@@ -9,6 +9,10 @@ class _Preview {
   final String path;
   final String? answer;
   final ArtifactVersion? version;
+  _DatasetView datasetView = (chart: false, page: 0, metric: null);
+
+  bool matches(_Preview other) =>
+      path == other.path && version == other.version && answer == other.answer;
 }
 
 Future<void> exportMarkdown(BuildContext context, String name, String body) =>
@@ -220,6 +224,22 @@ int? _defaultMetric(AideaTableData table) =>
         .firstOrNull ??
     table.metrics.keys.firstOrNull;
 
+class _DatasetMetric {
+  _DatasetMetric(this.values, {required this.lowerBetter});
+
+  final List<double> values;
+  final bool lowerBetter;
+
+  late final double best = values.reduce(lowerBetter ? math.min : math.max);
+  late final List<int> order = List.generate(values.length, (i) => i)
+    ..sort((a, b) {
+      if (values[a] == values[b]) return a.compareTo(b);
+      return lowerBetter
+          ? values[a].compareTo(values[b])
+          : values[b].compareTo(values[a]);
+    });
+}
+
 class _TableThumbnail extends StatelessWidget {
   const _TableThumbnail(this.table);
   final AideaTableData table;
@@ -227,11 +247,11 @@ class _TableThumbnail extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = context.colors;
     final metric = _defaultMetric(table)!;
-    final values = table.metrics[metric]!.take(5).toList();
-    final max = values.map((value) => value.abs()).reduce(math.max);
-    final best = values.reduce(
-      _lowerBetterMetric(table.headers[metric]) ? math.min : math.max,
+    final series = _DatasetMetric(
+      table.metrics[metric]!,
+      lowerBetter: _lowerBetterMetric(table.headers[metric]),
     );
+    final max = series.values.map((value) => value.abs()).reduce(math.max);
     return ColoredBox(
       color: colors.page,
       child: Padding(
@@ -240,7 +260,8 @@ class _TableThumbnail extends StatelessWidget {
           mainAxisAlignment: MainAxisAlignment.center,
           spacing: 3,
           children: [
-            for (final value in values)
+            for (final value
+                in series.order.take(5).map((i) => series.values[i]))
               FractionallySizedBox(
                 alignment: Alignment.centerLeft,
                 widthFactor: max == 0 ? 0 : value.abs() / max,
@@ -248,7 +269,7 @@ class _TableThumbnail extends StatelessWidget {
                   height: 5,
                   decoration: BoxDecoration(
                     borderRadius: BorderRadius.circular(3),
-                    color: value == best
+                    color: value == series.best
                         ? colors.accent
                         : colors.blue.withValues(alpha: .55),
                   ),
@@ -417,9 +438,13 @@ class _ArtifactDataset extends StatelessWidget {
         .where((item) => !table.metrics.containsKey(item.$1))
         .firstOrNull
         ?.$1;
-    final lowerBetter =
-        metric != null && _lowerBetterMetric(table.headers[metric]);
-    final best = values?.reduce(lowerBetter ? math.min : math.max);
+    final series = values == null
+        ? null
+        : _DatasetMetric(
+            values,
+            lowerBetter: _lowerBetterMetric(table.headers[metric!]),
+          );
+    final best = series?.best;
     final min = values?.fold(0.0, math.min) ?? 0;
     final max = values?.fold(0.0, math.max) ?? 0;
     // Normalize before subtracting to avoid overflowing near double.maxFinite.
@@ -433,15 +458,9 @@ class _ArtifactDataset extends StatelessWidget {
     final pageCount = (count + _pageSize - 1) ~/ _pageSize;
     final page = requestedPage.clamp(0, math.max(0, pageCount - 1)).toInt();
     final first = page * _pageSize;
-    final order = List.generate(count, (i) => i);
-    if (chart && values != null) {
-      order.sort((a, b) {
-        final rank = lowerBetter
-            ? values[a].compareTo(values[b])
-            : values[b].compareTo(values[a]);
-        return rank == 0 ? a.compareTo(b) : rank;
-      });
-    }
+    final order = chart && series != null
+        ? series.order
+        : List.generate(count, (i) => i);
     final visible = order.skip(first).take(_pageSize).toList();
     final winners = {
       if (values != null)
@@ -509,7 +528,7 @@ class _ArtifactDataset extends StatelessWidget {
                     Align(
                       alignment: Alignment.centerLeft,
                       child: Text(
-                        lowerBetter ? '暖橙色 · 指标最低' : '暖橙色 · 指标最高',
+                        series!.lowerBetter ? '暖橙色 · 指标最低' : '暖橙色 · 指标最高',
                         style: context.type.caption,
                       ),
                     ),
@@ -681,7 +700,6 @@ class _ArtifactPreviewState extends State<_ArtifactPreview> {
 
   late Future<_Disk> disk = read();
   Artifact? observedArtifact;
-  _DatasetView datasetView = (chart: false, page: 0, metric: null);
 
   @override
   void initState() {
@@ -695,9 +713,6 @@ class _ArtifactPreviewState extends State<_ArtifactPreview> {
     final artifact = widget.conversation.artifacts[path];
     final previous = oldWidget.target.version;
     final selected = widget.target.version;
-    if (previous != selected) {
-      datasetView = (chart: false, page: 0, metric: null);
-    }
     // History is immutable. Revalidate the live file on updates and returns to 当前.
     if (selected == null &&
         (previous != null || artifact != observedArtifact)) {
@@ -784,7 +799,7 @@ class _ArtifactPreviewState extends State<_ArtifactPreview> {
               ? ReportSeries.parse(body)
               : null;
           final dataset = series == null ? table : null;
-          final heading = !markdown || body == null
+          final heading = series == null || body == null
               ? null
               : RegExp(r'^# +([^\r\n]+)\r?\n').firstMatch(body);
           final copyLabel = dataset != null || markdown ? '复制为 Markdown' : '复制';
@@ -802,8 +817,11 @@ class _ArtifactPreviewState extends State<_ArtifactPreview> {
                 subtitle: file ? '$label · $status' : status,
                 versions: [...versions.keys, if (!match && file) diskLabel],
                 version: label,
-                onVersionChanged: (v) =>
-                    widget.select(_Preview.file(path, versions[v])),
+                onVersionChanged: (v) {
+                  if (v != label) {
+                    widget.select(_Preview.file(path, versions[v]));
+                  }
+                },
                 copyTooltip: copyLabel,
                 onCopyMarkdown: body == null
                     ? null
@@ -850,16 +868,17 @@ class _ArtifactPreviewState extends State<_ArtifactPreview> {
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         spacing: gap,
                         children: [
-                          if (heading != null && dataset == null)
+                          if (series != null && heading != null)
                             Text(title, style: context.type.title),
                           if (series != null) series.summary(context),
                           if (dataset != null)
                             _ArtifactDataset(
                               dataset,
                               title: dataset.title,
-                              view: datasetView,
-                              onChanged: (value) =>
-                                  setState(() => datasetView = value),
+                              view: widget.target.datasetView,
+                              onChanged: (value) => setState(
+                                () => widget.target.datasetView = value,
+                              ),
                               onQuote: widget.onQuote,
                             )
                           else if (body == null)
@@ -872,9 +891,9 @@ class _ArtifactPreviewState extends State<_ArtifactPreview> {
                             const Text('空文件')
                           else if (markdown)
                             AideaMarkdownBody(
-                              heading == null
-                                  ? body
-                                  : body.substring(heading.end).trimLeft(),
+                              series != null && heading != null
+                                  ? body.substring(heading.end)
+                                  : body,
                               onQuote: widget.onQuote,
                             )
                           else

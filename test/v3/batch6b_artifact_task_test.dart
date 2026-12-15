@@ -59,7 +59,8 @@ void main() {
         }),
       ];
       final step = taskSteps(entries, 'completed').single;
-      expect(step.tool, '终端命令');
+      expect(step.tool, 'run_command');
+      expect(step.toolLabel, '终端命令');
       expect(step.title, '运行命令');
       expect(step.detail, '已跳过 · 脚本创建已被拒绝');
       expect(step.description, contains('run_command'));
