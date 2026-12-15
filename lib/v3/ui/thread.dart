@@ -137,6 +137,8 @@ class _Thread extends StatelessWidget {
           ],
           for (final item in session.approvals) approval(context, item),
           if (!session.busy && c.status == 'paused') question(context),
+          if (session.capabilityWarning case final warning?)
+            AideaCard(child: Text(warning)),
           if (!session.busy && (error != null || failed != null))
             AideaCard(
               child: Column(

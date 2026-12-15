@@ -347,6 +347,7 @@ class AgentSession extends ChangeNotifier {
   String? get requestId => _request;
   bool get busy => _queued != null || _done != null;
   String? error;
+  String? capabilityWarning;
   FailedRequest? _failure;
   String? _draftHead;
   final _unsent = <String, (FailedRequest, String?, String?)>{};
@@ -747,7 +748,7 @@ class AgentSession extends ChangeNotifier {
     final token = _cancel = Cancellation();
     final request = _request = newId();
     notifyListeners();
-    LocalCapabilities? local;
+    TurnCapabilities? local;
     String? targetRequest;
     try {
       // Both credential stores can yield to a peer editing settings. Even if
@@ -798,10 +799,15 @@ class AgentSession extends ChangeNotifier {
         error = _configurationError(model);
         return null;
       }
+      capabilityWarning = null;
+      if (local.unavailable.isNotEmpty) {
+        capabilityWarning =
+            '部分 MCP 服务不可用（${local.unavailable.join('、')}），请检查服务器配置和凭据。其余功能可用。';
+      }
       _private = {
         client.key,
         ...client.credentialValues,
-        ...local.environment.values,
+        ...local.privateValues,
         router.account.api.sessionToken() ?? '',
       }..remove('');
       // Harness deduplicates submit IDs. The checkpoint, not a reused

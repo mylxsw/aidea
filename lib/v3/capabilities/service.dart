@@ -67,6 +67,76 @@ class _EnabledSkills implements SkillSource {
   }
 }
 
+/// Harness binds a process environment to a LocalCapabilities instance.
+/// Share the workspace policy, never the environment or the transport pool.
+class TurnCapabilities {
+  TurnCapabilities(this.host, this.servers, this.unavailable);
+  final LocalCapabilities host;
+  final Map<String, LocalCapabilities> servers;
+  final List<String> unavailable;
+  SkillSource? get skillSource => host.skillSource;
+  Future<List<Json>> catalog(HarnessPolicy gate) => host.catalog(gate);
+  Map<String, String> get environment =>
+      servers.length == 1 ? servers.values.single.environment : const {};
+  Iterable<String> get privateValues =>
+      servers.values.expand((s) => s.environment.values);
+
+  Future<void> close() async {
+    await Future.wait([
+      if (skillSource case final _EnabledSkills source) source.files.close(),
+      host.close(),
+      for (final server in servers.values) server.close(),
+    ]);
+  }
+
+  Map<String, Tool> tools(HarnessPolicy gate) {
+    // The host handles Skills and the capability inventory only. Bind both
+    // permission resolution and execution to the same server-specific tool.
+    final tools = host.tools(gate);
+    if (servers.isEmpty) return tools;
+    final bySource = <String, Map<String, Tool>>{};
+    final refreshers = <Future<Map<String, Tool>> Function()>[];
+    for (final entry in servers.entries) {
+      bySource['mcp:${entry.key}'] = entry.value.tools(gate);
+      if (gate.refreshConnectedTools case final refresh?) {
+        refreshers.add(refresh);
+      }
+    }
+    gate.refreshConnectedTools = () async {
+      final connected = <String, Tool>{};
+      for (final refresh in refreshers) {
+        connected.addAll(await refresh());
+      }
+      return connected;
+    };
+    for (final name in ['mcp_discover', 'mcp_invoke']) {
+      final original = tools[name];
+      if (original == null) continue;
+      Tool select(Json args) {
+        final id = args['id'];
+        if (id is! String) throw ToolFailure('invalidArguments');
+        final source = name == 'mcp_invoke'
+            ? id.split(':').take(2).join(':')
+            : id;
+        return bySource[source]?[name] ??
+            (throw ToolFailure('unknownCapability'));
+      }
+
+      tools[name] = Tool(
+        original.execute,
+        schema: original.schema,
+        modelSchema: original.modelSchema,
+        meta: original.meta,
+        discoveryRoles: original.discoveryRoles,
+        credentialValues: () => privateValues,
+        resolveCapability: (args) => select(args).resolveCapability!(args),
+        start: (args, context) => select(args).start!(args, context),
+      );
+    }
+    return tools;
+  }
+}
+
 class CapabilityService {
   CapabilityService(this.settings, this._store, this.home, this.support);
   final V3SettingsStore settings;
@@ -255,51 +325,60 @@ class CapabilityService {
     return false;
   }
 
-  Future<Map<String, String>> _env(Iterable<McpServer> servers) async {
+  Future<Map<String, String>> _env(McpServer server) async {
+    server.toJson();
     final env = <String, String>{};
-    for (final s in servers) {
-      s.toJson();
-      for (final key in s.secretEnv) {
-        final value = await _store.read(_key(s, key));
-        if (value == null || value.isEmpty) throw StateError('请配置 MCP 密钥');
-        if (env.containsKey(key) && env[key] != value) {
-          throw StateError('不同 MCP 密钥请使用不同环境变量名');
-        }
-        env[key] = value;
-      }
+    for (final key in server.secretEnv) {
+      final value = await _store.read(_key(server, key));
+      if (value == null || value.isEmpty) throw StateError('请配置 MCP 密钥');
+      env[key] = value;
     }
     return env;
   }
 
-  Future<LocalCapabilities> open(Directory workspace) async {
-    final servers = settings.servers.where((s) => s.enabled).toList();
-    final env = await _env(servers);
+  Future<TurnCapabilities> open(Directory workspace) async {
     final dirs = _dirs(workspace);
     final disabled = settings.disabledSkills;
-    return LocalCapabilities(
-      {
-        'mcp': {for (final s in servers) s.id: s.source},
-      },
-      environment: env,
-      skillDirectories: dirs,
-      skillSource: disabled.isEmpty
-          ? null
-          : _EnabledSkills(
-              LocalCapabilities({}, environment: env, skillDirectories: dirs),
-              disabled,
-            ),
+    final servers = <String, LocalCapabilities>{};
+    final sources = <String, Json>{};
+    final unavailable = <String>[];
+    for (final s in settings.servers.where((s) => s.enabled)) {
+      try {
+        final env = await _env(s);
+        servers[s.id] = LocalCapabilities({
+          'mcp': {s.id: s.source},
+        }, environment: env);
+        sources[s.id] = s.source;
+      } catch (_) {
+        // Do not leak a keychain exception or prevent unrelated model calls.
+        unavailable.add(s.id);
+      }
+    }
+    return TurnCapabilities(
+      LocalCapabilities(
+        {'mcp': sources},
+        environment: const {},
+        skillDirectories: dirs,
+        skillSource: disabled.isEmpty
+            ? null
+            : _EnabledSkills(
+                LocalCapabilities(
+                  {},
+                  environment: const {},
+                  skillDirectories: dirs,
+                ),
+                disabled,
+              ),
+      ),
+      servers,
+      unavailable,
     );
   }
 
-  Future<void> release(LocalCapabilities local) async {
-    if (local.skillSource case final _EnabledSkills source) {
-      await source.files.close();
-    }
-    await local.close();
-  }
+  Future<void> release(TurnCapabilities local) => local.close();
 
   PolicyOptions policy(
-    LocalCapabilities local,
+    TurnCapabilities local,
     Future<String> Function(Json) decide,
     Json model,
   ) {
@@ -411,7 +490,7 @@ class CapabilityService {
     try {
       server.toJson();
       final env = draft.isEmpty
-          ? await _env([server])
+          ? await _env(server)
           : {
               for (final k in server.secretEnv)
                 k: draft[k] ?? (throw StateError('请填写密钥')),
