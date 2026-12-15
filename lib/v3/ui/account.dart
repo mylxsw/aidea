@@ -378,8 +378,9 @@ class _AccountState extends State<_Account> {
                         final epoch = account.sessionEpoch;
                         if (!await _confirmLogout(context) ||
                             !mounted ||
-                            account.sessionEpoch != epoch)
+                            account.sessionEpoch != epoch) {
                           return;
+                        }
                         await account.logout();
                         mode = AideaAuthMode.account;
                         rows = [];

@@ -222,8 +222,9 @@ class V3SettingsStore extends ChangeNotifier {
     if (!current.official &&
         providers.any(
           (p) => p.id == current.provider && !p.allowsChat(current.id),
-        ))
+        )) {
       return null;
+    }
     return current;
   }
 

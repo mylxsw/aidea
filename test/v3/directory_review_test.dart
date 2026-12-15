@@ -59,6 +59,43 @@ void main() {
     );
   });
 
+  for (final rejected in [true, false]) {
+    testWidgets(
+      'manual entry cannot bypass a blocked or inactive ID, rejected=$rejected',
+      (t) async {
+        final f = Fixture();
+        await io(t, () async {
+          await f.start(login: false);
+          f.server.listen((request) async {
+            request.response.write(
+              jsonEncode({
+                'data': [
+                  {'id': 'alpha', 'is_chat': !rejected},
+                ],
+              }),
+            );
+            await request.response.close();
+          });
+        });
+        await addProvider(t, f);
+        await press(t, '连接并获取模型');
+        await ui.flush(
+          t,
+          () => find.textContaining('连接成功').evaluate().isNotEmpty,
+        );
+        await tap(t, '没找到？手动补充模型 ID');
+        await t.enterText(find.byKey(const ValueKey('模型 ID')), 'alpha');
+        await tap(t, '添加模型');
+        expect(find.text(rejected ? '该模型不支持对话' : '模型已存在'), findsOneWidget);
+        await press(t, '保存');
+        await ui.flush(t, () => find.text('请至少选择一个模型').evaluate().isNotEmpty);
+        expect(f.app.settings.customModels, isEmpty);
+        expect(f.app.settings.providers, isEmpty);
+        expect(f.memory.data, isEmpty);
+        await t.pumpWidget(const SizedBox());
+      },
+    );
+  }
   for (final scenario in [
     'mixed',
     'reverse',

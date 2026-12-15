@@ -290,8 +290,9 @@ class _TasksState extends State<_Tasks> {
               compact &&
                   (status == AideaTaskStatus.failed ||
                       status == AideaTaskStatus.done &&
-                          (groups[status]?.length ?? 0) >= 3))
+                          (groups[status]?.length ?? 0) >= 3)) {
             continue;
+          }
           void openTask() => widget.select(info.id);
           final confirm = status == AideaTaskStatus.waitingConfirm;
           final current = i == 0 && live != null && active != null;
