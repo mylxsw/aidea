@@ -363,6 +363,59 @@ class _AccountState extends State<_Account> {
   );
 }
 
+class _PendingDeletion extends StatefulWidget {
+  const _PendingDeletion(this.name);
+  final String name;
+  @override
+  State<_PendingDeletion> createState() => _PendingDeletionState();
+}
+
+class _PendingDeletionState extends State<_PendingDeletion> {
+  late final Timer timer;
+  int seconds = 8;
+  @override
+  void initState() {
+    super.initState();
+    timer = Timer.periodic(const Duration(seconds: 1), (t) {
+      if (seconds > 1) {
+        setState(() => seconds--);
+      } else {
+        t.cancel();
+        if (ModalRoute.of(context)?.isCurrent == true) {
+          Navigator.pop(context, true);
+        }
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    timer.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(
+    mainAxisSize: MainAxisSize.min,
+    spacing: gap,
+    children: [
+      Text('${widget.name} 将在 $seconds 秒后删除'),
+      const Text('删除后使用此 Key 的应用将无法访问，且不可恢复。'),
+      Row(
+        mainAxisAlignment: MainAxisAlignment.end,
+        children: [
+          AideaButton('立即删除', onPressed: () => Navigator.pop(context, true)),
+          AideaButton(
+            '撤销',
+            role: AideaButtonRole.primary,
+            onPressed: () => Navigator.pop(context, false),
+          ),
+        ],
+      ),
+    ],
+  );
+}
+
 class _AccountSettings extends StatefulWidget {
   const _AccountSettings(this.app, this.tab, this.byok, {super.key});
   final V3AppServices app;
@@ -377,6 +430,23 @@ class _AccountSettingsState extends State<_AccountSettings> {
   final name = TextEditingController();
   final input = TextEditingController(), code = TextEditingController();
   bool creating = false, managing = false;
+  bool expanded = false, checking = false;
+  String? release, updateError;
+  Future<void> checkRelease() async {
+    if (checking) return;
+    setState(() {
+      checking = true;
+      release = updateError = null;
+    });
+    try {
+      release = await widget.app.latestRelease();
+    } catch (e) {
+      updateError = e is StateError ? e.message : '检查失败，请检查网络';
+    } finally {
+      if (mounted) setState(() => checking = false);
+    }
+  }
+
   String? action, verification;
 
   void manage(String? next) => setState(() {
@@ -566,6 +636,7 @@ class _AccountSettingsState extends State<_AccountSettings> {
             LucideIcons.trash2,
             tooltip: '删除',
             onPressed: () => guard(context, () async {
+              final epoch = account.sessionEpoch;
               if (await showAideaDialog(
                         context,
                         title: '删除 API Key？',
@@ -577,8 +648,18 @@ class _AccountSettingsState extends State<_AccountSettings> {
                   !mounted) {
                 return;
               }
+              if (await modal<bool>(context, _PendingDeletion(k.name)) !=
+                      true ||
+                  !mounted ||
+                  epoch != account.sessionEpoch ||
+                  !account.signedIn) {
+                return;
+              }
               await account.api.deleteAPIKey(id: k.id);
-              if (mounted) keys();
+              if (mounted && epoch == account.sessionEpoch) {
+                AideaHudOverlay.of(context).show('API Key 已删除');
+                keys();
+              }
             }),
           ),
         ),
@@ -672,23 +753,131 @@ class _AccountSettingsState extends State<_AccountSettings> {
           spacing: gap,
           children: [
             AideaButtonListItem(
-              '账户服务',
-              subtitle: account.signedIn ? (account.error ?? '已登录') : '未登录',
-              trailing: account.signedIn
-                  ? AideaButton('刷新', onPressed: account.refresh)
-                  : null,
+              '服务状态',
+              value: account.error ?? (account.signedIn ? '已登录' : '未登录'),
+              chevron: true,
+              onPressed: () => setState(() => expanded = !expanded),
+            ),
+            if (expanded) ...[
+              AideaButtonListItem(
+                '账户服务',
+                subtitle: account.signedIn ? (account.error ?? '已登录') : '未登录',
+                trailing: account.signedIn
+                    ? AideaButton('刷新', onPressed: account.refresh)
+                    : null,
+              ),
+              AideaButtonListItem(
+                '本地模型目录',
+                value: '${app.settings.catalog.length} 个',
+                trailing: account.signedIn
+                    ? AideaButton(
+                        '更新目录',
+                        onPressed: () => guard(context, () async {
+                          await app.models.refreshCatalog();
+                        }),
+                      )
+                    : null,
+              ),
+              for (final server in app.settings.servers)
+                AideaButtonListItem(
+                  server.id,
+                  value: !server.enabled
+                      ? '已停用'
+                      : app.settings.loginRequired(server.id)
+                      ? '需要登录'
+                      : '已启用 · 在 MCP 页探测',
+                ),
+              AideaButtonListItem(
+                '工作区权限',
+                value: '${app.failedDirectories.value.length} 项异常',
+              ),
+            ],
+            AideaButtonListItem(
+              '清除缓存',
+              subtitle:
+                  '图片与预览 · ${(PaintingBinding.instance.imageCache.currentSizeBytes / 1048576).toStringAsFixed(1)} MB',
+              trailing: AideaButton(
+                '清除',
+                onPressed: () {
+                  PaintingBinding.instance.imageCache.clear();
+                  setState(() {});
+                  AideaHudOverlay.of(context).show('已清除图片缓存');
+                },
+              ),
             ),
             AideaButtonListItem(
-              '本地模型目录',
-              value: '${app.settings.catalog.length} 个',
-              trailing: account.signedIn
-                  ? AideaButton(
-                      '更新目录',
-                      onPressed: () => guard(context, () async {
-                        await app.models.refreshCatalog();
+              '检查更新',
+              subtitle:
+                  '当前 ${account.api.version} · ${updateError ?? (release == null ? "GitHub Releases" : "最新发布 $release")}',
+              trailing: AideaButton(
+                release == null ? '检查' : '查看发布页',
+                loading: checking,
+                onPressed: release == null
+                    ? checkRelease
+                    : () => guard(context, () async {
+                        if (await MacSecretStore.channel.invokeMethod<bool>(
+                              'releases',
+                            ) !=
+                            true) {
+                          throw StateError('无法打开发布页');
+                        }
                       }),
-                    )
-                  : null,
+              ),
+            ),
+            Text('故障诊断', style: context.type.heading),
+            AideaButtonListItem(
+              '错误日志',
+              subtitle: '本次启动 · 账户和会话',
+              chevron: true,
+              onPressed: () {
+                final logs = [
+                  ...account.errors,
+                  for (final info in app.agent.sessions)
+                    if (app.agent.loaded(info.id)?.error != null)
+                      '会话请求失败，请查看对应会话',
+                ];
+                modal<void>(
+                  context,
+                  SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      spacing: gap,
+                      children: [
+                        const Text('错误日志'),
+                        if (logs.isEmpty) const Text('暂无错误'),
+                        for (final line in logs) Text(line),
+                        AideaButton(
+                          '返回',
+                          onPressed: () => Navigator.pop(context),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+            AideaButtonListItem(
+              '重置系统设置',
+              subtitle: '恢复通用偏好与面板布局',
+              danger: true,
+              onPressed: () => guard(context, () async {
+                if (await showAideaDialog(
+                          context,
+                          title: '恢复默认设置？',
+                          message: '清除图片缓存并重置通用偏好和面板。保留对话、工作区、服务商、授权与凭据。',
+                          confirm: '重置',
+                          danger: true,
+                        ) !=
+                        true ||
+                    !context.mounted) {
+                  return;
+                }
+                await app.settings.resetPreferences();
+                PaintingBinding.instance.imageCache.clear();
+                if (context.mounted) {
+                  AideaHudOverlay.of(context).show('已恢复默认设置');
+                }
+              }),
             ),
             SelectableText(report),
             AideaButton(

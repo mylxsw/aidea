@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -91,6 +92,17 @@ class V3AppServices {
   final CapabilityService capabilities;
   final AgentService agent;
   final ReplyHistoryWriter? _replyHistoryWriter;
+
+  Future<String> latestRelease() async {
+    final response = await _http
+        .get(Uri.https('api.github.com', '/repos/mylxsw/aidea/releases/latest'))
+        .timeout(const Duration(seconds: 12));
+    if (response.statusCode == 404) throw StateError('暂无公开发布版本');
+    if (response.statusCode != 200) throw StateError('暂时无法检查更新');
+    final tag = jsonDecode(response.body)['tag_name'];
+    if (tag is! String || tag.isEmpty) throw StateError('版本信息不可用');
+    return tag;
+  }
 
   bool get canEditReplies => _replyHistoryWriter != null;
 

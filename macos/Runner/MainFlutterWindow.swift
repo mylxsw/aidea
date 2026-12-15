@@ -191,6 +191,10 @@ private func handleStorage(_ call: FlutterMethodCall, result: @escaping FlutterR
     result(nil)
     return
   }
+  if call.method == "releases", let url = URL(string: "https://github.com/mylxsw/aidea/releases/latest") {
+    result(NSWorkspace.shared.open(url))
+    return
+  }
   if call.method == "openMcpLogin", let address = call.arguments as? String,
      let url = URL(string: address), url.scheme == "https", url.path == "/authorize",
      url.user == nil, url.password == nil, url.host != nil {

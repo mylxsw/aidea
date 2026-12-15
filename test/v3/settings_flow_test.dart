@@ -10,6 +10,57 @@ import 'review_r2_test.dart' show io, press;
 import 'review_regression_test.dart' as ui;
 
 void main() {
+  testWidgets('deferred key deletion allows undo, then commits only once', (
+    t,
+  ) async {
+    final f = Fixture();
+    await io(t, () => ui.start(f));
+    await ui.mount(t, f);
+    await t.tap(find.byTooltip('设置'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('AIdea API Key'));
+    await t.pumpAndSettle();
+    for (final undo in [true, false]) {
+      await t.tap(find.byTooltip('删除').last);
+      await t.pumpAndSettle();
+      await t.tap(find.text('删除').last);
+      await t.pumpAndSettle();
+      expect(find.text('撤销'), findsOneWidget);
+      expect(f.deletedKeys, 0);
+      if (undo) await t.tap(find.text('撤销'));
+      for (var i = 0; i < 9; i++) {
+        await t.pump(const Duration(seconds: 1));
+      }
+      await t.pumpAndSettle();
+      expect(f.deletedKeys, undo ? 0 : 1);
+    }
+    await t.pumpWidget(const SizedBox());
+  });
+  test(
+    'diagnostics use public releases, bounded errors and non-destructive reset',
+    () async {
+      final f = Fixture();
+      await f.start();
+      expect(await f.app.latestRelease(), 'v3.1.0');
+      f.offline = true;
+      await f.app.account.refresh();
+      expect(f.app.account.errors.single, contains('账户信息刷新失败'));
+      final s = f.app.settings;
+      await s.save(
+        modifierSend: true,
+        workspace: f.work.path,
+        panels: {'test': true},
+        disabledTools: {'read_file'},
+      );
+      await s.resetPreferences();
+      await f.app.dispose();
+      await f.boot();
+      expect(f.app.settings.modifierSend, isFalse);
+      expect(f.app.settings.panels, isEmpty);
+      expect(f.app.settings.disabledTools, contains('read_file'));
+      expect(f.app.account.signedIn, isTrue);
+    },
+  );
   testWidgets('settings: daily usage, detail and diagnostic report', (t) async {
     final f = Fixture();
     await io(t, () => ui.start(f));

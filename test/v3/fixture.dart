@@ -29,6 +29,7 @@ class Fixture {
   late HttpServer server;
   late V3AppServices app;
   String get url => 'http://127.0.0.1:${server.port}';
+  int deletedKeys = 0;
   bool offline = false;
   List<Map<String, Object>>? modelResponse;
   Future<void> start({bool login = true}) async {
@@ -49,6 +50,13 @@ class Fixture {
       secrets: memory,
       apiBaseUrl: url,
       client: MockClient((r) async {
+        if (r.method == 'DELETE' && r.url.path == '/v1/api-keys/1') {
+          deletedKeys++;
+        }
+        if (r.url.host == 'api.github.com') {
+          expect(r.headers.containsKey('Authorization'), isFalse);
+          return http.Response('{"tag_name":"v3.1.0"}', 200);
+        }
         if (offline) return http.Response('', 503);
         final path = r.url.path;
         if (path.startsWith('/v1/users/')) {

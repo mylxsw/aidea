@@ -149,19 +149,21 @@ class V3SettingsStore extends ChangeNotifier {
   });
   bool loginRequired(String id) =>
       (_data['mcpLogin'] as List? ?? []).contains(id);
-  Future<void> recordLogin(McpServer server, bool required) =>
-      _file.update((j) {
-        final rows = (j['servers'] as List? ?? []).cast<Json>();
-        if (!rows.any((row) => jsonEncode(row) == jsonEncode(server.toJson())))
-          return;
-        final ids = Set<String>.from(j['mcpLogin'] ?? []);
-        if (required) {
-          ids.add(server.id);
-        } else {
-          ids.remove(server.id);
-        }
-        j['mcpLogin'] = ids.toList();
-      });
+  Future<void> recordLogin(McpServer server, bool required) => _file.update((
+    j,
+  ) {
+    final rows = (j['servers'] as List? ?? []).cast<Json>();
+    if (!rows.any((row) => jsonEncode(row) == jsonEncode(server.toJson()))) {
+      return;
+    }
+    final ids = Set<String>.from(j['mcpLogin'] ?? []);
+    if (required) {
+      ids.add(server.id);
+    } else {
+      ids.remove(server.id);
+    }
+    j['mcpLogin'] = ids.toList();
+  });
   Future<McpServer?> replaceServer(
     String id,
     McpServer? next, {
@@ -269,6 +271,19 @@ class V3SettingsStore extends ChangeNotifier {
       _list('catalog', ModelDescriptor.fromJson);
   List<ModelDescriptor> get customModels =>
       _list('customModels', ModelDescriptor.fromJson);
+
+  Future<void> resetPreferences() => _file.update((j) {
+    for (final key in [
+      'appearance',
+      'modifierSend',
+      'showThinking',
+      'completionAlerts',
+      'reducedTransparency',
+      'panels',
+    ]) {
+      j.remove(key);
+    }
+  });
 
   Future<void> save({
     Appearance? appearance,
