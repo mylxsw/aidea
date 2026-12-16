@@ -32,6 +32,24 @@ void main() {
     'BAAI/bge-reranker-v2-m3',
     'jina-reranker-v2-base-multilingual',
     'gemini-2.5-flash-preview-tts',
+    'qwen3-tts-flash',
+    'Qwen/Qwen3-TTS-Flash-2025-11-27',
+    'qwen3-tts-vc-realtime-2026-01-15',
+    'qwen3-asr-flash-2025-09-08',
+    'qwen3-asr-flash-filetrans',
+    'qwen3-tts-12hz-1.7b-customvoice',
+    'qwen-audio-3.1-tts-plus',
+    'qwen-image-edit-plus',
+    'qwen3-vl-rerank',
+    'qwen3.7-text-embedding',
+    'paraformer-realtime-v2',
+    'cosyvoice-v3-flash',
+    'veo-3.1-generate-preview',
+    'sora-2-pro',
+    'doubao-seedream-4-5-251128',
+    'doubao-embedding-vision-251215',
+    'glm-asr-2512',
+    'speech-2.8-hd',
   ];
   test(
     'family exclusions outrank positive claims but preserve private aliases',
@@ -40,6 +58,9 @@ void main() {
         'my-embedding-chat',
         'private/gpt-4o-mini-tts-chat',
         'whispering',
+        'private/qwen3-tts-flash-chat',
+        'qwen3-omni-flash',
+        'qwen3-asr-assistant',
         'gpt-4o-audio-preview',
         'my-rerank-v3',
         'gpt-5',
@@ -173,6 +194,96 @@ void main() {
           ],
         );
       });
+    }
+  }
+
+  test('only pre-preference snapshots migrate all inactive rows', () {
+    final data = ModelProviderConfig(
+      'custom',
+      'https://example.com',
+      inactive: ['new'],
+      disabledByUser: [],
+    ).toJson();
+    expect(ModelProviderConfig.fromJson(data).disabledByUser, isEmpty);
+    data.remove('disabledByUser');
+    expect(ModelProviderConfig.fromJson(data).disabledByUser, ['new']);
+  });
+
+  for (final provider in ['openai', 'custom']) {
+    for (final denied in [true, false]) {
+      testWidgets(
+        'keep opt-out and manual source across restart / $provider / denied=$denied',
+        (t) async {
+          final f = Fixture();
+          await io(t, () async {
+            await f.start(login: false);
+            final m = ModelDescriptor(provider, 'gpt-5');
+            await f.app.settings.save(
+              workspace: f.work.path,
+              providers: [
+                ModelProviderConfig(
+                  provider,
+                  '${f.url}/v1',
+                  displayName: 'Review',
+                  inactive: ['gpt-5-mini'],
+                  manual: ['gpt-5-mini'],
+                ),
+              ],
+              customModels: [m],
+              model: m,
+            );
+            f.server.listen((r) async {
+              final interim = r.uri.path.startsWith('/gap/');
+              r.response.write(
+                jsonEncode({
+                  'data': [
+                    {'id': 'gpt-5'},
+                    {'id': 'qwen3-tts-flash'},
+                    if (!interim || denied)
+                      {'id': 'gpt-5-mini', 'is_chat': !interim},
+                  ],
+                }),
+              );
+              await r.response.close();
+            });
+          });
+          for (final path in ['gap', 'full']) {
+            await open(t, f, '模型与服务商');
+            await tap(t, 'Review');
+            await t.enterText(
+              find.byKey(const ValueKey('Base URL')),
+              '${f.url}/$path',
+            );
+            for (var i = 0; i < 2; i++) {
+              await press(t, '同步模型列表');
+              await t.pump();
+              await ui.flush(
+                t,
+                () => find.textContaining('连接成功').evaluate().isNotEmpty,
+              );
+              expect(find.text('qwen3-tts-flash'), findsNothing);
+            }
+            await press(t, '保存');
+            await ui.flush(t, () => find.text('保存').evaluate().isEmpty);
+            await t.pumpWidget(const SizedBox());
+            await io(t, () async {
+              await f.app.dispose();
+              await f.boot();
+            });
+            final s = f.app.settings;
+            final p = s.providers.single;
+            expect(p.baseUrl, endsWith('/$path'));
+            expect(p.disabledByUser, ['gpt-5-mini']);
+            expect(p.manual, ['gpt-5-mini']);
+            expect(
+              p.inactive,
+              path == 'gap' && denied ? isEmpty : ['gpt-5-mini'],
+            );
+            expect(s.customModels.single.id, 'gpt-5');
+            expect(s.model?.id, 'gpt-5');
+          }
+        },
+      );
     }
   }
 }

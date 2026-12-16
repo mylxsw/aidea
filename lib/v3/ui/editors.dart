@@ -39,7 +39,7 @@ class _EditorState extends State<_Editor> {
         s.customModels.where((m) => m.provider == old!.id).map((m) => m.id),
       );
       ids.addAll([...enabled, ...old!.inactive.where(old!.allowsChat)]);
-      manualIds.addAll(old!.manual.where(ids.contains));
+      manualIds.addAll(old!.manual.where((id) => !knownNonChat(id)));
       legacyIds.addAll(
         (old!.legacy ?? ids)
             .where(ids.contains)
@@ -144,7 +144,7 @@ class _EditorState extends State<_Editor> {
   final legacyIds = <String>{};
   // Saved choices apply to recommendation and fallback alike. Explicit
   // switches in this draft override them, but never a capability denial.
-  late final disabledByUser = {...?old?.inactive};
+  late final disabledByUser = {...?old?.disabledByUser};
   final enabledByUser = <String>{};
   void setEnabled(String id, bool value) {
     if (value) {
@@ -314,6 +314,7 @@ class _EditorState extends State<_Editor> {
       protocol: protocol,
       nonChat: nonChat.toList(),
       inactive: ids.difference(enabled).toList(),
+      disabledByUser: disabledByUser.toList(),
       manual: manualIds.toList(),
       legacy: legacyIds.toList(),
       endpointPath: optional('Endpoint Path'),

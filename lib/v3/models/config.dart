@@ -22,7 +22,15 @@ final _nonChatFamily = RegExp(
   r'|embed-(?:(?:english|multilingual)(?:-light)?-)?v[0-9]+(?:\.[0-9]+)?'
   r'|(?:cohere-)?rerank-(?:(?:english|multilingual)-)?v?[0-9]+(?:\.[0-9]+)?(?:-fast|-pro)?'
   r'|(?:jina-)?reranker-v[0-9]+(?:-[a-z]+-multilingual)?|bge-reranker-(?:large|base|v2-m3)'
-  r'|qwen3-(?:embedding|reranker)-(?:0\.6|4|8)b|gte-rerank(?:-v[0-9]+)?'
+  r'|gte-rerank(?:-v[0-9]+)?|qwen3(?:\.[0-9]+)?-(?:(?:vl|text)-)?(?:embedding|rerank(?:er)?)(?:-(?:0\.6|2|4|8)b)?'
+  r'|qwen(?:3|-audio-[0-9.]+)?-(?:tts|asr)(?:-(?:flash|plus|turbo|next|vc|vd|instruct|realtime|filetrans|streaming|message|latest))*'
+  r'|qwen3-(?:tts-12hz-(?:0\.6|1\.7)b-(?:base|customvoice|voicedesign)|(?:asr|forcedaligner)-(?:0\.6|1\.7)b)'
+  r'|qwen-image(?:-(?:[0-9.]+|edit|layered|plus|pro|max|fast))*'
+  r'|(?:paraformer|fun-asr|cosyvoice)(?:-(?:v[0-9.]+|realtime|flash|plus|turbo|en|zh|8k|mtl|lite))*'
+  r'|doubao-(?:embedding|seedream|seedance|seededit)(?:-(?:vision|text|pro|lite|flash|fast|i2v|t2v|[0-9.]+))*'
+  r'|glm-(?:asr|tts|image)(?:-[0-9.]+)?(?:-flash)?|cogview-[0-9]+(?:-flash)?|embedding-[23]'
+  r'|speech-(?:0[12]|[0-9]+\.[0-9]+)-(?:hd|turbo)(?:-[0-9]{6})?'
+  r'|(?:sora-2(?:-pro)?|gpt-realtime(?:-mini)?|veo-[0-9.]+-(?:fast-)?generate-(?:preview|[0-9]{3}))'
   r')(?:-[0-9]{4}-[0-9]{2}-[0-9]{2}|-[0-9]{4})?$',
 );
 
@@ -80,6 +88,7 @@ class ModelProviderConfig {
     this.baseUrl, {
     this.displayName,
     this.inactive = const [],
+    List<String>? disabledByUser,
     this.nonChat = const [],
     this.manual = const [],
     this.legacy = const [],
@@ -87,10 +96,14 @@ class ModelProviderConfig {
     this.endpointPath,
     this.thinkingBudget,
     this.includeStreamUsage = true,
-  });
+  }) : disabledByUser = disabledByUser ?? inactive;
   final String id, baseUrl;
   final String? displayName;
   final List<String> inactive, manual, nonChat;
+  // Older snapshots only recorded inactive rows. New ones distinguish an
+  // explicit opt-out (even when absent) from a newly discovered, off row.
+  final List<String> disabledByUser;
+
   bool allowsChat(String model) =>
       !knownNonChat(model) && !nonChat.contains(model);
 
@@ -146,6 +159,8 @@ class ModelProviderConfig {
       if (legacy?.isNotEmpty == true) 'legacy': legacy,
       if (manual.isNotEmpty) 'manual': manual,
       if (nonChat.isNotEmpty) 'nonChat': nonChat,
+      if (disabledByUser.isNotEmpty || inactive.isNotEmpty)
+        'disabledByUser': disabledByUser,
       if (inactive.isNotEmpty) 'inactive': inactive,
       'protocol': protocol.name,
       'endpointPath': endpointPath,
@@ -163,6 +178,9 @@ class ModelProviderConfig {
         ? List<String>.from(j['legacy'] ?? [])
         : null,
     nonChat: List<String>.from(j['nonChat'] ?? []),
+    disabledByUser: j['disabledByUser'] == null
+        ? null
+        : (List<String>.from(j['disabledByUser'])..removeWhere(knownNonChat)),
     inactive: List<String>.from(j['inactive'] ?? [])..removeWhere(knownNonChat),
     protocol: Protocol.values.byName(j['protocol']),
     endpointPath: j['endpointPath'],
