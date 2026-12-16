@@ -24,10 +24,12 @@ class _ProbeHttp implements HttpClient {
   _ProbeHttp(this.client);
   final HttpClient client;
   bool unauthorized = false;
+  bool serverError = false;
   @override
   Future<HttpClientRequest> openUrl(String method, Uri url) async {
     final request = await client.openUrl(method, url);
     request.done.then((response) {
+      if (response.statusCode >= 500) serverError = true;
       if (response.statusCode == HttpStatus.unauthorized) unauthorized = true;
     }).ignore();
     return request;
@@ -337,9 +339,33 @@ class CapabilityService {
   // Never put credential contents (or their hashes) in a widget key.
   final _credentialChanges = <String, int>{};
   int credentialRevision(String id) => _credentialChanges[id] ?? 0;
+
+  // A saved server's HTTP 5xx is local to this workspace and transport.
+  // Never persist it as a login requirement or probe on every chat message.
+  final _failedProbes = <(String, String), String>{};
+  final _pendingProbes = <(String, String), Cancellation>{};
+  (String, String) _scope(Directory workspace, McpServer server) {
+    // Sessions canonicalize the root (e.g. /var vs /private/var on macOS).
+    try {
+      return (workspace.resolveSymbolicLinksSync(), server.id);
+    } on FileSystemException {
+      return (p.normalize(workspace.absolute.path), server.id);
+    }
+  }
+
+  void _invalidateProbes(String id) {
+    _failedProbes.removeWhere((key, _) => key.$2 == id);
+    _pendingProbes.removeWhere((key, _) => key.$2 == id);
+  }
+
+  bool serverFailed(Directory workspace, McpServer server) =>
+      _failedProbes.isNotEmpty &&
+      _failedProbes[_scope(workspace, server)] == digest(server.source);
+
   Future<void> secret(McpServer s, String key, String value) async {
     if (!s.secretEnv.contains(key)) throw ArgumentError('未声明的密钥');
     await _store.write(_key(s, key), value);
+    _invalidateProbes(s.id);
     _credentialChanges[s.id] = credentialRevision(s.id) + 1;
   }
 
@@ -364,6 +390,7 @@ class CapabilityService {
       }
       rethrow;
     }
+    _invalidateProbes(next.id);
     await _cleanup(prior, next);
   }
 
@@ -371,6 +398,12 @@ class CapabilityService {
   Future<void> remove(String id) => _replace(id, null);
   Future<void> _replace(String id, McpServer? next) async {
     final old = await settings.replaceServer(id, next);
+    if (next == null ||
+        old == null ||
+        old.enabled != next.enabled ||
+        digest(old.source) != digest(next.source)) {
+      _invalidateProbes(id);
+    }
     await _cleanup(old, next);
   }
 
@@ -410,6 +443,10 @@ class CapabilityService {
     final sources = <String, Json>{};
     final unavailable = <String>[];
     for (final s in settings.servers.where((s) => s.enabled)) {
+      if (settings.loginRequired(s.id) || serverFailed(workspace, s)) {
+        unavailable.add(s.id);
+        continue;
+      }
       try {
         final env = await _env(s);
         servers[s.id] = LocalCapabilities({
@@ -514,15 +551,23 @@ class CapabilityService {
   }
 
   Future<ProbeResult> probeSaved(Directory workspace, McpServer server) async {
-    final result = await probe(workspace, server);
-    if (result.state == ProbeState.online ||
-        result.state == ProbeState.unauthorized) {
-      final required = result.state == ProbeState.unauthorized;
-      if (settings.loginRequired(server.id) != required) {
-        await settings.recordLogin(server, required);
+    final key = _scope(workspace, server);
+    final request = _pendingProbes[key] = Cancellation();
+    try {
+      final result = await probe(workspace, server, cancellation: request);
+      if (_pendingProbes[key] != request) return result;
+      if (result.state == ProbeState.online ||
+          result.state == ProbeState.unauthorized) {
+        _failedProbes.remove(key);
+        final required = result.state == ProbeState.unauthorized;
+        if (settings.loginRequired(server.id) != required) {
+          await settings.recordLogin(server, required);
+        }
       }
+      return result;
+    } finally {
+      if (_pendingProbes[key] == request) _pendingProbes.remove(key);
     }
-    return result;
   }
 
   Future<ProbeResult> probe(
@@ -589,6 +634,12 @@ class CapabilityService {
         ],
       );
     } catch (_) {
+      if (!token.cancelled && observer?.serverError == true) {
+        final key = _scope(workspace, server);
+        if (_pendingProbes[key] == token) {
+          _failedProbes[key] = digest(server.source);
+        }
+      }
       return (
         state: token.cancelled
             ? ProbeState.cancelled

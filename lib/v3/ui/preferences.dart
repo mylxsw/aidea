@@ -971,7 +971,12 @@ class _PreferencesState extends State<_Preferences> {
                     ? '需要登录'
                     : results[server.id]?.state == ProbeState.online
                     ? '已连接'
-                    : results[server.id]?.state == ProbeState.failed
+                    : results[server.id]?.state == ProbeState.failed ||
+                          workspace != null &&
+                              app.capabilities.serverFailed(
+                                Directory(workspace!),
+                                server,
+                              )
                     ? '连接失败'
                     : '待连接',
                 style: context.type.caption,

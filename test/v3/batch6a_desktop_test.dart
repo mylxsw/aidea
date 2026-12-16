@@ -68,6 +68,8 @@ void main() {
             TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
         channel.setMockMethodCallHandler(MacSecretStore.channel, (call) async {
           switch (call.method) {
+            case 'appVersion':
+              return '2.0.0';
             case 'support':
               return f.root.path;
             case 'directory':

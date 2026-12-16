@@ -72,7 +72,29 @@ void main() {
         await tester.pumpAndSettle();
       }
 
+      final field = find.byKey(const ValueKey('API Key'));
+      EditableText keyInput() => tester.widget(
+        find.descendant(of: field, matching: find.byType(EditableText)),
+      );
+      Future<void> toggleKey(bool reveal) async {
+        final button = find.byTooltip(reveal ? '显示密码' : '隐藏密码');
+        await tester.ensureVisible(button);
+        await tester.pumpAndSettle();
+        await tester.tap(button);
+        await tester.pumpAndSettle();
+        expect(keyInput().obscureText, !reveal);
+      }
+
+      await tap('Anthropic');
+      await fill('API Key', 'isolated-example');
+      expect(keyInput().obscureText, isTrue);
+      await toggleKey(true);
+      await toggleKey(false);
+      await toggleKey(true);
+      await tap('更换');
       await tap('OpenAI');
+      expect(keyInput().obscureText, isTrue);
+      expect(keyInput().controller.text, isEmpty);
       await tap('没找到？手动补充模型 ID');
       for (final id in ['local-one', 'local-two']) {
         await fill('模型 ID', id);
@@ -93,7 +115,7 @@ void main() {
         find.byKey(const ValueKey('API Key')),
       );
       expect(apiKey.obscureText, isTrue);
-      expect(apiKey.revealable, isFalse);
+      expect(apiKey.revealable, isTrue);
       expect(
         tester
             .widget<AideaButton>(find.widgetWithText(AideaButton, '保存'))

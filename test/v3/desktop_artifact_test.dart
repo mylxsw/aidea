@@ -210,7 +210,7 @@ void main() {
       );
       await t.tap(find.text('工具'));
       await t.pumpAndSettle();
-      final read = find.widgetWithText(AideaButtonListItem, 'read_file');
+      final read = find.widgetWithText(AideaButtonListItem, '读取文件');
       await io(
         t,
         () => t.tap(
@@ -223,6 +223,11 @@ void main() {
       );
       expect(t.widget<AideaComposer>(find.byType(AideaComposer)).toolCount, 9);
       await t.pumpWidget(const SizedBox());
+      await io(t, () async {
+        await f.app.dispose();
+        await f.boot();
+      });
+      expect(f.app.settings.disabledTools, contains('read_file'));
     },
   );
 }

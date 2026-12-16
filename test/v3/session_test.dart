@@ -87,12 +87,13 @@ void main() {
       'pause and restore a scheduled response once, restart=$restart',
       () async {
         final received = Completer<void>();
+        final paused = Completer<void>();
         var count = 0;
         f.server.listen((r) async {
           count++;
           await r.drain<void>();
           received.complete();
-          await Future<void>.delayed(const Duration(milliseconds: 80));
+          await paused.future.timeout(const Duration(seconds: 5));
           await reply(r.response);
         });
         final agent = f.app.agent;
@@ -105,6 +106,9 @@ void main() {
               : const Duration(milliseconds: 400),
         );
         await agent.togglePlan(id, agent.info(id).plan!);
+        // Release the response only after the plan is paused, regardless of
+        // index write latency. Still cross the original 400 ms deadline.
+        paused.complete();
         expect(s.scheduled, isNull);
         expect(s.held, isTrue);
         expect(agent.info(id).plan!.paused, isTrue);

@@ -31,13 +31,15 @@ const byok = AideaModelOption(
 );
 
 void main() {
-  testWidgets('picker keeps static and adjustable segments aligned without selecting a placeholder', (
-    t,
-  ) async {
+  testWidgets('picker keeps reasoning hints read-only for all four capability states', (t) async {
     const empty = AideaModelOption('', '选择模型', AideaProvider.custom);
     const plain = AideaModelOption('k2', 'Kimi K2', AideaProvider.kimi);
-    Size? size;
-    for (final model in [empty, plain, byok, hosted]) {
+    for (final (model, hint) in [
+      (empty, '请先选择模型'),
+      (plain, 'Kimi K2 · 该模型不支持思考'),
+      (byok, 'Shared · 该模型始终思考'),
+      (hosted, 'Shared · 支持 4 档'),
+    ]) {
       await t.pumpWidget(
         _host(
           AideaModelPicker(
@@ -50,16 +52,8 @@ void main() {
       await t.tap(find.byType(AideaModelPickerPill));
       await t.pumpAndSettle();
       final segment = find.byWidgetPredicate((w) => w is AideaSegmentedControl);
-      final control = t.widget<AideaSegmentedControl>(segment);
-      expect(control.expanded, isTrue);
-      expect(control.style, AideaSegmentStyle.flat);
-      if (model == hosted) {
-        expect(t.widget<AideaSegmentedControl<AideaReasoning>>(segment).onChanged, isNotNull);
-      } else {
-        expect(t.widget<AideaSegmentedControl<int>>(segment).onChanged, isNull);
-      }
-      size ??= t.getSize(segment);
-      expect(t.getSize(segment), size);
+      expect(segment, findsNothing);
+      expect(find.text(hint), findsOneWidget);
       expect(find.byIcon(LucideIcons.gauge), findsOneWidget);
       if (model == empty) {
         expect(find.text('请先选择模型'), findsOneWidget);
@@ -78,18 +72,10 @@ void main() {
         }
         expect(heights, hasLength(1));
       }
-      if (model != hosted) {
-        await t.tap(
-          find.text(
-            model == empty
-                ? '未选择模型'
-                : model == plain
-                ? '不支持'
-                : '始终开启',
-          ),
-          warnIfMissed: false,
-        );
-      }
+      await t.tap(find.text(hint));
+      await t.pumpAndSettle();
+      expect(find.text(hint), findsOneWidget);
+      expect(t.widget<AideaModelPicker>(find.byType(AideaModelPicker)).model, same(model));
       await t.tapAt(const Offset(799, 599));
       await t.pumpAndSettle();
     }

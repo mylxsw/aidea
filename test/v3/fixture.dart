@@ -22,6 +22,9 @@ class Memory implements SecretStore {
 }
 
 class Fixture {
+  Fixture({this.disposeTimeout});
+  final Duration? disposeTimeout;
+
   final memory = Memory();
   final root = Directory.systemTemp.createTempSync('aidea-test-');
   late final work = Directory('${root.path}/workspace')..createSync();
@@ -38,9 +41,16 @@ class Fixture {
     if (login) await memory.write('account.session', 'test-login-secret');
     await boot();
     addTearDown(() async {
-      await app.dispose();
-      await server.close(force: true);
-      await root.delete(recursive: true);
+      try {
+        // On a failed widget action the fake clock can stop with pending
+        // writes. Bound disposal only in tests that opt in, in real time.
+        final closing = app.dispose();
+        final limit = disposeTimeout;
+        await (limit == null ? closing : closing.timeout(limit));
+      } finally {
+        await server.close(force: true);
+        await root.delete(recursive: true);
+      }
     });
   }
 
