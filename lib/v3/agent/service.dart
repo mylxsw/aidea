@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:ffi' as ffi;
 import 'dart:io';
@@ -37,9 +38,75 @@ bool _canUseWorkspace(String path) {
   return (mode & read) != 0 && (mode & write) != 0 && (mode & search) != 0;
 }
 
+class TaskPlan {
+  const TaskPlan(this.request, this.next, [this.remaining]);
+  final String request;
+  final DateTime next;
+  final Duration? remaining;
+  bool get paused => remaining != null;
+  Json get json => {
+    'request': request,
+    'next': next.millisecondsSinceEpoch,
+    'left': ?remaining?.inMilliseconds,
+  };
+  static TaskPlan? read(dynamic value) {
+    if (value case {
+      'request': String request,
+      'next': int ms,
+      'left': int left,
+    }) {
+      return TaskPlan(
+        request,
+        DateTime.fromMillisecondsSinceEpoch(ms),
+        Duration(milliseconds: left),
+      );
+    }
+    if (value case {'request': String request, 'next': int ms}) {
+      return TaskPlan(request, DateTime.fromMillisecondsSinceEpoch(ms));
+    }
+    return null;
+  }
+}
+
+// A weekly check-in points to a conversation. It has no authority to submit
+// a new prompt or resume a disconnected stream.
+class WeeklyReview {
+  const WeeklyReview(this.next, {this.paused = false});
+  final DateTime next;
+  final bool paused;
+
+  static WeeklyReview following(DateTime now) {
+    final monday = DateTime(now.year, now.month, now.day + 1 - now.weekday, 9);
+    return WeeklyReview(
+      monday.isAfter(now)
+          ? monday
+          : DateTime(monday.year, monday.month, monday.day + 7, 9),
+    );
+  }
+
+  Json get json => {'next': next.millisecondsSinceEpoch, 'paused': paused};
+  static WeeklyReview? read(dynamic data) {
+    if (data case {
+      'next': int ms,
+      'paused': bool paused,
+    } when ms > 0 && ms < 8640000000000000) {
+      return WeeklyReview(
+        DateTime.fromMillisecondsSinceEpoch(ms),
+        paused: paused,
+      );
+    }
+    return null;
+  }
+}
+
 class SessionInfo {
   SessionInfo(Json j, V3SettingsStore settings)
     : id = j['id'],
+      plan = TaskPlan.read(j['plan']),
+      measurements = j['taskMeasurements'] is Json
+          ? j['taskMeasurements']
+          : const <String, dynamic>{},
+      weekly = WeeklyReview.read(j['weekly']),
       title = j['title'],
       workspace = j['workspace'],
       pinned = j['pinned'] ?? false,
@@ -48,6 +115,9 @@ class SessionInfo {
       createdAt = DateTime.tryParse(j['createdAt'] ?? '')?.toLocal() {
     thinking = settings.profile(model).read(j['thinking']).slot;
   }
+  final TaskPlan? plan;
+  final WeeklyReview? weekly;
+  final Json measurements;
   final String id, title, workspace;
   final bool pinned, archived;
   final ModelDescriptor model;
@@ -75,18 +145,31 @@ class AgentService extends ChangeNotifier {
   ];
   AgentSession? loaded(String id) => _sessions[id]?.session;
 
+  // Read only visible replies. Do not open sessions or search deleted revisions.
+  Future<List<String>> searchMessages(String id) async {
+    final rows = await FileSessionRepository(_journal(id).$2).history();
+    return [
+      for (final turn in Transcript.fold(rows).visibleTurns) ...[
+        turn.userMessage,
+        ?turn.answer,
+      ],
+    ];
+  }
+
   // The task list only needs journal summaries. Opening every session would
   // acquire locks, register listeners and start expiry timers for old chats.
   Future<List<Json>> taskEvents(String id) async {
     final rows = await FileSessionRepository(_journal(id).$2).history();
     return rows
         .where(
-          (row) => const {
-            'runStarted',
-            'runPaused',
-            'runResumed',
-            'runFinished',
-          }.contains(row['type']),
+          (row) =>
+              row['toolCallId'] is String ||
+              const {
+                'runStarted',
+                'runPaused',
+                'runResumed',
+                'runFinished',
+              }.contains(row['type']),
         )
         .toList();
   }
@@ -421,7 +504,25 @@ class AgentService extends ChangeNotifier {
           return (meta.model, meta.thinking);
         },
       );
-      session.addListener(notifyListeners);
+      String? heldRequest;
+      session.addListener(() {
+        if (session.held) {
+          heldRequest = session.requestId;
+        } else if (heldRequest != null &&
+            !_closed &&
+            !_deleting.containsKey(id)) {
+          final plan = TaskPlan.read(_index.data[id]?['plan']);
+          if (plan != null && plan.request == heldRequest) {
+            unawaited(
+              clearPlan(id, plan).catchError((Object error) {
+                debugPrint('Could not clear task plan: $error');
+              }),
+            );
+          }
+          heldRequest = null;
+        }
+        notifyListeners();
+      });
       return (session: session, ready: session.restore(meta.model.official));
     });
     try {
@@ -480,6 +581,38 @@ class AgentService extends ChangeNotifier {
     return session;
   }
 
+  // Harness run boundaries do not always have timestamps. Measure each
+  // submission once, excluding time waiting between separate resume calls.
+  Future<TurnOutcome?> _measure(
+    SessionInfo info,
+    Future<TurnOutcome?> Function() submit,
+  ) async {
+    final watch = Stopwatch()..start();
+    final result = await submit();
+    watch.stop();
+    if (result == null || result.duplicate || _closed) return result;
+    try {
+      await _index.update((index) {
+        final row = index[info.id];
+        if (row is! Json || row['workspace'] != info.workspace) return;
+        final measurements = Map<String, dynamic>.of(
+          row['taskMeasurements'] ?? <String, dynamic>{},
+        );
+        final previous = measurements[result.turnId]?['ms'];
+        measurements[result.turnId] = {
+          'ms': watch.elapsedMilliseconds + (previous is int ? previous : 0),
+          'provider': info.model.provider,
+          'id': info.model.id,
+        };
+        row['taskMeasurements'] = measurements;
+      });
+    } catch (_) {
+      // A failed optional summary write must never cause a request retry.
+      debugPrint('Task duration unavailable');
+    }
+    return result;
+  }
+
   Future<TurnOutcome?> send(
     String id,
     String text, {
@@ -487,17 +620,23 @@ class AgentService extends ChangeNotifier {
   }) async {
     final session = await open(id);
     final meta = info(id);
-    return session.send(meta.model, meta.thinking, text, resume: resume);
+    return _measure(
+      meta,
+      () => session.send(meta.model, meta.thinking, text, resume: resume),
+    );
   }
 
   /// Bind a retry button to the failedRequestId it was rendered for.
   Future<TurnOutcome?> retry(String id, {String? expectedRequestId}) async {
     final session = await open(id);
     final meta = info(id);
-    return session.retry(
-      meta.model,
-      meta.thinking,
-      expectedRequestId: expectedRequestId,
+    return _measure(
+      meta,
+      () => session.retry(
+        meta.model,
+        meta.thinking,
+        expectedRequestId: expectedRequestId,
+      ),
     );
   }
 
@@ -510,14 +649,91 @@ class AgentService extends ChangeNotifier {
   ) async {
     final session = await open(id);
     final meta = info(id);
-    return session.send(
-      meta.model,
-      meta.thinking,
-      '',
-      resume: true,
-      answer: answer,
+    return _measure(
+      meta,
+      () => session.send(
+        meta.model,
+        meta.thinking,
+        '',
+        resume: true,
+        answer: answer,
+      ),
     );
   }
+
+  Future<void> setWeekly(
+    String id,
+    WeeklyReview? expected,
+    WeeklyReview? value,
+  ) => _index.update((j) {
+    final row = _requireSession(j, id);
+    if (!mapEquals(WeeklyReview.read(row['weekly'])?.json, expected?.json)) {
+      throw StateError('周期计划已变化');
+    }
+    if (value == null) {
+      row.remove('weekly');
+    } else {
+      row['weekly'] = value.json;
+    }
+  });
+
+  // A plan can release only its original in-process response. Persist the
+  // deadline for display after restart, never a prompt to be re-submitted.
+  Future<void> schedule(String id, Duration delay) async {
+    final session = loaded(id);
+    final request = session?.requestId;
+    if (session == null || request == null || !session.canHold) return;
+    final plan = TaskPlan(request, DateTime.now().add(delay));
+    session.hold();
+    try {
+      await _index.update((j) {
+        if (session.requestId != request || !session.held) {
+          throw StateError('任务已结束');
+        }
+        _requireSession(j, id)['plan'] = plan.json;
+      });
+    } catch (_) {
+      if (session.requestId == request) session.continueTurn();
+      rethrow;
+    }
+    if (session.requestId != request || !session.held) {
+      await clearPlan(id, plan);
+      return;
+    }
+    session.hold(resumeAfter: plan.next.difference(DateTime.now()));
+  }
+
+  Future<void> togglePlan(String id, TaskPlan plan) async {
+    final session = loaded(id);
+    if (session == null || !session.held || session.requestId != plan.request) {
+      throw StateError('已断连，不重发。可以移除计划。');
+    }
+    final now = DateTime.now();
+    final left = plan.remaining;
+    final next = left == null
+        ? TaskPlan(plan.request, plan.next, plan.next.difference(now))
+        : TaskPlan(plan.request, now.add(left));
+    if (left == null && !plan.next.isAfter(now)) return;
+    await _index.update((j) {
+      final row = _requireSession(j, id);
+      if (!mapEquals(row['plan'] as Json?, plan.json)) {
+        throw StateError('计划已变化');
+      }
+      row['plan'] = next.json;
+    });
+    if (session.requestId == plan.request && session.held) {
+      session.hold(
+        resumeAfter: next.paused ? null : next.next.difference(DateTime.now()),
+      );
+    }
+  }
+
+  Future<void> clearPlan(String id, TaskPlan plan) => _index.update((j) {
+    final row = j[id];
+    if (row is Json && TaskPlan.read(row['plan'])?.request == plan.request) {
+      row.remove('plan');
+    }
+  });
 
   Future<void> delete(String id) {
     if (_closed) return Future.error(StateError('服务已关闭'));

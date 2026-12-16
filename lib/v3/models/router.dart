@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:convert';
 import 'package:aidea_design/reasoning.dart';
 import 'package:flutter_agent_harness/harness.dart';
@@ -26,6 +27,51 @@ String modelError(Json e, {required bool official}) {
 
 class ModelUnavailable extends StateError {
   ModelUnavailable() : super('模型配置已变更，请重新选择模型');
+}
+
+typedef ChatDirectory = ({
+  List<String> ids,
+  Set<String> excluded,
+  Set<String> confirmed,
+});
+
+/// A missing capability is normal for OpenAI-compatible catalogs. Explicit
+/// denials win even if the endpoint repeats an ID with inconsistent flags.
+ChatDirectory chatDirectory(List rows, {required bool gemini}) {
+  final ids = <String>{}, excluded = <String>{}, confirmed = <String>{};
+  for (final row in rows.whereType<Map>()) {
+    final raw = row[gemini ? 'name' : 'id'];
+    if (raw is! String) continue;
+    final id = gemini
+        ? raw.trim().replaceFirst(RegExp(r'^models/'), '')
+        : raw.trim();
+    if (id.isEmpty) continue;
+    final methods = row['supportedGenerationMethods'];
+    if (knownNonChat(id) ||
+        row['is_chat'] == false ||
+        row['is_chat'] == 0 ||
+        row['is_chat'] == 'false' ||
+        row['disabled'] == true ||
+        (gemini &&
+            methods is List &&
+            !methods.contains('generateContent') &&
+            !methods.contains('streamGenerateContent'))) {
+      excluded.add(id);
+    } else {
+      ids.add(id);
+      if (row['is_chat'] == true ||
+          row['is_chat'] == 1 ||
+          row['is_chat'] == 'true' ||
+          (gemini && methods is List)) {
+        confirmed.add(id);
+      }
+    }
+  }
+  return (
+    ids: ids.difference(excluded).toList(),
+    excluded: excluded,
+    confirmed: confirmed.difference(excluded),
+  );
 }
 
 class ModelRouter {
@@ -68,14 +114,105 @@ class ModelRouter {
   }
 
   // Bind credentials to the configured origin so editing a URL cannot forward an old key.
-  String _slot(ModelProviderConfig p) =>
-      'byok.${p.id}.${Uri.parse(p.baseUrl).origin}';
+  String _slot(ModelProviderConfig p) => V3SettingsStore.providerSlot(p);
   Future<void> credentials(
     ModelProviderConfig p, {
     required String key,
     Map<String, String> headers = const {},
   }) => _store.write(_slot(p), jsonEncode({'key': key, 'headers': headers}));
   Future<void> forget(ModelProviderConfig p) => _store.delete(_slot(p));
+
+  Future<List<String>> discover(
+    ModelProviderConfig p, {
+    String key = '',
+    Map<String, String> headers = const {},
+    bool reuse = false,
+  }) async =>
+      (await discoverChat(p, key: key, headers: headers, reuse: reuse)).ids;
+
+  Future<ChatDirectory> discoverChat(
+    ModelProviderConfig p, {
+    String key = '',
+    Map<String, String> headers = const {},
+    bool reuse = false,
+  }) async {
+    p.transport();
+    if (reuse && key.isEmpty && headers.isEmpty) {
+      final saved = await _store.read(_slot(p));
+      if (saved != null) {
+        final auth = jsonDecode(saved);
+        key = auth['key'];
+        headers = Map<String, String>.from(auth['headers']);
+      }
+    }
+    if (key.isEmpty && !p.local) throw StateError('请填写 API Key');
+    final base = Uri.parse(p.baseUrl);
+    final path = base.path.replaceFirst(RegExp(r'/+$'), '');
+    final suffix = p.protocol == Protocol.anthropic && !path.endsWith('/v1')
+        ? '/v1/models'
+        : '/models';
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
+    Future<ChatDirectory> fetch() async {
+      final request = await client.getUrl(base.replace(path: path + suffix));
+      request.followRedirects = false;
+      headers.forEach((k, v) => request.headers.set(k, v));
+      switch (p.protocol) {
+        case Protocol.anthropic:
+          request.headers.set('x-api-key', key);
+          request.headers.set('anthropic-version', '2023-06-01');
+        case Protocol.gemini:
+          request.headers.set('x-goog-api-key', key);
+        default:
+          if (key.isNotEmpty) {
+            request.headers.set('Authorization', 'Bearer $key');
+          }
+      }
+      final response = await request.close();
+      if (response.statusCode != 200) {
+        throw StateError('连接失败 · HTTP ${response.statusCode}');
+      }
+      final bytes = <int>[];
+      await for (final chunk in response) {
+        if (bytes.length + chunk.length > 8 * 1024 * 1024) {
+          throw StateError('模型列表过大');
+        }
+        bytes.addAll(chunk);
+      }
+      final body = jsonDecode(utf8.decode(bytes));
+      final gemini = p.protocol == Protocol.gemini;
+      final rows = body[gemini ? 'models' : 'data'] as List;
+      return chatDirectory(rows, gemini: gemini);
+    }
+
+    try {
+      return await fetch().timeout(const Duration(seconds: 15));
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  Future<void> saveProvider(
+    ModelProviderConfig next, {
+    required String key,
+    required Map<String, String> headers,
+    required bool replace,
+    required Future<void> Function() persist,
+  }) async {
+    if (!replace) return persist();
+    final slot = _slot(next);
+    final previous = await _store.read(slot);
+    await credentials(next, key: key, headers: headers);
+    try {
+      await persist();
+    } catch (_) {
+      if (previous == null) {
+        await _store.delete(slot);
+      } else {
+        await _store.write(slot, previous);
+      }
+      rethrow;
+    }
+  }
 
   ModelProviderConfig? requireAvailable(
     ModelDescriptor model, {
@@ -88,6 +225,7 @@ class ModelRouter {
           .where((p) => p.id == model.provider)
           .firstOrNull;
       if (provider != null &&
+          provider.allowsChat(model.id) &&
           (expected == null || jsonEncode(provider) == jsonEncode(expected)) &&
           settings.customModels.any(
             (m) => m.provider == provider.id && m.id == model.id,
@@ -101,7 +239,26 @@ class ModelRouter {
     throw ModelUnavailable();
   }
 
-  Future<WireClient> client(ModelDescriptor model, ThinkingLevel level) async {
+  Future<WireClient> client(
+    ModelDescriptor model,
+    ThinkingLevel level, {
+    Future<void>? Function()? waitForResume,
+  }) async {
+    // Hold provider events at the transport boundary. Existing tool processes
+    // are never killed or replayed, and cancellation always releases the gate.
+    Stream<Json> gated(
+      Stream<Json> Function() start,
+      Cancellation cancel,
+    ) async* {
+      if (waitForResume?.call() case final paused?) await paused;
+      if (cancel.cancelled) return;
+      await for (final event in start()) {
+        if (waitForResume?.call() case final paused?) await paused;
+        if (cancel.cancelled) return;
+        yield event;
+      }
+    }
+
     final id = model.id;
     if (model.official) {
       final token = account.api.sessionToken();
@@ -118,11 +275,14 @@ class ModelRouter {
           if (body.containsKey('tools')) body['tool_choice'] = 'auto';
           // Harness treats extraHeaders as secrets. This public routing tag
           // must never redact user text or the openai-chat continuation ID.
-          return transport(
-            path,
-            {...headers, 'X-AIdea-Protocol': 'openai'},
-            body,
-            stream,
+          return gated(
+            () => transport(
+              path,
+              {...headers, 'X-AIdea-Protocol': 'openai'},
+              body,
+              stream,
+              cancel,
+            ),
             cancel,
           );
         },
@@ -145,8 +305,10 @@ class ModelRouter {
       bool stream,
       Cancellation cancel,
     ) {
-      requireAvailable(model, expected: p);
-      return send(path, headers, body, stream, cancel);
+      return gated(() {
+        requireAvailable(model, expected: p);
+        return send(path, headers, body, stream, cancel);
+      }, cancel);
     }
 
     if (saved == null) throw StateError('请先配置供应商密钥');

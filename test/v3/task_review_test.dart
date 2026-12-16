@@ -12,7 +12,7 @@ import 'session_test.dart' show reply;
 
 void main() {
   testWidgets(
-    'full tasks include unopened history after restart, quick tasks omit completed runs',
+    'full tasks include unopened history after restart, quick tasks show the same completed steps and timings',
     (t) async {
       final f = Fixture();
       late String old, selected;
@@ -50,13 +50,39 @@ void main() {
         await ui.flush(t, () => find.text('正在读取任务…').evaluate().isEmpty);
       }
 
+      final search = find.byWidgetPredicate(
+        (w) => w is AideaTextField && w.placeholder == '搜索对话',
+      );
+      await t.enterText(search, 'Second');
+      await t.pump(const Duration(milliseconds: 200));
+      await ui.flush(t, () => find.text('Second task').evaluate().isNotEmpty);
+      expect(f.app.agent.loaded(old), isNull);
+      await t.enterText(search, '');
+      await t.pumpAndSettle();
       await navigate(find.byTooltip('任务'));
-      expect(find.text('暂无进行中的任务'), findsOneWidget);
-      expect(find.text('Second task'), findsNothing);
+      expect(find.text('Second task'), findsOneWidget);
+      List<String> summaries() => t
+          .widgetList<Text>(find.textContaining('已完成 · 1 步 ·'))
+          .map((v) => v.data!)
+          .toList();
+      final quick = summaries();
+      expect(quick, hasLength(2));
+      expect(quick.join(), isNot(contains('耗时未记录')));
+      expect(find.textContaining('Earlier · 第'), findsNWidgets(2));
+      await t.tap(find.text('步骤明细').first);
+      await t.pumpAndSettle();
+      expect(find.text('生成回复'), findsOneWidget);
       await navigate(find.text('查看全部'));
       expect(find.byType(AideaComposer), findsNothing);
+      expect(summaries(), quick);
       expect(find.text('First task'), findsOneWidget);
       expect(find.text('Second task'), findsOneWidget);
+      expect(find.text('步骤明细'), findsNWidgets(2));
+      await t.tap(find.text('步骤明细').first);
+      await t.pumpAndSettle();
+      expect(find.text('生成回复'), findsOneWidget);
+      await t.tap(find.text('步骤明细').first);
+      await t.pumpAndSettle();
       expect(f.app.agent.selected, selected);
       expect(f.app.agent.loaded(old), isNull);
       await t.tap(find.text('需确认'));

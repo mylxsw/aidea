@@ -47,7 +47,7 @@ final _brands = <AideaProvider, RegExp>{
 AideaProvider modelMark(ModelDescriptor model) {
   if (!model.official) return provider(model.provider);
   // Prefer the model family over a routing prefix such as openrouter:.
-  final parts = model.id.split(RegExp('[:/]'));
+  final parts = ModelReasoning.routeParts(model.id);
   for (final value in [
     parts.last,
     ?model.name,
@@ -89,6 +89,8 @@ class _Models extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = app.settings;
     final current = session?.model ?? s.model;
+    final selection = s.selectionSnapshot;
+    final providers = s.providerSnapshot;
     final all = [
       ...s.catalog,
       ...s.customModels.where(
@@ -104,7 +106,10 @@ class _Models extends StatelessWidget {
         m.name ?? m.id,
         mark,
         byok: !m.official,
-        vendor: m.official ? _vendor(mark) : m.provider,
+        vendor: m.official
+            ? _vendor(mark)
+            : s.providers.firstWhere((p) => p.id == m.provider).displayName ??
+                  m.provider,
         vision: m.supportVision,
         tag: m.tag,
         isDefault: s.model != null && key(s.model!) == key(m),
@@ -149,7 +154,12 @@ class _Models extends StatelessWidget {
         final thinking = level?.slot ?? ThinkingLevel.off;
         guard(context, () async {
           if (session == null) {
-            await s.save(model: model, thinking: thinking);
+            await s.save(
+              model: model,
+              thinking: thinking,
+              expectedSelection: selection,
+              expectedProviders: providers,
+            );
           } else {
             await app.agent.edit(session!.id, model: model, thinking: thinking);
           }
@@ -179,26 +189,46 @@ class _PreferencesState extends State<_Preferences> {
   V3AppServices get app => widget.app;
   V3SettingsStore get s => app.settings;
   String? get workspace => widget.workspace ?? s.workspace;
-  static const tabs = {
-    '通用与外观': LucideIcons.slidersHorizontal,
-    '模型供应商': LucideIcons.network,
-    '本地工具': LucideIcons.wrench,
-    'Skills': LucideIcons.sparkles,
-    'MCP 服务器': LucideIcons.server,
+  static const tabs = <int, (String, IconData)>{
+    5: ('账户与安全', LucideIcons.userRound),
+    6: ('智慧果与邀请', LucideIcons.gift),
+    1: ('模型与服务商', LucideIcons.network),
+    2: ('工具与审批', LucideIcons.wrench),
+    3: ('Skills', LucideIcons.sparkles),
+    4: ('MCP 服务器', LucideIcons.server),
+    0: ('通用', LucideIcons.slidersHorizontal),
+    7: ('AIdea API Key', LucideIcons.keyRound),
+    8: ('系统与诊断', LucideIcons.activity),
+    9: ('关于', LucideIcons.info),
   };
   List<SkillInfo>? skills;
-  final results = <String, ProbeResult>{};
+  ProbeResult? resultFor(McpServer server) =>
+      workspace == null || testing.containsKey(server.id)
+      ? null
+      : app.capabilities.resultFor(Directory(workspace!), server);
   final testing = <String, int>{};
   int sequence = 0;
-  late String probeScope;
-  String get scope =>
-      jsonEncode([workspace, s.servers.map((v) => v.toJson()).toList()]);
+  Map<String, String> probeScopes = {};
   void syncProbes() {
-    final next = scope;
-    if (probeScope == next) return;
-    probeScope = next;
-    testing.clear();
-    results.clear();
+    // Saving or reordering a sibling, or changing an approval mode, cannot
+    // invalidate discovery for an unchanged transport.
+    final next = {
+      for (final server in s.servers)
+        server.id: jsonEncode([
+          workspace,
+          server.enabled,
+          server.sourceId,
+          s.connectionVersion(server.id),
+        ]),
+    };
+    testing.removeWhere((id, _) => next[id] != probeScopes[id]);
+    probeScopes = next;
+  }
+
+  @override
+  void didUpdateWidget(_Preferences oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    syncProbes();
   }
 
   @override
@@ -212,7 +242,7 @@ class _PreferencesState extends State<_Preferences> {
   @override
   void initState() {
     super.initState();
-    probeScope = scope;
+    syncProbes();
     s.addListener(syncProbes);
     if (tab == 3) scan();
   }
@@ -223,17 +253,48 @@ class _PreferencesState extends State<_Preferences> {
     final list = await app.capabilities.scan(Directory(dir));
     if (mounted && workspace == dir) setState(() => skills = list);
   });
+  Widget? editor;
+  bool saving = false;
+  void finishEditor() {
+    if (!mounted) return;
+    setState(() {
+      saving = false;
+      editor = null;
+    });
+    if (tab == 1) s.refresh();
+    if (tab == 3) scan();
+  }
+
   void change(int i) {
-    setState(() => tab = i);
+    if (saving) return;
+    if (i == 4 || i == 0 || i == 1) s.refresh();
+    setState(() {
+      tab = i;
+      editor = null;
+    });
     if (i == 3) scan();
   }
 
   @override
-  Widget build(BuildContext context) =>
-      SizedBox(height: 560, child: _preferences());
+  Widget build(BuildContext context) => PopScope(
+    canPop: editor == null,
+    onPopInvokedWithResult: (popped, _) {
+      if (!popped && !saving) finishEditor();
+    },
+    child: SizedBox(
+      height: editor != null || tab == 2
+          ? (MediaQuery.sizeOf(context).height - 80).clamp(560.0, 700.0)
+          : 560,
+      child: _preferences(),
+    ),
+  );
 
   Widget _preferences() => ListenableBuilder(
-    listenable: Listenable.merge([s, app.account]),
+    listenable: Listenable.merge([
+      s,
+      app.account,
+      app.capabilities.availability,
+    ]),
     builder: (context, _) {
       final content = pages;
       return AideaHudOverlay(
@@ -254,7 +315,9 @@ class _PreferencesState extends State<_Preferences> {
                   Align(
                     alignment: Alignment.centerLeft,
                     child: AideaIconButton.close(
-                      onPressed: () => Navigator.pop(context),
+                      onPressed: () {
+                        if (!saving) Navigator.pop(context);
+                      },
                     ),
                   ),
                 ],
@@ -278,20 +341,21 @@ class _PreferencesState extends State<_Preferences> {
                       child: ListView(
                         padding: const EdgeInsets.fromLTRB(10, 4, 10, 12),
                         children: [
-                          for (final (i, t) in tabs.entries.indexed)
+                          for (final t in tabs.entries)
                             AideaNavItem(
-                              t.key,
-                              icon: t.value,
-                              selected: tab == i,
-                              onPressed: () => change(i),
+                              t.value.$1,
+                              icon: t.value.$2,
+                              iconColor: switch (t.key) {
+                                0 || 5 => context.colors.labelSecondary,
+                                3 || 9 => context.colors.purple,
+                                1 => context.colors.blue,
+                                4 || 8 => context.colors.positive,
+                                7 => const Color(0xffc9962b),
+                                _ => context.colors.accentFill,
+                              },
+                              selected: tab == t.key,
+                              onPressed: () => change(t.key),
                             ),
-                          const Divider(),
-                          AideaNavItem(
-                            '账号与智慧果',
-                            icon: LucideIcons.userRound,
-                            onPressed: () =>
-                                showAccount(context, app, () => change(1)),
-                          ),
                         ],
                       ),
                     ),
@@ -299,29 +363,34 @@ class _PreferencesState extends State<_Preferences> {
                   Expanded(
                     child: Padding(
                       padding: const EdgeInsets.fromLTRB(24, 4, 24, 0),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            tabs.keys.elementAt(tab),
-                            style: context.type.caption.copyWith(
-                              fontWeight: FontWeight.w600,
-                              color: context.colors.labelTertiary,
+                      child: editor == null
+                          ? Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  tabs[tab]!.$1,
+                                  style: context.type.caption.copyWith(
+                                    fontWeight: FontWeight.w600,
+                                    color: context.colors.labelTertiary,
+                                  ),
+                                ),
+                                const SizedBox(height: 6),
+                                Expanded(
+                                  child: ListView.separated(
+                                    key: ValueKey(tab),
+                                    padding: const EdgeInsets.only(bottom: 26),
+                                    itemCount: content.length,
+                                    itemBuilder: (_, i) => content[i],
+                                    separatorBuilder: (_, _) =>
+                                        const SizedBox(height: gap),
+                                  ),
+                                ),
+                              ],
+                            )
+                          : Padding(
+                              padding: const EdgeInsets.only(bottom: 16),
+                              child: editor,
                             ),
-                          ),
-                          const SizedBox(height: 6),
-                          Expanded(
-                            child: ListView.separated(
-                              key: ValueKey(tab),
-                              padding: const EdgeInsets.only(bottom: 26),
-                              itemCount: content.length,
-                              itemBuilder: (_, i) => content[i],
-                              separatorBuilder: (_, _) =>
-                                  const SizedBox(height: gap),
-                            ),
-                          ),
-                        ],
-                      ),
                     ),
                   ),
                 ],
@@ -333,11 +402,20 @@ class _PreferencesState extends State<_Preferences> {
     },
   );
   List<Widget> get pages => switch (tab) {
-    0 => general(),
-    1 => models(),
+    0 => general(s.selectionSnapshot),
+    1 => models(s.selectionSnapshot, s.providerSnapshot),
     2 => tools(),
     3 => skillPage(),
-    _ => mcp(),
+    4 => mcp(),
+    _ => [
+      _AccountSettings(
+        app,
+        tab,
+        () => change(1),
+        onUsage: () => change(6),
+        key: ValueKey((tab, app.account.signedIn, app.account.user?.user.id)),
+      ),
+    ],
   };
   Widget directory() => AideaButtonListItem(
     '默认工作区',
@@ -354,7 +432,7 @@ class _PreferencesState extends State<_Preferences> {
       }
     }),
   );
-  List<Widget> general() => [
+  List<Widget> general(String selection) => [
     AideaGroupedSurface(
       children: [
         AideaButtonListItem(
@@ -386,7 +464,51 @@ class _PreferencesState extends State<_Preferences> {
                 guard(context, () => s.save(reducedTransparency: v)),
           ),
         ),
-        directory(),
+        AideaButtonListItem(
+          '语言',
+          subtitle: '当前界面仅提供简体中文',
+          trailing: AideaSegmentedControl(
+            style: AideaSegmentStyle.flat,
+            items: const {
+              LanguagePreference.system: '跟随系统',
+              LanguagePreference.chinese: '简体中文',
+              LanguagePreference.english: 'English',
+            },
+            value: s.language,
+            onChanged: (v) => guard(context, () => s.save(language: v)),
+          ),
+        ),
+
+        AideaButtonListItem(
+          '发送键',
+          trailing: AideaSegmentedControl(
+            items: const {false: 'Enter', true: '⌘ Enter'},
+            value: s.modifierSend,
+            onChanged: (v) => guard(context, () => s.save(modifierSend: v)),
+          ),
+        ),
+        AideaButtonListItem(
+          '显示思考过程',
+          trailing: AideaSwitch(
+            value: s.showThinking,
+            onChanged: (v) => guard(context, () => s.save(showThinking: v)),
+          ),
+        ),
+        AideaButtonListItem(
+          '任务完成通知',
+          subtitle: '在应用内提醒',
+          trailing: AideaSwitch(
+            value: s.completionAlerts,
+            onChanged: (v) => guard(context, () => s.save(completionAlerts: v)),
+          ),
+        ),
+        AideaButtonListItem(
+          '对外操作始终需确认',
+          leading: const Icon(LucideIcons.lock),
+          subtitle: '日历和邮件 · 查看工具与审批',
+          chevron: true,
+          onPressed: () => change(2),
+        ),
       ],
     ),
     AideaSection(
@@ -415,10 +537,13 @@ class _PreferencesState extends State<_Preferences> {
                       style: AideaSegmentStyle.flat,
                       items: {for (final v in profile.levels) v.slot: v.label},
                       value: s.thinking,
-                      onChanged: (v) =>
-                          guard(context, () => s.save(thinking: v)),
+                      onChanged: (v) => guard(
+                        context,
+                        () => s.save(thinking: v, expectedSelection: selection),
+                      ),
                     ),
             ),
+          directory(),
         ],
       ),
     ),
@@ -431,7 +556,59 @@ class _PreferencesState extends State<_Preferences> {
       if (mounted) setState(() => refreshing = false);
     }
   });
-  List<Widget> models() => [
+  Widget serverSwitch(McpServer server) {
+    final version = s.connectionVersion(server.id);
+    final snapshot = server.snapshot;
+    return AideaSwitch(
+      value: server.enabled,
+      onChanged: (v) => guard(
+        context,
+        () => app.capabilities.put(
+          server.toggle(v),
+          expectedVersion: version,
+          expectedSnapshot: snapshot,
+        ),
+      ),
+    );
+  }
+
+  bool cleanupFailed = false;
+  Widget cleanupNotice() => AideaCard(
+    child: Row(
+      children: [
+        Expanded(
+          child: Text(
+            cleanupFailed
+                ? '配置已生效，旧凭据仍未清理，请检查钥匙串后重试'
+                : '配置已生效，旧凭据尚未清理。解锁后可重试，启动时也会自动重试。',
+          ),
+        ),
+        AideaButton(
+          '清理旧凭据',
+          onPressed: () => guard(context, () async {
+            await app.capabilities.retryCleanup();
+            if (mounted) setState(() => cleanupFailed = s.cleanupPending);
+          }),
+        ),
+      ],
+    ),
+  );
+
+  List<Widget> models(String selection, String providers) => [
+    if (s.cleanupPending) cleanupNotice(),
+    AideaGroupedSurface(
+      children: [
+        AideaButtonListItem(
+          '默认模型',
+          subtitle: '新对话使用',
+          leading: AideaSettingIcon(
+            LucideIcons.star,
+            color: context.colors.accentFill,
+          ),
+          trailing: _Models(app, null, editProvider),
+        ),
+      ],
+    ),
     AideaSection(
       title: 'AIdea 官方',
       trailing: AideaButton('刷新', loading: refreshing, onPressed: refresh),
@@ -447,13 +624,13 @@ class _PreferencesState extends State<_Preferences> {
               chevron: true,
               onPressed: () => showAccount(context, app, () => change(1)),
             ),
-          for (final m in s.catalog) modelRow(m),
+          for (final m in s.catalog) modelRow(m, selection, providers),
         ],
       ),
     ),
     AideaSection(
-      title: '自配模型 · BYOK',
-      trailing: AideaButton('添加供应商', onPressed: () => editProvider()),
+      title: '自配服务商',
+      trailing: AideaButton('添加服务商', onPressed: () => editProvider()),
       child: Column(
         spacing: gap,
         children: [
@@ -461,41 +638,49 @@ class _PreferencesState extends State<_Preferences> {
             AideaGroupedSurface(
               children: [
                 AideaButtonListItem(
-                  p.id,
-                  leading: AideaSettingIcon(
-                    LucideIcons.keyRound,
-                    color: context.colors.accentFill,
-                  ),
-                  subtitle: p.baseUrl,
+                  p.displayName ?? p.id,
+                  leading: AideaProviderMark(provider(p.id)),
+                  subtitle:
+                      '${p.baseUrl} · 已启用 ${s.customModels.where((m) => m.provider == p.id).length} 个模型',
                   chevron: true,
                   onPressed: () => editProvider(p),
                 ),
                 for (final m in s.customModels.where((m) => m.provider == p.id))
-                  modelRow(m),
+                  modelRow(m, selection, providers),
               ],
             ),
         ],
       ),
     ),
   ];
-  Widget modelRow(ModelDescriptor m) => AideaButtonListItem(
-    m.name ?? m.id,
-    leading: AideaProviderMark(modelMark(m)),
-    checked: s.model?.id == m.id && s.model?.provider == m.provider,
-    onPressed: () => guard(context, () async {
-      final current = s.model;
-      final profile = s.profile(current);
-      final before = profile.choice(s.thinking);
-      await s.save(model: m);
-      if (mounted &&
-          current != null &&
-          (current.provider != m.provider || current.id != m.id)) {
-        _modelHint(hud, m, before, m.reasoning.choice(s.thinking));
-      }
-    }),
-  );
+  Widget modelRow(ModelDescriptor m, String selection, String providers) =>
+      AideaButtonListItem(
+        m.name ?? m.id,
+        leading: AideaProviderMark(modelMark(m)),
+        subtitle: [
+          if (m.supportVision) '视觉',
+          if (m.reasoning.supportsTools) '工具',
+          if (m.reasoning.levels.length > 1) '思考',
+        ].join(' · '),
+        checked: s.model?.id == m.id && s.model?.provider == m.provider,
+        onPressed: () => guard(context, () async {
+          final current = s.model;
+          final profile = s.profile(current);
+          final before = profile.choice(s.thinking);
+          await s.save(
+            model: m,
+            expectedSelection: selection,
+            expectedProviders: providers,
+          );
+          if (mounted &&
+              current != null &&
+              (current.provider != m.provider || current.id != m.id)) {
+            _modelHint(hud, m, before, m.reasoning.choice(s.thinking));
+          }
+        }),
+      );
   void editProvider([ModelProviderConfig? provider]) =>
-      modal<void>(context, _Editor(app, provider: provider), width: 520);
+      setState(() => editor = _Editor(this, provider: provider));
   List<Widget> tools() => [
     AideaGroupedSurface(
       children: [
@@ -530,7 +715,89 @@ class _PreferencesState extends State<_Preferences> {
         ),
       ],
     ),
-    AideaSection(title: '内置工具', child: toolRows(context, s, builtInTools)),
+    Wrap(
+      spacing: gap,
+      children: [
+        for (final mode in ApprovalMode.values)
+          Text(
+            '${mode.label} · ${toolLabels.keys.where((id) => app.capabilities.modeFor(id) == mode).length}',
+            style: context.type.caption.copyWith(
+              color: mode == ApprovalMode.ask ? context.colors.accent : null,
+            ),
+          ),
+      ],
+    ),
+    for (final group in [
+      ('获取信息', readTools),
+      ('在这台电脑上操作', builtInTools.difference(readTools)),
+      ('对外操作', {'calendar', 'mail'}),
+    ])
+      AideaSection(
+        title: group.$1,
+        child: AideaGroupedSurface(
+          children: [
+            for (final name in group.$2)
+              AideaButtonListItem(
+                toolLabels[name]!.$1,
+                subtitle: toolLabels[name]!.$2,
+                leading: Tooltip(
+                  message: name,
+                  child: AideaSettingIcon(
+                    _toolIcon(name),
+                    color: readTools.contains(name)
+                        ? context.colors.blue
+                        : context.colors.accentFill,
+                  ),
+                ),
+                trailing: _modeButton(
+                  app.capabilities.modeFor(name),
+                  requiresConfirmation(name) ||
+                          s.approval == ApprovalMode.deny &&
+                              !readTools.contains(name)
+                      ? null
+                      : (v) => guard(context, () async {
+                          if (v == ApprovalMode.auto &&
+                              !readTools.contains(name) &&
+                              await showAideaDialog(
+                                    context,
+                                    title: '自动执行该操作？',
+                                    message: toolLabels[name]!.$2,
+                                  ) !=
+                                  true) {
+                            return;
+                          }
+                          await app.capabilities.changeMode(name, v);
+                        }),
+                ),
+              ),
+          ],
+        ),
+      ),
+    AideaSection(
+      title: '审批方式',
+      child: AideaGroupedSurface(
+        children: [
+          AideaButtonListItem(
+            '批准时可选“同类操作不再询问”',
+            subtitle: '只对当前对话有效，不会改变上面的设置',
+            trailing: AideaSwitch(
+              value: s.offerSessionApproval,
+              onChanged: (v) =>
+                  guard(context, () => s.save(offerSessionApproval: v)),
+            ),
+          ),
+          AideaButtonListItem(
+            '长内容默认折叠',
+            subtitle: '写文件、长命令在确认卡里只显示摘要，可展开查看全文',
+            trailing: AideaSwitch(
+              value: s.foldApprovalContent,
+              onChanged: (v) =>
+                  guard(context, () => s.save(foldApprovalContent: v)),
+            ),
+          ),
+        ],
+      ),
+    ),
   ];
   Widget workspaceContext() => AideaGroupedSurface(
     children: [
@@ -555,7 +822,34 @@ class _PreferencesState extends State<_Preferences> {
       ),
     ],
   );
+  void newSkill([SkillInfo? skill, String template = '周报']) =>
+      guard(context, () async {
+        final path = workspace;
+        if (path == null) throw StateError('请先选择工作区');
+        String? content;
+        if (skill?.path == travelSource) {
+          content = travelSkill.markdown;
+        } else if (skill != null) {
+          final file = File(skill.path);
+          if (await file.length() > 65536) throw StateError('Skill 内容过长');
+          content = await file.readAsString();
+        }
+        if (!mounted || path != workspace) return;
+        setState(
+          () => editor = _SkillEditor(
+            this,
+            Directory(path),
+            skill,
+            content,
+            template,
+          ),
+        );
+      });
   List<Widget> skillPage() => [
+    Align(
+      alignment: Alignment.centerRight,
+      child: AideaButton('新建 Skill', onPressed: () => newSkill()),
+    ),
     workspaceContext(),
     AideaSection(
       title: 'Skill 目录',
@@ -596,16 +890,74 @@ class _PreferencesState extends State<_Preferences> {
       child: Column(
         spacing: gap,
         children: [
-          if (skills?.isEmpty == true) const Text('未发现 Skill'),
-          for (final skill in skills ?? <SkillInfo>[])
-            AideaCapabilityCard(
-              skill.name,
-              enabled: !s.disabledSkills.contains(skill.name),
-              tags: [skill.description],
-              onChanged: (v) => guard(
-                context,
-                () => app.capabilities.enableSkill(skill.name, v),
+          if (skills != null &&
+              !skills!.any((item) => item.name == travelSkill.name))
+            AideaButtonListItem(
+              '旅行规划',
+              subtitle: '内置 · 只读 · 按同行人、预算与步行限制排行程，生成行程单',
+              onPressed: () => newSkill((
+                name: travelSkill.name,
+                path: travelSource,
+                description: travelSkill.triggers.join('、'),
+                enabled: !s.disabledSkills.contains(travelSkill.name),
+              )),
+              trailing: AideaSwitch(
+                value: !s.disabledSkills.contains(travelSkill.name),
+                onChanged: (v) => guard(
+                  context,
+                  () => app.capabilities.enableSkill(travelSkill.name, v),
+                ),
               ),
+            ),
+          for (final skill in skills ?? <SkillInfo>[])
+            Column(
+              children: [
+                AideaCapabilityCard(
+                  skill.name,
+                  enabled: !s.disabledSkills.contains(skill.name),
+                  tags: [
+                    p.isWithin(workspace ?? '', skill.path) ? '工作区' : '外部目录',
+                    skill.description,
+                  ],
+                  onChanged: (v) => guard(
+                    context,
+                    () => app.capabilities.enableSkill(skill.name, v),
+                  ),
+                ),
+                AideaButtonListItem(
+                  '查看 Skill',
+                  chevron: true,
+                  onPressed: () => newSkill(skill),
+                ),
+              ],
+            ),
+        ],
+      ),
+    ),
+    AideaSection(
+      title: '从模板新建',
+      child: AideaGroupedSurface(
+        children: [
+          for (final entry in _skillTemplates.entries)
+            AideaButtonListItem(
+              entry.key == '空白'
+                  ? '空白 Skill'
+                  : entry.key == '旅行规划'
+                  ? '旅行规划模板'
+                  : entry.key,
+              subtitle: entry.key == '空白'
+                  ? '从零写一个做事方法'
+                  : entry.value.description,
+              leading: AideaSettingIcon(switch (entry.key) {
+                '读论文' => LucideIcons.bookOpen,
+                '整理合同' => LucideIcons.fileText,
+                '每日简报' => LucideIcons.clock,
+                '旅行规划' => LucideIcons.map,
+                '周报' => LucideIcons.calendar,
+                _ => LucideIcons.plus,
+              }, color: context.colors.blue),
+              chevron: true,
+              onPressed: () => newSkill(null, entry.key),
             ),
         ],
       ),
@@ -615,32 +967,29 @@ class _PreferencesState extends State<_Preferences> {
     final dir = workspace;
     if (dir == null) throw StateError('请先选择工作区');
     final request = ++sequence;
-    final startScope = scope;
+    final startScope = probeScopes[server.id];
     setState(() {
       testing[server.id] = request;
-      results.remove(server.id);
     });
     bool current() =>
-        mounted && testing[server.id] == request && scope == startScope;
+        mounted &&
+        testing[server.id] == request &&
+        probeScopes[server.id] == startScope;
     try {
-      final result = await app.capabilities.probe(Directory(dir), server);
-      if (current()) results[server.id] = result;
+      await app.capabilities.probeSaved(Directory(dir), server);
     } catch (_) {
       if (current()) rethrow;
     } finally {
       if (current()) setState(() => testing.remove(server.id));
     }
   });
-  Future<void> editServer([McpServer? server]) async {
-    await modal<void>(
-      context,
-      _Editor(app, mcp: true, server: server),
-      width: 520,
-    );
-    if (mounted) setState(() => results.remove(server?.id));
-  }
+  void editServer([McpServer? server]) => setState(
+    () =>
+        editor = _Editor(this, mcp: true, server: server, workspace: workspace),
+  );
 
   List<Widget> mcp() => [
+    if (s.cleanupPending) cleanupNotice(),
     workspaceContext(),
     Align(
       alignment: Alignment.centerRight,
@@ -655,24 +1004,39 @@ class _PreferencesState extends State<_Preferences> {
             Row(
               children: [
                 Expanded(child: Text(server.id, style: context.type.heading)),
-                AideaSwitch(
-                  value: server.enabled,
-                  onChanged: (v) => guard(
-                    context,
-                    () => app.capabilities.put(server.toggle(v)),
-                  ),
-                ),
+                serverSwitch(server),
               ],
             ),
-            Text(
-              server.command ?? server.url ?? '',
-              style: context.type.caption,
+            FutureBuilder<bool>(
+              key: ValueKey(probeScopes[server.id]),
+              future: server.enabled && server.secretEnv.isNotEmpty
+                  ? app.capabilities.needsLogin(server)
+                  : null,
+              builder: (_, snapshot) => Text(
+                !server.enabled
+                    ? '已停用'
+                    : snapshot.hasError
+                    ? '无法读取凭据'
+                    : s.loginRequired(server.id) || snapshot.data == true
+                    ? '需要登录'
+                    : resultFor(server)?.state == ProbeState.online
+                    ? '已连接'
+                    : resultFor(server)?.state == ProbeState.failed ||
+                          workspace != null &&
+                              app.capabilities.serverFailed(
+                                Directory(workspace!),
+                                server,
+                              )
+                    ? '连接失败'
+                    : '待连接',
+                style: context.type.caption,
+              ),
             ),
             Wrap(
               spacing: gap,
               children: [
                 AideaButton(
-                  '编辑',
+                  s.loginRequired(server.id) ? '重新授权' : '编辑',
                   role: AideaButtonRole.secondary,
                   onPressed: testing.containsKey(server.id)
                       ? null
@@ -681,23 +1045,21 @@ class _PreferencesState extends State<_Preferences> {
                 AideaButton(
                   '探测测试',
                   loading: testing.containsKey(server.id),
-                  onPressed: () => probe(server),
+                  onPressed: server.enabled ? () => probe(server) : null,
                 ),
               ],
             ),
-            if (results[server.id] case final result?) ...[
+            if (resultFor(server) case final result? when server.enabled) ...[
               Text(
                 result.state == ProbeState.online
                     ? '连接成功 · ${result.tools.length} 个工具'
-                    : '连接失败',
+                    : result.state == ProbeState.unauthorized
+                    ? '凭据失效，请重新授权'
+                    : '连接失败，请检查地址和网络',
               ),
               for (final tool in result.tools) ...[
-                Text(tool.name, style: context.type.control),
+                Text(_mcpLabel(tool.name), style: context.type.control),
                 Text(tool.description),
-                SelectableText(
-                  jsonEncode(tool.inputSchema),
-                  style: context.type.mono,
-                ),
               ],
             ],
           ],
@@ -706,6 +1068,31 @@ class _PreferencesState extends State<_Preferences> {
   ];
 }
 
+String _mcpLabel(String name) =>
+    toolLabels[name]?.$1 ??
+    switch (name) {
+      'list_repositories' => '列出仓库',
+      'create_issue' => '创建议题',
+      'list_issues' => '列出议题',
+      'search_repositories' => '搜索仓库',
+      'get_file_contents' => '读取文件内容',
+      'list_directory' => '浏览目录',
+      _ => name,
+    };
+
+IconData _toolIcon(String name) => switch (name) {
+  'read_file' => LucideIcons.fileText,
+  'list_dir' => LucideIcons.folder,
+  'search_text' => LucideIcons.search,
+  'glob_files' => LucideIcons.files,
+  'ask_user' => LucideIcons.messageCircle,
+  'write_file' => LucideIcons.filePlus,
+  'edit_file' => LucideIcons.filePen,
+  'delete_file' => LucideIcons.trash2,
+  'calendar' => LucideIcons.calendar,
+  'mail' => LucideIcons.mail,
+  _ => LucideIcons.terminal,
+};
 Widget toolRows(
   BuildContext context,
   V3SettingsStore s,
@@ -714,19 +1101,9 @@ Widget toolRows(
   children: [
     for (final name in tools)
       AideaButtonListItem(
-        name,
+        toolLabels[name]?.$1 ?? name,
         leading: AideaSettingIcon(
-          switch (name) {
-            'read_file' => LucideIcons.fileText,
-            'list_dir' => LucideIcons.folder,
-            'search_text' => LucideIcons.search,
-            'glob_files' => LucideIcons.files,
-            'ask_user' => LucideIcons.messageCircle,
-            'write_file' => LucideIcons.filePlus,
-            'edit_file' => LucideIcons.filePen,
-            'delete_file' => LucideIcons.trash2,
-            _ => LucideIcons.terminal,
-          },
+          _toolIcon(name),
           color: readTools.contains(name)
               ? context.colors.blue
               : context.colors.accentFill,
@@ -745,3 +1122,40 @@ Widget toolRows(
       ),
   ],
 );
+Widget _modeButton(ApprovalMode mode, ValueChanged<ApprovalMode>? change) =>
+    Builder(
+      builder: (anchor) => AideaButton(
+        mode.label,
+        size: AideaSize.small,
+        trailing: Icon(
+          change == null ? LucideIcons.lock : LucideIcons.chevronDown,
+          size: 13,
+          color: mode == ApprovalMode.ask ? anchor.colors.accent : null,
+        ),
+        onPressed: change == null
+            ? null
+            : () async {
+                final picked = await showAideaMenu<ApprovalMode>(
+                  anchor,
+                  width: 158,
+                  alignRight: true,
+                  items: [
+                    for (final v in ApprovalMode.values)
+                      AideaMenuEntry(
+                        v.label,
+                        value: v,
+                        checked: mode == v,
+                        icon: switch (v) {
+                          ApprovalMode.ask => LucideIcons.shieldCheck,
+                          ApprovalMode.auto => LucideIcons.sparkles,
+                          ApprovalMode.deny => LucideIcons.circleMinus,
+                        },
+                      ),
+                  ],
+                );
+                if (anchor.mounted && picked != null && mode != picked) {
+                  change(picked);
+                }
+              },
+      ),
+    );

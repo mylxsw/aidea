@@ -191,10 +191,45 @@ private func handleStorage(_ call: FlutterMethodCall, result: @escaping FlutterR
     result(nil)
     return
   }
+  if call.method == "providerKeyHelp", let vendor = call.arguments as? String {
+    // Only accept a preset identifier. User-entered endpoints and keys never leave the form here.
+    let pages = [
+      "openai": "https://platform.openai.com/api-keys",
+      "anthropic": "https://platform.claude.com/docs/en/get-api-key",
+      "gemini": "https://aistudio.google.com/apikey",
+      "openrouter": "https://openrouter.ai/settings/keys",
+      "deepseek": "https://api-docs.deepseek.com/zh-cn/",
+      "qwen": "https://help.aliyun.com/zh/model-studio/get-api-key",
+      "kimi": "https://platform.moonshot.cn/console/api-keys",
+      "glm": "https://open.bigmodel.cn/usercenter/proj-mgmt/apikeys",
+      "doubao": "https://console.volcengine.com/ark/region:cn-beijing/docs/api-key",
+      "minimax": "https://platform.minimaxi.com/user-center/basic-information/interface-key",
+    ]
+    guard let page = pages[vendor], let url = URL(string: page) else {
+      result(false)
+      return
+    }
+    result(NSWorkspace.shared.open(url))
+    return
+  }
+  if call.method == "releases", let url = URL(string: "https://github.com/mylxsw/aidea/releases/latest") {
+    result(NSWorkspace.shared.open(url))
+    return
+  }
+  if call.method == "openMcpLogin", let address = call.arguments as? String,
+     let url = URL(string: address), url.scheme == "https", url.path == "/authorize",
+     url.user == nil, url.password == nil, url.host != nil {
+    result(NSWorkspace.shared.open(url))
+    return
+  }
   if call.method == "legal", let page = call.arguments as? String,
      ["terms-user", "privacy-policy"].contains(page),
      let url = URL(string: "https://ai.aicode.cc/\(page).html") {
     result(NSWorkspace.shared.open(url))
+    return
+  }
+  if call.method == "appVersion" {
+    result(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
     return
   }
   if call.method == "support" {

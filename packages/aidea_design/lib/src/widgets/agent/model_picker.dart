@@ -8,7 +8,6 @@ import '../../foundation/action.dart';
 import '../../foundation/provider_mark.dart';
 import '../../theme/aidea_theme.dart';
 import '../../tokens/metrics.dart';
-import '../controls/selection.dart';
 import '../controls/text_field.dart';
 import '../overlays/presentation.dart';
 import 'composer.dart';
@@ -67,13 +66,9 @@ class AideaModelPicker extends StatelessWidget {
   Widget build(BuildContext context) {
     void show() => showAideaPopover<void>(context, width: 380, builder: (_) => _PickerMenu(this));
     if (triggerLabel != null) return AideaButton(triggerLabel!, onPressed: show);
-    final reasoning = model.nearest(level);
     return AideaModelPickerPill(
       provider: model.provider,
       model: model.name,
-      thinking: reasoning == null || reasoning == AideaReasoning.off || model.levels.length == 1
-          ? null
-          : '思考 ${reasoning.label}',
       onPressed: show,
     );
   }
@@ -92,7 +87,7 @@ class _MenuState extends State<_PickerMenu> {
   bool closing = false;
   final highlightedKey = GlobalKey();
   late final current = widget.picker.model;
-  late var level = current.nearest(widget.picker.level);
+  late final level = current.nearest(widget.picker.level);
   late final all = filtered('');
   late final currentIndex = all.indexWhere(isCurrent);
   late List<AideaModelOption> results = all;
@@ -301,31 +296,6 @@ class _MenuState extends State<_PickerMenu> {
               ),
             ],
           ),
-          if (count < 2)
-            AideaSegmentedControl(
-              items: {
-                0: empty
-                    ? '未选择模型'
-                    : count == 1
-                    ? '始终开启'
-                    : '不支持',
-              },
-              value: 0,
-              expanded: true,
-              style: AideaSegmentStyle.flat,
-              onChanged: null,
-            )
-          else
-            AideaSegmentedControl(
-              items: {for (final l in current.levels) l: l.label},
-              value: level!,
-              expanded: true,
-              style: AideaSegmentStyle.flat,
-              onChanged: (v) {
-                setState(() => level = v);
-                widget.picker.onChanged((model: current, level: v));
-              },
-            ),
         ],
       ),
     );

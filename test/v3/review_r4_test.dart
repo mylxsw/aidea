@@ -186,43 +186,114 @@ void main() {
     );
   }
 
-  test(
-    'a missing MCP key leaves a retryable draft for the configured model',
-    () => HttpOverrides.runWithHttpOverrides(() async {
+  testWidgets(
+    'a missing MCP key isolates only notes and clears the chat warning on recovery',
+    (t) async {
       final f = Fixture();
-      await byok(f);
-      final agent = f.app.agent;
-      final id = await agent.create('config');
-      final session = await agent.open(id);
       final prompts = <String>[];
-      f.server.listen((request) async {
-        final body = jsonDecode(await utf8.decoder.bind(request).join());
-        prompts.add(body['messages'].last['content']);
-        if (prompts.length == 1) {
-          request.response.statusCode = 400;
-          await request.response.close();
-        } else {
-          await reply(request.response);
-        }
+      final paths = <String>[];
+      late String id;
+      late AgentSession session;
+      await io(t, () async {
+        await byok(f);
+        final agent = f.app.agent;
+        id = await agent.create('config');
+        session = await agent.open(id);
+        f.server.listen((request) async {
+          paths.add(request.uri.path);
+          final body = jsonDecode(await utf8.decoder.bind(request).join());
+          prompts.add(body['messages'].last['content']);
+          if (prompts.length == 1) {
+            request.response.statusCode = 400;
+            await request.response.close();
+          } else {
+            await reply(request.response);
+          }
+        });
+        expect((await agent.send(id, 'first'))?.status, 'failed');
+        final original = session.failedRequestId!;
+        await f.app.capabilities.put(notes(f));
+        expect((await agent.send(id, 'draft'))?.status, 'completed');
+        expect(session.failedRequestId, isNull);
+        expect(session.failureStage, isNull);
+        await expectLater(
+          agent.retry(id, expectedRequestId: original),
+          throwsStateError,
+        );
       });
-      expect((await agent.send(id, 'first'))?.status, 'failed');
-      final original = session.failedRequestId!;
-      await f.app.capabilities.put(notes(f));
-      expect(await agent.send(id, 'draft'), isNull);
+      await ui.mount(t, f);
+      final warning = find.textContaining('部分 MCP 服务不可用（notes）');
+      expect(warning, findsOneWidget);
+      expect(find.text('重试'), findsNothing);
+      expect(prompts, ['first', 'draft']);
+      expect(paths, isNot(contains('/mcp')));
+      await io(t, () async {
+        await f.app.capabilities.remove('notes');
+        expect((await f.app.agent.send(id, 'next'))?.status, 'completed');
+      });
+      await t.pumpAndSettle();
+      expect(session.capabilityWarning, isNull);
+      expect(warning, findsNothing);
+      expect(prompts, ['first', 'draft', 'next']);
+      await t.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'missing model credentials retain a pre-submit draft until a single retry',
+    (t) async {
+      final f = Fixture();
+      final prompts = <String>[];
+      late String id;
+      late AgentSession session;
+      await io(t, () async {
+        await ui.start(f, signedIn: false);
+        await f.app.settings.save(model: ui.custom);
+        id = await f.app.agent.create('draft');
+        session = await f.app.agent.open(id);
+        f.server.listen((request) async {
+          final body = jsonDecode(await utf8.decoder.bind(request).join());
+          prompts.add(body['messages'].last['content']);
+          await reply(request.response);
+        });
+        expect(await f.app.agent.send(id, 'unsent draft'), isNull);
+      });
       expect(session.failureStage, FailureStage.beforeSubmit);
       final draft = session.failedRequestId!;
-      expect(draft, isNot(original));
-      expect(prompts, ['first']);
-      await f.app.capabilities.remove('notes');
-      await expectLater(
-        agent.retry(id, expectedRequestId: original),
-        throwsStateError,
+      await ui.mount(t, f);
+      await io(t, () async {
+        await f.app.models.credentials(
+          f.app.settings.providers.single,
+          key: 'isolated',
+        );
+        await expectLater(
+          f.app.agent.retry(id, expectedRequestId: 'stale'),
+          throwsStateError,
+        );
+      });
+      expect(session.failedRequestId, draft);
+      expect(prompts, isEmpty);
+      final retry = find.widgetWithText(AideaButton, '重试');
+      await t.ensureVisible(retry);
+      await t.pumpAndSettle();
+      await io(t, () => t.tap(retry));
+      // The terminal model event can precede journal and capability cleanup.
+      // Keep pumping real I/O while the composer still animates its busy state.
+      await ui.flush(
+        t,
+        () => !session.busy && session.conversation.status == 'completed',
       );
-      expect(
-        (await agent.retry(id, expectedRequestId: draft))?.status,
-        'completed',
+      expect(session.failedRequestId, isNull);
+      expect(retry, findsNothing);
+      await io(
+        t,
+        () => expectLater(
+          f.app.agent.retry(id, expectedRequestId: draft),
+          throwsStateError,
+        ),
       );
-      expect(prompts, ['first', 'draft']);
-    }, ui.LocalHttp()),
+      expect(prompts, ['unsent draft']);
+      await t.pumpWidget(const SizedBox());
+    },
   );
 }

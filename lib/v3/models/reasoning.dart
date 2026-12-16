@@ -66,12 +66,10 @@ enum ModelReasoning {
   // Strip model tags before resolving colon-delimited gateway prefixes.
   static final _tags = RegExp(r'(?::(?:free|online|[0-9]+(?:\.[0-9]+)?b))+$');
 
-  static String keyOf(String value) => value
-      .trim()
-      .toLowerCase()
-      .replaceFirst(_tags, '')
-      .split(RegExp('[:/]'))
-      .last
+  static List<String> routeParts(String value) =>
+      value.trim().toLowerCase().replaceFirst(_tags, '').split(RegExp('[:/]'));
+
+  static String keyOf(String value) => routeParts(value).last
       .replaceAll(RegExp('通义千问|通义|千问'), 'qwen')
       .replaceAll(RegExp('[^a-z0-9]'), '');
 

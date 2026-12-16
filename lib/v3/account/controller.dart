@@ -31,6 +31,18 @@ class AccountController extends ChangeNotifier {
   late final AideaAccountApi api;
   String? _token;
   int _epoch = 0;
+  int get sessionEpoch => _epoch;
+  final _errors = <String>[];
+  List<String> get errors => List.unmodifiable(_errors);
+  void _record(String message) {
+    error = message;
+    _errors.insert(
+      0,
+      '${DateTime.now().toIso8601String().substring(0, 19)} · $message',
+    );
+    if (_errors.length > 20) _errors.removeLast();
+  }
+
   int _refreshSequence = 0;
   UserInfo? user;
   QuotaResp? quota;
@@ -45,7 +57,7 @@ class AccountController extends ChangeNotifier {
       if (signedIn) await refresh();
     } catch (_) {
       if (epoch == _epoch) {
-        error = '无法恢复登录，请检查钥匙串';
+        _record('无法恢复登录，请检查钥匙串');
         notifyListeners();
       }
     }
@@ -64,7 +76,7 @@ class AccountController extends ChangeNotifier {
       error = null;
     } catch (_) {
       if (stale()) return;
-      error = '账户信息刷新失败，请检查网络或重新登录';
+      _record('账户信息刷新失败，请检查网络或重新登录');
     }
     notifyListeners();
   }

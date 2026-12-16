@@ -116,7 +116,7 @@ void main() {
   testWidgets(
     'quick confirm, full row and full confirm keep one pending write until manual rejection',
     (t) async {
-      final f = Fixture();
+      final f = Fixture(disposeTimeout: const Duration(seconds: 5));
       late AgentSession session;
       late String id;
       final done = Completer<void>();
@@ -138,35 +138,45 @@ void main() {
       await io(t, () async {
         f.app.agent.send(id, '请写入文件').then((_) => done.complete());
       });
-      await ui.flush(t, () => session.approvals.isNotEmpty);
-      final pending = session.approvals.single;
-      final file = File('${f.work.path}/probe.txt');
-      for (final route in ['popup', 'row', 'button']) {
-        await t.tap(find.text('新对话'));
-        await t.pumpAndSettle();
-        expect(find.byType(AideaConfirmCard), findsNothing);
-        await t.tap(
-          route == 'popup'
-              ? find.byTooltip('任务')
-              : find.widgetWithText(AideaNavItem, '任务'),
-        );
-        await t.pumpAndSettle();
-        final confirm = find.widgetWithText(AideaButton, '去确认');
-        expect(confirm, findsOneWidget);
-        await io(t, () => t.tap(route == 'row' ? find.text('请写入文件') : confirm));
-        await ui.flush(
-          t,
-          () => find.byType(AideaConfirmCard).evaluate().isNotEmpty,
-        );
-        expect(session.approvals.single, same(pending));
-        expect(done.isCompleted, isFalse);
+      try {
+        await ui.flush(t, () => session.approvals.isNotEmpty);
+        final pending = session.approvals.single;
+        final file = File('${f.work.path}/probe.txt');
+        for (final route in ['popup', 'row', 'button']) {
+          await t.tap(find.text('新对话'));
+          await t.pumpAndSettle();
+          expect(find.byType(AideaConfirmCard), findsNothing);
+          await t.tap(
+            route == 'popup'
+                ? find.byTooltip('任务')
+                : find.widgetWithText(AideaNavItem, '任务'),
+          );
+          await t.pumpAndSettle();
+          final confirm = find.widgetWithText(AideaButton, '去确认');
+          expect(confirm, findsOneWidget);
+          final target = route == 'row'
+              ? find.byWidgetPredicate(
+                  (w) => w is AideaButtonListItem && w.title == '写入文件',
+                )
+              : confirm;
+          expect(target.hitTestable(), findsOneWidget, reason: route);
+          await io(t, () => t.tap(target));
+          await ui.flush(
+            t,
+            () => find.byType(AideaConfirmCard).evaluate().isNotEmpty,
+          );
+          expect(session.approvals.single, same(pending));
+          expect(done.isCompleted, isFalse);
+          expect(file.existsSync(), isFalse);
+        }
+        await t.tap(find.text('拒绝'));
+        await ui.flush(t, () => done.isCompleted);
+        expect(session.approvals, isEmpty);
         expect(file.existsSync(), isFalse);
+      } finally {
+        await t.pumpWidget(const SizedBox());
+        if (session.busy) await io(t, session.cancelAsync);
       }
-      await t.tap(find.text('拒绝'));
-      await ui.flush(t, () => done.isCompleted);
-      expect(session.approvals, isEmpty);
-      expect(file.existsSync(), isFalse);
-      await t.pumpWidget(const SizedBox());
     },
   );
 }

@@ -312,12 +312,48 @@ class AgentSession extends ChangeNotifier {
   List<Approval> get approvals => List.unmodifiable(_pending);
   Cancellation? _queued;
   Cancellation? _cancel;
+  Completer<void>? _held;
+  Timer? _timer;
+  DateTime? _scheduled;
+  DateTime? get scheduled => _scheduled;
+  bool get held => _held != null;
+  bool get canHold => _cancel?.cancelled == false && approvals.isEmpty;
+
+  void hold({Duration? resumeAfter}) {
+    if (!canHold || _closed) return;
+    _held ??= Completer<void>();
+    _timer?.cancel();
+    _scheduled = null;
+    if (resumeAfter != null) {
+      _scheduled = DateTime.now().add(resumeAfter);
+      _timer = Timer(resumeAfter, continueTurn);
+    }
+    notifyListeners();
+  }
+
+  void continueTurn() {
+    if (!held) return;
+    _timer?.cancel();
+    _timer = null;
+    _scheduled = null;
+    _held!.complete();
+    _held = null;
+    if (!_closed) notifyListeners();
+  }
+
   Completer<void>? _done;
   bool _closed = false;
   String? _request;
   String? get requestId => _request;
   bool get busy => _queued != null || _done != null;
   String? error;
+  String? get capabilityWarning {
+    final unavailable = capabilities.unavailableFor(workspace);
+    return unavailable.isEmpty
+        ? null
+        : '部分 MCP 服务不可用（${unavailable.join('、')}），请检查服务器配置和凭据。其余功能可用。';
+  }
+
   FailedRequest? _failure;
   String? _draftHead;
   final _unsent = <String, (FailedRequest, String?, String?)>{};
@@ -557,7 +593,10 @@ class AgentSession extends ChangeNotifier {
 
   void decide(Approval item, Decision decision) {
     if (!_pending.remove(item)) return;
-    item._session = decision == Decision.session && item.supportsSession;
+    item._session =
+        decision == Decision.session &&
+        item.supportsSession &&
+        router.settings.offerSessionApproval;
     item._answer.complete(decision != Decision.deny);
     notifyListeners();
   }
@@ -592,6 +631,7 @@ class AgentSession extends ChangeNotifier {
     final done = _done;
     final receipt = _session.cancelAsync(_request!);
     token.cancel();
+    continueTurn();
     _reject();
     await receipt;
     await done?.future;
@@ -717,14 +757,18 @@ class AgentSession extends ChangeNotifier {
     final token = _cancel = Cancellation();
     final request = _request = newId();
     notifyListeners();
-    LocalCapabilities? local;
+    TurnCapabilities? local;
     String? targetRequest;
     try {
       // Both credential stores can yield to a peer editing settings. Even if
       // preparation fails, distinguish a removed binding from a retryable draft.
       WireClient? client;
       try {
-        client = await router.client(model, thinking);
+        client = await router.client(
+          model,
+          thinking,
+          waitForResume: () => _held?.future,
+        );
         if (token.cancelled) return null;
         local = await capabilities.open(workspace);
       } on ModelUnavailable {
@@ -767,7 +811,7 @@ class AgentSession extends ChangeNotifier {
       _private = {
         client.key,
         ...client.credentialValues,
-        ...local.environment.values,
+        ...local.privateValues,
         router.account.api.sessionToken() ?? '',
       }..remove('');
       // Harness deduplicates submit IDs. The checkpoint, not a reused
@@ -853,6 +897,7 @@ class AgentSession extends ChangeNotifier {
       } finally {
         _private.clear();
         _cancel = null;
+        continueTurn();
         _request = null;
         _done = null;
         done.complete();

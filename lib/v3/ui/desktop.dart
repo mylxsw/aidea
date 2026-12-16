@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 import 'package:crypto/crypto.dart';
@@ -12,6 +13,7 @@ import '../agent/service.dart';
 import '../agent/session.dart';
 import '../agent/projection.dart';
 import '../app/services.dart';
+import '../capabilities/browser_login.dart';
 import '../capabilities/config.dart';
 import '../capabilities/service.dart';
 import '../models/config.dart';
@@ -487,13 +489,24 @@ class _DesktopState extends State<Desktop> {
           if (mounted && selection == ticket) rethrow;
         }
       });
-  void preferences([int tab = 0]) => modal<void>(
-    context,
-    _Preferences(app, tab, info?.workspace),
-    width: 800,
-    padding: EdgeInsets.zero,
-  );
-  void account() => showAccount(context, app, () => preferences(1));
+  void preferences([int tab = 0]) {
+    app.settings.refresh();
+    modal<void>(
+      context,
+      _Preferences(app, tab, info?.workspace),
+      width: 800,
+      padding: EdgeInsets.zero,
+    );
+  }
+
+  void account() {
+    if (app.account.signedIn) {
+      preferences(5);
+    } else {
+      showAccount(context, app, () => preferences(1));
+    }
+  }
+
   Future<void> directory([String? recent]) => guard(context, () async {
     if (allTasks || switching) return;
     final ticket = selection;
@@ -672,7 +685,12 @@ class _DesktopState extends State<Desktop> {
       if (session!.conversation.status == 'paused') {
         await agent.resumeWithAnswer(id, QuestionAnswer.text(message));
       } else {
-        await agent.send(id, message);
+        final result = await agent.send(id, message);
+        if (mounted &&
+            result?.status == 'completed' &&
+            settings.completionAlerts) {
+          hud.show('任务已完成');
+        }
       }
     } on StateError {
       // Admission can fail after another window switches the journal.
@@ -818,8 +836,65 @@ class _DesktopState extends State<Desktop> {
     await select(id, reveal: true);
   }
 
+  final _matches = <String, String>{};
+  int _searchVersion = 0;
+  bool _searching = false;
   bool _matchesSearch(SessionInfo s) =>
-      s.title.toLowerCase().contains(search.text.trim().toLowerCase());
+      s.title.toLowerCase().contains(search.text.trim().toLowerCase()) ||
+      _matches.containsKey(s.id);
+
+  Future<void> _search(String value) async {
+    final version = ++_searchVersion;
+    final query = value.toLowerCase().trim();
+    setState(() {
+      _matches.clear();
+      _searching = query.isNotEmpty;
+    });
+    if (query.isEmpty) return;
+    await Future<void>.delayed(const Duration(milliseconds: 160));
+    bool stale() =>
+        !mounted ||
+        version != _searchVersion ||
+        search.text.trim().toLowerCase() != query;
+    if (stale()) return;
+    final hits = <String, String>{};
+    for (final info in agent.sessions) {
+      if (stale()) return;
+      try {
+        final live = agent.loaded(info.id);
+        final messages = live == null
+            ? await agent.searchMessages(info.id)
+            : live.conversation.messages.map((m) => m.text);
+        for (final raw in messages) {
+          final text = (_attachmentMessage(raw)?.text ?? raw).replaceAll(
+            RegExp(r'\s+'),
+            ' ',
+          );
+          final start = text.toLowerCase().indexOf(query);
+          if (start < 0 &&
+              !taskIntentSummary(text).toLowerCase().contains(query)) {
+            continue;
+          }
+          final left = math.max(0, start - 10);
+          final right = math.min(
+            text.length,
+            math.max(start, 0) + query.length + 32,
+          );
+          hits[info.id] =
+              '${left > 0 ? "…" : ""}${text.substring(left, right)}${right < text.length ? "…" : ""}';
+          break;
+        }
+      } catch (_) {
+        continue;
+      }
+    }
+    if (!stale()) {
+      setState(() {
+        _matches.addAll(hits);
+        _searching = false;
+      });
+    }
+  }
 
   AideaSidebar sidebar() {
     final user = app.account.user?.user;
@@ -831,12 +906,12 @@ class _DesktopState extends State<Desktop> {
       (n, s) => n + s.approvals.length,
     );
     final running = opened.values
-        .where((s) => s.busy && s.approvals.isEmpty)
+        .where((s) => taskStatus(s) == AideaTaskStatus.running)
         .length;
     final paused = opened.values
         .where((s) => taskStatus(s) == AideaTaskStatus.paused)
         .length;
-    final taskCount = pending + running + paused;
+    final taskCount = pending;
     final now = DateTime.now();
     final today = DateTime.utc(now.year, now.month, now.day);
     String group(SessionInfo s) {
@@ -918,7 +993,7 @@ class _DesktopState extends State<Desktop> {
               trailing: const AideaKeycap('⌘K'),
               clearable: true,
               placeholder: '搜索对话',
-              onChanged: (_) => setState(() {}),
+              onChanged: _search,
             ),
           ),
           AideaNavItem(
@@ -932,7 +1007,11 @@ class _DesktopState extends State<Desktop> {
             '任务',
             icon: LucideIcons.listChecks,
             trailing: taskCount == 0
-                ? null
+                ? running > 0
+                      ? Text("$running 进行中", style: context.type.caption)
+                      : paused > 0
+                      ? Text("$paused 已暂停", style: context.type.caption)
+                      : null
                 : Container(
                     constraints: const BoxConstraints(
                       minWidth: 18,
@@ -988,7 +1067,10 @@ class _DesktopState extends State<Desktop> {
           if (groups.isEmpty && search.text.trim().isNotEmpty)
             Padding(
               padding: inset,
-              child: Text('没有匹配的对话', style: context.type.caption),
+              child: Text(
+                _searching ? '正在搜索…' : '没有匹配的对话',
+                style: context.type.caption,
+              ),
             ),
           for (final title in ['置顶', '今天', '昨天', '前 7 天', '更早'])
             if (groups[title] case final items?)
@@ -1000,6 +1082,7 @@ class _DesktopState extends State<Desktop> {
                       _SessionRow(
                         key: ValueKey(s.id),
                         info: s,
+                        snippet: search.text.isEmpty ? null : _matches[s.id],
                         session: opened[s.id],
                         selected: !allTasks && s.id == current,
                         onSelect: () => select(s.id),
@@ -1202,6 +1285,9 @@ class _DesktopState extends State<Desktop> {
                           onPressed: _switchDraft,
                         ),
                       AideaComposer(
+                        sendMode: settings.modifierSend
+                            ? AideaSendMode.modifierEnter
+                            : AideaSendMode.enter,
                         controller: input,
                         quote: quote,
                         onClearQuote: () => setQuote(null),
@@ -1311,6 +1397,7 @@ class _DesktopState extends State<Desktop> {
   );
   Future<void> level(BuildContext anchor, SessionInfo? meta) async {
     final model = meta?.model ?? settings.model;
+    final selection = settings.selectionSnapshot;
     final profile = settings.profile(model);
     final value = await showAideaMenu<ThinkingLevel>(
       anchor,
@@ -1331,7 +1418,7 @@ class _DesktopState extends State<Desktop> {
     await guard(
       context,
       () => meta == null
-          ? settings.save(thinking: value)
+          ? settings.save(thinking: value, expectedSelection: selection)
           : agent.edit(meta.id, thinking: value),
     );
   }
@@ -1400,12 +1487,14 @@ class _SessionRow extends StatefulWidget {
   const _SessionRow({
     super.key,
     required this.info,
+    required this.snippet,
     required this.session,
     required this.selected,
     required this.onSelect,
     required this.onMenu,
   });
   final SessionInfo info;
+  final String? snippet;
   final AgentSession? session;
   final bool selected;
   final VoidCallback onSelect;
@@ -1424,6 +1513,7 @@ class _SessionRowState extends State<_SessionRow> {
       message: '${s.title}\n${displayPath(s.workspace)}',
       child: AideaConversationRow(
         s.title,
+        subtitle: widget.snippet,
         status: taskStatus(widget.session),
         progress: widget.session?.busy == true
             ? taskProgress(widget.session!)

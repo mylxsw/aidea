@@ -6,6 +6,8 @@ import 'package:askaide/v3/settings/store.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'v3/fixture.dart';
+import 'v3/review_r2_test.dart' show press;
+import 'v3/review_regression_test.dart' show flush;
 
 void main() {
   tearDown(() => services = null);
@@ -52,8 +54,8 @@ void main() {
       expect(find.byType(AideaAuthCard), findsOneWidget);
       await tester.tap(find.text('使用自配模型'));
       await tester.pumpAndSettle();
-      expect(find.text('添加供应商'), findsOneWidget);
-      await tester.tap(find.text('添加供应商'));
+      expect(find.text('添加服务商'), findsOneWidget);
+      await tester.tap(find.text('添加服务商'));
       await tester.pumpAndSettle();
       Future<void> fill(String label, String value) async {
         final field = find.byKey(ValueKey(label));
@@ -62,14 +64,69 @@ void main() {
         await tester.pump(const Duration(milliseconds: 50));
       }
 
-      await fill('Model ID', 'local-one,local-two');
+      Future<void> tap(String name) async {
+        final target = find.text(name).last;
+        await tester.ensureVisible(target);
+        await tester.pumpAndSettle();
+        await tester.tap(target);
+        await tester.pumpAndSettle();
+      }
+
+      final field = find.byKey(const ValueKey('API Key'));
+      EditableText keyInput() => tester.widget(
+        find.descendant(of: field, matching: find.byType(EditableText)),
+      );
+      Future<void> toggleKey(bool reveal) async {
+        final button = find.byTooltip(reveal ? '显示密码' : '隐藏密码');
+        await tester.ensureVisible(button);
+        await tester.pumpAndSettle();
+        await tester.tap(button);
+        await tester.pumpAndSettle();
+        expect(keyInput().obscureText, !reveal);
+      }
+
+      await tap('Anthropic');
+      await fill('API Key', 'isolated-example');
+      expect(keyInput().obscureText, isTrue);
+      await toggleKey(true);
+      await toggleKey(false);
+      await toggleKey(true);
+      await tap('更换');
+      await tap('OpenAI');
+      expect(keyInput().obscureText, isTrue);
+      expect(keyInput().controller.text, isEmpty);
+      await tap('没找到？手动补充模型 ID');
+      for (final id in ['local-one', 'local-two']) {
+        await fill('模型 ID', id);
+        await tap('添加模型');
+      }
+      await tap('高级选项');
+      await tester.runAsync(() async {
+        f.server.listen((request) async {
+          expect(request.headers.value('X-Private'), 'test-header-secret');
+          request.response.write('{"data":[]}');
+          await request.response.close();
+        });
+      });
+      await fill('Base URL', f.url);
       await fill('API Key', 'test-provider-secret');
       await fill('Extra Headers', '{"X-Private":"test-header-secret"}');
       final apiKey = tester.widget<AideaTextField>(
         find.byKey(const ValueKey('API Key')),
       );
       expect(apiKey.obscureText, isTrue);
-      expect(apiKey.revealable, isFalse);
+      expect(apiKey.revealable, isTrue);
+      expect(
+        tester
+            .widget<AideaButton>(find.widgetWithText(AideaButton, '保存'))
+            .onPressed,
+        isNull,
+      );
+      await press(tester, '连接并获取模型');
+      await flush(
+        tester,
+        () => find.textContaining('连接成功').evaluate().isNotEmpty,
+      );
       await tester.ensureVisible(find.text('保存'));
       await tester.pumpAndSettle();
       // Keep the file transaction in the real I/O zone, outside FakeAsync.
@@ -96,8 +153,8 @@ void main() {
       for (final pair in {
         'Skills': '添加目录',
         'MCP 服务器': '添加服务器',
-        '本地工具': '审批策略',
-        '通用与外观': '降低透明度',
+        '工具与审批': '审批策略',
+        '通用': '降低透明度',
       }.entries) {
         await tester.tap(find.text(pair.key).first);
         await tester.pumpAndSettle();

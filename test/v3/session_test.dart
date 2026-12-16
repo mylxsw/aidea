@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:askaide/v3/agent/projection.dart';
 import 'package:askaide/v3/agent/session.dart';
+import 'package:askaide/v3/agent/service.dart';
 import 'package:askaide/v3/models/config.dart';
 import 'package:askaide/v3/capabilities/config.dart';
 import 'package:flutter_agent_harness/harness.dart';
@@ -56,6 +57,125 @@ void main() {
     id = await f.app.agent.create('First');
     s = await f.app.agent.open(id);
   });
+  test(
+    'weekly review survives restart, rejects stale edits and never runs a prompt',
+    () async {
+      final before = WeeklyReview.following(DateTime(2026, 12, 28, 8, 59));
+      expect(before.next, DateTime(2026, 12, 28, 9));
+      final after = WeeklyReview.following(before.next);
+      expect(after.next, DateTime(2027, 1, 4, 9));
+      await f.app.agent.setWeekly(id, null, before);
+      final paused = WeeklyReview(before.next, paused: true);
+      await f.app.agent.setWeekly(id, before, paused);
+      await expectLater(
+        f.app.agent.setWeekly(id, before, null),
+        throwsStateError,
+      );
+      await f.app.dispose();
+      await f.boot();
+      final agent = f.app.agent;
+      expect(agent.sessions.single.weekly!.paused, isTrue);
+      await agent.setWeekly(id, paused, after);
+      expect(agent.sessions.single.weekly!.next, after.next);
+      await agent.setWeekly(id, after, null);
+      expect(agent.sessions.single.weekly, isNull);
+      expect(await agent.taskEvents(id), isEmpty);
+    },
+  );
+  for (final restart in [false, true]) {
+    test(
+      'pause and restore a scheduled response once, restart=$restart',
+      () async {
+        final received = Completer<void>();
+        final paused = Completer<void>();
+        var count = 0;
+        f.server.listen((r) async {
+          count++;
+          await r.drain<void>();
+          received.complete();
+          await paused.future.timeout(const Duration(seconds: 5));
+          await reply(r.response);
+        });
+        final agent = f.app.agent;
+        final outcome = agent.send(id, 'timed response');
+        await received.future;
+        await agent.schedule(
+          id,
+          restart
+              ? const Duration(minutes: 5)
+              : const Duration(milliseconds: 400),
+        );
+        await agent.togglePlan(id, agent.info(id).plan!);
+        // Release the response only after the plan is paused, regardless of
+        // index write latency. Still cross the original 400 ms deadline.
+        paused.complete();
+        expect(s.scheduled, isNull);
+        expect(s.held, isTrue);
+        expect(agent.info(id).plan!.paused, isTrue);
+        await Future<void>.delayed(const Duration(milliseconds: 450));
+        expect(s.busy, isTrue);
+        await agent.togglePlan(id, agent.info(id).plan!);
+        final deadline = agent.info(id).plan!.next;
+        expect(s.scheduled, isNotNull);
+        if (restart) {
+          await f.app.dispose();
+          await outcome;
+          await f.boot();
+          final restored = f.app.agent;
+          final plan = restored.info(id).plan!;
+          expect(plan.next, deadline);
+          await expectLater(restored.togglePlan(id, plan), throwsStateError);
+          expect(restored.info(id).plan!.paused, isFalse);
+          expect(restored.info(id).plan!.next, deadline);
+          await restored.clearPlan(id, plan);
+          expect(restored.info(id).plan, isNull);
+        } else {
+          expect((await outcome)?.status, 'completed');
+          // Journal completion and index writes are separate transactions.
+          final cleared = Completer<void>();
+          void check() {
+            if (!cleared.isCompleted && agent.info(id).plan == null) {
+              cleared.complete();
+            }
+          }
+
+          agent.addListener(check);
+          check();
+          await cleared.future.timeout(const Duration(seconds: 3));
+          agent.removeListener(check);
+          expect(agent.info(id).plan, isNull);
+        }
+        expect(count, 1);
+      },
+    );
+  }
+  test(
+    'timed pause holds provider response without resending the turn',
+    () async {
+      final received = Completer<void>(), release = Completer<void>();
+      var count = 0;
+      f.server.listen((r) async {
+        count++;
+        await r.drain<void>();
+        received.complete();
+        await release.future;
+        await reply(r.response);
+      });
+      final outcome = f.app.agent.send(id, 'test pause');
+      await received.future;
+      s.hold();
+      release.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(s.busy, isTrue);
+      expect(s.held, isTrue);
+      s.hold(resumeAfter: const Duration(milliseconds: 50));
+      expect(s.scheduled, isNotNull);
+      expect((await outcome)?.status, 'completed');
+      expect(s.scheduled, isNull);
+      expect(s.held, isFalse);
+      expect(count, 1);
+    },
+  );
   test(
     'guest BYOK never forwards account credentials or journals private input',
     () async {

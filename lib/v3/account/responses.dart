@@ -2,6 +2,10 @@ class QuotaUsageInDay {
   String date;
   int used;
 
+  // Today's -1 is a pending aggregate, not a debit or a zero-height bar.
+  bool get pending => used == -1;
+  String get usageLabel => pending ? '待统计' : '$used';
+
   QuotaUsageInDay({required this.date, required this.used});
 
   Map<String, dynamic> toJson() => {'date': date, 'used': used};
@@ -15,6 +19,8 @@ class QuotaUsageDetailInDay {
   int used;
   String type;
   String createdAt;
+
+  String get balanceChange => used < 0 ? '+${-used}' : '${-used}';
 
   QuotaUsageDetailInDay({
     required this.used,

@@ -632,14 +632,21 @@ void main() {
       await r.mount(t, f);
       await t.tap(find.byTooltip('设置'));
       await t.pumpAndSettle();
-      await t.tap(find.text('模型供应商').first);
+      await t.tap(find.text('模型与服务商').first);
       await t.pumpAndSettle();
       await t.tap(find.text('local').first);
       await t.pumpAndSettle();
-      await t.enterText(find.byKey(const ValueKey('Model ID')), 'keep');
+      final toggle = find.descendant(
+        of: find.widgetWithText(AideaButtonListItem, 'alt').last,
+        matching: find.byType(AideaSwitch),
+      );
+      await t.ensureVisible(toggle);
+      await t.pumpAndSettle();
+      await t.tap(toggle);
+      await t.pumpAndSettle();
       await press(t, '保存');
       await r.flush(t, () => find.text('保存').evaluate().isEmpty);
-      Navigator.of(t.element(find.text('添加供应商'))).pop();
+      Navigator.of(t.element(find.text('添加服务商'))).pop();
       await t.pumpAndSettle();
       expect(f.app.settings.model, isNull);
       expect(f.app.settings.customModels.single.id, 'keep');

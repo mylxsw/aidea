@@ -156,7 +156,7 @@ void main() {
   testWidgets(
     'model picker respects the reasoning levels in the HTML fixture',
     (t) async {
-      final f = Fixture();
+      final f = Fixture(disposeTimeout: const Duration(seconds: 5));
       const r1 = ModelDescriptor(
         'aidea',
         'ds-r1',
@@ -185,68 +185,84 @@ void main() {
         );
       });
       await ui.mount(t, f);
-      final picker = t.widget<AideaModelPicker>(find.byType(AideaModelPicker));
-      final levels = {
-        for (final item in picker.models)
-          item.name: item.levels.map((e) => e.label).toList(),
-      };
+      try {
+        final picker = t.widget<AideaModelPicker>(
+          find.byType(AideaModelPicker),
+        );
+        final levels = {
+          for (final item in picker.models)
+            item.name: item.levels.map((e) => e.label).toList(),
+        };
 
-      final trigger = find.descendant(
-        of: find.byType(AideaComposer),
-        matching: find.byIcon(LucideIcons.gauge),
-      );
-      expect(trigger, findsOneWidget);
-      expect(find.text('始终思考'), findsOneWidget);
-      expect(t.widget<AideaComposer>(find.byType(AideaComposer)).toolCount, 0);
-      await t.tap(trigger);
-      await t.pumpAndSettle();
-      final buttons = t.widgetList<AideaButtonListItem>(
-        find.descendant(
-          of: find.byType(AideaMenu<ThinkingLevel>),
-          matching: find.byType(AideaButtonListItem),
-        ),
-      );
-      expect(buttons.single.title, '始终开启');
-      expect(buttons.single.disabled, isTrue);
-      expect(buttons.single.checked, isTrue);
-      await t.tapAt(const Offset(4, 4));
-      await t.pumpAndSettle();
-      await io(t, () => f.app.settings.save(model: kimi));
-      await t.pumpAndSettle();
-      expect(trigger, findsNothing);
-      await t.tap(find.byType(AideaModelPickerPill));
-      await t.pumpAndSettle();
-      await io(t, () => t.tap(find.text('GPT-5')));
-      // The settings change precedes the async save and the subsequent HUD.
-      final hint = find.text('已切换到 GPT-5');
-      await ui.flush(
-        t,
-        () => f.app.settings.model?.id == 'gpt-5' && hint.evaluate().isNotEmpty,
-      );
-      expect(hint, findsOneWidget);
-      expect(find.text('思考 · 中'), findsOneWidget);
-      expect(find.text('思考 中'), findsNothing);
-      await t.tap(trigger);
-      await t.pumpAndSettle();
-      expect(find.text('关闭'), findsNothing);
-      await io(t, () => t.tap(find.text('高')));
-      await ui.flush(t, () => f.app.settings.thinking == ThinkingLevel.high);
-      await t.pumpAndSettle();
-      await t.tap(find.byTooltip('设置'));
-      await t.pumpAndSettle();
-      expect(find.text('最少'), findsOneWidget);
-      await io(t, () => t.tap(find.text('最少')));
-      await ui.flush(t, () => find.text('思考 · 最少').evaluate().isNotEmpty);
-      await io(t, () async {
-        final client = await f.app.models.client(gpt, f.app.settings.thinking);
-        expect(client.request([], {})['reasoning_effort'], 'minimal');
-      });
-      await t.pumpWidget(const SizedBox());
-      expect(levels, {
-        'DeepSeek R1': ['始终开启'],
-        'GPT-5': ['最少', '低', '中', '高'],
-        'Kimi K2': <String>[],
-      });
+        final trigger = find.descendant(
+          of: find.byType(AideaComposer),
+          matching: find.byIcon(LucideIcons.gauge),
+        );
+        expect(trigger, findsOneWidget);
+        expect(find.text('始终思考'), findsOneWidget);
+        expect(
+          t.widget<AideaComposer>(find.byType(AideaComposer)).toolCount,
+          0,
+        );
+        await t.tap(trigger);
+        await t.pumpAndSettle();
+        final buttons = t.widgetList<AideaButtonListItem>(
+          find.descendant(
+            of: find.byType(AideaMenu<ThinkingLevel>),
+            matching: find.byType(AideaButtonListItem),
+          ),
+        );
+        expect(buttons.single.title, '始终开启');
+        expect(buttons.single.disabled, isTrue);
+        expect(buttons.single.checked, isTrue);
+        await t.tapAt(const Offset(4, 4));
+        await t.pumpAndSettle();
+        await io(t, () => f.app.settings.save(model: kimi));
+        await t.pumpAndSettle();
+        expect(trigger, findsNothing);
+        await t.tap(find.byType(AideaModelPickerPill));
+        await t.pumpAndSettle();
+        await io(t, () => t.tap(find.text('GPT-5')));
+        // The settings change precedes the async save and the subsequent HUD.
+        final hint = find.text('已切换到 GPT-5');
+        await ui.flush(
+          t,
+          () =>
+              f.app.settings.model?.id == 'gpt-5' && hint.evaluate().isNotEmpty,
+        );
+        expect(hint, findsOneWidget);
+        expect(find.text('思考 · 中'), findsOneWidget);
+        expect(find.text('思考 中'), findsNothing);
+        await t.tap(trigger);
+        await t.pumpAndSettle();
+        expect(find.text('关闭'), findsNothing);
+        await io(t, () => t.tap(find.text('高')));
+        await ui.flush(t, () => f.app.settings.thinking == ThinkingLevel.high);
+        await t.pumpAndSettle();
+        await t.tap(find.byTooltip('设置'));
+        await t.pumpAndSettle();
+        final minimal = find.text('最少');
+        await t.ensureVisible(minimal);
+        await t.pumpAndSettle();
+        expect(minimal.hitTestable(), findsOneWidget);
+        await io(t, () => t.tap(minimal));
+        await ui.flush(t, () => find.text('思考 · 最少').evaluate().isNotEmpty);
+        await io(t, () async {
+          expect(f.app.settings.thinking, ThinkingLevel.off);
+          final client = await f.app.models.client(
+            gpt,
+            f.app.settings.thinking,
+          );
+          expect(client.request([], {})['reasoning_effort'], 'minimal');
+        });
+        expect(levels, {
+          'DeepSeek R1': ['始终开启'],
+          'GPT-5': ['最少', '低', '中', '高'],
+          'Kimi K2': <String>[],
+        });
+      } finally {
+        await t.pumpWidget(const SizedBox());
+      }
     },
   );
 

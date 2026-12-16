@@ -61,6 +61,26 @@ void main() {
       'invalid secret-bearing configuration never replaces saved preferences',
       () async {
         await f.app.settings.save(appearance: Appearance.light);
+        const saved = McpServer(
+          'test',
+          McpType.stdio,
+          command: 'notes',
+          args: ['--readonly'],
+          secretEnv: ['NOTES'],
+        );
+        await f.app.capabilities.saveDraft(saved, {'NOTES': 'sample-old'});
+        final file = File('${f.support.path}/settings.json');
+        final original = await file.readAsBytes();
+        final keys = Map.of(f.memory.data);
+
+        Future<void> expectUnchanged() async {
+          expect(await file.readAsBytes(), orderedEquals(original));
+          expect(f.contents, isNot(contains('private')));
+          expect(f.app.settings.appearance, Appearance.light);
+          expect(f.app.settings.servers.single.toJson(), saved.toJson());
+          expect(f.memory.data, keys);
+        }
+
         await expectLater(
           f.app.settings.save(
             providers: [
@@ -72,21 +92,44 @@ void main() {
           ),
           throwsA(isA<JsonUnsupportedObjectError>()),
         );
-        await expectLater(
-          f.app.capabilities.put(
-            const McpServer(
-              'test',
-              McpType.stdio,
-              command: 'notes',
-              args: ['--token=private'],
-            ),
-          ),
-          throwsA(isA<JsonUnsupportedObjectError>()),
+        await expectUnchanged();
+
+        // MCP validates directly before staging values or encoding settings.
+        const invalid = McpServer(
+          'test',
+          McpType.stdio,
+          command: 'notes',
+          args: ['--token=private'],
+          secretEnv: ['NOTES'],
         );
-        expect(f.contents, isNot(contains('private')));
-        expect(f.app.settings.appearance, Appearance.light);
+        expect(invalid.toJson, throwsFormatException);
+        await expectLater(
+          f.app.capabilities.put(invalid),
+          throwsFormatException,
+        );
+        await expectUnchanged();
+        await expectLater(
+          f.app.capabilities.saveDraft(invalid, {
+            'NOTES': 'sample-replacement',
+          }),
+          throwsFormatException,
+        );
+        await expectUnchanged();
+        await f.app.dispose();
+        await f.boot();
+        await expectUnchanged();
+
         await f.app.settings.save(appearance: Appearance.dark);
+        await f.app.capabilities.put(saved.toggle(false));
+        await f.app.dispose();
+        await f.boot();
         expect(f.app.settings.appearance, Appearance.dark);
+        expect(
+          f.app.settings.servers.single.toJson(),
+          saved.toggle(false).toJson(),
+        );
+        expect(f.memory.data, keys);
+        expect(f.contents, isNot(contains('private')));
       },
     );
     test(
@@ -280,7 +323,28 @@ while read -r line; do :; done
           (_) {},
         );
         expect(gate.tools.containsKey('write_file'), isFalse);
-        expect((await local.catalog(gate)).single['name'], 'user');
+        expect((await local.catalog(gate)).map((item) => item['name']), [
+          'user',
+          travelSkill.name,
+        ]);
+        expect(
+          utf8.decode(
+            (await local.skillSource!.load('skills:aidea-travel-plan')).bytes,
+          ),
+          travelSkill.markdown,
+        );
+        await cap.enableSkill(travelSkill.name, false);
+        final next = await cap.open(f.work);
+        addTearDown(() => cap.release(next));
+        final policy2 = createPolicy(
+          cap.policy(next, (_) async => 'deny', {}),
+          Workspace(f.work),
+          null,
+          f.support,
+          [],
+          (_) {},
+        );
+        expect((await next.catalog(policy2)).single['name'], 'user');
         expect(
           utf8.decode((await local.skillSource!.load('skills:user')).bytes),
           contains('content'),

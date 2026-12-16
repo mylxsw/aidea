@@ -7,8 +7,11 @@ ifeq ($(shell uname -s),Darwin)
 DEVICE ?= macos
 endif
 
+# Public broker settings only. The Slack client secret belongs on the broker.
+MACOS_OAUTH = --dart-define="AIDEA_SLACK_OAUTH_ISSUER=$$AIDEA_SLACK_OAUTH_ISSUER" --dart-define="AIDEA_SLACK_OAUTH_CLIENT_ID=$$AIDEA_SLACK_OAUTH_CLIENT_ID"
+
 run:
-	flutter run --release $(if $(DEVICE),-d "$(DEVICE)")
+	flutter run --release $(if $(DEVICE),-d "$(DEVICE)") $(if $(filter macos,$(DEVICE)),$(MACOS_OAUTH))
 
 build-all: build-android ipa build-dmg
 	rm -fr build/release 
@@ -27,7 +30,7 @@ build-and-sync-android: build-android
 build-macos: MACOS_APP := build/macos/Build/Products/Release/AIdea.app
 build-macos: MACOS_SIGN := codesign -f -o runtime --timestamp -s "Developer ID Application: YIYAO  GUAN (N95437SZ2A)"
 build-macos:
-	flutter build macos --no-tree-shake-icons --release
+	flutter build macos --no-tree-shake-icons --release $(MACOS_OAUTH)
 	$(MACOS_SIGN) "$(MACOS_APP)/Contents/Frameworks/App.framework"
 	$(MACOS_SIGN) "$(MACOS_APP)/Contents/Frameworks/FlutterMacOS.framework"
 	$(MACOS_SIGN) --entitlements macos/Runner/Release.entitlements "$(MACOS_APP)"

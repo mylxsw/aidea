@@ -373,6 +373,7 @@ class AideaConfirmCard extends StatefulWidget {
     required this.onDecision,
     this.detailColors = const {},
     this.longContent = const {},
+    this.foldContent = true,
     this.highlightPythonContent = false,
     this.command,
     this.sessionScopeDetails,
@@ -387,7 +388,7 @@ class AideaConfirmCard extends StatefulWidget {
   final String? tool, safetyNote;
   final VoidCallback? onApproveSession;
   final Map<String, String> details, longContent;
-  final bool highlightPythonContent;
+  final bool highlightPythonContent, foldContent;
   final String? command, sessionScopeDetails, impact, undo;
   final Map<String, Color> detailColors;
   final ValueChanged<AideaDecision> onDecision;
@@ -516,12 +517,13 @@ class _ConfirmCardState extends State<AideaConfirmCard> {
                 key: ValueKey(entry.key),
                 label: entry.key,
                 value: entry.value,
+                folded: widget.foldContent,
                 highlightPython: widget.highlightPythonContent,
               ),
             if (widget.sessionScopeDetails case final scope?)
               _ApprovalArgument(label: '本会话放行范围', value: scope, expandLabel: '展开完整放行范围'),
             if (widget.command case final command?)
-              _ApprovalArgument(label: '命令', value: command, command: true),
+              _ApprovalArgument(label: '命令', value: command, command: true, folded: widget.foldContent),
             for (final line in [
               if (widget.impact != null) '影响 · ${widget.impact}',
               if (widget.undo != null) '撤销 · ${widget.undo}',
@@ -564,23 +566,26 @@ class _ApprovalArgument extends StatefulWidget {
     required this.label,
     required this.value,
     this.command = false,
+    this.folded = true,
     this.expandLabel,
     this.highlightPython = false,
   });
   final String label, value;
   final String? expandLabel;
-  final bool command, highlightPython;
+  final bool command, highlightPython, folded;
   @override
   State<_ApprovalArgument> createState() => _ApprovalArgumentState();
 }
 
 class _ApprovalArgumentState extends State<_ApprovalArgument> {
-  bool expanded = false;
+  late bool expanded = !widget.folded;
 
   @override
   void didUpdateWidget(_ApprovalArgument oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.value != oldWidget.value) expanded = false;
+    if (widget.value != oldWidget.value || widget.folded != oldWidget.folded) {
+      expanded = !widget.folded;
+    }
   }
 
   @override
@@ -634,7 +639,10 @@ class _ApprovalArgumentState extends State<_ApprovalArgument> {
                           child: SingleChildScrollView(
                             primary: false,
                             child: widget.highlightPython
-                                ? SelectableText.rich(aideaPythonCodeSpan(context, widget.value), style: style)
+                                ? SelectableText.rich(
+                                    aideaPythonCodeSpan(context, widget.value),
+                                    style: style,
+                                  )
                                 : SelectableText(widget.value, style: style),
                           ),
                         )

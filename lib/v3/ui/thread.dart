@@ -57,7 +57,11 @@ class _Thread extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = session.conversation;
     return ListenableBuilder(
-      listenable: c,
+      listenable: Listenable.merge([
+        c,
+        session.capabilities.availability,
+        session.capabilities.settings,
+      ]),
       builder: (context, _) {
         final timeline = c.timeline;
         final failed = session.failedRequestId;
@@ -122,7 +126,8 @@ class _Thread extends StatelessWidget {
                 m == messages.last,
               ),
           for (final a in c.attempts.entries) ...[
-            if (a.value.thinking.isNotEmpty)
+            if (session.router.settings.showThinking &&
+                a.value.thinking.isNotEmpty)
               StreamBuilder<int>(
                 key: ValueKey(a.key),
                 stream: Stream.periodic(const Duration(seconds: 1), (i) => i),
@@ -136,6 +141,8 @@ class _Thread extends StatelessWidget {
           ],
           for (final item in session.approvals) approval(context, item),
           if (!session.busy && c.status == 'paused') question(context),
+          if (session.capabilityWarning case final warning?)
+            AideaCard(child: Text(warning)),
           if (!session.busy && (error != null || failed != null))
             AideaCard(
               child: Column(
@@ -391,7 +398,8 @@ class _Thread extends StatelessWidget {
         yield* tasks(tools, status, c, intent);
         tools.clear();
       }
-      if (c.thought(e) case final thought?) {
+      if (c.thought(e) case final thought?
+          when session.router.settings.showThinking) {
         yield AideaThinkingBlock(
           thought.text,
           key: ValueKey(e.attemptId),
@@ -491,6 +499,8 @@ class _Thread extends StatelessWidget {
   }
 
   Widget approval(BuildContext context, Approval item) {
+    final settings = session.router.settings;
+    final offerSession = settings.offerSessionApproval && item.supportsSession;
     final proposal = item.proposal;
     final arguments = proposal['arguments'] as Map? ?? {};
     final scope = proposal['offeredScope'];
@@ -498,8 +508,7 @@ class _Thread extends StatelessWidget {
       {'kind': 'path', 'path': String path, 'match': 'exact'} => path,
       _ => null,
     };
-    final scopeDetails =
-        item.supportsSession && scope != null && pathScope == null
+    final scopeDetails = offerSession && scope != null && pathScope == null
         ? const JsonEncoder.withIndent('  ').convert(scope)
         : null;
     final name = proposal['name'] as String?;
@@ -563,7 +572,7 @@ class _Thread extends StatelessWidget {
         preview is String ? preview : jsonEncode(preview),
       );
     }
-    if (item.supportsSession && scope != null) {
+    if (offerSession && scope != null) {
       final summary = switch (scope) {
         {'kind': 'shell'} => '仅限此命令、工作目录和网络权限',
         {'kind': 'command'} => '程序、参数匹配条件和执行环境',
@@ -606,7 +615,8 @@ class _Thread extends StatelessWidget {
       sessionScopeDetails: scopeDetails,
       impact: impact,
       undo: name == 'read_file' ? null : '操作完成后不会自动撤销。',
-      onApproveSession: item.supportsSession
+      foldContent: settings.foldApprovalContent,
+      onApproveSession: offerSession
           ? () => session.decide(item, Decision.session)
           : null,
       onDecision: (d) => session.decide(
@@ -980,6 +990,8 @@ String toolSummary(Map proposal) {
 AideaTaskStatus? taskStatus(AgentSession? session) {
   if (session == null) return null;
   if (session.approvals.isNotEmpty) return AideaTaskStatus.waitingConfirm;
+  if (session.scheduled != null) return AideaTaskStatus.queued;
+  if (session.held) return AideaTaskStatus.paused;
   if (session.busy) return AideaTaskStatus.running;
   return session.conversation.status == 'paused'
       ? AideaTaskStatus.paused
@@ -994,7 +1006,11 @@ double taskProgress(AgentSession session) {
       .where((e) => e.toolCallId != null)
       .toList()
       .reversed;
-  return AideaTaskStep.overallProgress(taskSteps(events, c.status));
+  final steps = taskSteps(events, c.status);
+  // A final model response is still outstanding after the last tool.
+  return AideaTaskStep.overallProgress(steps) *
+      steps.length /
+      (steps.length + 1);
 }
 
 List<AideaTaskStep> taskSteps(Iterable<TimelineEntry> entries, String? status) {

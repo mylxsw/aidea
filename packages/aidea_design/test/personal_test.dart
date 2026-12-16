@@ -140,9 +140,8 @@ void main() {
     final style = row.decoration! as BoxDecoration;
     expect(style.borderRadius, BorderRadius.circular(12));
     expect(style.color, tester.element(mark).colors.glassLens);
-    await tester.tap(find.text('高').first);
-    await tester.pumpAndSettle();
-    expect(selected!.level, AideaReasoning.high);
+    expect(find.text('高'), findsNothing);
+    expect(selected, isNull);
     await tester.tap(find.text('R1'));
     await tester.pumpAndSettle();
     expect(selected!.level, AideaReasoning.always);

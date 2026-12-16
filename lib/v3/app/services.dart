@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -92,6 +93,17 @@ class V3AppServices {
   final AgentService agent;
   final ReplyHistoryWriter? _replyHistoryWriter;
 
+  Future<String> latestRelease() async {
+    final response = await _http
+        .get(Uri.https('api.github.com', '/repos/mylxsw/aidea/releases/latest'))
+        .timeout(const Duration(seconds: 12));
+    if (response.statusCode == 404) throw StateError('暂无公开发布版本');
+    if (response.statusCode != 200) throw StateError('暂时无法检查更新');
+    final tag = jsonDecode(response.body)['tag_name'];
+    if (tag is! String || tag.isEmpty) throw StateError('版本信息不可用');
+    return tag;
+  }
+
   bool get canEditReplies => _replyHistoryWriter != null;
 
   Future<bool> regenerateReply(
@@ -185,11 +197,14 @@ class V3AppServices {
       'AIDEA_API_BASE_URL',
       defaultValue: 'https://ai-api.aicode.cc',
     ),
-    String version = '2.0.0',
+    String? version,
     ReplyHistoryWriter? replyHistoryWriter = const _DurableReplyHistoryWriter(),
   }) async {
     // Apply the same HTTPS or loopback-only rule before restoring a login.
     ioTransport(apiBaseUrl);
+    if (directory == null && version == null) {
+      version = await MacSecretStore.channel.invokeMethod<String>('appVersion');
+    }
     final root =
         directory ??
         Directory(
@@ -207,7 +222,7 @@ class V3AppServices {
       store,
       transport,
       Uri.parse(apiBaseUrl),
-      version: version,
+      version: version ?? '2.0.0',
     );
     final models = ModelRouter(account, settings, store);
     final capabilities = CapabilityService(
@@ -216,6 +231,8 @@ class V3AppServices {
       home ?? Directory(Platform.environment['HOME']!),
       root,
     );
+    await capabilities.retryCleanup();
+    await capabilities.refreshCredentials();
     final agent = AgentService(root, models, capabilities);
     await account.restore();
     final services = V3AppServices._(
