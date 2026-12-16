@@ -277,7 +277,12 @@ void main() {
       await t.ensureVisible(retry);
       await t.pumpAndSettle();
       await io(t, () => t.tap(retry));
-      await ui.flush(t, () => session.conversation.status == 'completed');
+      // The terminal model event can precede journal and capability cleanup.
+      // Keep pumping real I/O while the composer still animates its busy state.
+      await ui.flush(
+        t,
+        () => !session.busy && session.conversation.status == 'completed',
+      );
       expect(session.failedRequestId, isNull);
       expect(retry, findsNothing);
       await io(
