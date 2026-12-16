@@ -11,6 +11,51 @@ import 'review_r2_test.dart' show io, press;
 import 'review_regression_test.dart' as ui;
 
 void main() {
+  testWidgets('MCP editor rejects inline secrets and retains saved arguments', (
+    t,
+  ) async {
+    final f = Fixture();
+    const saved = McpServer(
+      'notes',
+      McpType.stdio,
+      command: 'notes',
+      args: ['--readonly'],
+    );
+    await io(t, () async {
+      await ui.start(f, signedIn: false);
+      await f.app.capabilities.put(saved);
+    });
+    await ui.mount(t, f);
+    await t.tap(find.byTooltip('设置'));
+    await t.pumpAndSettle();
+
+    Future<void> tap(String label) async {
+      final target = find.text(label).first;
+      await t.ensureVisible(target);
+      await t.pumpAndSettle();
+      await t.tap(target);
+      await t.pumpAndSettle();
+    }
+
+    await tap('MCP 服务器');
+    await tap('编辑');
+    final file = File('${f.support.path}/settings.json');
+    final before = file.readAsBytesSync();
+    final argument = find.byKey(const ValueKey('参数 1'));
+    await t.enterText(argument, '--token=private');
+    await tap('保存');
+    expect(find.text('保存失败，请检查地址、JSON 格式和钥匙串'), findsOneWidget);
+    expect(file.readAsBytesSync(), orderedEquals(before));
+    expect(f.app.settings.servers.single.toJson(), saved.toJson());
+    await tap('取消');
+    await tap('编辑');
+    expect(
+      t.widget<AideaTextField>(argument).controller!.text,
+      saved.args.single,
+    );
+    await t.pumpWidget(const SizedBox());
+  });
+
   testWidgets(
     'account destruction needs verification, confirmation and successful response',
     (t) async {
