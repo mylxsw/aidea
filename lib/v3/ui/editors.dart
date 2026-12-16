@@ -94,7 +94,7 @@ class _EditorState extends State<_Editor> {
     manualIds.add(id);
     legacyIds.remove(id);
     ids.add(id);
-    enabled.add(id);
+    setEnabled(id, true);
     only = false;
     fields['模型 ID']!.clear();
   });
@@ -142,7 +142,23 @@ class _EditorState extends State<_Editor> {
   late final nonChat = {...?old?.nonChat};
   final manualIds = <String>{};
   final legacyIds = <String>{};
-  final disabledByUser = <String>{};
+  // Saved choices apply to recommendation and fallback alike. Explicit
+  // switches in this draft override them, but never a capability denial.
+  late final disabledByUser = {...?old?.inactive};
+  final enabledByUser = <String>{};
+  void setEnabled(String id, bool value) {
+    if (value) {
+      disabledByUser.remove(id);
+      enabledByUser.add(id);
+      enabled.add(id);
+    } else {
+      disabledByUser.add(id);
+      enabledByUser.remove(id);
+      enabled.remove(id);
+      if (selected == id) selected = null;
+    }
+  }
+
   bool chooseDefault = false;
   late bool needsCheck = !editing;
 
@@ -280,7 +296,9 @@ class _EditorState extends State<_Editor> {
   bool only = false, manual = false, advanced = false;
   String query = '';
   List<String> get recommended =>
-      ModelProviderConfig.highlights[old?.id ?? preset] ?? const [];
+      (ModelProviderConfig.highlights[old?.id ?? preset] ?? const <String>[])
+          .where((id) => !knownNonChat(id))
+          .toList();
   ModelProviderConfig config(String id) {
     if (!RegExp(r'^[a-z0-9][a-z0-9_-]{0,47}$').hasMatch(id)) {
       throw StateError('请检查内部 ID');
@@ -328,6 +346,8 @@ class _EditorState extends State<_Editor> {
       preset = p.id;
       protocol = p.id == 'openai' ? Protocol.responses : p.protocol;
       nonChat.clear();
+      disabledByUser.clear();
+      enabledByUser.clear();
       manualIds.clear();
       legacyIds.clear();
       needsCheck = true;
@@ -397,6 +417,7 @@ class _EditorState extends State<_Editor> {
         enabled.addAll(
           found.where(
             (id) =>
+                !disabledByUser.contains(id) &&
                 !added.contains(id) &&
                 !ids.contains(id) &&
                 recommended.contains(id),
@@ -414,6 +435,7 @@ class _EditorState extends State<_Editor> {
       // Resolve only after filtering. A denial can invalidate even a retained
       // manual default. Never infer preference from directory order.
       enabled.removeAll(disabledByUser);
+      enabled.addAll(enabledByUser.where(ids.contains));
       if (!enabled.contains(selected)) selected = null;
       final previous = editing && s.model?.provider == old!.id
           ? s.model?.id
@@ -425,11 +447,7 @@ class _EditorState extends State<_Editor> {
       chooseDefault = false;
       if (lost || (editing && !same && enabled.isEmpty)) {
         final candidates = found
-            .where(
-              (id) =>
-                  !disabledByUser.contains(id) &&
-                  !(old?.inactive.contains(id) ?? false),
-            )
+            .where((id) => !disabledByUser.contains(id))
             .toSet();
         final confirmed = candidates.intersection(directory.confirmed);
         final pool = confirmed.isNotEmpty ? confirmed : candidates;
@@ -600,8 +618,9 @@ class _EditorState extends State<_Editor> {
                   final picks = ids.where(
                     (id) => recommended.contains(id) && !legacyIds.contains(id),
                   );
-                  disabledByUser.removeAll(picks);
-                  enabled.addAll(picks);
+                  for (final id in picks) {
+                    setEnabled(id, true);
+                  }
                 }),
               ),
               AideaChip(
@@ -643,23 +662,13 @@ class _EditorState extends State<_Editor> {
                           role: AideaButtonRole.text,
                           size: AideaSize.small,
                           onPressed: () => setState(() {
-                            disabledByUser.remove(id);
+                            setEnabled(id, true);
                             selected = id;
-                            enabled.add(id);
                           }),
                         ),
                         AideaSwitch(
                           value: enabled.contains(id),
-                          onChanged: (v) => setState(() {
-                            if (v) {
-                              disabledByUser.remove(id);
-                              enabled.add(id);
-                            } else {
-                              disabledByUser.add(id);
-                              enabled.remove(id);
-                              if (selected == id) selected = null;
-                            }
-                          }),
+                          onChanged: (v) => setState(() => setEnabled(id, v)),
                         ),
                       ],
                     ),

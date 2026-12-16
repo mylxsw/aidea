@@ -5,23 +5,29 @@ import 'package:flutter_agent_harness/http_transport.dart'
 
 import 'reasoning.dart';
 
-// Match canonical product IDs only. Private aliases may include these words.
-bool knownNonChat(String id) => const {
-  'text-embedding-ada-002',
-  'text-embedding-3-small',
-  'text-embedding-3-large',
-  'text-embedding-004',
-  'gemini-embedding-001',
-  'embedding-001',
-  'whisper-1',
-  'tts-1',
-  'tts-1-hd',
-  'dall-e-2',
-  'dall-e-3',
-  'gpt-image-1',
-  'omni-moderation-latest',
-  'text-moderation-latest',
-}.contains(id.trim().toLowerCase().split('/').last);
+// Match entire canonical names, including namespaced IDs and snapshots.
+// A private alias containing e.g. "embedding" is not capability evidence.
+final _nonChatFamily = RegExp(
+  r'^(?:'
+  r'text-embedding-(?:ada-002|3-(?:small|large)|[0-9]{3}|v[0-9]+)|embedding-001|gemini-embedding-(?:[0-9]{3}|[0-9]+(?:\.[0-9]+)?(?:-preview)?|exp-03-07)'
+  r'|jina-embeddings-v[0-9]+|bge-(?:m3|(?:small|base|large)-(?:en|zh)(?:-v1\.5)?)'
+  r'|voyage-(?:code-|finance-|law-|multilingual-)?[0-9]+(?:\.[0-9]+)?(?:-lite|-large|-instruct)?'
+  r'|tts-1(?:-hd)?|whisper-1|whisper-large-v3(?:-turbo)?'
+  r'|gpt-4o-(?:mini-)?(?:tts|transcribe(?:-diarize)?)'
+  r'|gemini-[0-9.]+-(?:flash|pro)(?:-preview)?-tts'
+  r'|gemini-[0-9.]+-(?:flash|pro)-image(?:-preview)?'
+  r'|dall-e-[23]|gpt-image-[0-9]+(?:\.[0-9]+)?(?:-mini)?|chatgpt-image-latest'
+  r'|imagen-[0-9.]+-(?:(?:fast|ultra)-)?generate-(?:[0-9]{3}|preview)'
+  r'|(?:omni|text)-moderation(?:-(?:latest|stable|[0-9]{3}))?'
+  r'|embed-(?:(?:english|multilingual)(?:-light)?-)?v[0-9]+(?:\.[0-9]+)?'
+  r'|(?:cohere-)?rerank-(?:(?:english|multilingual)-)?v?[0-9]+(?:\.[0-9]+)?(?:-fast|-pro)?'
+  r'|(?:jina-)?reranker-v[0-9]+(?:-[a-z]+-multilingual)?|bge-reranker-(?:large|base|v2-m3)'
+  r'|qwen3-(?:embedding|reranker)-(?:0\.6|4|8)b|gte-rerank(?:-v[0-9]+)?'
+  r')(?:-[0-9]{4}-[0-9]{2}-[0-9]{2}|-[0-9]{4})?$',
+);
+
+bool knownNonChat(String id) =>
+    _nonChatFamily.hasMatch(id.trim().toLowerCase().split('/').last);
 
 enum Protocol { chat, responses, anthropic, gemini }
 
@@ -157,7 +163,7 @@ class ModelProviderConfig {
         ? List<String>.from(j['legacy'] ?? [])
         : null,
     nonChat: List<String>.from(j['nonChat'] ?? []),
-    inactive: List<String>.from(j['inactive'] ?? []),
+    inactive: List<String>.from(j['inactive'] ?? [])..removeWhere(knownNonChat),
     protocol: Protocol.values.byName(j['protocol']),
     endpointPath: j['endpointPath'],
     thinkingBudget: j['thinkingBudget'],
