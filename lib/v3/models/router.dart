@@ -114,8 +114,7 @@ class ModelRouter {
   }
 
   // Bind credentials to the configured origin so editing a URL cannot forward an old key.
-  String _slot(ModelProviderConfig p) =>
-      'byok.${p.id}.${Uri.parse(p.baseUrl).origin}';
+  String _slot(ModelProviderConfig p) => V3SettingsStore.providerSlot(p);
   Future<void> credentials(
     ModelProviderConfig p, {
     required String key,

@@ -546,7 +546,39 @@ class _PreferencesState extends State<_Preferences> {
       if (mounted) setState(() => refreshing = false);
     }
   });
+  Widget serverSwitch(McpServer server) {
+    final version = s.connectionVersion(server.id);
+    final snapshot = server.snapshot;
+    return AideaSwitch(
+      value: server.enabled,
+      onChanged: (v) => guard(
+        context,
+        () => app.capabilities.put(
+          server.toggle(v),
+          expectedVersion: version,
+          expectedSnapshot: snapshot,
+        ),
+      ),
+    );
+  }
+
+  Widget cleanupNotice() => AideaCard(
+    child: Row(
+      children: [
+        const Expanded(child: Text('配置已生效，旧凭据尚未清理。解锁后可重试，启动时也会自动重试。')),
+        AideaButton(
+          '清理旧凭据',
+          onPressed: () => guard(context, () async {
+            await app.capabilities.retryCleanup();
+            if (s.cleanupPending) throw StateError('旧凭据仍未清理，请检查钥匙串后重试');
+          }),
+        ),
+      ],
+    ),
+  );
+
   List<Widget> models() => [
+    if (s.cleanupPending) cleanupNotice(),
     AideaGroupedSurface(
       children: [
         AideaButtonListItem(
@@ -935,6 +967,7 @@ class _PreferencesState extends State<_Preferences> {
   );
 
   List<Widget> mcp() => [
+    if (s.cleanupPending) cleanupNotice(),
     workspaceContext(),
     Align(
       alignment: Alignment.centerRight,
@@ -949,13 +982,7 @@ class _PreferencesState extends State<_Preferences> {
             Row(
               children: [
                 Expanded(child: Text(server.id, style: context.type.heading)),
-                AideaSwitch(
-                  value: server.enabled,
-                  onChanged: (v) => guard(
-                    context,
-                    () => app.capabilities.put(server.toggle(v)),
-                  ),
-                ),
+                serverSwitch(server),
               ],
             ),
             FutureBuilder<bool>(

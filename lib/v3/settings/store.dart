@@ -8,10 +8,15 @@ import 'package:path/path.dart' as p;
 import '../capabilities/config.dart';
 import '../models/config.dart';
 import '../models/reasoning.dart';
+import '../security/secret_store.dart';
 
 enum LanguagePreference { system, chinese, english }
 
 enum Appearance { system, light, dark }
+
+// Provider keys use stable origin-bound slots. Stage and roll back under the
+// same file lock that protects the pointer change and retired-slot cleanup.
+typedef CommitAction = Future<void> Function(Future<void> Function() publish);
 
 /// Serialize read-modify-write transactions and publish only after rename.
 class AtomicJson extends ChangeNotifier {
@@ -42,22 +47,24 @@ class AtomicJson extends ChangeNotifier {
   Future<void>? _closing;
 
   Future<void> update(
-    void Function(Json) change, {
+    FutureOr<void> Function(Json) change, {
     bool Function()? canCommit,
     VoidCallback? onCommitted,
+    CommitAction? aroundCommit,
   }) {
     if (_closing != null) return Future.error(StateError('存储已关闭'));
     final write = _tail.then(
-      (_) => _transaction(change, canCommit, onCommitted),
+      (_) => _transaction(change, canCommit, onCommitted, aroundCommit),
     );
     _tail = write.catchError((_) {});
     return write;
   }
 
   Future<void> _transaction(
-    void Function(Json) change,
+    FutureOr<void> Function(Json) change,
     bool Function()? canCommit,
     VoidCallback? onCommitted,
+    CommitAction? aroundCommit,
   ) async {
     await _file.parent.create(recursive: true);
     final path = p.join(
@@ -72,7 +79,7 @@ class AtomicJson extends ChangeNotifier {
       final lock = await File('$path.lock').open(mode: FileMode.append);
       try {
         await lock.lock(FileLock.blockingExclusive);
-        await _commit(path, change, canCommit, onCommitted);
+        await _commit(path, change, canCommit, onCommitted, aroundCommit);
       } finally {
         await lock.close();
       }
@@ -84,22 +91,28 @@ class AtomicJson extends ChangeNotifier {
 
   Future<void> _commit(
     String path,
-    void Function(Json) change,
+    FutureOr<void> Function(Json) change,
     bool Function()? canCommit,
     VoidCallback? onCommitted,
+    CommitAction? aroundCommit,
   ) async {
     final latest = _read();
     final next = Json.of(latest);
     var committed = false;
     try {
-      change(next);
+      final result = change(next);
+      if (result is Future<void>) await result;
       final encoded = jsonEncode(next);
       final tmp = File('$path.${newId()}.tmp');
       try {
         await tmp.writeAsString(encoded, flush: true);
         // Leave the expensive write/flush asynchronous. For navigation, no
         // event can intervene between the ticket check, rename and UI commit.
-        if (canCommit == null) {
+        if (aroundCommit != null) {
+          await aroundCommit(() async {
+            await tmp.rename(path);
+          });
+        } else if (canCommit == null) {
           await tmp.rename(path);
         } else {
           if (!canCommit()) {
@@ -160,6 +173,71 @@ class V3SettingsStore extends ChangeNotifier {
     return rows.any((row) => row['id'] == id) ? '' : missingConnection;
   }
 
+  String? serverSnapshot(String id) =>
+      servers.where((s) => s.id == id).firstOrNull?.snapshot;
+
+  static String providerSlot(ModelProviderConfig provider) =>
+      'byok.${provider.id}.${Uri.parse(provider.baseUrl).origin}';
+
+  static Set<String> _retired(Json j) =>
+      Set<String>.from(j['retiredCredentials'] ?? const []);
+  bool get cleanupPending => _retired(_data).isNotEmpty;
+
+  void _retire(Json j, Iterable<String> slots) {
+    final pending = _retired(j)..addAll(slots);
+    if (pending.isNotEmpty) j['retiredCredentials'] = pending.toList();
+  }
+
+  Future<void> rollbackStaged(SecretStore store, Iterable<String> slots) async {
+    final failed = <String>[];
+    for (final slot in slots) {
+      try {
+        await store.delete(slot);
+      } catch (_) {
+        failed.add(slot);
+      }
+    }
+    if (failed.isNotEmpty) {
+      await _file.update((j) => _retire(j, failed));
+    }
+  }
+
+  // Persist only slot names. Re-read active bindings under the writer lock:
+  // a provider may already have returned to a previously retired origin.
+  Future<void> retryCleanup(SecretStore store) async {
+    if (!cleanupPending) return;
+    try {
+      await _file.update((j) async {
+        final active = {
+          for (final row in (j['providers'] as List? ?? []).cast<Json>())
+            providerSlot(ModelProviderConfig.fromJson(row)),
+          for (final server in (j['servers'] as List? ?? []).cast<Json>().map(
+            McpServer.fromJson,
+          ))
+            for (final key in server.secretEnv)
+              server.slot(key, _version(j, server.id)),
+        };
+        final failed = <String>[];
+        for (final slot in _retired(j).difference(active)) {
+          if (!slot.startsWith('mcp.') && !slot.startsWith('byok.')) continue;
+          try {
+            await store.delete(slot);
+          } catch (_) {
+            failed.add(slot);
+          }
+        }
+        if (failed.isEmpty) {
+          j.remove('retiredCredentials');
+        } else {
+          j['retiredCredentials'] = failed;
+        }
+      });
+    } catch (_) {
+      // The original commit includes the retry list. A failed acknowledgement
+      // must not report the configuration as unsaved.
+    }
+  }
+
   bool loginRequired(String id) =>
       (_data['mcpLogin'] as List? ?? []).contains(id);
   Future<void> recordLogin(
@@ -195,8 +273,10 @@ class V3SettingsStore extends ChangeNotifier {
     bool verified = false,
     String? expectedVersion,
     String? nextVersion,
+    String? expectedSnapshot,
   }) async {
     final expected = expectedVersion ?? connectionVersion(id);
+    final snapshot = expectedSnapshot ?? serverSnapshot(id);
     McpServer? old;
     await _file.update((j) {
       final list = (j['servers'] as List? ?? [])
@@ -208,6 +288,9 @@ class V3SettingsStore extends ChangeNotifier {
       if (_version(j, id) != expected) {
         throw StateError('MCP 连接已更改，请重新打开编辑器');
       }
+      if (old?.snapshot != snapshot) {
+        throw StateError('服务状态或审批已更改，请返回列表核对后重试');
+      }
       final versions = Map<String, String>.from(j['mcpVersions'] ?? {});
       final sourceChanged =
           old == null || next == null || old!.sourceId != next.sourceId;
@@ -215,6 +298,11 @@ class V3SettingsStore extends ChangeNotifier {
         versions.remove(id);
       } else if (nextVersion != null || sourceChanged) {
         versions[id] = nextVersion ?? newId();
+      }
+      if (old != null &&
+          versions[id] != expected &&
+          (sourceChanged || nextVersion != null)) {
+        _retire(j, old!.secretEnv.map((key) => old!.slot(key, expected)));
       }
       j['mcpVersions'] = versions;
       list.removeWhere((s) => s.id == id);
@@ -347,6 +435,10 @@ class V3SettingsStore extends ChangeNotifier {
     }
   });
 
+  String get providerSnapshot => _providerSnapshot(_data);
+  String _providerSnapshot(Json j) =>
+      jsonEncode([j['providerRevision'], j['providers'], j['customModels']]);
+
   Future<void> save({
     Appearance? appearance,
     LanguagePreference? language,
@@ -365,9 +457,24 @@ class V3SettingsStore extends ChangeNotifier {
     Set<String>? disabledSkills,
     List<String>? skillDirectories,
     List<ModelProviderConfig>? providers,
+    CommitAction? aroundCommit,
+    String? expectedProviders,
     List<ModelDescriptor>? catalog,
     List<ModelDescriptor>? customModels,
   }) => _file.update((j) {
+    if (providers != null) {
+      if (expectedProviders != null &&
+          _providerSnapshot(j) != expectedProviders) {
+        throw StateError('服务商已更改，请取消后重新打开编辑器');
+      }
+      // A key-only edit need not change the visible provider fields.
+      j['providerRevision'] = newId();
+      final next = providers.map(providerSlot).toSet();
+      final old = (j['providers'] as List? ?? []).cast<Json>().map(
+        ModelProviderConfig.fromJson,
+      );
+      _retire(j, old.map(providerSlot).where((slot) => !next.contains(slot)));
+    }
     if (workspace != null) {
       try {
         _remember(j, Directory(workspace).resolveSymbolicLinksSync());
@@ -423,5 +530,5 @@ class V3SettingsStore extends ChangeNotifier {
                   : profile.resolve(thinking))
               .name;
     }
-  });
+  }, aroundCommit: aroundCommit);
 }

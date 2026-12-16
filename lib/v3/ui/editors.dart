@@ -23,7 +23,7 @@ class _EditorState extends State<_Editor> {
   V3SettingsStore get s => app.settings;
   late final old = widget.provider;
   late final server = widget.server;
-  late final String initialVersion;
+  late final String initialVersion, initialProviders;
   late final editing = old != null || server != null;
   late final initial = old ?? ModelProviderConfig.presets.first;
   late Protocol protocol = initial.protocol;
@@ -35,6 +35,7 @@ class _EditorState extends State<_Editor> {
   @override
   void initState() {
     super.initState();
+    initialProviders = s.providerSnapshot;
     initialVersion = server == null
         ? V3SettingsStore.missingConnection
         : s.connectionVersion(server!.id);
@@ -193,8 +194,12 @@ class _EditorState extends State<_Editor> {
     };
     models.removeWhere((m) => m.provider == id);
     if (remove) {
-      await s.save(providers: providers, customModels: models);
-      await app.models.forget(old!);
+      await s.save(
+        providers: providers,
+        customModels: models,
+        expectedProviders: initialProviders,
+      );
+      await app.capabilities.retryCleanup();
       return;
     }
     if (needsCheck) throw StateError('请先验证当前连接');
@@ -234,20 +239,22 @@ class _EditorState extends State<_Editor> {
             ModelDescriptor(id, name, recommended: recommended.contains(name)),
       );
     }
-    await app.models.saveProvider(
-      next,
-      key: key,
-      headers: map('Extra Headers'),
-      replace: replace,
-      persist: () => s.save(
-        providers: providers,
-        customModels: models,
-        model: selected == null
-            ? null
-            : models.firstWhere((m) => m.provider == id && m.id == selected),
+    await s.save(
+      expectedProviders: initialProviders,
+      aroundCommit: (publish) => app.models.saveProvider(
+        next,
+        key: key,
+        headers: map('Extra Headers'),
+        replace: replace,
+        persist: publish,
       ),
+      providers: providers,
+      customModels: models,
+      model: selected == null
+          ? null
+          : models.firstWhere((m) => m.provider == id && m.id == selected),
     );
-    if (old != null && originChanged) await app.models.forget(old!);
+    await app.capabilities.retryCleanup();
   }
 
   Future<void> commit([bool remove = false]) async {
@@ -273,7 +280,11 @@ class _EditorState extends State<_Editor> {
       final id = old?.id ?? server?.id ?? read('ID');
       if (widget.mcp) {
         if (remove) {
-          await app.capabilities.remove(id, expectedVersion: initialVersion);
+          await app.capabilities.remove(
+            id,
+            expectedSnapshot: server?.snapshot,
+            expectedVersion: initialVersion,
+          );
         } else {
           await saveServer(id);
         }
@@ -953,6 +964,7 @@ class _EditorState extends State<_Editor> {
     await app.capabilities.saveDraft(
       next,
       values,
+      expectedSnapshot: server?.snapshot,
       expectedVersion: initialVersion,
       verified: discovery == null
           ? null

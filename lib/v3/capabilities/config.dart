@@ -52,6 +52,9 @@ class McpServer {
   final Map<String, String> headers;
   // The keychain, editor and probe cache must agree on transport identity.
   String get sourceId => digest(source);
+  String get snapshot => digest(toJson());
+  String slot(String key, String version) =>
+      'mcp.$id.$sourceId.${version.isEmpty ? '' : '$version.'}$key';
   Json get source => {
     'type': type == McpType.streamableHttp ? 'streamable-http' : type.name,
     'secretEnv': secretEnv,

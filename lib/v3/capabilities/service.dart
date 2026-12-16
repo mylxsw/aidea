@@ -337,8 +337,7 @@ class CapabilityService {
   Future<void> enableSkill(String name, bool enabled) =>
       settings.enableSkill(name, enabled);
 
-  String _key(McpServer s, String key, String version) =>
-      'mcp.${s.id}.${s.sourceId}.${version.isEmpty ? '' : '$version.'}$key';
+  Future<void> retryCleanup() => settings.retryCleanup(_store);
 
   // Drop both in-flight and cached results when this process learns about
   // another writer. Approval edits leave the transport identity unchanged.
@@ -437,6 +436,7 @@ class CapabilityService {
     Map<String, String> values, {
     ({Directory workspace, ProbeResult result})? verified,
     String? expectedVersion,
+    String? expectedSnapshot,
   }) async {
     next.toJson();
     if (verified != null && verified.result.state != ProbeState.online) {
@@ -454,7 +454,7 @@ class CapabilityService {
     if (values.isNotEmpty) {
       for (final key in next.secretEnv) {
         final prior = sameSource
-            ? await _store.read(_key(next, key, version))
+            ? await _store.read(next.slot(key, version))
             : null;
         final value = values[key] ?? prior;
         if (value != null) credentials[key] = value;
@@ -465,22 +465,27 @@ class CapabilityService {
     // Stage a new keychain namespace before switching the settings pointer.
     // A losing writer can only roll back its own unpublished entries.
     final staged = changed ? newId() : null;
-    McpServer? prior;
     try {
       if (staged != null) {
         for (final entry in credentials.entries) {
-          await _store.write(_key(next, entry.key, staged), entry.value);
+          await _store.write(next.slot(entry.key, staged), entry.value);
         }
       }
-      prior = await settings.replaceServer(
+      await settings.replaceServer(
         id,
         next,
         expectedVersion: version,
         nextVersion: staged,
+        expectedSnapshot: expectedSnapshot ?? old?.snapshot,
         verified: verified != null || changed,
       );
     } catch (_) {
-      if (staged != null) await _cleanup(next, staged);
+      if (staged != null) {
+        await settings.rollbackStaged(
+          _store,
+          credentials.keys.map((key) => next.slot(key, staged)),
+        );
+      }
       rethrow;
     }
     if (verified != null &&
@@ -494,31 +499,39 @@ class CapabilityService {
       await _checkCredentials(next);
     }
     _changed();
-    if (changed && prior != null) await _cleanup(prior, version);
+    await retryCleanup();
   }
 
-  Future<void> put(McpServer s) => saveDraft(s, {});
-  Future<void> remove(String id, {String? expectedVersion}) async {
+  Future<void> put(
+    McpServer s, {
+    String? expectedVersion,
+    String? expectedSnapshot,
+  }) => saveDraft(
+    s,
+    {},
+    expectedVersion: expectedVersion,
+    expectedSnapshot: expectedSnapshot,
+  );
+  Future<void> remove(
+    String id, {
+    String? expectedVersion,
+    String? expectedSnapshot,
+  }) async {
     final version = expectedVersion ?? settings.connectionVersion(id);
-    final old = await settings.replaceServer(
+    await settings.replaceServer(
       id,
       null,
       expectedVersion: version,
+      expectedSnapshot: expectedSnapshot,
     );
-    if (old != null) await _cleanup(old, version);
-  }
-
-  Future<void> _cleanup(McpServer old, String version) async {
-    for (final name in old.secretEnv) {
-      await _store.delete(_key(old, name, version));
-    }
+    await retryCleanup();
   }
 
   Future<bool> needsLogin(McpServer server) async {
     if (settings.loginRequired(server.id)) return true;
     final version = settings.connectionVersion(server.id);
     for (final key in server.secretEnv) {
-      if ((await _store.read(_key(server, key, version)) ?? '').isEmpty) {
+      if ((await _store.read(server.slot(key, version)) ?? '').isEmpty) {
         return true;
       }
     }
@@ -530,7 +543,7 @@ class CapabilityService {
     final env = <String, String>{};
     final version = settings.connectionVersion(server.id);
     for (final key in server.secretEnv) {
-      final value = await _store.read(_key(server, key, version));
+      final value = await _store.read(server.slot(key, version));
       if (value == null || value.isEmpty) throw StateError('请配置 MCP 密钥');
       env[key] = value;
     }
