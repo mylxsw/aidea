@@ -149,22 +149,35 @@ class V3SettingsStore extends ChangeNotifier {
     }
     j['disabledSkills'] = disabled.toList();
   });
+  // Older configurations have no generation and keep their original keychain
+  // names until a connection is replaced. Never derive this ID from a secret.
+  String connectionVersion(String id) => _version(_data, id);
+  static const missingConnection = '-';
+  String _version(Json data, String id) {
+    final version = (data['mcpVersions'] as Map?)?[id] as String?;
+    if (version != null) return version;
+    final rows = (data['servers'] as List? ?? []).cast<Json>();
+    return rows.any((row) => row['id'] == id) ? '' : missingConnection;
+  }
+
   bool loginRequired(String id) =>
       (_data['mcpLogin'] as List? ?? []).contains(id);
   Future<void> recordLogin(
     McpServer server,
     bool required, {
+    required String version,
     required bool Function() current,
   }) => _file.update((j) {
     final rows = (j['servers'] as List? ?? []).cast<Json>();
-    if (!current() ||
+    if (_version(j, server.id) != version ||
+        !current() ||
         !rows
             .map(McpServer.fromJson)
             .any(
               (saved) =>
                   saved.id == server.id &&
                   saved.enabled == server.enabled &&
-                  jsonEncode(saved.source) == jsonEncode(server.source),
+                  saved.sourceId == server.sourceId,
             )) {
       return;
     }
@@ -180,7 +193,10 @@ class V3SettingsStore extends ChangeNotifier {
     String id,
     McpServer? next, {
     bool verified = false,
+    String? expectedVersion,
+    String? nextVersion,
   }) async {
+    final expected = expectedVersion ?? connectionVersion(id);
     McpServer? old;
     await _file.update((j) {
       final list = (j['servers'] as List? ?? [])
@@ -188,13 +204,24 @@ class V3SettingsStore extends ChangeNotifier {
           .map(McpServer.fromJson)
           .toList();
       old = list.where((s) => s.id == id).firstOrNull;
+      // Check against the latest snapshot under the cross-process file lock.
+      if (_version(j, id) != expected) {
+        throw StateError('MCP 连接已更改，请重新打开编辑器');
+      }
+      final versions = Map<String, String>.from(j['mcpVersions'] ?? {});
+      final sourceChanged =
+          old == null || next == null || old!.sourceId != next.sourceId;
+      if (next == null) {
+        versions.remove(id);
+      } else if (nextVersion != null || sourceChanged) {
+        versions[id] = nextVersion ?? newId();
+      }
+      j['mcpVersions'] = versions;
       list.removeWhere((s) => s.id == id);
       if (next != null) list.add(next);
       if (list.length > 32) throw StateError('最多可配置 32 个 MCP 服务');
       j['servers'] = list;
-      if (verified ||
-          next == null ||
-          jsonEncode(old?.source) != jsonEncode(next.source)) {
+      if (verified || sourceChanged) {
         j['mcpLogin'] = List<String>.from(j['mcpLogin'] ?? [])..remove(id);
       }
     });

@@ -23,6 +23,7 @@ class _EditorState extends State<_Editor> {
   V3SettingsStore get s => app.settings;
   late final old = widget.provider;
   late final server = widget.server;
+  late final String initialVersion;
   late final editing = old != null || server != null;
   late final initial = old ?? ModelProviderConfig.presets.first;
   late Protocol protocol = initial.protocol;
@@ -34,6 +35,9 @@ class _EditorState extends State<_Editor> {
   @override
   void initState() {
     super.initState();
+    initialVersion = server == null
+        ? V3SettingsStore.missingConnection
+        : s.connectionVersion(server!.id);
     if (old != null) {
       enabled.addAll(
         s.customModels.where((m) => m.provider == old!.id).map((m) => m.id),
@@ -269,7 +273,7 @@ class _EditorState extends State<_Editor> {
       final id = old?.id ?? server?.id ?? read('ID');
       if (widget.mcp) {
         if (remove) {
-          await app.capabilities.remove(id);
+          await app.capabilities.remove(id, expectedVersion: initialVersion);
         } else {
           await saveServer(id);
         }
@@ -926,7 +930,7 @@ class _EditorState extends State<_Editor> {
     };
     if ((s.loginRequired(next.id) ||
             values.isNotEmpty ||
-            jsonEncode(next.source) != jsonEncode(server?.source)) &&
+            next.sourceId != server?.sourceId) &&
         values.length != variables.length) {
       throw StateError('请填写全部环境变量的值');
     }
@@ -943,12 +947,13 @@ class _EditorState extends State<_Editor> {
         (s.loginRequired(id) ||
             values.isNotEmpty ||
             !editing ||
-            jsonEncode(server!.source) != jsonEncode(next.source))) {
+            server!.sourceId != next.sourceId)) {
       throw StateError('请先连接服务器');
     }
     await app.capabilities.saveDraft(
       next,
       values,
+      expectedVersion: initialVersion,
       verified: discovery == null
           ? null
           : (workspace: Directory(widget.workspace!), result: discovery!),

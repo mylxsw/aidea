@@ -210,8 +210,8 @@ class _PreferencesState extends State<_Preferences> {
         server.id: jsonEncode([
           workspace,
           server.enabled,
-          server.source,
-          app.capabilities.credentialRevision(server.id),
+          server.sourceId,
+          s.connectionVersion(server.id),
         ]),
     };
     testing.removeWhere((id, _) => next[id] != probeScopes[id]);
@@ -259,6 +259,7 @@ class _PreferencesState extends State<_Preferences> {
 
   void change(int i) {
     if (saving) return;
+    if (i == 4) s.refresh();
     setState(() {
       tab = i;
       editor = null;
@@ -958,7 +959,7 @@ class _PreferencesState extends State<_Preferences> {
               ],
             ),
             FutureBuilder<bool>(
-              key: ValueKey(jsonEncode(server.toJson())),
+              key: ValueKey(probeScopes[server.id]),
               future: server.enabled && server.secretEnv.isNotEmpty
                   ? app.capabilities.needsLogin(server)
                   : null,

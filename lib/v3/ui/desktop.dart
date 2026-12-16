@@ -489,12 +489,16 @@ class _DesktopState extends State<Desktop> {
           if (mounted && selection == ticket) rethrow;
         }
       });
-  void preferences([int tab = 0]) => modal<void>(
-    context,
-    _Preferences(app, tab, info?.workspace),
-    width: 800,
-    padding: EdgeInsets.zero,
-  );
+  void preferences([int tab = 0]) {
+    app.settings.refresh();
+    modal<void>(
+      context,
+      _Preferences(app, tab, info?.workspace),
+      width: 800,
+      padding: EdgeInsets.zero,
+    );
+  }
+
   void account() {
     if (app.account.signedIn) {
       preferences(5);

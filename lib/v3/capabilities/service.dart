@@ -1,9 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
-import 'package:flutter/foundation.dart' show ValueNotifier;
+import 'package:flutter/foundation.dart' show ValueNotifier, mapEquals;
 import 'package:flutter_agent_harness/harness.dart';
-import 'package:flutter_agent_harness/policy_host.dart'
-    show createPolicy, digest;
+import 'package:flutter_agent_harness/policy_host.dart' show createPolicy;
 import 'package:path/path.dart' as p;
 import '../security/secret_store.dart';
 import '../settings/store.dart';
@@ -205,7 +204,10 @@ class TurnCapabilities {
 }
 
 class CapabilityService {
-  CapabilityService(this.settings, this._store, this.home, this.support);
+  CapabilityService(this.settings, this._store, this.home, this.support) {
+    _syncConnections();
+    settings.addListener(_syncConnections);
+  }
   final V3SettingsStore settings;
   final SecretStore _store;
   final Directory home, support;
@@ -335,11 +337,22 @@ class CapabilityService {
   Future<void> enableSkill(String name, bool enabled) =>
       settings.enableSkill(name, enabled);
 
-  String _key(McpServer s, String key) =>
-      'mcp.${s.id}.${digest(s.source)}.$key';
-  // Never put credential contents (or their hashes) in a widget key.
-  final _credentialChanges = <String, int>{};
-  int credentialRevision(String id) => _credentialChanges[id] ?? 0;
+  String _key(McpServer s, String key, String version) =>
+      'mcp.${s.id}.${s.sourceId}.${version.isEmpty ? '' : '$version.'}$key';
+
+  // Drop both in-flight and cached results when this process learns about
+  // another writer. Approval edits leave the transport identity unchanged.
+  Map<String, (String, bool)> _connections = {};
+  void _syncConnections() {
+    final next = {
+      for (final server in settings.servers)
+        server.id: (settings.connectionVersion(server.id), server.enabled),
+    };
+    for (final id in _connections.keys) {
+      if (_connections[id] != next[id]) _invalidateProbes(id);
+    }
+    _connections = next;
+  }
 
   // A saved server's HTTP 5xx is local to this workspace and transport.
   // Never persist it as a login requirement or probe on every chat message.
@@ -393,11 +406,15 @@ class CapabilityService {
   }
 
   Future<void> _checkCredentials(McpServer server) async {
+    final connection = _connections[server.id];
+    var missing = false;
     try {
       await _env(server);
-      _credentialsMissing(server.id, false);
     } catch (_) {
-      _credentialsMissing(server.id, true);
+      missing = true;
+    }
+    if (_connections[server.id] == connection) {
+      _credentialsMissing(server.id, missing);
     }
   }
 
@@ -410,110 +427,100 @@ class CapabilityService {
 
   bool serverFailed(Directory workspace, McpServer server) =>
       _failedProbes.isNotEmpty &&
-      _failedProbes[_scope(workspace, server)] == digest(server.source);
+      _failedProbes[_scope(workspace, server)] == server.sourceId;
 
-  Future<void> secret(McpServer s, String key, String value) async {
-    if (!s.secretEnv.contains(key)) throw ArgumentError('未声明的密钥');
-    if (await _store.read(_key(s, key)) == value) return;
-    await _store.write(_key(s, key), value);
-    _invalidateProbes(s.id);
-    _credentialChanges[s.id] = credentialRevision(s.id) + 1;
-    await _checkCredentials(s);
-    _changed();
-  }
+  Future<void> secret(McpServer s, String key, String value) =>
+      saveDraft(s, {key: value});
 
   Future<void> saveDraft(
     McpServer next,
     Map<String, String> values, {
     ({Directory workspace, ProbeResult result})? verified,
+    String? expectedVersion,
   }) async {
     next.toJson();
     if (verified != null && verified.result.state != ProbeState.online) {
       throw ArgumentError('未成功连接');
     }
-    McpServer? prior;
-    final previous = <String, String?>{};
-    try {
-      for (final entry in values.entries) {
-        final key = _key(next, entry.key);
-        if (!next.secretEnv.contains(entry.key)) throw ArgumentError('未声明的密钥');
-        final old = await _store.read(key);
-        if (old == entry.value) continue;
-        previous[key] = old;
-        await _store.write(key, entry.value);
+    if (!values.keys.every(next.secretEnv.contains)) {
+      throw ArgumentError('未声明的密钥');
+    }
+    final id = next.id;
+    final version = expectedVersion ?? settings.connectionVersion(id);
+    final old = settings.servers.where((s) => s.id == id).firstOrNull;
+    final sameSource = old != null && old.sourceId == next.sourceId;
+    final credentials = <String, String>{};
+    var changed = !sameSource;
+    if (values.isNotEmpty) {
+      for (final key in next.secretEnv) {
+        final prior = sameSource
+            ? await _store.read(_key(next, key, version))
+            : null;
+        final value = values[key] ?? prior;
+        if (value != null) credentials[key] = value;
+        if (value != prior) changed = true;
       }
-      prior = await settings.replaceServer(
-        next.id,
-        next,
-        verified: verified != null || previous.isNotEmpty,
-      );
-    } catch (_) {
-      for (final entry in previous.entries) {
-        if (entry.value == null) {
-          await _store.delete(entry.key);
-        } else {
-          await _store.write(entry.key, entry.value!);
+    }
+
+    // Stage a new keychain namespace before switching the settings pointer.
+    // A losing writer can only roll back its own unpublished entries.
+    final staged = changed ? newId() : null;
+    McpServer? prior;
+    try {
+      if (staged != null) {
+        for (final entry in credentials.entries) {
+          await _store.write(_key(next, entry.key, staged), entry.value);
         }
       }
+      prior = await settings.replaceServer(
+        id,
+        next,
+        expectedVersion: version,
+        nextVersion: staged,
+        verified: verified != null || changed,
+      );
+    } catch (_) {
+      if (staged != null) await _cleanup(next, staged);
       rethrow;
     }
-    await _committed(
-      next.id,
-      prior,
-      next,
-      credentialsChanged: previous.isNotEmpty,
-      verified: verified,
-    );
-  }
-
-  Future<void> put(McpServer s) => _replace(s.id, s);
-  Future<void> remove(String id) => _replace(id, null);
-  Future<void> _replace(String id, McpServer? next) async {
-    final old = await settings.replaceServer(id, next);
-    await _committed(id, old, next);
-  }
-
-  // Approval edits and identical saves leave completed and in-flight probes intact.
-  Future<void> _committed(
-    String id,
-    McpServer? old,
-    McpServer? next, {
-    bool credentialsChanged = false,
-    ({Directory workspace, ProbeResult result})? verified,
-  }) async {
-    if (credentialsChanged) _credentialChanges[id] = credentialRevision(id) + 1;
-    if (credentialsChanged ||
-        next == null ||
-        old == null ||
-        old.enabled != next.enabled ||
-        digest(old.source) != digest(next.source)) {
-      _invalidateProbes(id);
-      if (next != null && next.enabled) await _checkCredentials(next);
-    }
-    if (verified != null && next != null) {
+    if (verified != null &&
+        settings.connectionVersion(id) == (staged ?? version)) {
       final key = _scope(verified.workspace, next);
       _pendingProbes.remove(key);
       _failedProbes.remove(key);
       _results[key] = verified.result;
     }
+    if (next.enabled && (changed || old?.enabled == false)) {
+      await _checkCredentials(next);
+    }
     _changed();
-    await _cleanup(old, next);
+    if (changed && prior != null) await _cleanup(prior, version);
   }
 
-  Future<void> _cleanup(McpServer? old, McpServer? next) async {
-    if (old == null ||
-        next != null && digest(old.source) == digest(next.source)) {
-      return;
-    }
+  Future<void> put(McpServer s) => saveDraft(s, {});
+  Future<void> remove(String id, {String? expectedVersion}) async {
+    final version = expectedVersion ?? settings.connectionVersion(id);
+    final old = await settings.replaceServer(
+      id,
+      null,
+      expectedVersion: version,
+    );
+    if (old != null) await _cleanup(old, version);
+  }
+
+  Future<void> _cleanup(McpServer old, String version) async {
     for (final name in old.secretEnv) {
-      await _store.delete(_key(old, name));
+      await _store.delete(_key(old, name, version));
     }
   }
 
   Future<bool> needsLogin(McpServer server) async {
     if (settings.loginRequired(server.id)) return true;
+    final version = settings.connectionVersion(server.id);
     for (final key in server.secretEnv) {
-      if ((await _store.read(_key(server, key)) ?? '').isEmpty) return true;
+      if ((await _store.read(_key(server, key, version)) ?? '').isEmpty) {
+        return true;
+      }
     }
     return false;
   }
@@ -521,15 +528,39 @@ class CapabilityService {
   Future<Map<String, String>> _env(McpServer server) async {
     server.toJson();
     final env = <String, String>{};
+    final version = settings.connectionVersion(server.id);
     for (final key in server.secretEnv) {
-      final value = await _store.read(_key(server, key));
+      final value = await _store.read(_key(server, key, version));
       if (value == null || value.isEmpty) throw StateError('请配置 MCP 密钥');
       env[key] = value;
     }
     return env;
   }
 
+  // Re-read after asynchronous keychain access. Only local preparation can
+  // repeat here, never model requests, discovery or tool calls.
   Future<TurnCapabilities> open(Directory workspace) async {
+    settings.refresh();
+    for (var attempt = 0; attempt < 3; attempt++) {
+      final before = _connections;
+      final blocked = {
+        for (final s in settings.servers)
+          if (_blocked(workspace, s)) s.id,
+      };
+      final turn = await _prepare(workspace);
+      settings.refresh();
+      if (mapEquals(before, _connections) &&
+          settings.servers.every(
+            (s) => blocked.contains(s.id) == _blocked(workspace, s),
+          )) {
+        return turn;
+      }
+      await turn.close();
+    }
+    throw StateError('MCP 配置正在更改，请稍后重试');
+  }
+
+  Future<TurnCapabilities> _prepare(Directory workspace) async {
     final dirs = _dirs(workspace);
     final disabled = settings.disabledSkills;
     final servers = <String, LocalCapabilities>{};
@@ -646,10 +677,25 @@ class CapabilityService {
   }
 
   Future<ProbeResult> probeSaved(Directory workspace, McpServer server) async {
+    settings.refresh();
+    if (!settings.servers.any(
+      (s) => s.id == server.id && s.sourceId == server.sourceId,
+    )) {
+      return (state: ProbeState.cancelled, tools: <McpTool>[]);
+    }
+    final version = settings.connectionVersion(server.id);
     final key = _scope(workspace, server);
     final request = _pendingProbes[key] = Cancellation();
     try {
-      final result = await probe(workspace, server, cancellation: request);
+      var serverError = false;
+      final result = await probe(
+        workspace,
+        server,
+        cancellation: request,
+        onServerError: () => serverError = true,
+      );
+      if (_closed) return result;
+      settings.refresh();
       if (_pendingProbes[key] != request) return result;
       if (result.state == ProbeState.online ||
           result.state == ProbeState.unauthorized) {
@@ -658,6 +704,7 @@ class CapabilityService {
           await settings.recordLogin(
             server,
             required,
+            version: version,
             current: () => _pendingProbes[key] == request,
           );
         }
@@ -668,6 +715,7 @@ class CapabilityService {
           _failedProbes.remove(key);
           _credentialsMissing(server.id, false);
         }
+        if (serverError) _failedProbes[key] = server.sourceId;
         _results[key] = result;
         _changed();
       }
@@ -683,11 +731,19 @@ class CapabilityService {
     Map<String, String> draft = const {},
     Cancellation? cancellation,
     Duration timeout = const Duration(seconds: 5),
+    void Function()? onServerError,
   }) {
     final token = cancellation ?? Cancellation();
     if (_closed || _probes.containsKey(token)) throw StateError('探测不可用');
-    return _probes[token] = _probe(workspace, server, token, timeout, draft)
-        .whenComplete(() {
+    return _probes[token] =
+        _probe(
+          workspace,
+          server,
+          token,
+          timeout,
+          draft,
+          onServerError,
+        ).whenComplete(() {
           _probes.remove(token);
         });
   }
@@ -698,6 +754,7 @@ class CapabilityService {
     Cancellation token,
     Duration timeout,
     Map<String, String> draft,
+    void Function()? onServerError,
   ) async {
     LocalCapabilities? local;
     _ProbeHttp? observer;
@@ -742,10 +799,7 @@ class CapabilityService {
       );
     } catch (_) {
       if (!token.cancelled && observer?.serverError == true) {
-        final key = _scope(workspace, server);
-        if (_pendingProbes[key] == token) {
-          _failedProbes[key] = digest(server.source);
-        }
+        onServerError?.call();
       }
       return (
         state: token.cancelled
@@ -764,6 +818,7 @@ class CapabilityService {
   Future<void> dispose() async {
     if (_closed) return;
     _closed = true;
+    settings.removeListener(_syncConnections);
     availability.dispose();
     for (final token in _probes.keys) {
       token.cancel();

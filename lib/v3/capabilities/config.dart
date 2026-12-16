@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:flutter_agent_harness/harness.dart';
+import 'package:flutter_agent_harness/policy_host.dart' show digest;
 import 'package:flutter_agent_harness/local_capabilities.dart'
     show validMcpSource;
 
@@ -49,6 +50,8 @@ class McpServer {
 
   /// Only templates, e.g. `Bearer ${TOKEN}`.
   final Map<String, String> headers;
+  // The keychain, editor and probe cache must agree on transport identity.
+  String get sourceId => digest(source);
   Json get source => {
     'type': type == McpType.streamableHttp ? 'streamable-http' : type.name,
     'secretEnv': secretEnv,
