@@ -171,14 +171,47 @@ extension ApprovalLabel on ApprovalMode {
 
 /// A local template is written only on explicit save. Existing Skills remain read-only.
 class SkillDraft {
-  SkillDraft(this.name, this.triggers, this.steps, this.tools);
+  SkillDraft(this.name, this.triggers, this.steps, this.tools, {this.summary});
+  // Files created before the separate description field used the tags as description.
+  final String? summary;
+  String get description => summary ?? triggers.join('、');
+  static List<String>? readTriggers(
+    String header,
+    String name,
+    String description,
+  ) {
+    final prefix =
+        '---\nname: ${jsonEncode(name)}\ndescription: ${jsonEncode(description)}\ntriggers: ';
+    if (!header.startsWith(prefix)) return null;
+    final end = header.indexOf('\n---\n', prefix.length);
+    if (end < 0 || end > 8192) return null;
+    try {
+      final tags = jsonDecode(header.substring(prefix.length, end));
+      if (tags is List &&
+          tags.isNotEmpty &&
+          tags.every(
+            (v) =>
+                v is String &&
+                v.trim().isNotEmpty &&
+                !v.contains(RegExp(r'[\r\n]')),
+          ) &&
+          tags.join('、').length <= 1024) {
+        return tags.cast<String>();
+      }
+    } on FormatException {
+      // Unknown formats stay read-only.
+    }
+    return null;
+  }
+
   final String name;
   final List<String> triggers, steps;
   final Set<String> tools;
   String get markdown => [
     '---',
     'name: ${jsonEncode(name)}',
-    'description: ${jsonEncode(triggers.join("、"))}',
+    'description: ${jsonEncode(description)}',
+    if (summary != null) 'triggers: ${jsonEncode(triggers)}',
     '---',
     '',
     for (final (i, step) in steps.indexed) '${i + 1}. $step',
@@ -190,6 +223,11 @@ class SkillDraft {
     if (name.length > 64 ||
         !RegExp(r'^[a-z0-9]+(?:-[a-z0-9]+)*$').hasMatch(name)) {
       throw StateError('名称请使用小写英文、数字和连字符');
+    }
+    if (description.trim().isEmpty ||
+        description.length > 1024 ||
+        description.contains(RegExp(r'[\r\n]'))) {
+      throw StateError('请填写一句话说明（最多 1024 字）');
     }
     if (triggers.isEmpty ||
         steps.isEmpty ||

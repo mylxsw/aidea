@@ -118,6 +118,7 @@ class _EditorState extends State<_Editor> {
         placeholder: hint,
         enabled: !busy && (name != 'ID' || !editing),
         obscureText: secret,
+        revealable: !widget.mcp && name == 'API Key',
         onSubmitted: name == '模型 ID' ? (_) => addModel() : null,
         onChanged: (_) {
           if (!widget.mcp &&
@@ -576,6 +577,10 @@ class _EditorState extends State<_Editor> {
       ];
     }
     final custom = editing || preset == 'custom';
+    final vendorId = old?.id ?? preset;
+    final official = ModelProviderConfig.presets
+        .where((v) => v.id == vendorId && v.id != 'custom')
+        .firstOrNull;
     final visible = ids
         .where(
           (id) =>
@@ -587,7 +592,11 @@ class _EditorState extends State<_Editor> {
       AideaButtonListItem(
         old?.displayName ?? (custom ? read('ID') : _vendor(provider(preset!))),
         leading: AideaProviderMark(provider(read('ID'))),
-        subtitle: read('Base URL'),
+        subtitle: official == null
+            ? '兼容 OpenAI 接口的服务，如 OneAPI、Ollama、LM Studio'
+            : editing
+            ? '已接入 · 可以更新 Key 或补充模型'
+            : '官方地址和推荐模型已自动填好',
         trailing: editing
             ? null
             : AideaButton('更换', onPressed: () => setState(() => preset = null)),
@@ -622,6 +631,33 @@ class _EditorState extends State<_Editor> {
         field('显示名称'),
         field('Base URL', hint: 'https://api.example.com/v1'),
       ],
+      if (official != null)
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                editing ? '已保存的 Key 不会显示' : read('Base URL'),
+                style: context.type.caption,
+              ),
+            ),
+            AideaButton(
+              '在哪里获取？',
+              size: AideaSize.small,
+              onPressed: () => guard(context, () async {
+                final id = official.id == 'openai-responses'
+                    ? 'openai'
+                    : official.id;
+                if (await MacSecretStore.channel.invokeMethod<bool>(
+                      'providerKeyHelp',
+                      id,
+                    ) !=
+                    true) {
+                  throw StateError('无法打开官方 API Key 页面');
+                }
+              }),
+            ),
+          ],
+        ),
       field(
         'API Key',
         hint: editing
@@ -1313,8 +1349,54 @@ class _EditorState extends State<_Editor> {
   );
 }
 
+final _skillTemplates = {
+  '读论文': SkillDraft(
+    'read-paper',
+    ['帮我读这篇论文'],
+    ['通读摘要、方法与结论', '整理研究问题与关键数据', '指出局限与可借鉴之处', '输出一页笔记'],
+    {'read_file'},
+    summary: '提炼方法、结论与局限',
+  ),
+  '整理合同': SkillDraft(
+    'review-contract',
+    ['总结这份合同'],
+    ['定位付款、违约、续约条款', '标出对我方不利的表述', '给出修改建议'],
+    {'read_file'},
+    summary: '找出付款、违约与续约条款',
+  ),
+  '每日简报': SkillDraft(
+    'daily-brief',
+    ['每天早上给我简报'],
+    ['读取指定来源的最新消息', '去重并按重要性排序', '每条写一句话摘要'],
+    {'read_file', 'ask_user'},
+    summary: '汇总你提供的新闻，按重要性排序',
+  ),
+  '空白': SkillDraft('', [], [''], {}, summary: ''),
+  '周报': SkillDraft(
+    'weekly-report',
+    ['写周报', '总结本周工作'],
+    ['整理本周工作记录', '按进展和风险分组', '列出下周计划'],
+    {'read_file', 'list_dir'},
+    summary: '按进展、风险和计划整理周报',
+  ),
+  '旅行规划': SkillDraft(
+    'travel-plan',
+    travelSkill.triggers,
+    travelSkill.steps,
+    travelSkill.tools,
+    summary: '按同行人、预算和体力安排旅行',
+  ),
+};
+
 class _SkillEditor extends StatefulWidget {
-  const _SkillEditor(this.host, this.root, this.source, this.content);
+  const _SkillEditor(
+    this.host,
+    this.root,
+    this.source,
+    this.content,
+    this.template,
+  );
+  final String template;
   final _PreferencesState host;
   V3AppServices get app => host.app;
   final Directory root;
@@ -1325,7 +1407,10 @@ class _SkillEditor extends StatefulWidget {
 }
 
 class _SkillEditorState extends State<_SkillEditor> {
-  final name = TextEditingController(), trigger = TextEditingController();
+  final name = TextEditingController(),
+      trigger = TextEditingController(),
+      summary = TextEditingController();
+  bool legacy = false;
   final steps = <TextEditingController>[];
   final tags = <String>{}, tools = <String>{};
   bool raw = false, busy = false, editingLocal = false;
@@ -1335,8 +1420,14 @@ class _SkillEditorState extends State<_SkillEditor> {
   void initState() {
     super.initState();
     if (widget.source case final item?) {
-      name.text = '${item.name}-copy';
-      tags.addAll(item.description.split('、'));
+      summary.text = item.description;
+      final phrases = SkillDraft.readTriggers(
+        widget.content!,
+        item.name,
+        item.description,
+      );
+      legacy = phrases == null;
+      tags.addAll(phrases ?? item.description.split('、'));
       final lines = widget.content!
           .replaceFirst(RegExp(r'^---\r?\n[\s\S]*?\r?\n---\r?\n'), '')
           .split('\n');
@@ -1366,7 +1457,7 @@ class _SkillEditorState extends State<_SkillEditor> {
       readOnly = !editingLocal;
       if (readOnly) name.text = '${item.name}-copy';
     } else {
-      template('周报');
+      template(widget.template);
     }
   }
 
@@ -1375,31 +1466,18 @@ class _SkillEditorState extends State<_SkillEditor> {
       c.dispose();
     }
     steps.clear();
-    final weekly = key == '周报';
-    name.text = weekly ? 'weekly-report' : '';
-    tags.clear();
-    tools.clear();
-    if (weekly) {
-      tags.addAll(['写周报', '总结本周工作']);
-      tools.addAll(['read_file', 'list_dir']);
-    }
+    final source = _skillTemplates[key]!;
+    name.text = source.name;
+    summary.text = source.description;
+    tags
+      ..clear()
+      ..addAll(source.triggers);
+    tools
+      ..clear()
+      ..addAll(source.tools);
     trigger.clear();
-    if (key == '读论文') {
-      name.text = 'read-paper';
-      tags.add('帮我读这篇论文');
-      tools.add('read_file');
-    } else if (key == '旅行规划') {
-      name.text = 'travel-plan';
-      tags.addAll(travelSkill.triggers);
-      tools.addAll(travelSkill.tools);
-    }
-    final plan = switch (key) {
-      '周报' => ['整理本周工作记录', '按进展和风险分组', '列出下周计划'],
-      '读论文' => ['通读摘要、方法与结论', '整理研究问题与关键数据', '指出局限与可借鉴之处', '输出一页笔记'],
-      '旅行规划' => travelSkill.steps,
-      _ => [''],
-    };
-    for (final step in plan) {
+    error = null;
+    for (final step in source.steps) {
       steps.add(TextEditingController(text: step));
     }
   }
@@ -1409,6 +1487,7 @@ class _SkillEditorState extends State<_SkillEditor> {
     [...tags],
     steps.map((c) => c.text).toList(),
     tools,
+    summary: legacy ? null : summary.text,
   );
   SkillDraft get draft => SkillDraft(
     name.text.trim(),
@@ -1422,10 +1501,11 @@ class _SkillEditorState extends State<_SkillEditor> {
                     widget.app.capabilities.modeFor(id) != ApprovalMode.deny,
               )
               .toSet(),
+    summary: summary.text.trim(),
   );
   @override
   void dispose() {
-    for (final c in [name, trigger, ...steps]) {
+    for (final c in [name, trigger, summary, ...steps]) {
       c.dispose();
     }
     super.dispose();
@@ -1486,7 +1566,7 @@ class _SkillEditorState extends State<_SkillEditor> {
               child: Wrap(
                 spacing: gap,
                 children: [
-                  for (final label in ['周报', '读论文', '旅行规划', '空白'])
+                  for (final label in _skillTemplates.keys)
                     AideaButton(
                       '$label模板',
                       onPressed: () => setState(() => template(label)),
@@ -1500,7 +1580,13 @@ class _SkillEditorState extends State<_SkillEditor> {
             label: '名称',
             onChanged: (_) => setState(() {}),
           ),
-        ],
+          AideaTextField(
+            controller: summary,
+            label: '一句话说明',
+            onChanged: (_) => setState(() {}),
+          ),
+        ] else
+          Text(summary.text),
         const Text('触发说法'),
         Wrap(
           spacing: gap,
@@ -1520,6 +1606,7 @@ class _SkillEditorState extends State<_SkillEditor> {
           AideaTextField(
             controller: trigger,
             placeholder: '输入说法，回车添加',
+            onChanged: (_) => setState(() {}),
             onSubmitted: (v) => setState(() {
               if (v.trim().isNotEmpty) tags.add(v.trim());
               trigger.clear();

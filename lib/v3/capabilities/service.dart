@@ -63,7 +63,8 @@ class _EnabledSkills implements SkillSource {
     final id = 'skills:$name';
     return [
       for (final row in rows)
-        if (row['name'] != null && !disabled.contains(row['name'])) row,
+        if (row['name'] != null && !disabled.contains(row['name']))
+          _withTriggers(row),
       if (!disabled.contains(name) &&
           !rows.any((row) => row['id'] == id) &&
           gate.canDiscover('skill_activate', CapabilityResource(id, '1')))
@@ -74,6 +75,42 @@ class _EnabledSkills implements SkillSource {
           'source': travelSource,
         },
     ];
+  }
+
+  // Harness exposes only description. Keep explicit activation phrases visible
+  // in the model catalog, without altering the description shown in Settings.
+  Json _withTriggers(Json row) {
+    final dir = files.skillDirectories.first;
+    if (row['source'] != dir.source) return row;
+    try {
+      final path = Workspace(
+        Directory(dir.root),
+      ).resolve(p.join(dir.directory, row['name'], 'SKILL.md'));
+      final file = File(path);
+      if (file.lengthSync() > 65536) return row;
+      final handle = file.openSync();
+      try {
+        final header = utf8.decode(handle.readSync(8192), allowMalformed: true);
+        final tags = SkillDraft.readTriggers(
+          header,
+          row['name'],
+          row['description'],
+        );
+        if (tags != null) {
+          return {
+            ...row,
+            'description': "${row['description']} · 触发说法：${tags.join('、')}",
+          };
+        }
+      } finally {
+        handle.closeSync();
+      }
+    } on FileSystemException {
+      return row;
+    } on ArgumentError {
+      return row;
+    }
+    return row;
   }
 
   @override
@@ -278,10 +315,9 @@ class CapabilityService {
       await file.writeAsString(draft.markdown, flush: true);
       if (!(await scan(workspace)).any(
         (item) =>
-            item.path == file.path &&
-            item.description == draft.triggers.join('、'),
+            item.path == file.path && item.description == draft.description,
       )) {
-        throw StateError('无法读回 Skill，请检查名称和触发说法');
+        throw StateError('无法读回 Skill，请检查名称和说明');
       }
     } catch (_) {
       if (original == null) {
@@ -438,7 +474,8 @@ class CapabilityService {
         // A session grant must not silently override a later settings change.
         gate.grants.removeWhere((rule) {
           final name = rule['tool'];
-          return settings.toolModes[name] == 'ask' ||
+          return !settings.offerSessionApproval ||
+              settings.toolModes[name] == 'ask' ||
               name == 'mcp_invoke' ||
               (name is String && name.startsWith('mcp__'));
         });

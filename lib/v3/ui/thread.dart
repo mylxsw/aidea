@@ -495,6 +495,8 @@ class _Thread extends StatelessWidget {
   }
 
   Widget approval(BuildContext context, Approval item) {
+    final settings = session.router.settings;
+    final offerSession = settings.offerSessionApproval && item.supportsSession;
     final proposal = item.proposal;
     final arguments = proposal['arguments'] as Map? ?? {};
     final scope = proposal['offeredScope'];
@@ -502,8 +504,7 @@ class _Thread extends StatelessWidget {
       {'kind': 'path', 'path': String path, 'match': 'exact'} => path,
       _ => null,
     };
-    final scopeDetails =
-        item.supportsSession && scope != null && pathScope == null
+    final scopeDetails = offerSession && scope != null && pathScope == null
         ? const JsonEncoder.withIndent('  ').convert(scope)
         : null;
     final name = proposal['name'] as String?;
@@ -567,7 +568,7 @@ class _Thread extends StatelessWidget {
         preview is String ? preview : jsonEncode(preview),
       );
     }
-    if (item.supportsSession && scope != null) {
+    if (offerSession && scope != null) {
       final summary = switch (scope) {
         {'kind': 'shell'} => '仅限此命令、工作目录和网络权限',
         {'kind': 'command'} => '程序、参数匹配条件和执行环境',
@@ -610,7 +611,8 @@ class _Thread extends StatelessWidget {
       sessionScopeDetails: scopeDetails,
       impact: impact,
       undo: name == 'read_file' ? null : '操作完成后不会自动撤销。',
-      onApproveSession: item.supportsSession
+      foldContent: settings.foldApprovalContent,
+      onApproveSession: offerSession
           ? () => session.decide(item, Decision.session)
           : null,
       onDecision: (d) => session.decide(

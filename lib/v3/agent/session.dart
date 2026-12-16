@@ -587,7 +587,10 @@ class AgentSession extends ChangeNotifier {
 
   void decide(Approval item, Decision decision) {
     if (!_pending.remove(item)) return;
-    item._session = decision == Decision.session && item.supportsSession;
+    item._session =
+        decision == Decision.session &&
+        item.supportsSession &&
+        router.settings.offerSessionApproval;
     item._answer.complete(decision != Decision.deny);
     notifyListeners();
   }

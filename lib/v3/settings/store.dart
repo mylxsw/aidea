@@ -253,6 +253,8 @@ class V3SettingsStore extends ChangeNotifier {
   }
 
   ThinkingLevel get thinking => profile(model).read(_data['thinking']).slot;
+  bool get offerSessionApproval => _data['offerSessionApproval'] ?? true;
+  bool get foldApprovalContent => _data['foldApprovalContent'] ?? true;
   ApprovalMode get approval =>
       ApprovalMode.values.byName(_data['approval'] ?? 'ask');
   Map<String, bool> get panels => Map<String, bool>.from(_data['panels'] ?? {});
@@ -318,6 +320,8 @@ class V3SettingsStore extends ChangeNotifier {
     String? workspace,
     ModelDescriptor? model,
     ThinkingLevel? thinking,
+    bool? offerSessionApproval,
+    bool? foldApprovalContent,
     ApprovalMode? approval,
     Map<String, bool>? panels,
     Set<String>? disabledTools,
@@ -355,6 +359,8 @@ class V3SettingsStore extends ChangeNotifier {
       if (appearance != null) 'appearance': appearance.name,
       'workspace': ?workspace,
       if (model != null) 'model': model.toJson(),
+      'offerSessionApproval': ?offerSessionApproval,
+      'foldApprovalContent': ?foldApprovalContent,
       if (approval != null) 'approval': approval.name,
       'panels': ?panels,
       if (disabledTools != null) 'disabledTools': disabledTools.toList(),

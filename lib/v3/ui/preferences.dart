@@ -713,6 +713,31 @@ class _PreferencesState extends State<_Preferences> {
           ],
         ),
       ),
+    AideaSection(
+      title: '审批方式',
+      child: AideaGroupedSurface(
+        children: [
+          AideaButtonListItem(
+            '批准时可选“同类操作不再询问”',
+            subtitle: '只对当前对话有效，不会改变上面的设置',
+            trailing: AideaSwitch(
+              value: s.offerSessionApproval,
+              onChanged: (v) =>
+                  guard(context, () => s.save(offerSessionApproval: v)),
+            ),
+          ),
+          AideaButtonListItem(
+            '长内容默认折叠',
+            subtitle: '写文件、长命令在确认卡里只显示摘要，可展开查看全文',
+            trailing: AideaSwitch(
+              value: s.foldApprovalContent,
+              onChanged: (v) =>
+                  guard(context, () => s.save(foldApprovalContent: v)),
+            ),
+          ),
+        ],
+      ),
+    ),
   ];
   Widget workspaceContext() => AideaGroupedSurface(
     children: [
@@ -737,22 +762,29 @@ class _PreferencesState extends State<_Preferences> {
       ),
     ],
   );
-  void newSkill([SkillInfo? skill]) => guard(context, () async {
-    final path = workspace;
-    if (path == null) throw StateError('请先选择工作区');
-    String? content;
-    if (skill?.path == travelSource) {
-      content = travelSkill.markdown;
-    } else if (skill != null) {
-      final file = File(skill.path);
-      if (await file.length() > 65536) throw StateError('Skill 内容过长');
-      content = await file.readAsString();
-    }
-    if (!mounted || path != workspace) return;
-    setState(
-      () => editor = _SkillEditor(this, Directory(path), skill, content),
-    );
-  });
+  void newSkill([SkillInfo? skill, String template = '周报']) =>
+      guard(context, () async {
+        final path = workspace;
+        if (path == null) throw StateError('请先选择工作区');
+        String? content;
+        if (skill?.path == travelSource) {
+          content = travelSkill.markdown;
+        } else if (skill != null) {
+          final file = File(skill.path);
+          if (await file.length() > 65536) throw StateError('Skill 内容过长');
+          content = await file.readAsString();
+        }
+        if (!mounted || path != workspace) return;
+        setState(
+          () => editor = _SkillEditor(
+            this,
+            Directory(path),
+            skill,
+            content,
+            template,
+          ),
+        );
+      });
   List<Widget> skillPage() => [
     Align(
       alignment: Alignment.centerRight,
@@ -838,6 +870,34 @@ class _PreferencesState extends State<_Preferences> {
                   onPressed: () => newSkill(skill),
                 ),
               ],
+            ),
+        ],
+      ),
+    ),
+    AideaSection(
+      title: '从模板新建',
+      child: AideaGroupedSurface(
+        children: [
+          for (final entry in _skillTemplates.entries)
+            AideaButtonListItem(
+              entry.key == '空白'
+                  ? '空白 Skill'
+                  : entry.key == '旅行规划'
+                  ? '旅行规划模板'
+                  : entry.key,
+              subtitle: entry.key == '空白'
+                  ? '从零写一个做事方法'
+                  : entry.value.description,
+              leading: AideaSettingIcon(switch (entry.key) {
+                '读论文' => LucideIcons.bookOpen,
+                '整理合同' => LucideIcons.fileText,
+                '每日简报' => LucideIcons.clock,
+                '旅行规划' => LucideIcons.map,
+                '周报' => LucideIcons.calendar,
+                _ => LucideIcons.plus,
+              }, color: context.colors.blue),
+              chevron: true,
+              onPressed: () => newSkill(null, entry.key),
             ),
         ],
       ),
