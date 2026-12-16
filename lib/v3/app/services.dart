@@ -197,11 +197,14 @@ class V3AppServices {
       'AIDEA_API_BASE_URL',
       defaultValue: 'https://ai-api.aicode.cc',
     ),
-    String version = '2.0.0',
+    String? version,
     ReplyHistoryWriter? replyHistoryWriter = const _DurableReplyHistoryWriter(),
   }) async {
     // Apply the same HTTPS or loopback-only rule before restoring a login.
     ioTransport(apiBaseUrl);
+    if (directory == null && version == null) {
+      version = await MacSecretStore.channel.invokeMethod<String>('appVersion');
+    }
     final root =
         directory ??
         Directory(
@@ -219,7 +222,7 @@ class V3AppServices {
       store,
       transport,
       Uri.parse(apiBaseUrl),
-      version: version,
+      version: version ?? '2.0.0',
     );
     final models = ModelRouter(account, settings, store);
     final capabilities = CapabilityService(

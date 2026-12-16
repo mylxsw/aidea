@@ -28,6 +28,7 @@ void main() {
                 'data': [
                   {'id': 'alpha'},
                   {'id': 'alpha'},
+                  {'id': 'qwen3-tts-flash'},
                   if (requests > 3) {'id': 'beta'},
                 ],
               }),
@@ -72,6 +73,8 @@ void main() {
         t,
         () => find.textContaining('发现 1 个模型').evaluate().isNotEmpty,
       );
+      expect(find.textContaining('打开开关即可使用'), findsOneWidget);
+      expect(find.textContaining('已隐藏 1'), findsOneWidget);
       await t.enterText(find.byKey(const ValueKey('API Key')), 'changed');
       await t.pumpAndSettle();
       expect(find.text('alpha'), findsNothing);

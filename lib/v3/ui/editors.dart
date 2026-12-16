@@ -139,6 +139,7 @@ class _EditorState extends State<_Editor> {
         },
       );
   ModelProviderConfig? discoveredAt;
+  ({int ms, List<String> found, int hidden})? modelResult;
   late final nonChat = {...?old?.nonChat};
   final manualIds = <String>{};
   final legacyIds = <String>{};
@@ -164,7 +165,7 @@ class _EditorState extends State<_Editor> {
 
   void invalidateConnection() {
     needsCheck = true;
-    result = null;
+    modelResult = null;
     error = null;
     added.clear();
     if (!editing) {
@@ -352,7 +353,8 @@ class _EditorState extends State<_Editor> {
       manualIds.clear();
       legacyIds.clear();
       needsCheck = true;
-      selected = result = error = null;
+      selected = error = null;
+      modelResult = null;
       usage = true;
       manual = advanced = only = false;
       query = '';
@@ -369,7 +371,8 @@ class _EditorState extends State<_Editor> {
   Future<void> connect() async {
     setState(() {
       busy = true;
-      result = error = null;
+      modelResult = null;
+      error = null;
       needsCheck = true;
     });
     final timer = Stopwatch()..start();
@@ -464,14 +467,50 @@ class _EditorState extends State<_Editor> {
           chooseDefault = true;
         }
       }
-      result =
-          '连接成功 · ${timer.elapsedMilliseconds} ms · 发现 ${found.length} 个模型'
-          '${directory.excluded.isEmpty ? '' : ' · 已隐藏 ${directory.excluded.length} 个非对话模型'}';
+      modelResult = (
+        ms: timer.elapsedMilliseconds,
+        found: found,
+        hidden: directory.excluded.length,
+      );
     } catch (e) {
       error = e is StateError ? e.message : '连接失败，请检查地址、密钥和网络';
     } finally {
       if (mounted) setState(() => busy = false);
     }
+  }
+
+  Widget connectionSummary(int ms, List<String> found, int hidden) {
+    final picks = recommended;
+    final count = found
+        .where((id) => enabled.contains(id) && picks.contains(id))
+        .length;
+    final guidance = found.isEmpty
+        ? '未发现可用的对话模型'
+        : count > 0
+        ? '已打开 $count 个推荐模型'
+        : found.any(enabled.contains)
+        ? '可使用开关调整模型'
+        : '打开开关即可使用';
+    return AideaCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: AideaSpacing.s1,
+        children: [
+          Text(
+            '连接成功 · $ms ms · 发现 ${found.length} 个模型',
+            style: context.type.control.copyWith(
+              color: context.colors.positive,
+            ),
+          ),
+          Text(
+            hidden == 0 ? guidance : '$guidance · 已隐藏 $hidden 个非对话模型',
+            style: context.type.caption.copyWith(
+              color: context.colors.labelSecondary,
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   List<Widget> providerForm(BuildContext context) {
@@ -593,15 +632,8 @@ class _EditorState extends State<_Editor> {
         secret: true,
       ),
       if (!editing) AideaButton('连接并获取模型', loading: busy, onPressed: connect),
-      if (result != null)
-        AideaCard(
-          child: Text(
-            result!,
-            style: context.type.control.copyWith(
-              color: context.colors.positive,
-            ),
-          ),
-        ),
+      if (modelResult case (:final ms, :final found, :final hidden))
+        connectionSummary(ms, found, hidden),
       if (editing || !needsCheck || manualIds.isNotEmpty) ...[
         Text('③  选择模型 · 已选 ${enabled.length} 个', style: context.type.heading),
         if (chooseDefault && selected == null) const Text('原默认模型不可用，请指定新的默认模型'),

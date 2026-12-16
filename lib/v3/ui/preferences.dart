@@ -541,21 +541,18 @@ class _PreferencesState extends State<_Preferences> {
     }
   });
   List<Widget> models() => [
-    AideaSection(
-      title: '默认模型',
-      child: AideaGroupedSurface(
-        children: [
-          if (s.model case final m?)
-            AideaButtonListItem(
-              m.name ?? m.id,
-              leading: AideaProviderMark(modelMark(m)),
-              subtitle: '新对话使用 · ${m.provider}',
-              checked: true,
-            )
-          else
-            const AideaButtonListItem('选择下方模型作为默认模型'),
-        ],
-      ),
+    AideaGroupedSurface(
+      children: [
+        AideaButtonListItem(
+          '默认模型',
+          subtitle: '新对话使用',
+          leading: AideaSettingIcon(
+            LucideIcons.star,
+            color: context.colors.accentFill,
+          ),
+          trailing: _Models(app, null, editProvider),
+        ),
+      ],
     ),
     AideaSection(
       title: 'AIdea 官方',

@@ -207,6 +207,10 @@ private func handleStorage(_ call: FlutterMethodCall, result: @escaping FlutterR
     result(NSWorkspace.shared.open(url))
     return
   }
+  if call.method == "appVersion" {
+    result(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
+    return
+  }
   if call.method == "support" {
     result(FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?.path)
     return

@@ -131,12 +131,17 @@ void main() {
     expect(find.text('创建 API Key'), findsOneWidget);
     await t.tap(find.text('系统与诊断'));
     await t.pumpAndSettle();
-    expect(find.text('复制诊断信息'), findsOneWidget);
+    expect(find.text('复制诊断信息'), findsNothing);
     await t.tap(find.text('服务状态'));
     await t.pumpAndSettle();
     await t.tap(find.text('重新检查'));
     await t.pumpAndSettle();
     expect(find.textContaining(' ms'), findsNWidgets(5));
+    await t.tap(find.text('返回'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('故障诊断'));
+    await t.pumpAndSettle();
+    expect(find.text('复制诊断信息'), findsOneWidget);
     await t.pumpWidget(const SizedBox());
   });
   test('tool modes persist, respecting locks and read-only mode', () async {
