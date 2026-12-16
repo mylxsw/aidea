@@ -1410,7 +1410,6 @@ class _SkillEditorState extends State<_SkillEditor> {
   final name = TextEditingController(),
       trigger = TextEditingController(),
       summary = TextEditingController();
-  bool legacy = false;
   final steps = <TextEditingController>[];
   final tags = <String>{}, tools = <String>{};
   bool raw = false, busy = false, editingLocal = false;
@@ -1426,8 +1425,8 @@ class _SkillEditorState extends State<_SkillEditor> {
         item.name,
         item.description,
       );
-      legacy = phrases == null;
-      tags.addAll(phrases ?? item.description.split('、'));
+      final storedTags = phrases ?? item.description.split('、');
+      tags.addAll(storedTags);
       final lines = widget.content!
           .replaceFirst(RegExp(r'^---\r?\n[\s\S]*?\r?\n---\r?\n'), '')
           .split('\n');
@@ -1453,7 +1452,16 @@ class _SkillEditorState extends State<_SkillEditor> {
         'SKILL.md',
       );
       name.text = item.name;
-      editingLocal = item.path == local && widget.content == rawDraft.markdown;
+      // Older saves could repeat the pending tag. Compare the original sequence
+      // byte for byte; only an explicit save should normalize those files.
+      final original = SkillDraft(
+        item.name,
+        storedTags,
+        steps.map((c) => c.text).toList(),
+        tools,
+        summary: phrases == null ? null : item.description,
+      );
+      editingLocal = item.path == local && widget.content == original.markdown;
       readOnly = !editingLocal;
       if (readOnly) name.text = '${item.name}-copy';
     } else {
@@ -1482,16 +1490,9 @@ class _SkillEditorState extends State<_SkillEditor> {
     }
   }
 
-  SkillDraft get rawDraft => SkillDraft(
-    name.text.trim(),
-    [...tags],
-    steps.map((c) => c.text).toList(),
-    tools,
-    summary: legacy ? null : summary.text,
-  );
   SkillDraft get draft => SkillDraft(
     name.text.trim(),
-    [...tags, if (trigger.text.trim().isNotEmpty) trigger.text.trim()],
+    {...tags, if (trigger.text.trim().isNotEmpty) trigger.text.trim()}.toList(),
     steps.map((c) => c.text.trim()).toList(),
     editingLocal
         ? tools
