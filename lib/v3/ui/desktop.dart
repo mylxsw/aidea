@@ -1397,6 +1397,7 @@ class _DesktopState extends State<Desktop> {
   );
   Future<void> level(BuildContext anchor, SessionInfo? meta) async {
     final model = meta?.model ?? settings.model;
+    final selection = settings.selectionSnapshot;
     final profile = settings.profile(model);
     final value = await showAideaMenu<ThinkingLevel>(
       anchor,
@@ -1417,7 +1418,7 @@ class _DesktopState extends State<Desktop> {
     await guard(
       context,
       () => meta == null
-          ? settings.save(thinking: value)
+          ? settings.save(thinking: value, expectedSelection: selection)
           : agent.edit(meta.id, thinking: value),
     );
   }

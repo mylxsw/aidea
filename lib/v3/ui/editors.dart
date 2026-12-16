@@ -23,7 +23,9 @@ class _EditorState extends State<_Editor> {
   V3SettingsStore get s => app.settings;
   late final old = widget.provider;
   late final server = widget.server;
-  late final String initialVersion, initialProviders;
+  late final String initialVersion, initialProviders, initialSelection;
+  late final ModelDescriptor? initialModel;
+  bool pickedDefault = false;
   late final editing = old != null || server != null;
   late final initial = old ?? ModelProviderConfig.presets.first;
   late Protocol protocol = initial.protocol;
@@ -36,6 +38,8 @@ class _EditorState extends State<_Editor> {
   void initState() {
     super.initState();
     initialProviders = s.providerSnapshot;
+    initialSelection = s.selectionSnapshot;
+    initialModel = s.model;
     initialVersion = server == null
         ? V3SettingsStore.missingConnection
         : s.connectionVersion(server!.id);
@@ -51,7 +55,7 @@ class _EditorState extends State<_Editor> {
             .where((id) => !manualIds.contains(id)),
       );
       discoveredAt = old;
-      if (s.model?.provider == old!.id) selected = s.model?.id;
+      if (initialModel?.provider == old!.id) selected = initialModel?.id;
     }
     final defaults = {
       'ID': server?.id ?? (widget.mcp ? '' : initial.id),
@@ -162,7 +166,10 @@ class _EditorState extends State<_Editor> {
       disabledByUser.add(id);
       enabledByUser.remove(id);
       enabled.remove(id);
-      if (selected == id) selected = null;
+      if (selected == id) {
+        selected = null;
+        pickedDefault = false;
+      }
     }
   }
 
@@ -198,6 +205,7 @@ class _EditorState extends State<_Editor> {
         providers: providers,
         customModels: models,
         expectedProviders: initialProviders,
+        expectedSelection: initialSelection,
       );
       await app.capabilities.retryCleanup();
       return;
@@ -208,9 +216,6 @@ class _EditorState extends State<_Editor> {
         old != null &&
         Uri.parse(old!.baseUrl).origin != Uri.parse(next.baseUrl).origin;
 
-    if (chooseDefault && selected == null) {
-      throw StateError('原默认模型不可用，请先指定新的默认模型');
-    }
     if (editing && enabled.isEmpty && nonChat.isNotEmpty) {
       if (await showAideaDialog(
             context,
@@ -239,8 +244,12 @@ class _EditorState extends State<_Editor> {
             ModelDescriptor(id, name, recommended: recommended.contains(name)),
       );
     }
+    final choice = selected == null
+        ? null
+        : models.firstWhere((m) => m.provider == id && m.id == selected);
     await s.save(
       expectedProviders: initialProviders,
+      expectedSelection: initialSelection,
       aroundCommit: (publish) => app.models.saveProvider(
         next,
         key: key,
@@ -250,9 +259,11 @@ class _EditorState extends State<_Editor> {
       ),
       providers: providers,
       customModels: models,
-      model: selected == null
-          ? null
-          : models.firstWhere((m) => m.provider == id && m.id == selected),
+      requireDefault: chooseDefault && selected == null,
+      model: pickedDefault ? choice : null,
+      fallbackModel: !pickedDefault && choice?.id != initialModel?.id
+          ? choice
+          : null,
     );
     await app.capabilities.retryCleanup();
   }
@@ -427,7 +438,9 @@ class _EditorState extends State<_Editor> {
             ids.addAll([...saved, ...old!.inactive]);
             enabled.addAll(saved);
             available.addAll(ids);
-            if (s.model?.provider == old!.id) selected = s.model?.id;
+            if (!pickedDefault && initialModel?.provider == old!.id) {
+              selected = initialModel?.id;
+            }
             added.addAll(found.where((id) => !ids.contains(id)));
           }
         }
@@ -453,9 +466,12 @@ class _EditorState extends State<_Editor> {
       // manual default. Never infer preference from directory order.
       enabled.removeAll(disabledByUser);
       enabled.addAll(enabledByUser.where(ids.contains));
-      if (!enabled.contains(selected)) selected = null;
-      final previous = editing && s.model?.provider == old!.id
-          ? s.model?.id
+      if (!enabled.contains(selected)) {
+        selected = null;
+        pickedDefault = false;
+      }
+      final previous = editing && initialModel?.provider == old!.id
+          ? initialModel?.id
           : null;
       final lost =
           previous != null &&
@@ -745,6 +761,7 @@ class _EditorState extends State<_Editor> {
                           onPressed: () => setState(() {
                             setEnabled(id, true);
                             selected = id;
+                            pickedDefault = true;
                           }),
                         ),
                         AideaSwitch(

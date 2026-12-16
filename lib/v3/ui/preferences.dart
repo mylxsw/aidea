@@ -89,6 +89,8 @@ class _Models extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = app.settings;
     final current = session?.model ?? s.model;
+    final selection = s.selectionSnapshot;
+    final providers = s.providerSnapshot;
     final all = [
       ...s.catalog,
       ...s.customModels.where(
@@ -152,7 +154,12 @@ class _Models extends StatelessWidget {
         final thinking = level?.slot ?? ThinkingLevel.off;
         guard(context, () async {
           if (session == null) {
-            await s.save(model: model, thinking: thinking);
+            await s.save(
+              model: model,
+              thinking: thinking,
+              expectedSelection: selection,
+              expectedProviders: providers,
+            );
           } else {
             await app.agent.edit(session!.id, model: model, thinking: thinking);
           }
@@ -254,12 +261,13 @@ class _PreferencesState extends State<_Preferences> {
       saving = false;
       editor = null;
     });
+    if (tab == 1) s.refresh();
     if (tab == 3) scan();
   }
 
   void change(int i) {
     if (saving) return;
-    if (i == 4) s.refresh();
+    if (i == 4 || i == 0 || i == 1) s.refresh();
     setState(() {
       tab = i;
       editor = null;
@@ -394,8 +402,8 @@ class _PreferencesState extends State<_Preferences> {
     },
   );
   List<Widget> get pages => switch (tab) {
-    0 => general(),
-    1 => models(),
+    0 => general(s.selectionSnapshot),
+    1 => models(s.selectionSnapshot, s.providerSnapshot),
     2 => tools(),
     3 => skillPage(),
     4 => mcp(),
@@ -424,7 +432,7 @@ class _PreferencesState extends State<_Preferences> {
       }
     }),
   );
-  List<Widget> general() => [
+  List<Widget> general(String selection) => [
     AideaGroupedSurface(
       children: [
         AideaButtonListItem(
@@ -529,8 +537,10 @@ class _PreferencesState extends State<_Preferences> {
                       style: AideaSegmentStyle.flat,
                       items: {for (final v in profile.levels) v.slot: v.label},
                       value: s.thinking,
-                      onChanged: (v) =>
-                          guard(context, () => s.save(thinking: v)),
+                      onChanged: (v) => guard(
+                        context,
+                        () => s.save(thinking: v, expectedSelection: selection),
+                      ),
                     ),
             ),
           directory(),
@@ -562,22 +572,29 @@ class _PreferencesState extends State<_Preferences> {
     );
   }
 
+  bool cleanupFailed = false;
   Widget cleanupNotice() => AideaCard(
     child: Row(
       children: [
-        const Expanded(child: Text('配置已生效，旧凭据尚未清理。解锁后可重试，启动时也会自动重试。')),
+        Expanded(
+          child: Text(
+            cleanupFailed
+                ? '配置已生效，旧凭据仍未清理，请检查钥匙串后重试'
+                : '配置已生效，旧凭据尚未清理。解锁后可重试，启动时也会自动重试。',
+          ),
+        ),
         AideaButton(
           '清理旧凭据',
           onPressed: () => guard(context, () async {
             await app.capabilities.retryCleanup();
-            if (s.cleanupPending) throw StateError('旧凭据仍未清理，请检查钥匙串后重试');
+            if (mounted) setState(() => cleanupFailed = s.cleanupPending);
           }),
         ),
       ],
     ),
   );
 
-  List<Widget> models() => [
+  List<Widget> models(String selection, String providers) => [
     if (s.cleanupPending) cleanupNotice(),
     AideaGroupedSurface(
       children: [
@@ -607,7 +624,7 @@ class _PreferencesState extends State<_Preferences> {
               chevron: true,
               onPressed: () => showAccount(context, app, () => change(1)),
             ),
-          for (final m in s.catalog) modelRow(m),
+          for (final m in s.catalog) modelRow(m, selection, providers),
         ],
       ),
     ),
@@ -629,34 +646,39 @@ class _PreferencesState extends State<_Preferences> {
                   onPressed: () => editProvider(p),
                 ),
                 for (final m in s.customModels.where((m) => m.provider == p.id))
-                  modelRow(m),
+                  modelRow(m, selection, providers),
               ],
             ),
         ],
       ),
     ),
   ];
-  Widget modelRow(ModelDescriptor m) => AideaButtonListItem(
-    m.name ?? m.id,
-    leading: AideaProviderMark(modelMark(m)),
-    subtitle: [
-      if (m.supportVision) '视觉',
-      if (m.reasoning.supportsTools) '工具',
-      if (m.reasoning.levels.length > 1) '思考',
-    ].join(' · '),
-    checked: s.model?.id == m.id && s.model?.provider == m.provider,
-    onPressed: () => guard(context, () async {
-      final current = s.model;
-      final profile = s.profile(current);
-      final before = profile.choice(s.thinking);
-      await s.save(model: m);
-      if (mounted &&
-          current != null &&
-          (current.provider != m.provider || current.id != m.id)) {
-        _modelHint(hud, m, before, m.reasoning.choice(s.thinking));
-      }
-    }),
-  );
+  Widget modelRow(ModelDescriptor m, String selection, String providers) =>
+      AideaButtonListItem(
+        m.name ?? m.id,
+        leading: AideaProviderMark(modelMark(m)),
+        subtitle: [
+          if (m.supportVision) '视觉',
+          if (m.reasoning.supportsTools) '工具',
+          if (m.reasoning.levels.length > 1) '思考',
+        ].join(' · '),
+        checked: s.model?.id == m.id && s.model?.provider == m.provider,
+        onPressed: () => guard(context, () async {
+          final current = s.model;
+          final profile = s.profile(current);
+          final before = profile.choice(s.thinking);
+          await s.save(
+            model: m,
+            expectedSelection: selection,
+            expectedProviders: providers,
+          );
+          if (mounted &&
+              current != null &&
+              (current.provider != m.provider || current.id != m.id)) {
+            _modelHint(hud, m, before, m.reasoning.choice(s.thinking));
+          }
+        }),
+      );
   void editProvider([ModelProviderConfig? provider]) =>
       setState(() => editor = _Editor(this, provider: provider));
   List<Widget> tools() => [

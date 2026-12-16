@@ -435,6 +435,12 @@ class V3SettingsStore extends ChangeNotifier {
     }
   });
 
+  // Provider edits and default selection have different owners. Compare
+  // selection intent against the locked snapshot, including level-only edits.
+  String get selectionSnapshot => _selectionSnapshot(_data);
+  String _selectionSnapshot(Json j) =>
+      jsonEncode([j['model']?['provider'], j['model']?['id'], j['thinking']]);
+
   String get providerSnapshot => _providerSnapshot(_data);
   String _providerSnapshot(Json j) =>
       jsonEncode([j['providerRevision'], j['providers'], j['customModels']]);
@@ -459,14 +465,28 @@ class V3SettingsStore extends ChangeNotifier {
     List<ModelProviderConfig>? providers,
     CommitAction? aroundCommit,
     String? expectedProviders,
+    String? expectedSelection,
+    ModelDescriptor? fallbackModel,
+    bool requireDefault = false,
     List<ModelDescriptor>? catalog,
     List<ModelDescriptor>? customModels,
   }) => _file.update((j) {
+    if (expectedProviders != null &&
+        _providerSnapshot(j) != expectedProviders) {
+      throw StateError('服务商已更改，请刷新后重新选择');
+    }
+    final changed =
+        expectedSelection != null && _selectionSnapshot(j) != expectedSelection;
+    if (changed && (model != null || thinking != null)) {
+      throw StateError('默认模型或思考级别已更改，请刷新后重新选择');
+    }
+    if (!changed && requireDefault) {
+      throw StateError('原默认模型不可用，请先指定新的默认模型');
+    }
+    // An automatic fallback only applies to the default that was lost in
+    // this draft. Never apply it to another window's newer selection.
+    final requested = model ?? (changed ? null : fallbackModel);
     if (providers != null) {
-      if (expectedProviders != null &&
-          _providerSnapshot(j) != expectedProviders) {
-        throw StateError('服务商已更改，请取消后重新打开编辑器');
-      }
       // A key-only edit need not change the visible provider fields.
       j['providerRevision'] = newId();
       final next = providers.map(providerSlot).toSet();
@@ -482,7 +502,7 @@ class V3SettingsStore extends ChangeNotifier {
         // A missing default can still be reauthorized later.
       }
     }
-    final previous = model != null && j['model'] != null
+    final previous = requested != null && j['model'] != null
         ? _profile(ModelDescriptor.fromJson(j['model']), j)
         : null;
     if (customModels != null && j['model'] != null) {
@@ -491,6 +511,9 @@ class V3SettingsStore extends ChangeNotifier {
           !customModels.any(
             (m) => m.provider == current.provider && m.id == current.id,
           )) {
+        if (changed) {
+          throw StateError('当前默认模型已更改，本次操作会将它移除。请刷新后重新选择');
+        }
         j.remove('model');
       }
     }
@@ -502,7 +525,7 @@ class V3SettingsStore extends ChangeNotifier {
       'language': ?language?.name,
       if (appearance != null) 'appearance': appearance.name,
       'workspace': ?workspace,
-      if (model != null) 'model': model.toJson(),
+      if (requested != null) 'model': requested.toJson(),
       'offerSessionApproval': ?offerSessionApproval,
       'foldApprovalContent': ?foldApprovalContent,
       if (approval != null) 'approval': approval.name,
@@ -514,7 +537,7 @@ class V3SettingsStore extends ChangeNotifier {
       'catalog': ?catalog?.map((m) => m.toJson()).toList(),
       'customModels': ?customModels?.map((m) => m.toJson()).toList(),
     });
-    if (model != null ||
+    if (requested != null ||
         thinking != null ||
         catalog != null ||
         customModels != null) {

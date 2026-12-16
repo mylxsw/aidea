@@ -445,6 +445,11 @@ class CapabilityService {
     if (!values.keys.every(next.secretEnv.contains)) {
       throw ArgumentError('未声明的密钥');
     }
+    // This short locale collides with journal identity redaction. Keep
+    // environment values private and fail before staging any replacement.
+    if (values['LANG'] == 'en') {
+      throw StateError('LANG 的短值与会话日志不兼容，请使用完整区域名（如 en_US.UTF-8）');
+    }
     final id = next.id;
     final version = expectedVersion ?? settings.connectionVersion(id);
     final old = settings.servers.where((s) => s.id == id).firstOrNull;
