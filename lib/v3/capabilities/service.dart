@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'package:flutter/foundation.dart' show ValueNotifier;
 import 'package:flutter_agent_harness/harness.dart';
 import 'package:flutter_agent_harness/policy_host.dart'
     show createPolicy, digest;
@@ -353,7 +354,56 @@ class CapabilityService {
     }
   }
 
+  final availability = ValueNotifier<int>(0);
+  final _results = <(String, String), ProbeResult>{};
+  final _missing = <String>{};
+
+  void _changed() {
+    if (!_closed) availability.value++;
+  }
+
+  ProbeResult? resultFor(Directory workspace, McpServer server) {
+    final result = _results[_scope(workspace, server)];
+    // A credential challenge applies across roots, unlike a transport failure.
+    if (settings.loginRequired(server.id) !=
+        (result?.state == ProbeState.unauthorized)) {
+      return null;
+    }
+    return result;
+  }
+
+  bool _blocked(Directory workspace, McpServer server) =>
+      settings.loginRequired(server.id) || serverFailed(workspace, server);
+
+  List<String> unavailableFor(Directory workspace) => [
+    for (final server in settings.servers)
+      if (server.enabled &&
+          (_blocked(workspace, server) || _missing.contains(server.id)))
+        server.id,
+  ];
+
+  void _credentialsMissing(String id, bool missing) {
+    if (missing ? _missing.add(id) : _missing.remove(id)) _changed();
+  }
+
+  Future<void> refreshCredentials() async {
+    for (final server in settings.servers.where((s) => s.enabled)) {
+      await _checkCredentials(server);
+    }
+  }
+
+  Future<void> _checkCredentials(McpServer server) async {
+    try {
+      await _env(server);
+      _credentialsMissing(server.id, false);
+    } catch (_) {
+      _credentialsMissing(server.id, true);
+    }
+  }
+
   void _invalidateProbes(String id) {
+    _results.removeWhere((key, _) => key.$2 == id);
+    _missing.remove(id);
     _failedProbes.removeWhere((key, _) => key.$2 == id);
     _pendingProbes.removeWhere((key, _) => key.$2 == id);
   }
@@ -364,22 +414,39 @@ class CapabilityService {
 
   Future<void> secret(McpServer s, String key, String value) async {
     if (!s.secretEnv.contains(key)) throw ArgumentError('未声明的密钥');
+    if (await _store.read(_key(s, key)) == value) return;
     await _store.write(_key(s, key), value);
     _invalidateProbes(s.id);
     _credentialChanges[s.id] = credentialRevision(s.id) + 1;
+    await _checkCredentials(s);
+    _changed();
   }
 
-  Future<void> saveDraft(McpServer next, Map<String, String> values) async {
+  Future<void> saveDraft(
+    McpServer next,
+    Map<String, String> values, {
+    ({Directory workspace, ProbeResult result})? verified,
+  }) async {
     next.toJson();
+    if (verified != null && verified.result.state != ProbeState.online) {
+      throw ArgumentError('未成功连接');
+    }
     McpServer? prior;
     final previous = <String, String?>{};
     try {
       for (final entry in values.entries) {
         final key = _key(next, entry.key);
-        previous[key] = await _store.read(key);
-        await secret(next, entry.key, entry.value);
+        if (!next.secretEnv.contains(entry.key)) throw ArgumentError('未声明的密钥');
+        final old = await _store.read(key);
+        if (old == entry.value) continue;
+        previous[key] = old;
+        await _store.write(key, entry.value);
       }
-      prior = await settings.replaceServer(next.id, next, verified: true);
+      prior = await settings.replaceServer(
+        next.id,
+        next,
+        verified: verified != null || previous.isNotEmpty,
+      );
     } catch (_) {
       for (final entry in previous.entries) {
         if (entry.value == null) {
@@ -390,20 +457,46 @@ class CapabilityService {
       }
       rethrow;
     }
-    _invalidateProbes(next.id);
-    await _cleanup(prior, next);
+    await _committed(
+      next.id,
+      prior,
+      next,
+      credentialsChanged: previous.isNotEmpty,
+      verified: verified,
+    );
   }
 
   Future<void> put(McpServer s) => _replace(s.id, s);
   Future<void> remove(String id) => _replace(id, null);
   Future<void> _replace(String id, McpServer? next) async {
     final old = await settings.replaceServer(id, next);
-    if (next == null ||
+    await _committed(id, old, next);
+  }
+
+  // Approval edits and identical saves leave completed and in-flight probes intact.
+  Future<void> _committed(
+    String id,
+    McpServer? old,
+    McpServer? next, {
+    bool credentialsChanged = false,
+    ({Directory workspace, ProbeResult result})? verified,
+  }) async {
+    if (credentialsChanged) _credentialChanges[id] = credentialRevision(id) + 1;
+    if (credentialsChanged ||
+        next == null ||
         old == null ||
         old.enabled != next.enabled ||
         digest(old.source) != digest(next.source)) {
       _invalidateProbes(id);
+      if (next != null && next.enabled) await _checkCredentials(next);
     }
+    if (verified != null && next != null) {
+      final key = _scope(verified.workspace, next);
+      _pendingProbes.remove(key);
+      _failedProbes.remove(key);
+      _results[key] = verified.result;
+    }
+    _changed();
     await _cleanup(old, next);
   }
 
@@ -443,7 +536,7 @@ class CapabilityService {
     final sources = <String, Json>{};
     final unavailable = <String>[];
     for (final s in settings.servers.where((s) => s.enabled)) {
-      if (settings.loginRequired(s.id) || serverFailed(workspace, s)) {
+      if (_blocked(workspace, s)) {
         unavailable.add(s.id);
         continue;
       }
@@ -453,7 +546,9 @@ class CapabilityService {
           'mcp': {s.id: s.source},
         }, environment: env);
         sources[s.id] = s.source;
+        _credentialsMissing(s.id, false);
       } catch (_) {
+        _credentialsMissing(s.id, true);
         // Do not leak a keychain exception or prevent unrelated model calls.
         unavailable.add(s.id);
       }
@@ -558,11 +653,23 @@ class CapabilityService {
       if (_pendingProbes[key] != request) return result;
       if (result.state == ProbeState.online ||
           result.state == ProbeState.unauthorized) {
-        _failedProbes.remove(key);
         final required = result.state == ProbeState.unauthorized;
         if (settings.loginRequired(server.id) != required) {
-          await settings.recordLogin(server, required);
+          await settings.recordLogin(
+            server,
+            required,
+            current: () => _pendingProbes[key] == request,
+          );
         }
+      }
+      if (_pendingProbes[key] == request &&
+          result.state != ProbeState.cancelled) {
+        if (result.state == ProbeState.online) {
+          _failedProbes.remove(key);
+          _credentialsMissing(server.id, false);
+        }
+        _results[key] = result;
+        _changed();
       }
       return result;
     } finally {
@@ -655,7 +762,9 @@ class CapabilityService {
   }
 
   Future<void> dispose() async {
+    if (_closed) return;
     _closed = true;
+    availability.dispose();
     for (final token in _probes.keys) {
       token.cancel();
     }

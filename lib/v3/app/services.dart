@@ -231,6 +231,7 @@ class V3AppServices {
       home ?? Directory(Platform.environment['HOME']!),
       root,
     );
+    await capabilities.refreshCredentials();
     final agent = AgentService(root, models, capabilities);
     await account.restore();
     final services = V3AppServices._(

@@ -277,10 +277,7 @@ class _EditorState extends State<_Editor> {
         await saveProvider(id, remove);
       }
       if (mounted) {
-        widget.host.finishEditor(
-          serverId: widget.mcp && !remove ? id : null,
-          connected: discovery,
-        );
+        widget.host.finishEditor();
       }
     } catch (e) {
       if (mounted) {
@@ -949,7 +946,13 @@ class _EditorState extends State<_Editor> {
             jsonEncode(server!.source) != jsonEncode(next.source))) {
       throw StateError('请先连接服务器');
     }
-    await app.capabilities.saveDraft(next, values);
+    await app.capabilities.saveDraft(
+      next,
+      values,
+      verified: discovery == null
+          ? null
+          : (workspace: Directory(widget.workspace!), result: discovery!),
+    );
   }
 
   BrowserLogin? login;

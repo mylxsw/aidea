@@ -57,7 +57,11 @@ class _Thread extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = session.conversation;
     return ListenableBuilder(
-      listenable: c,
+      listenable: Listenable.merge([
+        c,
+        session.capabilities.availability,
+        session.capabilities.settings,
+      ]),
       builder: (context, _) {
         final timeline = c.timeline;
         final failed = session.failedRequestId;

@@ -195,7 +195,10 @@ class _PreferencesState extends State<_Preferences> {
     9: ('关于', LucideIcons.info),
   };
   List<SkillInfo>? skills;
-  final results = <String, ProbeResult>{};
+  ProbeResult? resultFor(McpServer server) =>
+      workspace == null || testing.containsKey(server.id)
+      ? null
+      : app.capabilities.resultFor(Directory(workspace!), server);
   final testing = <String, int>{};
   int sequence = 0;
   Map<String, String> probeScopes = {};
@@ -212,7 +215,6 @@ class _PreferencesState extends State<_Preferences> {
         ]),
     };
     testing.removeWhere((id, _) => next[id] != probeScopes[id]);
-    results.removeWhere((id, _) => next[id] != probeScopes[id]);
     probeScopes = next;
   }
 
@@ -246,12 +248,11 @@ class _PreferencesState extends State<_Preferences> {
   });
   Widget? editor;
   bool saving = false;
-  void finishEditor({String? serverId, ProbeResult? connected}) {
+  void finishEditor() {
     if (!mounted) return;
     setState(() {
       saving = false;
       editor = null;
-      if (serverId != null && connected != null) results[serverId] = connected;
     });
     if (tab == 3) scan();
   }
@@ -280,7 +281,11 @@ class _PreferencesState extends State<_Preferences> {
   );
 
   Widget _preferences() => ListenableBuilder(
-    listenable: Listenable.merge([s, app.account]),
+    listenable: Listenable.merge([
+      s,
+      app.account,
+      app.capabilities.availability,
+    ]),
     builder: (context, _) {
       final content = pages;
       return AideaHudOverlay(
@@ -910,15 +915,13 @@ class _PreferencesState extends State<_Preferences> {
     final startScope = probeScopes[server.id];
     setState(() {
       testing[server.id] = request;
-      results.remove(server.id);
     });
     bool current() =>
         mounted &&
         testing[server.id] == request &&
         probeScopes[server.id] == startScope;
     try {
-      final result = await app.capabilities.probeSaved(Directory(dir), server);
-      if (current()) results[server.id] = result;
+      await app.capabilities.probeSaved(Directory(dir), server);
     } catch (_) {
       if (current()) rethrow;
     } finally {
@@ -964,14 +967,11 @@ class _PreferencesState extends State<_Preferences> {
                     ? '已停用'
                     : snapshot.hasError
                     ? '无法读取凭据'
-                    : s.loginRequired(server.id) ||
-                          results[server.id]?.state ==
-                              ProbeState.unauthorized ||
-                          snapshot.data == true
+                    : s.loginRequired(server.id) || snapshot.data == true
                     ? '需要登录'
-                    : results[server.id]?.state == ProbeState.online
+                    : resultFor(server)?.state == ProbeState.online
                     ? '已连接'
-                    : results[server.id]?.state == ProbeState.failed ||
+                    : resultFor(server)?.state == ProbeState.failed ||
                           workspace != null &&
                               app.capabilities.serverFailed(
                                 Directory(workspace!),
@@ -999,7 +999,7 @@ class _PreferencesState extends State<_Preferences> {
                 ),
               ],
             ),
-            if (results[server.id] case final result? when server.enabled) ...[
+            if (resultFor(server) case final result? when server.enabled) ...[
               Text(
                 result.state == ProbeState.online
                     ? '连接成功 · ${result.tools.length} 个工具'

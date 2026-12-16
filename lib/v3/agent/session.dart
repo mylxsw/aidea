@@ -347,7 +347,13 @@ class AgentSession extends ChangeNotifier {
   String? get requestId => _request;
   bool get busy => _queued != null || _done != null;
   String? error;
-  String? capabilityWarning;
+  String? get capabilityWarning {
+    final unavailable = capabilities.unavailableFor(workspace);
+    return unavailable.isEmpty
+        ? null
+        : '部分 MCP 服务不可用（${unavailable.join('、')}），请检查服务器配置和凭据。其余功能可用。';
+  }
+
   FailedRequest? _failure;
   String? _draftHead;
   final _unsent = <String, (FailedRequest, String?, String?)>{};
@@ -801,11 +807,6 @@ class AgentSession extends ChangeNotifier {
       if (client == null || local == null) {
         error = _configurationError(model);
         return null;
-      }
-      capabilityWarning = null;
-      if (local.unavailable.isNotEmpty) {
-        capabilityWarning =
-            '部分 MCP 服务不可用（${local.unavailable.join('、')}），请检查服务器配置和凭据。其余功能可用。';
       }
       _private = {
         client.key,

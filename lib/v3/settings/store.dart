@@ -151,11 +151,21 @@ class V3SettingsStore extends ChangeNotifier {
   });
   bool loginRequired(String id) =>
       (_data['mcpLogin'] as List? ?? []).contains(id);
-  Future<void> recordLogin(McpServer server, bool required) => _file.update((
-    j,
-  ) {
+  Future<void> recordLogin(
+    McpServer server,
+    bool required, {
+    required bool Function() current,
+  }) => _file.update((j) {
     final rows = (j['servers'] as List? ?? []).cast<Json>();
-    if (!rows.any((row) => jsonEncode(row) == jsonEncode(server.toJson()))) {
+    if (!current() ||
+        !rows
+            .map(McpServer.fromJson)
+            .any(
+              (saved) =>
+                  saved.id == server.id &&
+                  saved.enabled == server.enabled &&
+                  jsonEncode(saved.source) == jsonEncode(server.source),
+            )) {
       return;
     }
     final ids = Set<String>.from(j['mcpLogin'] ?? []);
