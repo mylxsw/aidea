@@ -1,0 +1,6 @@
+// Copy to Signing.local.xcconfig and select your own signing team.
+DEVELOPMENT_TEAM = N95437SZ2A
+CODE_SIGN_IDENTITY = Apple Development
+CODE_SIGN_IDENTITY[config=Release] = Developer ID Application
+ENABLE_HARDENED_RUNTIME[config=Release] = YES
+CODE_SIGN_INJECT_BASE_ENTITLEMENTS[config=Release] = NO

@@ -204,7 +204,10 @@ class V3SettingsStore extends ChangeNotifier {
 
   // Persist only slot names. Re-read active bindings under the writer lock:
   // a provider may already have returned to a previously retired origin.
-  Future<void> retryCleanup(SecretStore store) async {
+  Future<void> retryCleanup(
+    SecretStore store, {
+    bool interactive = false,
+  }) async {
     if (!cleanupPending) return;
     try {
       await _file.update((j) async {
@@ -221,7 +224,7 @@ class V3SettingsStore extends ChangeNotifier {
         for (final slot in _retired(j).difference(active)) {
           if (!slot.startsWith('mcp.') && !slot.startsWith('byok.')) continue;
           try {
-            await store.delete(slot);
+            await store.delete(slot, interactive: interactive);
           } catch (_) {
             failed.add(slot);
           }

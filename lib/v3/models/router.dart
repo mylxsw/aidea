@@ -138,6 +138,7 @@ class ModelRouter {
   }) async {
     p.transport();
     if (reuse && key.isEmpty && headers.isEmpty) {
+      settings.refresh();
       final saved = await _store.read(_slot(p));
       if (saved != null) {
         final auth = jsonDecode(saved);

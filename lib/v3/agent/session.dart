@@ -8,6 +8,7 @@ import 'package:flutter_agent_harness/session.dart' show Session;
 import '../capabilities/service.dart';
 import '../models/config.dart';
 import '../models/router.dart';
+import '../security/secret_store.dart';
 import '../settings/store.dart';
 import 'projection.dart';
 import 'session_lock.dart';
@@ -763,6 +764,7 @@ class AgentSession extends ChangeNotifier {
       // Both credential stores can yield to a peer editing settings. Even if
       // preparation fails, distinguish a removed binding from a retryable draft.
       WireClient? client;
+      String? credentialError;
       try {
         client = await router.client(
           model,
@@ -773,6 +775,8 @@ class AgentSession extends ChangeNotifier {
         local = await capabilities.open(workspace);
       } on ModelUnavailable {
         rethrow;
+      } on KeychainUnavailable {
+        credentialError = '模型密钥暂时无法读取。请先授权访问钥匙串，再重试消息。';
       } catch (_) {
         // A missing key still supersedes the old failure if the binding is valid.
         client = null;
@@ -805,7 +809,7 @@ class AgentSession extends ChangeNotifier {
         targetRequest = history.starts[pause['runId']]?['requestId'];
       }
       if (client == null || local == null) {
-        error = _configurationError(model);
+        error = credentialError ?? _configurationError(model);
         return null;
       }
       _private = {

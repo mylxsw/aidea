@@ -16,7 +16,7 @@ class Memory implements SecretStore {
   }
 
   @override
-  Future<void> delete(String key) async {
+  Future<void> delete(String key, {bool interactive = true}) async {
     data.remove(key);
   }
 }
@@ -147,6 +147,7 @@ class Fixture {
         );
       }),
     );
+    await app.credentialsReady;
   }
 
   String get contents => support

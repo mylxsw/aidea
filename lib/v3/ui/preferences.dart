@@ -294,6 +294,7 @@ class _PreferencesState extends State<_Preferences> {
       s,
       app.account,
       app.capabilities.availability,
+      ?app.keychain,
     ]),
     builder: (context, _) {
       final content = pages;
@@ -323,6 +324,8 @@ class _PreferencesState extends State<_Preferences> {
                 ],
               ),
             ),
+            if (app.keychain?.blockedKeys.isNotEmpty == true)
+              _KeychainNotice(app),
             Expanded(
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -586,7 +589,7 @@ class _PreferencesState extends State<_Preferences> {
         AideaButton(
           '清理旧凭据',
           onPressed: () => guard(context, () async {
-            await app.capabilities.retryCleanup();
+            await app.capabilities.retryCleanup(interactive: true);
             if (mounted) setState(() => cleanupFailed = s.cleanupPending);
           }),
         ),

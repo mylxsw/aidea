@@ -77,7 +77,7 @@
 | 模型厂商、工具、Skills、MCP | 新增 `AideaProviderCard` 支持遮蔽输入、连接状态、测试和额外配置字段。新增 `AideaCapabilityCard` 支持权限、来源、信任、stdio / HTTP 标签及工具展开 | BYOK 仅交给本地钥匙串。组件不保存密钥，不能向账户 API 传入厂商密钥。宿主处理连接结果、授权策略与工具清单 |
 | 账号、安全、智慧果、账户 API Key、通知、诊断、外观（1848–1939） | `AideaSection`、`AideaButtonList`、`AideaSwitch`、`AideaSegmentedControl`、`AideaDialog`、`AideaSheet`、`AideaHud` | 账号操作、充值确认、通知分页、诊断数据脱敏与主题持久化 |
 
-根入口 `AideaApp` 当前挂载 Gallery。根 SDK 声明为 `^3.8.0`，实际工具链还须符合设计包 Dart 3.13、Flutter 3.47 下限。macOS Debug 使用本地临时签名，不含 Apple 登录授权。带授权的 Profile 和 Release 需有效签名配置。
+根入口 `AideaApp` 当前挂载 Gallery。根 SDK 声明为 `^3.8.0`，实际工具链还须符合设计包 Dart 3.13、Flutter 3.47 下限。macOS 客户端支持[本机开发与发布签名](macos-signing.md)，未配置时使用临时签名。
 
 `lib/v3/account/api.dart` 的 `AideaAccountApi` 由宿主注入 HTTP 客户端、服务根地址、版本和当前会话读取函数。沿用 V2 的 multipart 字段、请求头和路径，不跨账号缓存。宿主关闭客户端，处理超时和 `AideaApiException`。登录、用户、配额、支付、通知、账户密钥和官方模型的数据对象位于同目录。Agent 运行时、设备授权与持久化在应用接入阶段实现。
 

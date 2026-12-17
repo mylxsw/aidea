@@ -12,10 +12,10 @@ class _Store extends Memory {
   int failAt = 0;
   final attempts = <String>[];
   @override
-  Future<void> delete(String key) async {
+  Future<void> delete(String key, {bool interactive = true}) async {
     attempts.add(key);
     if (attempts.length == failAt) throw StateError('locked');
-    await super.delete(key);
+    await super.delete(key, interactive: interactive);
   }
 }
 

@@ -71,9 +71,23 @@ class MainFlutterWindow: NSWindow {
   }
 }
 
-// The login keychain works with ad-hoc signatures without an access group.
+// Keep the original service and login keychain for already saved credentials.
 // Never fall back to UserDefaults when the keychain is locked or unavailable.
 private let storageQueue = DispatchQueue(label: "cc.aicode.aidea.storage")
+
+// The existing login keychain is file-based. Its interaction switch is
+// process-wide. Scope it to a single synchronous call on storageQueue.
+private func keychainStatus(interactive: Bool, _ perform: () -> OSStatus) -> OSStatus {
+  if interactive { return perform() }
+  var wasAllowed = DarwinBoolean(false)
+  let status = SecKeychainGetUserInteractionAllowed(&wasAllowed)
+  guard status == errSecSuccess else { return status }
+  if !wasAllowed.boolValue { return perform() }
+  let disable = SecKeychainSetUserInteractionAllowed(false)
+  guard disable == errSecSuccess else { return disable }
+  defer { SecKeychainSetUserInteractionAllowed(true) }
+  return perform()
+}
 
 // Paths alone do not restore sandbox access after a relaunch.
 private let directoryKey = "v3.directoryBookmarks"
@@ -241,6 +255,7 @@ private func handleStorage(_ call: FlutterMethodCall, result: @escaping FlutterR
     result(FlutterMethodNotImplemented)
     return
   }
+  let interactive = args["interactive"] as? Bool == true
   storageQueue.async {
     var query: [String: Any] = [
       kSecClass as String: kSecClassGenericPassword,
@@ -254,7 +269,9 @@ private func handleStorage(_ call: FlutterMethodCall, result: @escaping FlutterR
     case "read":
       query[kSecReturnData as String] = true
       var item: CFTypeRef?
-      status = SecItemCopyMatching(query as CFDictionary, &item)
+      status = keychainStatus(interactive: interactive) {
+        SecItemCopyMatching(query as CFDictionary, &item)
+      }
       if status == errSecSuccess {
         value = (item as? Data).flatMap { String(data: $0, encoding: .utf8) }
         if value == nil { status = errSecDecode }
@@ -269,7 +286,9 @@ private func handleStorage(_ call: FlutterMethodCall, result: @escaping FlutterR
         }
       }
     default:
-      status = SecItemDelete(query as CFDictionary)
+      status = keychainStatus(interactive: interactive) {
+        SecItemDelete(query as CFDictionary)
+      }
       if status == errSecItemNotFound { status = errSecSuccess }
     }
     let reply: Any? = status == errSecSuccess ? value : FlutterError(

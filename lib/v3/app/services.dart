@@ -76,6 +76,7 @@ class _DurableReplyHistoryWriter implements ReplyHistoryWriter {
 class V3AppServices {
   V3AppServices._(
     this._native,
+    this.keychain,
     this._http,
     this.settings,
     this.account,
@@ -85,6 +86,8 @@ class V3AppServices {
     this._replyHistoryWriter,
   );
   final bool _native;
+  final MacSecretStore? keychain;
+  late final Future<void> credentialsReady;
   final http.Client _http;
   final V3SettingsStore settings;
   final AccountController account;
@@ -231,12 +234,10 @@ class V3AppServices {
       home ?? Directory(Platform.environment['HOME']!),
       root,
     );
-    await capabilities.retryCleanup();
-    await capabilities.refreshCredentials();
     final agent = AgentService(root, models, capabilities);
-    await account.restore();
     final services = V3AppServices._(
       directory == null,
+      store is MacSecretStore ? store : null,
       transport,
       settings,
       account,
@@ -254,7 +255,51 @@ class V3AppServices {
       settings.addListener(services.syncDirectories);
       agent.addListener(services.syncDirectories);
     }
+    if (store is MacSecretStore) {
+      var providers = settings.providerSnapshot;
+      settings.addListener(() {
+        final next = settings.providerSnapshot;
+        final changed = providers != next;
+        providers = next;
+        final active = {
+          for (final server in settings.servers.where((s) => s.enabled))
+            for (final key in server.secretEnv)
+              server.slot(key, settings.connectionVersion(server.id)),
+        };
+        store.invalidateWhere(
+          (key) =>
+              (changed && key.startsWith('byok.')) ||
+              (key.startsWith('mcp.') && !active.contains(key)),
+        );
+      });
+    }
+    // Only local state and directory access gate the first frame. Start the
+    // restore now so a later login/logout always wins the account epoch.
+    services.credentialsReady = Future.wait([
+      account.restore(),
+      capabilities.refreshCredentials(),
+      capabilities.retryCleanup(),
+    ]).then<void>((_) {});
+    services.credentialsReady.ignore();
     return services;
+  }
+
+  Future<void> retryKeychainAccess(String key) async {
+    final store = keychain;
+    if (store == null || store.retrying || !store.blockedKeys.contains(key)) {
+      return;
+    }
+    final epoch = account.sessionEpoch;
+    await store.retry(key);
+    if (_closing != null) return;
+    if (key == AccountController.sessionKey &&
+        epoch == account.sessionEpoch &&
+        !account.signedIn) {
+      await account.restore();
+      if (_closing == null && account.signedIn) await models.refreshCatalog();
+    } else if (key.startsWith('mcp.')) {
+      await capabilities.refreshCredentials();
+    }
   }
 
   final failedDirectories = ValueNotifier<List<String>>(const []);
@@ -338,6 +383,7 @@ class V3AppServices {
       ]);
     } finally {
       account.dispose();
+      keychain?.dispose();
       _http.close();
       if (_native) {
         await MacSecretStore.channel.invokeListMethod<String>(
