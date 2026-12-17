@@ -151,6 +151,19 @@ void main() {
         checkFailure();
         expect(t.widget<EditableText>(field).focusNode.hasFocus, isTrue);
       }
+      void checkCaret() {
+        final state = t.state<EditableTextState>(field);
+        final render = state.renderEditable;
+        final caret = render.getLocalRectForCaret(
+          state.widget.controller.selection.extent,
+        );
+        // The iOS cursor extends a logical pixel past the line box.
+        expect(caret.top, greaterThanOrEqualTo(-1));
+        expect(caret.bottom, lessThanOrEqualTo(render.size.height + 1));
+        expect(state.widget.focusNode.hasFocus, isTrue);
+        expect(t.testTextInput.hasAnyClients, isTrue);
+      }
+
       // Do not call enterText on the tester here: that would refocus a
       // detached editor and mask a lost IME connection during wrapping.
       for (final draft in [
@@ -164,13 +177,48 @@ void main() {
           t.testTextInput.enterText(draft.substring(0, i));
           await t.pumpAndSettle();
           final editor = t.widget<EditableText>(field);
-          expect(editor.focusNode.hasFocus, isTrue);
-          expect(t.testTextInput.hasAnyClients, isTrue);
+          checkCaret();
           expect(editor.controller.text, draft.substring(0, i));
           expect(editor.controller.selection.extentOffset, i);
         }
         checkFailure();
       }
+      final input = t.widget<EditableText>(field);
+      input.focusNode.unfocus();
+      t.view.resetViewInsets();
+      await t.pumpAndSettle();
+      await t.showKeyboard(field);
+      t.view.viewInsets = const FakeViewPadding(bottom: 252);
+      await t.pumpAndSettle();
+      checkCaret();
+
+      final value = input.controller.value.copyWith(
+        composing: TextRange(
+          start: input.controller.text.length - 2,
+          end: input.controller.text.length,
+        ),
+      );
+      t.testTextInput.updateEditingValue(value);
+      await t.pumpAndSettle();
+      for (final portrait in [false, true]) {
+        t.view.physicalSize = portrait
+            ? const Size(320, 640)
+            : const Size(568, 320);
+        t.view.padding = FakeViewPadding(top: portrait ? 20 : 0);
+        t.view.viewInsets = FakeViewPadding(bottom: portrait ? 252 : 167);
+        await t.pumpAndSettle();
+        checkCaret();
+        checkFailure();
+        expect(input.controller.value, value);
+      }
+
+      final render = t.state<EditableTextState>(field).renderEditable;
+      expect(render.offset.pixels, greaterThan(0));
+      await t.drag(field, const Offset(0, 80));
+      await t.pumpAndSettle();
+      expect(render.offset.pixels, closeTo(0, 0.1));
+      expect(input.controller.value, value);
+
       if (code != 400) {
         await t.tap(find.widgetWithText(AideaButton, action));
         await t.pumpAndSettle();

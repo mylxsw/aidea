@@ -170,6 +170,27 @@ class _ComposerState extends State<AideaComposer> {
     super.dispose();
   }
 
+  // A dock resize can finish after EditableText has already revealed the
+  // selection for the last keystroke. Leave ordinary scrolling alone.
+  bool _onEditorResize(SizeChangedLayoutNotification notification) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final editor = FocusManager.instance.primaryFocus?.context
+          ?.findAncestorStateOfType<EditableTextState>();
+      if (editor == null || editor.widget.controller != controller || !editor.widget.focusNode.hasFocus) {
+        return;
+      }
+      final selection = controller.selection;
+      if (!selection.isValid) return;
+      final render = editor.renderEditable;
+      final caret = render.getLocalRectForCaret(selection.extent);
+      if (caret.top < 0 || caret.bottom > render.size.height) {
+        editor.bringIntoView(selection.extent);
+      }
+    });
+    return false;
+  }
+
   bool _composing(TextEditingValue value) => value.composing.isValid && !value.composing.isCollapsed;
 
   bool _canSend(TextEditingValue value) =>
@@ -353,22 +374,30 @@ class _ComposerState extends State<AideaComposer> {
                           minHeight: minInputHeight,
                           maxHeight: short ? t.metrics.control : 168,
                         ),
-                        child: TextField(
-                          enabled: widget.enabled,
-                          controller: controller,
-                          focusNode: widget.focusNode,
-                          minLines: 1,
-                          maxLines: short ? 2 : 6,
-                          keyboardType: TextInputType.multiline,
-                          style: inputStyle,
-                          decoration: InputDecoration(
-                            visualDensity: VisualDensity.standard,
-                            isDense: true,
-                            border: InputBorder.none,
-                            contentPadding: EdgeInsets.symmetric(horizontal: 4, vertical: verticalPadding),
-                            hintText: widget.placeholder,
-                            hintMaxLines: 1,
-                            hintStyle: inputStyle.copyWith(color: c.labelTertiary),
+                        child: NotificationListener<SizeChangedLayoutNotification>(
+                          onNotification: t.touch ? _onEditorResize : null,
+                          child: SizeChangedLayoutNotifier(
+                            child: TextField(
+                              enabled: widget.enabled,
+                              controller: controller,
+                              focusNode: widget.focusNode,
+                              minLines: 1,
+                              maxLines: short ? 2 : 6,
+                              keyboardType: TextInputType.multiline,
+                              style: inputStyle,
+                              decoration: InputDecoration(
+                                visualDensity: VisualDensity.standard,
+                                isDense: true,
+                                border: InputBorder.none,
+                                contentPadding: EdgeInsets.symmetric(
+                                  horizontal: 4,
+                                  vertical: verticalPadding,
+                                ),
+                                hintText: widget.placeholder,
+                                hintMaxLines: 1,
+                                hintStyle: inputStyle.copyWith(color: c.labelTertiary),
+                              ),
+                            ),
                           ),
                         ),
                       ),
