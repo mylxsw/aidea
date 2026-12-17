@@ -855,7 +855,7 @@ class AgentSession extends ChangeNotifier {
         logDeltas: false,
         resume: resume,
         expectedPauseSequence: pause?['sequence'],
-        disabled: capabilities.settings.disabledTools,
+        disabled: capabilities.disabledTools,
         policy: capabilities.policy(local, _ask, {
           'provider': model.provider,
           'model': model.id,

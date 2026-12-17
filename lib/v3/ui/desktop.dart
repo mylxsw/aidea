@@ -193,7 +193,17 @@ class _DesktopState extends State<Desktop> {
         TargetPlatform.windows,
       }.contains(Theme.of(context).platform);
   bool switching = false;
+  void mobileNotice(String message) {
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
+  }
+
   Future<void> workspaceMenu(BuildContext anchor, {bool right = false}) async {
+    if (app.capabilities.mobile) {
+      mobileNotice('当前仅可访问应用内的 Workspace');
+      return;
+    }
     final ticket = selection;
     final path = workspace;
     final recent = settings.recentWorkspaces
@@ -470,7 +480,9 @@ class _DesktopState extends State<Desktop> {
               // No await since canCommit. Include edits made during the flush.
               _saveEditor();
               opened[id] = next;
-              if (current != id || previousRoot != next.workspace.path) {
+              if (app.capabilities.mobile ||
+                  current != id ||
+                  previousRoot != next.workspace.path) {
                 resetPanel();
               }
               allTasks = false;
@@ -490,6 +502,10 @@ class _DesktopState extends State<Desktop> {
         }
       });
   void preferences([int tab = 0]) {
+    if (app.capabilities.mobile) {
+      mobileNotice(tab == 1 ? '移动端服务商设置尚未开放' : '移动端设置尚未开放');
+      return;
+    }
     app.settings.refresh();
     modal<void>(
       context,
@@ -500,6 +516,7 @@ class _DesktopState extends State<Desktop> {
   }
 
   void account() {
+    if (app.capabilities.mobile) return mobileNotice('移动端登录尚未开放');
     if (app.account.signedIn) {
       preferences(5);
     } else {
@@ -508,6 +525,7 @@ class _DesktopState extends State<Desktop> {
   }
 
   Future<void> directory([String? recent]) => guard(context, () async {
+    if (app.capabilities.mobile) return mobileNotice('当前仅可访问应用内的 Workspace');
     if (allTasks || switching) return;
     final ticket = selection;
     final id = current, old = workspace;
@@ -713,11 +731,12 @@ class _DesktopState extends State<Desktop> {
               value: '置顶',
               icon: s.pinned ? LucideIcons.pinOff : LucideIcons.pin,
             ),
-            AideaMenuEntry(
-              row == null ? '导出对话为 Markdown' : '导出为 Markdown',
-              value: 'export',
-              icon: LucideIcons.download,
-            ),
+            if (!app.capabilities.mobile)
+              AideaMenuEntry(
+                row == null ? '导出对话为 Markdown' : '导出为 Markdown',
+                value: 'export',
+                icon: LucideIcons.download,
+              ),
             if (s.id == current && !allTasks)
               const AideaMenuEntry(
                 '任务详情',
@@ -990,7 +1009,7 @@ class _DesktopState extends State<Desktop> {
               controller: search,
               focusNode: focus,
               leading: const Icon(LucideIcons.search),
-              trailing: const AideaKeycap('⌘K'),
+              trailing: context.aidea.touch ? null : const AideaKeycap('⌘K'),
               clearable: true,
               placeholder: '搜索对话',
               onChanged: _search,
@@ -1001,7 +1020,7 @@ class _DesktopState extends State<Desktop> {
             selected: !allTasks && current == null && !archived,
             icon: LucideIcons.squarePen,
             onPressed: start,
-            trailing: const AideaKeycap('⌘N'),
+            trailing: context.aidea.touch ? null : const AideaKeycap('⌘N'),
           ),
           AideaNavItem(
             '任务',
@@ -1103,7 +1122,18 @@ class _DesktopState extends State<Desktop> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(body: _desktop());
+  Widget build(BuildContext context) => PopScope(
+    canPop: !app.capabilities.mobile || !allTasks,
+    onPopInvokedWithResult: (didPop, _) {
+      if (didPop || !allTasks || !app.capabilities.mobile) return;
+      if (shell.currentState?.drawerOpen == true) return;
+      setState(() {
+        allTasks = false;
+        app.showSession(session);
+      });
+    },
+    child: Scaffold(body: _desktop()),
+  );
 
   Widget _desktop() => ListenableBuilder(
     listenable: Listenable.merge([
@@ -1136,7 +1166,7 @@ class _DesktopState extends State<Desktop> {
           : builtInTools;
       final count = !profile.supportsTools
           ? 0
-          : tools.difference(settings.disabledTools).length;
+          : tools.difference(app.capabilities.disabledTools).length;
       final saved = _drafts.isEmpty ? null : _drafts[_scope]?.firstOrNull;
       return CallbackShortcuts(
         bindings: {
@@ -1180,7 +1210,13 @@ class _DesktopState extends State<Desktop> {
                 ? null
                 : running.map(taskProgress).reduce((a, b) => a + b) /
                       running.length,
-            onMore: meta == null || allTasks ? null : () => menu(meta),
+            onMore: allTasks
+                ? null
+                : meta != null
+                ? () => menu(meta)
+                : app.capabilities.mobile
+                ? () => workspaceMenu(moreKey.currentContext!)
+                : null,
             sidebar: sidebar(),
             sidebarHasToggle: true,
             onNewConversation: start,
@@ -1292,10 +1328,14 @@ class _DesktopState extends State<Desktop> {
                         quote: quote,
                         onClearQuote: () => setQuote(null),
                         focusNode: editorFocus,
-                        onAttachMenu: s?.acceptsText == false
+                        onAttachMenu:
+                            app.capabilities.mobile || s?.acceptsText == false
                             ? null
                             : attachmentMenu,
-                        onVoice: s?.acceptsText == false ? null : voice,
+                        onVoice:
+                            app.capabilities.mobile || s?.acceptsText == false
+                            ? null
+                            : voice,
                         clearOnSend: false,
                         onSend: send,
                         enabled: s?.acceptsText ?? true,
@@ -1305,7 +1345,10 @@ class _DesktopState extends State<Desktop> {
                             ? null
                             : () => guard(context, s.cancelAsync),
                         attachments: attachments.toList(),
-                        onAttach: s?.acceptsText == false ? null : attach,
+                        onAttach:
+                            app.capabilities.mobile || s?.acceptsText == false
+                            ? null
+                            : attach,
                         onRemove: (f) => setState(() {
                           attachments.remove(f);
                           _trackEditor();
@@ -1334,7 +1377,9 @@ class _DesktopState extends State<Desktop> {
                                       settings,
                                       settings.approval == ApprovalMode.deny
                                           ? readTools
-                                          : builtInTools,
+                                          : builtInTools.difference(
+                                              app.capabilities.unsupportedTools,
+                                            ),
                                     ),
                                 ],
                               ),
@@ -1376,12 +1421,14 @@ class _DesktopState extends State<Desktop> {
                     agent: agent,
                     id: meta.id,
                     account: account,
-                    reauthenticate: () => showAccount(
-                      context,
-                      app,
-                      () => preferences(1),
-                      reauth: true,
-                    ),
+                    reauthenticate: app.capabilities.mobile
+                        ? account
+                        : () => showAccount(
+                            context,
+                            app,
+                            () => preferences(1),
+                            reauth: true,
+                          ),
                     models: _Models(
                       app,
                       meta,
@@ -1436,7 +1483,7 @@ class _DesktopState extends State<Desktop> {
     return Padding(
       padding: EdgeInsets.only(
         top: chrome.top,
-        right: AideaSpacing.s6,
+        right: context.aidea.touch ? 0 : AideaSpacing.s6,
         bottom: chrome.bottom.clamp(chrome.top + 120, double.infinity),
       ),
       child: Center(

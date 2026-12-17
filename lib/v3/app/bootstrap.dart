@@ -9,10 +9,18 @@ Future<V3AppServices>? services;
 AppLifecycleListener? _lifecycle;
 
 void bootstrap() {
-  if (!Platform.isMacOS) return;
+  if (!Platform.isMacOS && !Platform.isAndroid && !Platform.isIOS) return;
   services = V3AppServices.bootstrap();
   services!.ignore();
   _lifecycle ??= AppLifecycleListener(
+    onResume: () async {
+      if (Platform.isMacOS) return;
+      try {
+        (await services)?.settings.refresh();
+      } catch (_) {
+        debugPrint('AIdea settings unavailable on resume');
+      }
+    },
     onExitRequested: () async {
       try {
         await (await services)?.dispose();
@@ -60,7 +68,9 @@ class _AppState extends State<AideaApp> {
         builder: (context, _) {
           ThemeData theme(Brightness brightness) => AideaThemeData(
             brightness: brightness,
-            density: AideaDensity.pointer,
+            density: app.capabilities.mobile
+                ? AideaDensity.touch
+                : AideaDensity.pointer,
             reducedTransparency: app.settings.reducedTransparency,
           ).toMaterialTheme();
           return MaterialApp(

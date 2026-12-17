@@ -2,6 +2,7 @@
     package="cc.aicode.flutter.askaide.askaide">
    <application
         android:label="AIdea"
+        android:allowBackup="false"
         android:name="${applicationName}"
         android:icon="@mipmap/launcher_icon"
         android:usesCleartextTraffic="true">

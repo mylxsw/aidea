@@ -22,13 +22,16 @@ class Memory implements SecretStore {
 }
 
 class Fixture {
-  Fixture({this.disposeTimeout});
+  Fixture({this.disposeTimeout, this.mobile = false});
+  final bool mobile;
   final Duration? disposeTimeout;
 
   final memory = Memory();
   final root = Directory.systemTemp.createTempSync('aidea-test-');
   late final work = Directory('${root.path}/workspace')..createSync();
-  late final support = Directory('${root.path}/support');
+  late final support = Directory(
+    '${root.path}/${mobile ? 'AIdea/V3' : 'support'}',
+  );
   late HttpServer server;
   late V3AppServices app;
   String get url => 'http://127.0.0.1:${server.port}';
@@ -56,6 +59,8 @@ class Fixture {
 
   Future<void> boot() async {
     app = await V3AppServices.bootstrap(
+      mobileBase: mobile ? root : null,
+      version: mobile ? "2.0.0" : null,
       directory: support,
       home: root,
       secrets: memory,

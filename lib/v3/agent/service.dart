@@ -336,6 +336,10 @@ class AgentService extends ChangeNotifier {
   String validateWorkspace(Directory root) {
     if (!root.existsSync()) throw StateError('工作区不可用，请重新选择文件夹');
     final canonical = root.resolveSymbolicLinksSync();
+    if (capabilities.mobile &&
+        canonical != capabilities.home.resolveSymbolicLinksSync()) {
+      throw StateError('移动端仅支持应用工作区');
+    }
     if (!_canUseWorkspace(canonical)) {
       throw StateError('工作区需要读取和写入权限');
     }
@@ -477,6 +481,7 @@ class AgentService extends ChangeNotifier {
     if (_closed || _deleting.containsKey(id)) throw StateError('会话已关闭');
     if (!_index.data.containsKey(id)) _index.refresh();
     final meta = info(id);
+    if (capabilities.mobile) validateWorkspace(Directory(meta.workspace));
     final entry = _sessions.putIfAbsent(id, () {
       final (SessionStore, Directory) journal;
       try {

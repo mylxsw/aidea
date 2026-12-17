@@ -6,16 +6,22 @@ abstract interface class SecretStore {
   Future<void> delete(String key);
 }
 
-class MacSecretStore implements SecretStore {
+class MacSecretStore extends NativeSecretStore {
+  static const channel = NativeSecretStore.channel;
+}
+
+class NativeSecretStore implements SecretStore {
+  NativeSecretStore({this.prefix = ''});
+  final String prefix;
   static const channel = MethodChannel('cc.aicode.aidea/v3');
   Future<String?> _call(String method, String key, [String? value]) async {
     try {
       return await channel.invokeMethod<String>(method, {
-        'key': key,
+        'key': '$prefix$key',
         'value': value,
       });
     } catch (_) {
-      throw StateError('无法访问 macOS 钥匙串，请解锁后重试');
+      throw StateError('无法访问系统安全存储，请解锁后重试');
     }
   }
 

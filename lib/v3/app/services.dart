@@ -14,6 +14,7 @@ import 'package:flutter_agent_harness/harness.dart'
 import 'package:flutter_agent_harness/http_io.dart';
 import 'package:path/path.dart' as p;
 import '../account/controller.dart';
+import 'mobile_sample.dart';
 import '../agent/service.dart';
 import '../agent/session.dart';
 import '../capabilities/service.dart';
@@ -190,6 +191,7 @@ class V3AppServices {
 
   static Future<V3AppServices> bootstrap({
     Directory? directory,
+    Directory? mobileBase,
     Directory? home,
     http.Client? client,
     SecretStore? secrets,
@@ -202,6 +204,21 @@ class V3AppServices {
   }) async {
     // Apply the same HTTPS or loopback-only rule before restoring a login.
     ioTransport(apiBaseUrl);
+    final mobile =
+        mobileBase != null ||
+        (directory == null && (Platform.isIOS || Platform.isAndroid));
+    if (mobile) {
+      final support =
+          mobileBase?.path ??
+          (await NativeSecretStore.channel.invokeMethod<String>('support'))!;
+      version ??= await NativeSecretStore.channel.invokeMethod<String>(
+        'appVersion',
+      );
+      final base = mobileSample ? p.join(support, 'Sample') : support;
+      directory = Directory(p.join(base, 'AIdea', 'V3'));
+      home = await Directory(p.join(base, 'Workspace')).create(recursive: true);
+      secrets ??= NativeSecretStore(prefix: mobileSample ? 'sample.' : '');
+    }
     if (directory == null && version == null) {
       version = await MacSecretStore.channel.invokeMethod<String>('appVersion');
     }
@@ -230,10 +247,17 @@ class V3AppServices {
       store,
       home ?? Directory(Platform.environment['HOME']!),
       root,
+      mobile: mobile,
     );
     await capabilities.retryCleanup();
     await capabilities.refreshCredentials();
     final agent = AgentService(root, models, capabilities);
+    if (mobile) {
+      final workspace = agent.validateWorkspace(home!);
+      if (settings.workspace != workspace) {
+        await settings.save(workspace: workspace);
+      }
+    }
     await account.restore();
     final services = V3AppServices._(
       directory == null,
@@ -253,6 +277,14 @@ class V3AppServices {
       await services.syncDirectories();
       settings.addListener(services.syncDirectories);
       agent.addListener(services.syncDirectories);
+    }
+    if (mobile && mobileSample) {
+      try {
+        services._sample = await startSample(services);
+      } catch (_) {
+        await services.dispose();
+        rethrow;
+      }
     }
     return services;
   }
@@ -324,9 +356,11 @@ class V3AppServices {
     }
   }
 
+  HttpServer? _sample;
   Future<void>? _closing;
   Future<void> dispose() => _closing ??= _dispose();
   Future<void> _dispose() async {
+    await _sample?.close(force: true);
     settings.removeListener(syncDirectories);
     agent.removeListener(syncDirectories);
     failedDirectories.dispose();

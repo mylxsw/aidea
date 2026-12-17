@@ -193,6 +193,15 @@ class AideaSidebar extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = context.aidea;
     final drawer = _DrawerScope.of(context);
+    final contents = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 8,
+      children: [
+        ?header,
+        if (t.touch) child else Expanded(child: SingleChildScrollView(primary: false, child: child)),
+        if (footer != null) ...[Divider(height: .5, thickness: .5, color: t.colors.separator), footer!],
+      ],
+    );
     return AideaGlassSurface(
       tier: AideaGlassTier.thick,
       radius: drawer
@@ -203,15 +212,7 @@ class AideaSidebar extends StatelessWidget {
           : t.touch
           ? const EdgeInsets.all(10)
           : const EdgeInsets.fromLTRB(8, 0, 8, 8),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        spacing: 8,
-        children: [
-          ?header,
-          Expanded(child: SingleChildScrollView(primary: false, child: child)),
-          if (footer != null) ...[Divider(height: .5, thickness: .5, color: t.colors.separator), footer!],
-        ],
-      ),
+      child: t.touch ? SingleChildScrollView(primary: false, child: contents) : contents,
     );
   }
 }
@@ -440,6 +441,7 @@ class AideaAppShellState extends State<AideaAppShell> {
     },
     child: SizeChangedLayoutNotifier(key: key, child: child),
   );
+  bool get drawerOpen => _drawer || _inspecting;
   bool get sidebarOpen => _desktop ? _pinned : _drawer;
   bool get inspectorOpen => widget.inspector != null && (_canSplit ? _split : _inspecting);
   void toggleSidebar() => showSidebar(!sidebarOpen);
@@ -861,6 +863,15 @@ class AideaAppShellState extends State<AideaAppShell> {
         ],
       ),
     );
-    return _InspectorVisibility(open: inspectorOpen, child: frame);
+    return _InspectorVisibility(
+      open: inspectorOpen,
+      child: PopScope(
+        canPop: !modal || !t.touch,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop && modal && t.touch) closeDrawer();
+        },
+        child: frame,
+      ),
+    );
   }
 }
