@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:aidea_design/aidea_design.dart';
@@ -25,6 +26,82 @@ Future<Approval> nextPrompt(AgentSession session) {
 }
 
 void main() {
+  for (final second in [false, true]) {
+    test('cold pair at second=$second counts only observed outcomes', () async {
+      final f = Fixture(mobile: true);
+      await startPhone(f);
+      final id = await f.app.agent.create('两份文件');
+      final first = await f.app.agent.open(id);
+      final journal = File('${f.support.path}/sessions/$id/events.jsonl');
+      var sent = false;
+      f.server.listen((r) async {
+        await r.drain<void>();
+        if (sent) return reply(r.response);
+        sent = true;
+        final calls = [
+          for (var i = 0; i < 2; i++)
+            {
+              'index': i,
+              'id': 'c$i',
+              'type': 'function',
+              'function': {
+                'name': 'write_file',
+                'arguments': jsonEncode({
+                  'path': '$i.txt',
+                  'content': 'file$i',
+                }),
+              },
+            },
+        ];
+        final chunk = {
+          'choices': [
+            {
+              'index': 0,
+              'delta': {'role': 'assistant', 'tool_calls': calls},
+              'finish_reason': 'tool_calls',
+            },
+          ],
+        };
+        r.response.headers.contentType = ContentType('text', 'event-stream');
+        r.response.write('data: ${jsonEncode(chunk)}\n\ndata: [DONE]\n\n');
+        await r.response.close();
+      });
+      final prompt = nextPrompt(first);
+      final sending = f.app.agent.send(id, '两份');
+      final one = await prompt;
+      if (second) {
+        first.decide(one, Decision.once);
+        await nextPrompt(first);
+      }
+      final pending = journal.readAsBytesSync();
+      await first.cancelAsync();
+      await sending;
+      await f.app.dispose();
+      journal.writeAsBytesSync(pending);
+      await f.boot();
+      final agent = f.app.agent;
+      final session = await agent.open(id);
+      final run = session.pausedApprovalRun!;
+      await f.app.settings.save(approval: ApprovalMode.auto);
+      final receipts = <String>[];
+      final sub = agent.completedTurns.listen((event) {
+        if (taskSucceeded(event.$1.conversation, event.$2)) {
+          receipts.add(event.$2);
+        }
+      });
+      final again = nextPrompt(session);
+      final resumed = agent.resume(id);
+      session.decide(await again, Decision.once);
+      await resumed;
+      await Future<void>.delayed(Duration.zero);
+      await sub.cancel();
+      expect(receipts, second ? [run] : isEmpty);
+      expect(taskSucceeded(session.conversation, run), second);
+      expect(session.conversation.versions('0.txt'), hasLength(1));
+      expect(session.conversation.versions('1.txt'), hasLength(second ? 1 : 0));
+    });
+  }
+
   for (final tool in [
     'read_file',
     'write_file',

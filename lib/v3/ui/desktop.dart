@@ -138,6 +138,7 @@ class _DesktopState extends State<Desktop> {
   V3SettingsStore get settings => app.settings;
   final input = TextEditingController(), search = TextEditingController();
   final hud = AideaHudController();
+  late final StreamSubscription<(AgentSession, String)> completions;
   final focus = FocusNode(), editorFocus = FocusNode();
   final shell = GlobalKey<AideaAppShellState>();
   final tasksKey = GlobalKey(),
@@ -465,6 +466,14 @@ class _DesktopState extends State<Desktop> {
   @override
   void initState() {
     super.initState();
+    completions = agent.completedTurns.listen((receipt) {
+      final (source, runId) = receipt;
+      if (mounted &&
+          settings.completionAlerts &&
+          taskSucceeded(source.conversation, runId)) {
+        hud.show('任务已完成');
+      }
+    });
     input.addListener(_trackEditor);
     settings.addListener(syncWorkspace);
     final id = agent.selected;
@@ -484,6 +493,7 @@ class _DesktopState extends State<Desktop> {
     app.showSession(null);
     input.dispose();
     search.dispose();
+    unawaited(completions.cancel());
     hud.dispose();
     focus.dispose();
     editorFocus.dispose();
@@ -741,14 +751,7 @@ class _DesktopState extends State<Desktop> {
       if (session!.conversation.status == 'paused') {
         await agent.resumeWithAnswer(id, QuestionAnswer.text(message));
       } else {
-        final conversation = session!.conversation;
-        final result = await agent.send(id, message);
-        if (mounted &&
-            result?.status == 'completed' &&
-            settings.completionAlerts &&
-            taskSucceeded(conversation, result!.turnId)) {
-          hud.show('任务已完成');
-        }
+        await agent.send(id, message);
       }
     } on StateError {
       // Admission can fail after another window switches the journal.

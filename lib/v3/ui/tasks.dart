@@ -14,6 +14,15 @@ List<_Task> _runs(Iterable<Map<String, dynamic>> events) {
   for (final e in events) {
     final id = e['runId'];
     if (id is! String) continue;
+    if (e['type'] == 'modelResponded') {
+      final calls = e['calls'];
+      if (calls is List && calls.isNotEmpty) {
+        tasks[id]?.tools.add(
+          TimelineEntry({'type': 'modelResponded', 'callCount': calls.length}),
+        );
+      }
+      continue;
+    }
     if (e['toolCallId'] is String) {
       tasks[id]?.tools.add(TimelineEntry(e));
       continue;
@@ -432,6 +441,8 @@ class _TasksState extends State<_Tasks> {
                   : live?.pendingQuestion != null
                   ? '等待回答'
                   : step,
+            AideaTaskStatus.interrupted when steps.isNotEmpty =>
+              steps.last.title,
             _ => model.name ?? model.id,
           };
           final running =

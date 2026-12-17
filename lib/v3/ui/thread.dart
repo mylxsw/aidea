@@ -71,6 +71,12 @@ class _Thread extends StatelessWidget {
           for (final m in messages)
             if (m.role == 'user') m.runId: m.text,
         };
+        final completed = <String?>{
+          for (final e in timeline)
+            if (e.kind == TimelineKind.runFinished &&
+                e.data['status'] == 'completed')
+              e.runId,
+        };
         final events = <String?, List<TimelineEntry>>{};
         for (final e in timeline) {
           if (e.kind == TimelineKind.modelResponded ||
@@ -114,7 +120,11 @@ class _Thread extends StatelessWidget {
                 ...activity(
                   list,
                   c,
-                  messages.last.runId == m.runId,
+                  completed.contains(m.runId)
+                      ? 'completed'
+                      : messages.last.runId == m.runId
+                      ? c.status
+                      : null,
                   taskIntentSummary(_attachmentMessage(m.text)?.text ?? m.text),
                 ),
             ] else
@@ -382,11 +392,11 @@ class _Thread extends StatelessWidget {
   Iterable<Widget> activity(
     List<TimelineEntry> list,
     Conversation c,
-    bool latest,
+    String? status,
     String intent,
   ) sync* {
     final tools = <TimelineEntry>[];
-    final status = latest ? c.status : null;
+
     for (final e in list) {
       if (e.kind != TimelineKind.modelResponded) {
         tools.add(e);
@@ -396,6 +406,7 @@ class _Thread extends StatelessWidget {
         yield* tasks(tools, status, c, intent);
         tools.clear();
       }
+      if (e.data['calls'] case List calls when calls.isNotEmpty) tools.add(e);
       if (c.thought(e) case final thought?
           when session.router.settings.showThinking) {
         yield AideaThinkingBlock(
@@ -442,7 +453,7 @@ class _Thread extends StatelessWidget {
     if (steps.isEmpty) return;
 
     yield AideaTaskCard(
-      key: ValueKey(entries.first.toolCallId),
+      key: ValueKey(entries.first.toolCallId ?? entries.first.sequence),
       title: intent,
       steps: steps,
       progress: AideaTaskStep.overallProgress(steps),
@@ -1153,9 +1164,9 @@ AideaTaskStatus _stepStatus(List<AideaTaskStep> steps) {
     AideaTaskStatus.running,
     AideaTaskStatus.paused,
     AideaTaskStatus.cancelled,
-    AideaTaskStatus.interrupted,
     AideaTaskStatus.failed,
     AideaTaskStatus.denied,
+    AideaTaskStatus.interrupted,
     AideaTaskStatus.done,
     AideaTaskStatus.skipped,
   ].firstWhere(states.contains);
@@ -1165,12 +1176,30 @@ List<AideaTaskStep> taskSteps(Iterable<TimelineEntry> entries, String? status) {
   final latest = <String?, TimelineEntry>{};
   final original = <String?, TimelineEntry>{};
   final started = <String?>{};
+  // Recovery may retain only the pending approval, losing later calls in
+  // that same response. Count outcomes per batch, never replay audit data.
+  var missing = 0;
+  var expected = 0;
+  final finished = <String>{};
   for (final entry in entries) {
+    if (entry.kind == TimelineKind.modelResponded) {
+      if (expected > finished.length) missing += expected - finished.length;
+      finished.clear();
+      expected =
+          entry.data['callCount'] as int? ??
+          (entry.data['calls'] as List?)?.length ??
+          0;
+      continue;
+    }
+    if (entry.kind == TimelineKind.toolFinished && entry.toolCallId != null) {
+      finished.add(entry.toolCallId!);
+    }
     if (entry.kind == TimelineKind.toolStarted) started.add(entry.toolCallId);
     original.putIfAbsent(entry.toolCallId, () => entry);
     latest[entry.toolCallId] = entry;
   }
-  return latest.values.map((e) {
+  if (expected > finished.length) missing += expected - finished.length;
+  final steps = latest.values.map((e) {
     final result = e.data['result'];
     final resultStatus = result is Map ? result['status'] : null;
     final state = switch (e.kind) {
@@ -1232,4 +1261,14 @@ List<AideaTaskStep> taskSteps(Iterable<TimelineEntry> entries, String? status) {
       ].join('\n'),
     );
   }).toList();
+  if (missing > 0 && (status == 'done' || status == 'completed')) {
+    steps.add(
+      AideaTaskStep(
+        '$missing 项操作未完成',
+        AideaTaskStatus.interrupted,
+        detail: '恢复记录不完整，请核对后重新发起',
+      ),
+    );
+  }
+  return steps;
 }

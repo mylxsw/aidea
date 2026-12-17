@@ -76,6 +76,7 @@ void main() {
       await io(t, () async {
         await startPhone(f);
         final agent = f.app.agent;
+        await f.app.settings.save(completionAlerts: true);
         id = await agent.create('待恢复');
         final session = await agent.open(id);
         artifact = File('${session.workspace.path}/once.txt');
@@ -147,9 +148,18 @@ void main() {
       expect(artifact.existsSync(), isFalse);
       await t.ensureVisible(find.text('批准'));
       await t.pumpAndSettle();
+      final hud = t
+          .widget<AideaHudOverlay>(find.byType(AideaHudOverlay))
+          .controller;
+      var alerts = 0;
+      hud.addListener(() {
+        if (hud.value?.message == '任务已完成') alerts++;
+      });
       await io(t, () => t.tap(find.text('批准')));
       await ui.flush(t, () => f.app.agent.loaded(id)?.busy == false);
       expect(artifact.readAsStringSync(), 'once');
+      expect(find.text('任务已完成'), findsOneWidget);
+      expect(alerts, 1);
       final events = f.app.agent.loaded(id)!.conversation.timeline;
       expect(events.where((e) => e.type == 'runStarted'), hasLength(1));
       expect(events.where((e) => e.type == 'approvalRequested'), hasLength(2));
@@ -165,6 +175,7 @@ void main() {
     var attempts = 0;
     await io(t, () async {
       await startPhone(f);
+      await f.app.settings.save(completionAlerts: true);
       final id = await f.app.agent.create('失败恢复');
       session = await f.app.agent.open(id);
       f.server.listen((r) async {
@@ -204,6 +215,8 @@ void main() {
       () => session.conversation.status == 'completed' && !session.busy,
     );
     expect(session.failedRequestId, isNull);
+    await t.pump();
+    expect(find.text('任务已完成'), findsOneWidget);
     expect(attempts, 2);
     await t.pumpWidget(const SizedBox());
   });
