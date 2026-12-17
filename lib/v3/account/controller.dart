@@ -26,7 +26,7 @@ class AccountController extends ChangeNotifier {
       onAlert: onAlert,
     );
   }
-  static const _key = 'account.session';
+  static const sessionKey = 'account.session';
   final SecretStore _store;
   late final AideaAccountApi api;
   String? _token;
@@ -51,9 +51,11 @@ class AccountController extends ChangeNotifier {
   Future<void> restore() async {
     final epoch = ++_epoch;
     try {
-      final token = await _store.read(_key);
+      final token = await _store.read(sessionKey);
       if (epoch != _epoch) return;
       _token = token;
+      error = null;
+      notifyListeners();
       if (signedIn) await refresh();
     } catch (_) {
       if (epoch == _epoch) {
@@ -110,7 +112,7 @@ class AccountController extends ChangeNotifier {
     final result = await request;
     if (epoch != _epoch) return;
     if (result.token.isEmpty) throw const AideaApiException(401, '登录失败');
-    await _store.write(_key, result.token);
+    await _store.write(sessionKey, result.token);
     if (epoch != _epoch) return;
     _token = result.token;
     user = null;
@@ -126,7 +128,8 @@ class AccountController extends ChangeNotifier {
     user = null;
     quota = null;
     error = null;
-    final deletion = _store.delete(_key);
+    if (_store case final MacSecretStore store) store.clear();
+    final deletion = _store.delete(sessionKey);
     notifyListeners();
     await deletion;
   }

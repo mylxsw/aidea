@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:aidea_design/aidea_design.dart';
 import 'package:flutter_agent_harness/harness.dart' show ThinkingLevel;
 import 'package:path/path.dart' as p;
+import '../account/controller.dart';
 import '../agent/service.dart';
 import '../agent/session.dart';
 import '../agent/projection.dart';
@@ -78,6 +79,40 @@ Future<String?> choose([String kind = 'directory']) async {
   } on PlatformException catch (e) {
     if (e.code == 'bookmark') throw StateError('目录授权失败，请重新授权');
     rethrow;
+  }
+}
+
+class _KeychainNotice extends StatelessWidget {
+  const _KeychainNotice(this.app);
+  final V3AppServices app;
+
+  @override
+  Widget build(BuildContext context) {
+    final store = app.keychain!;
+    return ConstrainedBox(
+      constraints: BoxConstraints(
+        maxHeight: MediaQuery.sizeOf(context).height * .18,
+      ),
+      child: SingleChildScrollView(
+        child: Column(
+          children: [
+            for (final key in store.blockedKeys)
+              AideaButtonListItem(
+                key == AccountController.sessionKey
+                    ? '恢复 AIdea 登录需要访问钥匙串'
+                    : key.startsWith('byok.')
+                    ? '需要从钥匙串读取 ${key.split('.')[1]} 的模型密钥'
+                    : '需要从钥匙串读取 MCP 服务 ${key.split('.')[1]} 的凭据',
+                leading: const Icon(LucideIcons.lockKeyhole),
+                value: '授权访问',
+                disabled: store.retrying,
+                onPressed: () =>
+                    guard(context, () => app.retryKeychainAccess(key)),
+              ),
+          ],
+        ),
+      ),
+    );
   }
 }
 
@@ -437,7 +472,9 @@ class _DesktopState extends State<Desktop> {
         if (mounted && selection == 0) select(id);
       });
     }
-    if (app.account.signedIn) app.models.refreshCatalog();
+    app.credentialsReady.then((_) {
+      if (mounted && app.account.signedIn) app.models.refreshCatalog();
+    }).ignore();
   }
 
   @override
@@ -1140,6 +1177,7 @@ class _DesktopState extends State<Desktop> {
       agent,
       app.account,
       app.failedDirectories,
+      ?app.keychain,
       settings,
       ...opened.values,
       if (session != null) session!.conversation,
@@ -1285,6 +1323,8 @@ class _DesktopState extends State<Desktop> {
                     mainAxisSize: MainAxisSize.min,
                     spacing: AideaSpacing.s1,
                     children: [
+                      if (app.keychain?.blockedKeys.isNotEmpty == true)
+                        _KeychainNotice(app),
                       if (app.failedDirectories.value.isNotEmpty)
                         ConstrainedBox(
                           constraints: BoxConstraints(

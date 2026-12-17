@@ -358,7 +358,8 @@ class CapabilityService {
   Future<void> enableSkill(String name, bool enabled) =>
       settings.enableSkill(name, enabled);
 
-  Future<void> retryCleanup() => settings.retryCleanup(_store);
+  Future<void> retryCleanup({bool interactive = false}) =>
+      settings.retryCleanup(_store, interactive: interactive);
 
   // Drop both in-flight and cached results when this process learns about
   // another writer. Approval edits leave the transport identity unchanged.
@@ -423,6 +424,7 @@ class CapabilityService {
 
   Future<void> refreshCredentials() async {
     for (final server in settings.servers.where((s) => s.enabled)) {
+      if (_closed) return;
       await _checkCredentials(server);
     }
   }

@@ -10,7 +10,17 @@ endif
 # Public broker settings only. The Slack client secret belongs on the broker.
 MACOS_OAUTH = --dart-define="AIDEA_SLACK_OAUTH_ISSUER=$$AIDEA_SLACK_OAUTH_ISSUER" --dart-define="AIDEA_SLACK_OAUTH_CLIENT_ID=$$AIDEA_SLACK_OAUTH_CLIENT_ID"
 
-run:
+# Use the project team's identities when available. An existing custom
+# configuration always wins. Plain Flutter and Xcode use the same file.
+MACOS_DISTRIBUTION_IDENTITY := Developer ID Application: YIYAO  GUAN (N95437SZ2A)
+MACOS_SIGNING_CONFIG := macos/Runner/Configs/Signing.local.xcconfig
+.PHONY: configure-macos-signing
+configure-macos-signing:
+	@if [ ! -f "$(MACOS_SIGNING_CONFIG)" ] && security find-identity -v -p codesigning | grep -F '$(MACOS_DISTRIBUTION_IDENTITY)' >/dev/null; then \
+		cp -n macos/Runner/Configs/Signing.example.xcconfig "$(MACOS_SIGNING_CONFIG)"; \
+	fi
+
+run: $(if $(filter macos,$(DEVICE)),configure-macos-signing)
 	flutter run --release $(if $(DEVICE),-d "$(DEVICE)") $(if $(filter macos,$(DEVICE)),$(MACOS_OAUTH))
 
 build-all: build-android ipa build-dmg
@@ -28,8 +38,8 @@ build-and-sync-android: build-android
 	mv build/app/outputs/flutter-apk/app-release.apk /Users/mylxsw/ResilioSync/ResilioSync/临时文件/aidea-release.apk
 
 build-macos: MACOS_APP := build/macos/Build/Products/Release/AIdea.app
-build-macos: MACOS_SIGN := codesign -f -o runtime --timestamp -s "Developer ID Application: YIYAO  GUAN (N95437SZ2A)"
-build-macos:
+build-macos: MACOS_SIGN := codesign -f -o runtime --timestamp -s "$(MACOS_DISTRIBUTION_IDENTITY)"
+build-macos: configure-macos-signing
 	flutter build macos --no-tree-shake-icons --release $(MACOS_OAUTH)
 	$(MACOS_SIGN) "$(MACOS_APP)/Contents/Frameworks/App.framework"
 	$(MACOS_SIGN) "$(MACOS_APP)/Contents/Frameworks/FlutterMacOS.framework"
