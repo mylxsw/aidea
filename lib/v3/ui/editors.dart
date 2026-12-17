@@ -789,14 +789,31 @@ class _EditorState extends State<_Editor> {
         onPressed: () => setState(() => advanced = !advanced),
       ),
       if (advanced) ...[
-        AideaSegmentedControl(
-          items: {for (final v in Protocol.values) v: v.name},
-          value: protocol,
-          onChanged: (v) => setState(() {
-            protocol = v;
-            invalidateConnection();
-          }),
-        ),
+        if (context.aidea.touch)
+          Wrap(
+            spacing: gap,
+            runSpacing: gap,
+            children: [
+              for (final v in Protocol.values)
+                AideaChip(
+                  v.name,
+                  selected: protocol == v,
+                  onPressed: () => setState(() {
+                    protocol = v;
+                    invalidateConnection();
+                  }),
+                ),
+            ],
+          )
+        else
+          AideaSegmentedControl(
+            items: {for (final v in Protocol.values) v: v.name},
+            value: protocol,
+            onChanged: (v) => setState(() {
+              protocol = v;
+              invalidateConnection();
+            }),
+          ),
         field('ID'),
         if (!custom) field('Base URL'),
         field('Endpoint Path'),
@@ -919,7 +936,10 @@ class _EditorState extends State<_Editor> {
         command: 'uvx',
         args: ['mcp-server-fetch'],
       ),
-      _ => const McpServer('', McpType.stdio),
+      _ => McpServer(
+        '',
+        context.aidea.touch ? McpType.streamableHttp : McpType.stdio,
+      ),
     };
     fill(next);
     advanced = key == 'custom';
@@ -991,7 +1011,8 @@ class _EditorState extends State<_Editor> {
 
   BrowserLogin? login;
   bool get browserSupported {
-    if (type != McpType.streamableHttp ||
+    if (context.aidea.touch ||
+        type != McpType.streamableHttp ||
         variables.length != 1 ||
         headers.length != 1) {
       return false;
@@ -1111,6 +1132,7 @@ class _EditorState extends State<_Editor> {
   List<Widget> serverForm() {
     if (!editing && preset == null) {
       return [
+        if (context.aidea.touch) const Text(_remoteOnly),
         Text('①  选择服务', style: context.type.heading),
         LayoutBuilder(
           builder: (context, box) => Wrap(
@@ -1118,50 +1140,60 @@ class _EditorState extends State<_Editor> {
             runSpacing: gap,
             children: [
               for (final e in services.entries)
-                SizedBox(
-                  width: (box.maxWidth - gap) / 2,
-                  child: AideaCard(
-                    onPressed: () => chooseService(e.key),
-                    child: Row(
-                      spacing: gap,
-                      children: [
-                        Icon(
-                          switch (e.key) {
-                            'github' => LucideIcons.code,
-                            'notion' => LucideIcons.fileText,
-                            'slack' => LucideIcons.messagesSquare,
-                            'fetch' => LucideIcons.download,
-                            'filesystem' => LucideIcons.folder,
-                            'postgres' => LucideIcons.database,
-                            'browser' => LucideIcons.globe,
-                            'custom' => LucideIcons.plus,
-                            _ => LucideIcons.server,
-                          },
-                          size: 18,
-                          color: context.colors.accent,
-                        ),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(e.value),
-                              Text(switch (e.key) {
-                                'filesystem' => '读取与整理本地文件',
-                                'github' => '查看仓库与管理议题',
-                                'notion' => '搜索和整理笔记',
-                                'slack' => '查询频道与团队消息',
-                                'postgres' => '分析数据库中的记录',
-                                'browser' => '在浏览器中操作网页',
-                                'fetch' => '读取指定网页内容',
-                                _ => '命令、HTTP 或 JSON 配置',
-                              }, style: context.type.caption),
-                            ],
+                if (!context.aidea.touch ||
+                    const {
+                      'github',
+                      'notion',
+                      'slack',
+                      'custom',
+                    }.contains(e.key))
+                  SizedBox(
+                    width: (box.maxWidth - gap) / 2,
+                    child: AideaCard(
+                      onPressed: () => chooseService(e.key),
+                      child: Row(
+                        spacing: gap,
+                        children: [
+                          Icon(
+                            switch (e.key) {
+                              'github' => LucideIcons.code,
+                              'notion' => LucideIcons.fileText,
+                              'slack' => LucideIcons.messagesSquare,
+                              'fetch' => LucideIcons.download,
+                              'filesystem' => LucideIcons.folder,
+                              'postgres' => LucideIcons.database,
+                              'browser' => LucideIcons.globe,
+                              'custom' => LucideIcons.plus,
+                              _ => LucideIcons.server,
+                            },
+                            size: 18,
+                            color: context.colors.accent,
                           ),
-                        ),
-                      ],
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(e.value),
+                                Text(switch (e.key) {
+                                  'filesystem' => '读取与整理本地文件',
+                                  'github' => '查看仓库与管理议题',
+                                  'notion' => '搜索和整理笔记',
+                                  'slack' => '查询频道与团队消息',
+                                  'postgres' => '分析数据库中的记录',
+                                  'browser' => '在浏览器中操作网页',
+                                  'fetch' => '读取指定网页内容',
+                                  _ =>
+                                    context.aidea.touch
+                                        ? 'HTTP、SSE 或 JSON 配置'
+                                        : '命令、HTTP 或 JSON 配置',
+                                }, style: context.type.caption),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
-                ),
             ],
           ),
         ),
@@ -1191,6 +1223,7 @@ class _EditorState extends State<_Editor> {
       if (!advanced && variables.isNotEmpty)
         Text(switch (preset) {
           'github' => '在 GitHub 开发者设置中创建仅授权所需仓库的个人访问令牌。',
+          'notion' || 'slack' when context.aidea.touch => '请输入已授权的用户令牌。',
           'notion' => '在浏览器选择 Notion 工作区并授权，返回后自动连接。',
           'slack' when BrowserLogin.slackConfigured => '授权 Slack 工作区后自动获取可用工具。',
           _ => '连接成功后点击保存，凭据将存入本机钥匙串。',
@@ -1225,8 +1258,8 @@ class _EditorState extends State<_Editor> {
       if (advanced) ...[
         field('ID'),
         AideaSegmentedControl(
-          items: const {
-            McpType.stdio: '命令',
+          items: {
+            if (!context.aidea.touch) McpType.stdio: '命令',
             McpType.streamableHttp: 'HTTP',
             McpType.sse: 'SSE',
           },
@@ -1282,6 +1315,11 @@ class _EditorState extends State<_Editor> {
                 jsonDecode(read('JSON')),
                 values: values,
               );
+              if (context.aidea.touch && next.type == McpType.stdio) {
+                error = _remoteOnly;
+                return;
+              }
+              error = null;
               next.toJson();
               fill(next);
               for (final i in variables) {
@@ -1319,7 +1357,24 @@ class _EditorState extends State<_Editor> {
   }
 
   @override
-  Widget build(BuildContext context) => Column(
+  Widget build(BuildContext context) {
+    if (!context.aidea.touch) return form();
+    // Keep the field subtree mounted when a landscape keyboard leaves too
+    // little height for the fixed header, validation message and actions.
+    return LayoutBuilder(
+      builder: (context, box) => SingleChildScrollView(
+        primary: false,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: math.max(300.0, box.maxHeight),
+          ),
+          child: form(),
+        ),
+      ),
+    );
+  }
+
+  Widget form() => Column(
     mainAxisSize: MainAxisSize.min,
     spacing: gap,
     children: [
@@ -1352,15 +1407,23 @@ class _EditorState extends State<_Editor> {
         ),
       ),
       if (error != null)
-        Text(
-          error!,
-          style: context.type.body.copyWith(color: context.colors.critical),
+        ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: context.aidea.touch ? 72 : double.infinity,
+          ),
+          child: SingleChildScrollView(
+            child: Text(
+              error!,
+              style: context.type.body.copyWith(color: context.colors.critical),
+            ),
+          ),
         ),
       Row(
         children: [
           if (editing)
             AideaButton(
               '删除',
+              size: context.aidea.touch ? AideaSize.small : AideaSize.regular,
               role: AideaButtonRole.danger,
               onPressed: busy ? null : () => commit(true),
             ),
@@ -1684,24 +1747,26 @@ class _SkillEditorState extends State<_SkillEditor> {
           runSpacing: gap,
           children: [
             for (final id in builtInTools)
-              AideaChip(
-                toolLabels[id]!.$1 +
-                    switch (widget.app.capabilities.modeFor(id)) {
-                      ApprovalMode.ask => ' · 需确认',
-                      ApprovalMode.deny => ' · 已停用',
-                      _ => '',
-                    },
-                selected:
-                    draft.tools.contains(id) &&
-                    widget.app.capabilities.modeFor(id) != ApprovalMode.deny,
-                onPressed:
-                    readOnly ||
-                        widget.app.capabilities.modeFor(id) == ApprovalMode.deny
-                    ? null
-                    : () => setState(() {
-                        if (!tools.add(id)) tools.remove(id);
-                      }),
-              ),
+              if (!_desktopTool(context, id))
+                AideaChip(
+                  toolLabels[id]!.$1 +
+                      switch (widget.app.capabilities.modeFor(id)) {
+                        ApprovalMode.ask => ' · 需确认',
+                        ApprovalMode.deny => ' · 已停用',
+                        _ => '',
+                      },
+                  selected:
+                      draft.tools.contains(id) &&
+                      widget.app.capabilities.modeFor(id) != ApprovalMode.deny,
+                  onPressed:
+                      readOnly ||
+                          widget.app.capabilities.modeFor(id) ==
+                              ApprovalMode.deny
+                      ? null
+                      : () => setState(() {
+                          if (!tools.add(id)) tools.remove(id);
+                        }),
+                ),
           ],
         ),
         AideaButtonListItem(
