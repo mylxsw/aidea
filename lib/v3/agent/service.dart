@@ -160,10 +160,24 @@ class AgentService extends ChangeNotifier {
   // acquire locks, register listeners and start expiry timers for old chats.
   Future<List<Json>> taskEvents(String id) async {
     final rows = await FileSessionRepository(_journal(id).$2).history();
-    return rows
+    // Preview the same recovery that open() will commit, without acquiring
+    // a writer or executing tools for sessions the user hasn't selected.
+    final history = capabilities.mobile && loaded(id) == null
+        ? Transcript.fold(rows)
+        : null;
+    final events =
+        history != null &&
+            history.unresolved.isEmpty &&
+            history.interrupted.isNotEmpty
+        ? rows.followedBy(history.recoveryRecords())
+        : rows;
+    return events
         .where(
           (row) =>
               row['toolCallId'] is String ||
+              (row['type'] == 'modelResponded' &&
+                  row['calls'] is List &&
+                  (row['calls'] as List).isNotEmpty) ||
               const {
                 'runStarted',
                 'runPaused',
@@ -588,7 +602,13 @@ class AgentService extends ChangeNotifier {
 
   // Harness run boundaries do not always have timestamps. Measure each
   // submission once, excluding time waiting between separate resume calls.
+  // All submission paths converge here, including retry and resume. Replay
+  // and duplicate receipts must not generate another completion alert.
+  final _completed = StreamController<(AgentSession, String)>.broadcast();
+  Stream<(AgentSession, String)> get completedTurns => _completed.stream;
+
   Future<TurnOutcome?> _measure(
+    AgentSession session,
     SessionInfo info,
     Future<TurnOutcome?> Function() submit,
   ) async {
@@ -596,6 +616,7 @@ class AgentService extends ChangeNotifier {
     final result = await submit();
     watch.stop();
     if (result == null || result.duplicate || _closed) return result;
+    if (result.status == 'completed') _completed.add((session, result.turnId));
     try {
       await _index.update((index) {
         final row = index[info.id];
@@ -626,6 +647,7 @@ class AgentService extends ChangeNotifier {
     final session = await open(id);
     final meta = info(id);
     return _measure(
+      session,
       meta,
       () => session.send(meta.model, meta.thinking, text, resume: resume),
     );
@@ -636,6 +658,7 @@ class AgentService extends ChangeNotifier {
     final session = await open(id);
     final meta = info(id);
     return _measure(
+      session,
       meta,
       () => session.retry(
         meta.model,
@@ -655,6 +678,7 @@ class AgentService extends ChangeNotifier {
     final session = await open(id);
     final meta = info(id);
     return _measure(
+      session,
       meta,
       () => session.send(
         meta.model,
@@ -768,6 +792,7 @@ class AgentService extends ChangeNotifier {
   Future<void> close() => _closing ??= _close();
   Future<void> _close() async {
     _closed = true;
+    unawaited(_completed.close());
     try {
       await Future.wait([
         ..._deleting.values,

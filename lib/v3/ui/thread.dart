@@ -71,6 +71,12 @@ class _Thread extends StatelessWidget {
           for (final m in messages)
             if (m.role == 'user') m.runId: m.text,
         };
+        final completed = <String?>{
+          for (final e in timeline)
+            if (e.kind == TimelineKind.runFinished &&
+                e.data['status'] == 'completed')
+              e.runId,
+        };
         final events = <String?, List<TimelineEntry>>{};
         for (final e in timeline) {
           if (e.kind == TimelineKind.modelResponded ||
@@ -114,7 +120,11 @@ class _Thread extends StatelessWidget {
                 ...activity(
                   list,
                   c,
-                  messages.last.runId == m.runId,
+                  completed.contains(m.runId)
+                      ? 'completed'
+                      : messages.last.runId == m.runId
+                      ? c.status
+                      : null,
                   taskIntentSummary(_attachmentMessage(m.text)?.text ?? m.text),
                 ),
             ] else
@@ -143,8 +153,10 @@ class _Thread extends StatelessWidget {
           if (!session.busy && c.status == 'paused') question(context),
           if (session.capabilityWarning case final warning?)
             AideaCard(child: Text(warning)),
-          if (!session.busy && ['interrupted', 'cancelled'].contains(c.status))
-            const Text('已中断'),
+          if (!session.busy && c.status == 'cancelled')
+            Text(AideaTaskStatus.cancelled.label),
+          if (!session.busy && c.status == 'interrupted')
+            Text(AideaTaskStatus.interrupted.label),
         ];
         final showFailure = !session.busy && (error != null || failed != null);
         return LayoutBuilder(
@@ -380,11 +392,11 @@ class _Thread extends StatelessWidget {
   Iterable<Widget> activity(
     List<TimelineEntry> list,
     Conversation c,
-    bool latest,
+    String? status,
     String intent,
   ) sync* {
     final tools = <TimelineEntry>[];
-    final status = latest ? c.status : null;
+
     for (final e in list) {
       if (e.kind != TimelineKind.modelResponded) {
         tools.add(e);
@@ -394,6 +406,7 @@ class _Thread extends StatelessWidget {
         yield* tasks(tools, status, c, intent);
         tools.clear();
       }
+      if (e.data['calls'] case List calls when calls.isNotEmpty) tools.add(e);
       if (c.thought(e) case final thought?
           when session.router.settings.showThinking) {
         yield AideaThinkingBlock(
@@ -438,21 +451,13 @@ class _Thread extends StatelessWidget {
   ) sync* {
     final steps = taskSteps(entries, status);
     if (steps.isEmpty) return;
-    final states = steps.map((s) => s.status).toSet();
+
     yield AideaTaskCard(
-      key: ValueKey(entries.first.toolCallId),
+      key: ValueKey(entries.first.toolCallId ?? entries.first.sequence),
       title: intent,
       steps: steps,
       progress: AideaTaskStep.overallProgress(steps),
-      status: [
-        AideaTaskStatus.waitingConfirm,
-        AideaTaskStatus.running,
-        AideaTaskStatus.paused,
-        AideaTaskStatus.failed,
-        AideaTaskStatus.denied,
-        AideaTaskStatus.done,
-        AideaTaskStatus.skipped,
-      ].firstWhere(states.contains),
+      status: _stepStatus(steps),
     );
     final requested = entries
         .where((e) => e.kind == TimelineKind.approvalRequested)
@@ -625,11 +630,24 @@ class _Thread extends StatelessWidget {
   Widget question(BuildContext context) {
     final q = session.pendingQuestion;
     if (q == null) {
-      return AideaButton(
-        '继续任务',
-        onPressed: () => guard(context, () async {
-          await agent.resume(id);
-        }),
+      return Wrap(
+        spacing: gap,
+        runSpacing: gap,
+        children: [
+          AideaButton(
+            '继续任务',
+            onPressed: () => guard(context, () async {
+              await agent.resume(id);
+            }),
+          ),
+          if (session.pausedApprovalRun case final runId?)
+            AideaButton(
+              '取消任务',
+              role: AideaButtonRole.secondary,
+              onPressed: () =>
+                  guard(context, () => session.cancelApproval(runId)),
+            ),
+        ],
       );
     }
     void answer(QuestionAnswer value) => guard(context, () async {
@@ -837,17 +855,7 @@ class _InspectorState extends State<_Inspector> {
                         AideaSection(
                           title: '执行时间线',
                           trailing: Text(
-                            widget.session!.approvals.isNotEmpty
-                                ? '等你确认'
-                                : const {
-                                        'running': '执行中',
-                                        'failed': '失败',
-                                        'completed': '已完成',
-                                        'cancelled': '已取消',
-                                        'paused': '已暂停',
-                                        'interrupted': '已中断',
-                                      }[c.status] ??
-                                      '',
+                            _timelineStatus(widget.session!),
                             style: context.type.caption,
                           ),
                           child: AideaCard(
@@ -1149,14 +1157,49 @@ double taskProgress(AgentSession session) {
       (steps.length + 1);
 }
 
+AideaTaskStatus _stepStatus(List<AideaTaskStep> steps) {
+  final states = steps.map((s) => s.status).toSet();
+  return const [
+    AideaTaskStatus.waitingConfirm,
+    AideaTaskStatus.running,
+    AideaTaskStatus.paused,
+    AideaTaskStatus.cancelled,
+    AideaTaskStatus.failed,
+    AideaTaskStatus.denied,
+    AideaTaskStatus.interrupted,
+    AideaTaskStatus.done,
+    AideaTaskStatus.skipped,
+  ].firstWhere(states.contains);
+}
+
 List<AideaTaskStep> taskSteps(Iterable<TimelineEntry> entries, String? status) {
   final latest = <String?, TimelineEntry>{};
   final original = <String?, TimelineEntry>{};
+  final started = <String?>{};
+  // Recovery may retain only the pending approval, losing later calls in
+  // that same response. Count outcomes per batch, never replay audit data.
+  var missing = 0;
+  var expected = 0;
+  final finished = <String>{};
   for (final entry in entries) {
+    if (entry.kind == TimelineKind.modelResponded) {
+      if (expected > finished.length) missing += expected - finished.length;
+      finished.clear();
+      expected =
+          entry.data['callCount'] as int? ??
+          (entry.data['calls'] as List?)?.length ??
+          0;
+      continue;
+    }
+    if (entry.kind == TimelineKind.toolFinished && entry.toolCallId != null) {
+      finished.add(entry.toolCallId!);
+    }
+    if (entry.kind == TimelineKind.toolStarted) started.add(entry.toolCallId);
     original.putIfAbsent(entry.toolCallId, () => entry);
     latest[entry.toolCallId] = entry;
   }
-  return latest.values.map((e) {
+  if (expected > finished.length) missing += expected - finished.length;
+  final steps = latest.values.map((e) {
     final result = e.data['result'];
     final resultStatus = result is Map ? result['status'] : null;
     final state = switch (e.kind) {
@@ -1168,12 +1211,30 @@ List<AideaTaskStep> taskSteps(Iterable<TimelineEntry> entries, String? status) {
         'answered' ||
         'declined' when e.tool == 'ask_user' => AideaTaskStatus.done,
         null || 'ok' => AideaTaskStatus.done,
+        // Older read prompts threw before toolStarted. Other rejections
+        // (invalid arguments, missing files, etc.) remain genuine errors.
+        'rejected'
+            when result is Map &&
+                result['reason'] == 'permissionDenied' &&
+                !started.contains(e.toolCallId) &&
+                readTools.contains(e.tool) &&
+                e.tool != 'ask_user' =>
+          AideaTaskStatus.denied,
+        'notStarted' when status == 'cancelled' => AideaTaskStatus.cancelled,
+        'notStarted' => AideaTaskStatus.interrupted,
         'denied' => AideaTaskStatus.denied,
+        'cancelled' => AideaTaskStatus.cancelled,
+        'interrupted' => AideaTaskStatus.interrupted,
         'skipped' => AideaTaskStatus.skipped,
         _ => AideaTaskStatus.failed,
       },
-      _ =>
-        status == 'running' ? AideaTaskStatus.running : AideaTaskStatus.paused,
+      _ => switch (status) {
+        'running' => AideaTaskStatus.running,
+        'cancelled' => AideaTaskStatus.cancelled,
+        'interrupted' => AideaTaskStatus.interrupted,
+        'failed' => AideaTaskStatus.failed,
+        _ => AideaTaskStatus.paused,
+      },
     };
     final before = original[e.toolCallId]!;
     final proposal = {...before.data, ...e.data};
@@ -1181,6 +1242,8 @@ List<AideaTaskStep> taskSteps(Iterable<TimelineEntry> entries, String? status) {
     final detail = switch (resultStatus) {
       'skipped' when reason is String && reason.isNotEmpty => '已跳过 · $reason',
       'declined' || 'skipped' => '已跳过',
+      'notStarted' => '未开始 · ${state.label}',
+      'conflict' when proposal['name'] == 'write_file' => '文件冲突，未覆盖',
       _ => state.label,
     };
     final tool = proposal['name'] as String?;
@@ -1198,4 +1261,14 @@ List<AideaTaskStep> taskSteps(Iterable<TimelineEntry> entries, String? status) {
       ].join('\n'),
     );
   }).toList();
+  if (missing > 0 && (status == 'done' || status == 'completed')) {
+    steps.add(
+      AideaTaskStep(
+        '$missing 项操作未完成',
+        AideaTaskStatus.interrupted,
+        detail: '恢复记录不完整，请核对后重新发起',
+      ),
+    );
+  }
+  return steps;
 }

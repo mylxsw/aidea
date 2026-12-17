@@ -89,6 +89,46 @@ Future<void> exportMarkdown(BuildContext context, String name, String body) =>
 // extensions other than .md. Keep the existing channel contract.
 Future<void> _exportText(BuildContext context, String name, String body) =>
     guard(context, () async {
+      if (context.aidea.touch) {
+        // Mobile runners have no native save panel. Never write to a guessed
+        // public path or put user content on the clipboard without consent.
+        final copy = await modal<bool>(
+          context,
+          SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              spacing: gap,
+              children: [
+                Text(
+                  p.basename(name),
+                  style: context.type.heading,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                const Text('暂不支持保存到文件，可复制内容后粘贴到其他应用。'),
+                Wrap(
+                  spacing: gap,
+                  children: [
+                    AideaButton(
+                      '取消',
+                      onPressed: () => Navigator.pop(context, false),
+                    ),
+                    AideaButton(
+                      '复制内容',
+                      role: AideaButtonRole.primary,
+                      onPressed: () => Navigator.pop(context, true),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+        if (copy != true || !context.mounted) return;
+        await Clipboard.setData(ClipboardData(text: body));
+        if (context.mounted) AideaHudOverlay.of(context).show('已复制');
+        return;
+      }
       await MacSecretStore.channel.invokeMethod<bool>('exportMarkdown', {
         'name': p.basename(name),
         'body': body,
@@ -1036,6 +1076,10 @@ class _ArtifactPreviewState extends State<_ArtifactPreview> {
               dataset?.title ??
               heading?[1] ??
               (file ? p.basename(path) : '回复预览');
+          final labels = [...versions.keys, if (!match && file) diskLabel];
+          final scrollVersions = context.aidea.touch && labels.length > 2;
+          void changeVersion(String v) =>
+              widget.select(widget.target.selectVersion(versions[v]));
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             spacing: gap,
@@ -1043,10 +1087,9 @@ class _ArtifactPreviewState extends State<_ArtifactPreview> {
               AideaArtifactHeader(
                 title: title,
                 subtitle: file ? '$label · $status' : status,
-                versions: [...versions.keys, if (!match && file) diskLabel],
+                versions: scrollVersions ? const [] : labels,
                 version: label,
-                onVersionChanged: (v) =>
-                    widget.select(widget.target.selectVersion(versions[v])),
+                onVersionChanged: changeVersion,
                 copyTooltip: copyLabel,
                 onCopyMarkdown: body == null
                     ? null
@@ -1109,6 +1152,15 @@ class _ArtifactPreviewState extends State<_ArtifactPreview> {
                   primary: false,
                   padding: const EdgeInsets.only(bottom: 20),
                   children: [
+                    if (scrollVersions)
+                      SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: AideaSegmentedControl<String>(
+                          items: {for (final v in labels) v: v},
+                          value: label,
+                          onChanged: changeVersion,
+                        ),
+                      ),
                     if (body != null && body.isNotEmpty && language != null)
                       AideaQuoteSelection(
                         onQuote: widget.onQuote,
@@ -1183,7 +1235,7 @@ class _ArtifactPreviewState extends State<_ArtifactPreview> {
                         Expanded(
                           child: Text('任务详情', style: context.type.caption),
                         ),
-                        if (file)
+                        if (file && !context.aidea.touch)
                           AideaIconButton(
                             LucideIcons.folderOpen,
                             tooltip: '在访达中显示',
