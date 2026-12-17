@@ -18,6 +18,8 @@ enum AideaTaskStatus {
   done('已完成'),
   denied('已拒绝'),
   skipped('已跳过'),
+  cancelled('已取消'),
+  interrupted('已中断'),
   failed('失败'),
   queued('排队中');
 
@@ -59,6 +61,8 @@ class AideaTaskStatusGlyph extends StatelessWidget {
           ),
           AideaTaskStatus.denied => Icon(LucideIcons.ban, color: c.caution, size: 18),
           AideaTaskStatus.skipped => Icon(LucideIcons.skipForward, color: c.labelTertiary, size: 16),
+          AideaTaskStatus.cancelled => Icon(LucideIcons.circleStop, color: c.labelTertiary, size: 18),
+          AideaTaskStatus.interrupted => Icon(LucideIcons.circleAlert, color: c.caution, size: 18),
           AideaTaskStatus.failed => Icon(LucideIcons.circleAlert, color: c.critical, size: 18),
         },
       ),
@@ -149,6 +153,8 @@ class _TaskState extends State<AideaTaskCard> {
       AideaTaskStatus.running when current >= 0 => '$position · ${widget.steps[current].title}',
       AideaTaskStatus.paused when current >= 0 => '${status.label} · $position',
       AideaTaskStatus.waitingConfirm ||
+      AideaTaskStatus.cancelled ||
+      AideaTaskStatus.interrupted ||
       AideaTaskStatus.denied ||
       AideaTaskStatus.skipped when current >= 0 => '${status.label} · ${widget.steps[current].title}',
       _ => '${status.label} · $complete / ${widget.steps.length} 步',
@@ -161,6 +167,8 @@ class _TaskState extends State<AideaTaskCard> {
               if (!const {
                 AideaTaskStatus.done,
                 AideaTaskStatus.denied,
+                AideaTaskStatus.cancelled,
+                AideaTaskStatus.interrupted,
                 AideaTaskStatus.skipped,
               }.contains(status))
                 Padding(

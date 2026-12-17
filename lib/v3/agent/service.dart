@@ -160,7 +160,18 @@ class AgentService extends ChangeNotifier {
   // acquire locks, register listeners and start expiry timers for old chats.
   Future<List<Json>> taskEvents(String id) async {
     final rows = await FileSessionRepository(_journal(id).$2).history();
-    return rows
+    // Preview the same recovery that open() will commit, without acquiring
+    // a writer or executing tools for sessions the user hasn't selected.
+    final history = capabilities.mobile && loaded(id) == null
+        ? Transcript.fold(rows)
+        : null;
+    final events =
+        history != null &&
+            history.unresolved.isEmpty &&
+            history.interrupted.isNotEmpty
+        ? rows.followedBy(history.recoveryRecords())
+        : rows;
+    return events
         .where(
           (row) =>
               row['toolCallId'] is String ||

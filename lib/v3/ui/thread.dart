@@ -143,8 +143,10 @@ class _Thread extends StatelessWidget {
           if (!session.busy && c.status == 'paused') question(context),
           if (session.capabilityWarning case final warning?)
             AideaCard(child: Text(warning)),
-          if (!session.busy && ['interrupted', 'cancelled'].contains(c.status))
-            const Text('已中断'),
+          if (!session.busy && c.status == 'cancelled')
+            Text(AideaTaskStatus.cancelled.label),
+          if (!session.busy && c.status == 'interrupted')
+            Text(AideaTaskStatus.interrupted.label),
         ];
         final showFailure = !session.busy && (error != null || failed != null);
         return LayoutBuilder(
@@ -438,21 +440,13 @@ class _Thread extends StatelessWidget {
   ) sync* {
     final steps = taskSteps(entries, status);
     if (steps.isEmpty) return;
-    final states = steps.map((s) => s.status).toSet();
+
     yield AideaTaskCard(
       key: ValueKey(entries.first.toolCallId),
       title: intent,
       steps: steps,
       progress: AideaTaskStep.overallProgress(steps),
-      status: [
-        AideaTaskStatus.waitingConfirm,
-        AideaTaskStatus.running,
-        AideaTaskStatus.paused,
-        AideaTaskStatus.failed,
-        AideaTaskStatus.denied,
-        AideaTaskStatus.done,
-        AideaTaskStatus.skipped,
-      ].firstWhere(states.contains),
+      status: _stepStatus(steps),
     );
     final requested = entries
         .where((e) => e.kind == TimelineKind.approvalRequested)
@@ -837,17 +831,7 @@ class _InspectorState extends State<_Inspector> {
                         AideaSection(
                           title: '执行时间线',
                           trailing: Text(
-                            widget.session!.approvals.isNotEmpty
-                                ? '等你确认'
-                                : const {
-                                        'running': '执行中',
-                                        'failed': '失败',
-                                        'completed': '已完成',
-                                        'cancelled': '已取消',
-                                        'paused': '已暂停',
-                                        'interrupted': '已中断',
-                                      }[c.status] ??
-                                      '',
+                            _timelineStatus(widget.session!),
                             style: context.type.caption,
                           ),
                           child: AideaCard(
@@ -1149,6 +1133,21 @@ double taskProgress(AgentSession session) {
       (steps.length + 1);
 }
 
+AideaTaskStatus _stepStatus(List<AideaTaskStep> steps) {
+  final states = steps.map((s) => s.status).toSet();
+  return const [
+    AideaTaskStatus.waitingConfirm,
+    AideaTaskStatus.running,
+    AideaTaskStatus.paused,
+    AideaTaskStatus.cancelled,
+    AideaTaskStatus.interrupted,
+    AideaTaskStatus.failed,
+    AideaTaskStatus.denied,
+    AideaTaskStatus.done,
+    AideaTaskStatus.skipped,
+  ].firstWhere(states.contains);
+}
+
 List<AideaTaskStep> taskSteps(Iterable<TimelineEntry> entries, String? status) {
   final latest = <String?, TimelineEntry>{};
   final original = <String?, TimelineEntry>{};
@@ -1169,11 +1168,18 @@ List<AideaTaskStep> taskSteps(Iterable<TimelineEntry> entries, String? status) {
         'declined' when e.tool == 'ask_user' => AideaTaskStatus.done,
         null || 'ok' => AideaTaskStatus.done,
         'denied' => AideaTaskStatus.denied,
+        'cancelled' => AideaTaskStatus.cancelled,
+        'interrupted' => AideaTaskStatus.interrupted,
         'skipped' => AideaTaskStatus.skipped,
         _ => AideaTaskStatus.failed,
       },
-      _ =>
-        status == 'running' ? AideaTaskStatus.running : AideaTaskStatus.paused,
+      _ => switch (status) {
+        'running' => AideaTaskStatus.running,
+        'cancelled' => AideaTaskStatus.cancelled,
+        'interrupted' => AideaTaskStatus.interrupted,
+        'failed' => AideaTaskStatus.failed,
+        _ => AideaTaskStatus.paused,
+      },
     };
     final before = original[e.toolCallId]!;
     final proposal = {...before.data, ...e.data};
@@ -1181,6 +1187,7 @@ List<AideaTaskStep> taskSteps(Iterable<TimelineEntry> entries, String? status) {
     final detail = switch (resultStatus) {
       'skipped' when reason is String && reason.isNotEmpty => '已跳过 · $reason',
       'declined' || 'skipped' => '已跳过',
+      'conflict' when proposal['name'] == 'write_file' => '文件冲突，未覆盖',
       _ => state.label,
     };
     final tool = proposal['name'] as String?;

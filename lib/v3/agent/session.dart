@@ -400,10 +400,18 @@ class AgentSession extends ChangeNotifier {
     AtomicJson marker,
     bool official, {
     ReplyHistoryWriter? replyWriter,
+    bool recoverInterrupted = false,
   }) async {
-    final history = replyWriter == null
+    var history = replyWriter == null
         ? await _session.read()
         : await replyWriter.read(_session);
+    // Under the session lock, checkpoint unanswered approvals without
+    // resubmitting the prompt or executing the proposed effect.
+    if (recoverInterrupted &&
+        history.interrupted.isNotEmpty &&
+        await _session.recover()) {
+      history = await _session.read();
+    }
     if (_closed) throw StateError('会话已关闭');
     final head = history.starts.keys.lastOrNull;
     if (_failure?.stage != FailureStage.beforeSubmit || _draftHead != head) {
@@ -597,7 +605,8 @@ class AgentSession extends ChangeNotifier {
 
   Future<void> restore(bool official) => _exclusive((marker) async {
     _official = official;
-    await _refresh(marker, official);
+    // A desktop journal may still have another live owner.
+    await _refresh(marker, official, recoverInterrupted: capabilities.mobile);
   });
 
   Future<String> _ask(Json proposal) async {

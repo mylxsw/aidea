@@ -701,7 +701,8 @@ class AideaAppShellState extends State<AideaAppShell> {
         widget.onNewConversation != null;
     final t = context.aidea;
     final left = wide ? (width + (widget.sidebarHasToggle ? 16 : 18)) * fraction : 0.0;
-    final split = !compact && w - left >= 720;
+    // Keep the phone inspector mounted across portrait and landscape.
+    final split = !phone && !compact && w - left >= 720;
     if (_canSplit != split) _inspecting = false;
     _canSplit = split;
     final inspect = widget.inspector != null;

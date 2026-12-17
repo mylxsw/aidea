@@ -5,6 +5,7 @@ typedef _Task = ({
   String? request,
   String? runId,
   String prompt,
+  bool awaitingApproval,
   AideaTaskStatus status,
 });
 
@@ -20,10 +21,12 @@ List<_Task> _runs(Iterable<Map<String, dynamic>> events) {
     final status = switch (e['type']) {
       'runStarted' || 'runResumed' => AideaTaskStatus.running,
       'runPaused' => AideaTaskStatus.paused,
-      'runFinished' =>
-        e['status'] == 'completed'
-            ? AideaTaskStatus.done
-            : AideaTaskStatus.failed,
+      'runFinished' => switch (e['status']) {
+        'completed' => AideaTaskStatus.done,
+        'cancelled' => AideaTaskStatus.cancelled,
+        'interrupted' => AideaTaskStatus.interrupted,
+        _ => AideaTaskStatus.failed,
+      },
       _ => null,
     };
     if (status == null) continue;
@@ -33,6 +36,8 @@ List<_Task> _runs(Iterable<Map<String, dynamic>> events) {
         : '';
     tasks[id] = (
       runId: id,
+      awaitingApproval:
+          e['type'] == 'runPaused' && e['reason'] == 'awaitingApproval',
       tools: tasks[id]?.tools ?? [],
       request: tasks[id]?.request ?? e['requestId'] as String?,
       prompt: tasks[id]?.prompt ?? prompt,
@@ -40,6 +45,36 @@ List<_Task> _runs(Iterable<Map<String, dynamic>> events) {
     );
   }
   return tasks.values.toList();
+}
+
+// A model can finish an answer after a denied or conflicting write.
+// Completion of the reply must not turn that action into a success.
+AideaTaskStatus _taskOutcome(AideaTaskStatus run, List<AideaTaskStep> steps) {
+  if (run != AideaTaskStatus.done || steps.isEmpty) return run;
+  final status = _stepStatus(steps);
+  return switch (status) {
+    AideaTaskStatus.denied ||
+    AideaTaskStatus.failed ||
+    AideaTaskStatus.cancelled ||
+    AideaTaskStatus.interrupted => status,
+    _ => run,
+  };
+}
+
+String _timelineStatus(AgentSession session) {
+  final active = taskStatus(session);
+  if (active != null) return active.label;
+  final last = _runs(
+    session.conversation.timeline.map((e) => e.data),
+  ).lastOrNull;
+  if (last == null) return '';
+  if (session.conversation.status == 'interrupted') {
+    return AideaTaskStatus.interrupted.label;
+  }
+  return _taskOutcome(
+    last.status,
+    taskSteps(last.tools, last.status.name),
+  ).label;
 }
 
 class _Tasks extends StatefulWidget {
@@ -96,7 +131,7 @@ class _TasksState extends State<_Tasks> {
 
   Future<void> load() async {
     final agent = widget.agent;
-    for (final info in agent.sessions.reversed) {
+    for (final info in agent.sessions.reversed.toList()) {
       if (!mounted) return;
       if (agent.loaded(info.id) != null) continue;
       try {
@@ -123,6 +158,42 @@ class _TasksState extends State<_Tasks> {
     listenable: widget.agent,
     builder: (context, _) {
       final compact = widget.onViewAll != null;
+      final touch = context.aidea.touch;
+      // Keep the full text column available above touch actions.
+      Widget taskRow(
+        String title, {
+        required Widget leading,
+        required String subtitle,
+        required List<Widget> actions,
+        required VoidCallback onPressed,
+      }) {
+        final item = AideaButtonListItem(
+          title,
+          leading: leading,
+          subtitle: subtitle,
+          trailing: touch
+              ? null
+              : Row(mainAxisSize: MainAxisSize.min, children: actions),
+          onPressed: onPressed,
+        );
+        if (!touch) return item;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            item,
+            Padding(
+              padding: const EdgeInsets.only(right: gap, bottom: gap),
+              child: Wrap(
+                alignment: WrapAlignment.end,
+                spacing: gap,
+                runSpacing: gap,
+                children: actions,
+              ),
+            ),
+          ],
+        );
+      }
+
       final groups = <AideaTaskStatus, List<Widget>>{};
       final sessions = widget.agent.sessions.reversed.toList();
       final names = <String, int>{};
@@ -137,10 +208,11 @@ class _TasksState extends State<_Tasks> {
         final active = taskStatus(live);
         if (active != null &&
             (runs.isEmpty ||
-                runs.last.status == AideaTaskStatus.done ||
-                runs.last.status == AideaTaskStatus.failed)) {
+                runs.last.status != AideaTaskStatus.running &&
+                    runs.last.status != AideaTaskStatus.paused)) {
           runs.add((
             runId: null,
+            awaitingApproval: false,
             tools: [],
             request: live?.requestId,
             prompt: '',
@@ -220,7 +292,7 @@ class _TasksState extends State<_Tasks> {
           (groups[AideaTaskStatus.queued] ??= []).add(
             Column(
               children: [
-                AideaButtonListItem(
+                taskRow(
                   info.title,
                   leading: const Icon(LucideIcons.clock),
                   subtitle: attached
@@ -230,33 +302,32 @@ class _TasksState extends State<_Tasks> {
                             : plan.paused
                             ? "原计划已暂停"
                             : "${DateFormat('HH:mm').format(plan.next)} 到期"}',
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (attached && !expired)
-                        AideaButton(
-                          plan.paused ? '恢复计划' : '暂停计划',
-                          size: AideaSize.small,
-                          onPressed: () => guard(
-                            context,
-                            () => widget.agent.togglePlan(info.id, plan),
-                          ),
-                        ),
+                  actions: [
+                    if (attached && !expired)
                       AideaButton(
-                        attached ? '立即继续' : '移除计划',
+                        plan.paused ? '恢复计划' : '暂停计划',
                         size: AideaSize.small,
-                        onPressed: () => guard(context, () async {
-                          if (attached && live.requestId == plan.request) {
-                            live.continueTurn();
-                          } else {
-                            await widget.agent.clearPlan(info.id, plan);
-                          }
-                        }),
+                        onPressed: () => guard(
+                          context,
+                          () => widget.agent.togglePlan(info.id, plan),
+                        ),
                       ),
-                    ],
-                  ),
+                    AideaButton(
+                      attached ? '立即继续' : '移除计划',
+                      size: AideaSize.small,
+                      onPressed: () => guard(context, () async {
+                        if (attached && live.requestId == plan.request) {
+                          live.continueTurn();
+                        } else {
+                          await widget.agent.clearPlan(info.id, plan);
+                        }
+                      }),
+                    ),
+                  ],
                   onPressed: () => widget.select(info.id),
                 ),
+                if (touch && attached)
+                  Text('后台可能暂停，退出后不自动重发', style: context.type.caption),
                 if (steps.isNotEmpty)
                   AideaTaskCard(
                     title: '步骤明细',
@@ -280,22 +351,29 @@ class _TasksState extends State<_Tasks> {
               (run.request == plan.request || i == 0 && attached)) {
             continue;
           }
-          final status = i == 0 && active != null
+          final current = i == 0 && live != null && active != null;
+          final runStatus = current
               ? active
               : run.status == AideaTaskStatus.running &&
                     (live == null || live.conversation.status == 'interrupted')
-              ? AideaTaskStatus.failed
+              ? AideaTaskStatus.interrupted
               : run.status;
-          if (!matches(status) ||
-              compact &&
-                  (status == AideaTaskStatus.failed ||
-                      status == AideaTaskStatus.done &&
-                          (groups[status]?.length ?? 0) >= 3)) {
-            continue;
+          final steps = taskSteps(
+            run.tools,
+            current ? live.conversation.status : runStatus.name,
+          );
+          final status = _taskOutcome(runStatus, steps);
+          if (!matches(status)) continue;
+          if (compact) {
+            if (!touch && status == AideaTaskStatus.failed) continue;
+            if (!current &&
+                status != AideaTaskStatus.paused &&
+                (groups[status]?.length ?? 0) >= 3) {
+              continue;
+            }
           }
           void openTask() => widget.select(info.id);
           final confirm = status == AideaTaskStatus.waitingConfirm;
-          final current = i == 0 && live != null && active != null;
           final measured = info.measurements[run.runId];
           final model = switch (measured) {
             {'provider': String provider, 'id': String id} => ModelDescriptor(
@@ -322,13 +400,11 @@ class _TasksState extends State<_Tasks> {
                     model.provider;
 
           final progress = current ? taskProgress(live) : null;
-          final steps = taskSteps(
-            run.tools,
-            current ? live.conversation.status : status.name,
-          );
           final step = steps.lastOrNull?.status == AideaTaskStatus.running
               ? steps.last.title
               : '生成回复';
+          final resumeApproval =
+              status == AideaTaskStatus.paused && run.awaitingApproval;
           final detail = switch (status) {
             AideaTaskStatus.waitingConfirm => toolSummary(
               live!.approvals.first.proposal,
@@ -340,7 +416,11 @@ class _TasksState extends State<_Tasks> {
                   ? step
                   : '$step · ${((progress ?? 0) * 100).round()}%',
             AideaTaskStatus.paused =>
-              live?.pendingQuestion != null ? '等待回答' : step,
+              resumeApproval
+                  ? '继续后重新确认'
+                  : live?.pendingQuestion != null
+                  ? '等待回答'
+                  : step,
             _ => model.name ?? model.id,
           };
           final running =
@@ -357,7 +437,7 @@ class _TasksState extends State<_Tasks> {
             Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                AideaButtonListItem(
+                taskRow(
                   (compact && status != AideaTaskStatus.done) ||
                           run.prompt.isEmpty
                       ? info.title
@@ -368,23 +448,26 @@ class _TasksState extends State<_Tasks> {
                       : status == AideaTaskStatus.running
                       ? '第 ${details.length} 步 · $detail'
                       : '$detail · ${p.basename(info.workspace)}',
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (running || live?.held == true && i == 0)
-                        AideaIconButton(
-                          LucideIcons.clock,
-                          tooltip: '定时继续',
-                          onPressed: () async {
-                            final request = live!.requestId;
-                            final delay = await modal<int>(
-                              context,
-                              Column(
+                  actions: [
+                    if (running || live?.held == true && i == 0)
+                      AideaIconButton(
+                        LucideIcons.clock,
+                        tooltip: '定时继续',
+                        onPressed: () async {
+                          final request = live!.requestId;
+                          final delay = await modal<int>(
+                            context,
+                            SingleChildScrollView(
+                              child: Column(
                                 mainAxisSize: MainAxisSize.min,
                                 spacing: gap,
                                 children: [
                                   const Text('暂停接收模型输出并定时继续'),
-                                  const Text('退出后仅保留计划，不重发请求。已启动的工具会继续执行。'),
+                                  Text(
+                                    touch
+                                        ? '仅在应用运行时继续。后台可能暂停，退出后不重发。已启动的工具会继续执行。'
+                                        : '退出后仅保留计划，不重发请求。已启动的工具会继续执行。',
+                                  ),
                                   for (final n in [1, 5, 15])
                                     AideaButton(
                                       '$n 分钟后继续',
@@ -393,51 +476,61 @@ class _TasksState extends State<_Tasks> {
                                     ),
                                 ],
                               ),
+                            ),
+                          );
+                          if (delay != null &&
+                              context.mounted &&
+                              live.canHold &&
+                              live.requestId == request) {
+                            await guard(
+                              context,
+                              () => widget.agent.schedule(
+                                info.id,
+                                Duration(minutes: delay),
+                              ),
                             );
-                            if (delay != null &&
-                                context.mounted &&
-                                live.canHold &&
-                                live.requestId == request) {
-                              await guard(
-                                context,
-                                () => widget.agent.schedule(
-                                  info.id,
-                                  Duration(minutes: delay),
-                                ),
-                              );
-                            }
-                          },
-                        ),
-                      AideaButton(
-                        confirm
-                            ? '去确认'
-                            : running
-                            ? '暂停'
-                            : paused
-                            ? '继续'
-                            : '查看',
-                        role: confirm
-                            ? AideaButtonRole.primary
-                            : AideaButtonRole.secondary,
-                        size: AideaSize.small,
-                        onPressed: () {
-                          if (running) {
-                            live.hold();
-                          } else if (paused && current && live.held) {
-                            live.continueTurn();
-                          } else if (paused &&
-                              current &&
-                              live.pendingQuestion == null) {
-                            guard(context, () async {
-                              await widget.agent.resume(info.id);
-                            });
-                          } else {
-                            openTask();
                           }
                         },
                       ),
-                    ],
-                  ),
+                    if (touch && current && live.busy)
+                      AideaButton(
+                        '停止',
+                        size: AideaSize.small,
+                        onPressed: () => guard(context, live.cancelAsync),
+                      ),
+                    AideaButton(
+                      confirm
+                          ? '去确认'
+                          : running
+                          ? '暂停'
+                          : resumeApproval
+                          ? '去恢复'
+                          : paused
+                          ? '继续'
+                          : '查看',
+                      role: confirm
+                          ? AideaButtonRole.primary
+                          : AideaButtonRole.secondary,
+                      size: AideaSize.small,
+                      onPressed: () {
+                        if (resumeApproval) {
+                          openTask();
+                        } else if (running) {
+                          live.hold();
+                        } else if (paused && current && live.held) {
+                          live.continueTurn();
+                        } else if (paused &&
+                            current &&
+                            live.pendingQuestion == null) {
+                          guard(context, () async {
+                            await widget.agent.resume(info.id);
+                          });
+                        } else {
+                          openTask();
+                        }
+                      },
+                    ),
+                  ],
                   onPressed: openTask,
                 ),
                 Padding(
@@ -490,6 +583,9 @@ class _TasksState extends State<_Tasks> {
           AideaTaskStatus.paused,
           AideaTaskStatus.queued,
           AideaTaskStatus.failed,
+          AideaTaskStatus.interrupted,
+          AideaTaskStatus.denied,
+          AideaTaskStatus.cancelled,
           AideaTaskStatus.done,
         ])
           if (groups[status] case final rows?)
@@ -554,7 +650,14 @@ class _TasksState extends State<_Tasks> {
                 scrollDirection: Axis.horizontal,
                 child: AideaSegmentedControl<String>(
                   items: {
-                    for (final option in ['全部', '进行中', '需确认', '定时', '已完成'])
+                    for (final option in [
+                      '全部',
+                      '进行中',
+                      '需确认',
+                      '定时',
+                      '已完成',
+                      if (touch) '失败',
+                    ])
                       option: option,
                   },
                   value: filter,
