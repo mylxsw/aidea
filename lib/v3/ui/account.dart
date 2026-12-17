@@ -38,6 +38,25 @@ class _Account extends StatefulWidget {
 class _AccountState extends State<_Account> {
   late final account = widget.app.account;
   bool busy = false, newAccount = false;
+  bool committing = false;
+  bool dismissed = false;
+
+  bool beginCommit() {
+    // A popped route can stay mounted until its exit animation completes.
+    if (!mounted || dismissed || ModalRoute.of(context)?.isCurrent != true) {
+      return false;
+    }
+    setState(() => committing = true);
+    return true;
+  }
+
+  void dismiss({bool byok = false}) {
+    if (committing || dismissed) return;
+    dismissed = true;
+    Navigator.pop(context);
+    if (byok) widget.byok();
+  }
+
   String? error, codeId, recipient;
   AideaAuthMode mode = AideaAuthMode.account;
   List<Widget> rows = [];
@@ -52,7 +71,12 @@ class _AccountState extends State<_Account> {
     } catch (_) {
       error = '操作失败，请检查输入或网络后重试';
     } finally {
-      if (mounted) setState(() => busy = false);
+      if (mounted) {
+        setState(() {
+          busy = false;
+          committing = false;
+        });
+      }
     }
   }
 
@@ -101,12 +125,20 @@ class _AccountState extends State<_Account> {
           verifyCode: value.code,
           inviteCode: value.invite,
         ),
+        beginCommit: beginCommit,
       );
     } else if (value.code.isNotEmpty) {
-      await account.verify(name, codeId!, value.code, inviteCode: value.invite);
+      await account.verify(
+        name,
+        codeId!,
+        value.code,
+        inviteCode: value.invite,
+        beginCommit: beginCommit,
+      );
     } else {
-      await account.login(name, value.password);
+      await account.login(name, value.password, beginCommit: beginCommit);
     }
+    if (!mounted || !committing) return;
     await widget.app.models.refreshCatalog();
     if (mounted && widget.reauth) Navigator.pop(context);
   });
@@ -209,7 +241,15 @@ class _AccountState extends State<_Account> {
     await MacSecretStore.channel.invokeMethod<bool>('legal', page);
   });
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
+  Widget build(BuildContext context) => PopScope(
+    canPop: !committing,
+    onPopInvokedWithResult: (popped, _) {
+      if (popped) dismissed = true;
+    },
+    child: accountContent(),
+  );
+
+  Widget accountContent() => ListenableBuilder(
     listenable: account,
     builder: (context, _) {
       if (!account.signedIn || widget.reauth) {
@@ -232,7 +272,7 @@ class _AccountState extends State<_Account> {
           onTerms: () => legal('terms-user'),
           onPrivacy: () => legal('privacy-policy'),
         );
-        if (widget.reauth) {
+        if (widget.reauth && !context.aidea.touch) {
           return Dialog(
             backgroundColor: Colors.transparent,
             elevation: 0,
@@ -245,7 +285,7 @@ class _AccountState extends State<_Account> {
                     top: gap,
                     right: gap,
                     child: AideaIconButton.close(
-                      onPressed: () => Navigator.pop(context),
+                      onPressed: committing ? null : dismiss,
                     ),
                   ),
                 ],
@@ -254,7 +294,7 @@ class _AccountState extends State<_Account> {
           );
         }
         return Material(
-          color: Colors.transparent,
+          color: context.colors.bgSecondary,
           child: Padding(
             padding: MediaQuery.viewInsetsOf(context),
             child: AideaAuthBackground(
@@ -269,13 +309,13 @@ class _AccountState extends State<_Account> {
                           spacing: gap,
                           children: [
                             card,
-                            AideaButton(
-                              '使用自配模型',
-                              onPressed: () {
-                                Navigator.pop(context);
-                                widget.byok();
-                              },
-                            ),
+                            if (!widget.reauth)
+                              AideaButton(
+                                '使用自配模型',
+                                onPressed: committing
+                                    ? null
+                                    : () => dismiss(byok: true),
+                              ),
                           ],
                         ),
                       ),
@@ -287,7 +327,7 @@ class _AccountState extends State<_Account> {
                         ? AideaSpacing.macWindowControls
                         : gap,
                     child: AideaIconButton.close(
-                      onPressed: () => Navigator.pop(context),
+                      onPressed: committing ? null : dismiss,
                     ),
                   ),
                 ],
@@ -321,7 +361,7 @@ class _AccountState extends State<_Account> {
                       Row(
                         children: [
                           AideaIconButton.close(
-                            onPressed: () => Navigator.pop(context),
+                            onPressed: committing ? null : dismiss,
                           ),
                           const Spacer(),
                           AideaIconButton(
@@ -642,6 +682,8 @@ class _AccountSettingsState extends State<_AccountSettings> {
               verifyCodeId: id,
               verifyCode: code.text.trim(),
             ),
+            beginCommit: () =>
+                mounted && ModalRoute.of(context)?.isCurrent == true,
           );
         } else {
           await account.api.resetPasswordByCodeSignedUser(

@@ -83,8 +83,14 @@ class AccountController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> login(String username, String password) =>
-      authenticate(api.signInWithPassword(username, password));
+  Future<void> login(
+    String username,
+    String password, {
+    bool Function()? beginCommit,
+  }) => authenticate(
+    api.signInWithPassword(username, password),
+    beginCommit: beginCommit,
+  );
   Future<String> sendCode(
     String username, {
     required String verifyType,
@@ -99,6 +105,7 @@ class AccountController extends ChangeNotifier {
     String id,
     String code, {
     String? inviteCode,
+    bool Function()? beginCommit,
   }) => authenticate(
     api.signInOrUp(
       username: username,
@@ -106,12 +113,18 @@ class AccountController extends ChangeNotifier {
       verifyCode: code,
       inviteCode: inviteCode,
     ),
+    beginCommit: beginCommit,
   );
-  Future<void> authenticate(Future<SignInResp> request) async {
+  Future<void> authenticate(
+    Future<SignInResp> request, {
+    bool Function()? beginCommit,
+  }) async {
     final epoch = ++_epoch;
     final result = await request;
     if (epoch != _epoch) return;
     if (result.token.isEmpty) throw const AideaApiException(401, '登录失败');
+    // A dismissed login must never replace the previous keychain entry.
+    if (beginCommit != null && !beginCommit()) return;
     await _store.write(sessionKey, result.token);
     if (epoch != _epoch) return;
     _token = result.token;
