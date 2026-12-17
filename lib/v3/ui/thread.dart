@@ -35,7 +35,7 @@ class _Thread extends StatelessWidget {
     required this.onQuote,
     required this.agent,
     required this.id,
-    required this.account,
+    required this.recharge,
     required this.reauthenticate,
     required this.models,
     required this.start,
@@ -48,7 +48,7 @@ class _Thread extends StatelessWidget {
   final ValueChanged<String> suggest, onQuote;
   final AgentService agent;
   final String id;
-  final VoidCallback account, reauthenticate, start;
+  final VoidCallback recharge, reauthenticate, start;
   final Widget models;
   void openPreview(_Preview target) =>
       onPreview(preview?.reselect(target) ?? target);
@@ -143,44 +143,40 @@ class _Thread extends StatelessWidget {
           if (!session.busy && c.status == 'paused') question(context),
           if (session.capabilityWarning case final warning?)
             AideaCard(child: Text(warning)),
-          if (!session.busy && (error != null || failed != null))
-            AideaCard(
-              child: Column(
-                spacing: gap,
-                children: [
-                  Text(
-                    error ?? '任务失败',
-                    style: context.type.body.copyWith(
-                      color: context.colors.critical,
-                    ),
-                  ),
-                  Wrap(
-                    spacing: gap,
-                    runSpacing: gap,
-                    children: [
-                      if (failed != null)
-                        AideaButton(
-                          '重试',
-                          onPressed: () => guard(context, () async {
-                            await agent.retry(id, expectedRequestId: failed);
-                          }),
-                        ),
-                      if (error?.contains('登录') == true)
-                        AideaButton('登录', onPressed: reauthenticate),
-                      if (error?.contains('智慧果') == true)
-                        AideaButton('去充值', onPressed: account),
-                      if (error?.contains('30 分钟') == true)
-                        AideaButton('新对话', onPressed: start),
-                      models,
-                    ],
-                  ),
-                ],
-              ),
-            ),
           if (!session.busy && ['interrupted', 'cancelled'].contains(c.status))
             const Text('已中断'),
         ];
-        return _MessageList(children);
+        final showFailure = !session.busy && (error != null || failed != null);
+        return LayoutBuilder(
+          builder: (context, box) {
+            final adaptive = showFailure && context.aidea.touch;
+            return _MessageList([
+              ...children,
+              if (showFailure)
+                _FailureCard(
+                  key: ValueKey((failed, error)),
+                  viewport: adaptive ? box.biggest : null,
+                  message: error ?? '任务失败',
+                  actions: [
+                    if (failed != null)
+                      AideaButton(
+                        '重试',
+                        onPressed: () => guard(context, () async {
+                          await agent.retry(id, expectedRequestId: failed);
+                        }),
+                      ),
+                    if (error?.contains('登录') == true)
+                      AideaButton('登录', onPressed: reauthenticate),
+                    if (error?.contains('智慧果') == true)
+                      AideaButton('去充值', onPressed: recharge),
+                    if (error?.contains('30 分钟') == true)
+                      AideaButton('新对话', onPressed: start),
+                    models,
+                  ],
+                ),
+            ], adaptive: adaptive);
+          },
+        );
       },
     );
   }
@@ -908,8 +904,130 @@ class _InspectorState extends State<_Inspector> {
   };
 }
 
+class _FailureCard extends StatefulWidget {
+  const _FailureCard({
+    super.key,
+    required this.viewport,
+    required this.message,
+    required this.actions,
+  });
+  final Size? viewport;
+  final String message;
+  final List<Widget> actions;
+
+  @override
+  State<_FailureCard> createState() => _FailureCardState();
+}
+
+class _FailureCardState extends State<_FailureCard> {
+  double? normalHeight;
+  AideaAppShellState? _shell;
+
+  @override
+  void dispose() {
+    final shell = _shell;
+    if (shell != null) {
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => shell.releaseShortDock(this),
+      );
+    }
+    super.dispose();
+  }
+
+  @override
+  void didUpdateWidget(_FailureCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.viewport?.width != widget.viewport?.width) {
+      normalHeight = null;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final viewport = widget.viewport;
+    final compact = viewport != null && (normalHeight ?? 0) > viewport.height;
+    if (viewport != null) {
+      // Measure after Wrap has laid out the actual actions. Remember the
+      // normal height so keyboard animation cannot flip the layout back.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || widget.viewport != viewport) return;
+        final height = context.size!.height;
+        if (!compact) {
+          normalHeight = height;
+          if (height > viewport.height) setState(() {});
+          return;
+        }
+        // Keep the active text connection, selection and composing range.
+        // The dock can scroll the draft instead of dismissing the keyboard.
+        if (height > viewport.height) {
+          (_shell ??= AideaAppShell.of(context)).requestShortDock(this);
+        }
+      });
+    }
+    final crowded = compact && widget.actions.length > 2;
+    final singleRow =
+        crowded && viewport.height < 2 * context.aidea.metrics.control;
+    final reason = Text(
+      widget.message,
+      style: (singleRow ? context.type.caption : context.type.body).copyWith(
+        color: context.colors.critical,
+      ),
+    );
+    final rowGap = crowded ? 2.0 : AideaSpacing.s1;
+    final actions = Wrap(
+      spacing: crowded ? AideaSpacing.s1 : gap,
+      runSpacing: compact ? rowGap : gap,
+      children: widget.actions,
+    );
+    // Include trailing list space in the measured height on touch screens.
+    if (!compact) {
+      final card = AideaCard(
+        child: Column(spacing: gap, children: [reason, actions]),
+      );
+      return viewport == null
+          ? card
+          : Padding(
+              padding: const EdgeInsets.only(bottom: AideaSpacing.s4),
+              child: card,
+            );
+    }
+    // Spend only the space remaining after a full touch target on insets.
+    final spare = (viewport.height - context.aidea.metrics.control).clamp(
+      0.0,
+      6.0,
+    );
+    return Padding(
+      padding: EdgeInsets.only(bottom: spare / 3),
+      child: AideaCard(
+        padding: EdgeInsets.symmetric(
+          horizontal: crowded ? 8 : 12,
+          vertical: spare / 3,
+        ),
+        child: LayoutBuilder(
+          builder: (context, box) {
+            if (box.maxWidth < 480) {
+              return Column(spacing: rowGap, children: [reason, actions]);
+            }
+            return Row(
+              spacing: crowded ? AideaSpacing.s1 : gap,
+              children: [
+                Expanded(child: reason),
+                ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: box.maxWidth * .6),
+                  child: actions,
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
 class _MessageList extends StatefulWidget {
-  const _MessageList(this.items);
+  const _MessageList(this.items, {required this.adaptive});
+  final bool adaptive;
   final List<Widget> items;
   @override
   State<_MessageList> createState() => _MessageListState();
@@ -918,6 +1036,7 @@ class _MessageList extends StatefulWidget {
 class _MessageListState extends State<_MessageList> {
   final scroll = ScrollController();
   bool follow = true;
+  bool userScrolling = false;
   @override
   void dispose() {
     scroll.dispose();
@@ -940,18 +1059,35 @@ class _MessageListState extends State<_MessageList> {
         }
         return false;
       },
-      child: NotificationListener<ScrollUpdateNotification>(
+      child: NotificationListener<ScrollNotification>(
         onNotification: (event) {
           if (event.depth == 0) {
-            follow = event.metrics.extentAfter < AideaSpacing.s6;
+            // Only user input changes follow mode. Keyboard and picker resizes
+            // can also emit updates while the list is correcting its offset.
+            if ((event is ScrollStartNotification &&
+                    event.dragDetails != null) ||
+                (event is UserScrollNotification &&
+                    event.direction != ScrollDirection.idle)) {
+              userScrolling = true;
+              follow = false;
+            }
+            if (userScrolling &&
+                (event is ScrollEndNotification ||
+                    event is UserScrollNotification ||
+                    event is ScrollUpdateNotification)) {
+              follow = event.metrics.extentAfter <= 0.5;
+              if (event is ScrollEndNotification) userScrolling = false;
+            }
           }
           return false;
         },
         child: ListView.separated(
           controller: scroll,
-          padding: const EdgeInsets.symmetric(
-            horizontal: AideaSpacing.messageInset,
-            vertical: AideaSpacing.s4,
+          padding: EdgeInsets.only(
+            left: AideaSpacing.messageInset,
+            right: AideaSpacing.messageInset,
+            top: AideaSpacing.s4,
+            bottom: widget.adaptive ? 0 : AideaSpacing.s4,
           ),
           itemCount: widget.items.length,
           separatorBuilder: (_, _) => const SizedBox(height: AideaSpacing.s5),

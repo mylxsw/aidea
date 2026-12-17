@@ -114,3 +114,32 @@ class MacSecretStore extends ChangeNotifier implements SecretStore {
     super.dispose();
   }
 }
+
+// Mobile runners never trigger macOS interactive authorization or cache reads.
+class NativeSecretStore implements SecretStore {
+  NativeSecretStore({this.prefix = ''});
+  final String prefix;
+  static const channel = MacSecretStore.channel;
+  Future<String?> _call(String method, String key, [String? value]) async {
+    try {
+      return await channel.invokeMethod<String>(method, {
+        'key': '$prefix$key',
+        'value': value,
+      });
+    } catch (_) {
+      throw StateError('无法访问系统安全存储，请解锁后重试');
+    }
+  }
+
+  @override
+  Future<String?> read(String key) => _call('read', key);
+  @override
+  Future<void> write(String key, String value) async {
+    await _call('write', key, value);
+  }
+
+  @override
+  Future<void> delete(String key, {bool interactive = true}) async {
+    await _call('delete', key);
+  }
+}

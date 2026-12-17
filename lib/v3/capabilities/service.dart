@@ -204,14 +204,35 @@ class TurnCapabilities {
 }
 
 class CapabilityService {
-  CapabilityService(this.settings, this._store, this.home, this.support) {
+  CapabilityService(
+    this.settings,
+    this._store,
+    this.home,
+    this.support, {
+    this.mobile = false,
+  }) {
     _syncConnections();
     settings.addListener(_syncConnections);
   }
   final V3SettingsStore settings;
   final SecretStore _store;
   final Directory home, support;
+  final bool mobile;
+  bool supports(McpType type) => !mobile || type != McpType.stdio;
+
+  void _checkTransport(McpServer server) {
+    if (!supports(server.type)) throw StateError('移动端不支持本地 stdio，请使用远程 MCP');
+  }
+
+  Set<String> get unsupportedTools =>
+      mobile ? const {'run_command', 'run_shell'} : const {};
+  Set<String> get disabledTools => {
+    ...settings.disabledTools,
+    ...unsupportedTools,
+  };
+
   ApprovalMode modeFor(String name) {
+    if (unsupportedTools.contains(name)) return ApprovalMode.deny;
     if (requiresConfirmation(name)) return ApprovalMode.ask;
     if (settings.disabledTools.contains(name)) return ApprovalMode.deny;
     if (settings.approval == ApprovalMode.deny && !readTools.contains(name)) {
@@ -386,7 +407,9 @@ class CapabilityService {
   }
 
   bool _blocked(Directory workspace, McpServer server) =>
-      settings.loginRequired(server.id) || serverFailed(workspace, server);
+      !supports(server.type) ||
+      settings.loginRequired(server.id) ||
+      serverFailed(workspace, server);
 
   List<String> unavailableFor(Directory workspace) => [
     for (final server in settings.servers)
@@ -440,6 +463,7 @@ class CapabilityService {
     String? expectedVersion,
     String? expectedSnapshot,
   }) async {
+    _checkTransport(next);
     next.toJson();
     if (verified != null && verified.result.state != ProbeState.online) {
       throw ArgumentError('未成功连接');
@@ -627,7 +651,7 @@ class CapabilityService {
     Json model,
   ) {
     settings.refresh();
-    final disabled = settings.disabledTools;
+    final disabled = disabledTools;
     final modes = {for (final name in builtInTools) name: modeFor(name)};
     final servers = {for (final s in settings.servers) s.id: s};
     final custom = settings.toolModes.isNotEmpty || servers.isNotEmpty;
@@ -754,6 +778,7 @@ class CapabilityService {
     void Function()? onServerError,
   }) {
     final token = cancellation ?? Cancellation();
+    _checkTransport(server);
     if (_closed || _probes.containsKey(token)) throw StateError('探测不可用');
     return _probes[token] =
         _probe(
