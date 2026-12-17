@@ -41,7 +41,7 @@ Future<HttpServer> startSample(V3AppServices app) async {
       try {
         final body = jsonDecode(await utf8.decoder.bind(request).join());
         final message = body['messages'].last['content'].toString();
-        if (message.contains('失败')) {
+        if (message.contains('失败') || message.toLowerCase() == 'fail') {
           failNext = !failNext;
           if (!failNext) {
             response.statusCode = 400;

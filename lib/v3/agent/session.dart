@@ -114,8 +114,31 @@ class AgentSession extends ChangeNotifier {
     this.currentRoute,
   }) : _workspace = workspace,
        _directory = (lockDirectory ?? dir).resolveSymbolicLinksSync() {
-    _session = DurableSession(dir, store: store, redactJournal: _redact);
+    _session = _openJournal(dir, store, workspace);
   }
+
+  // The CLI session opens an input socket and invokes /bin/chmod. Mobile
+  // receives all input in process. Keep the file journal, workspace binding,
+  // effect checks and redaction, without the desktop control endpoint.
+  DurableSession _openJournal(
+    Directory dir,
+    SessionStore store,
+    Directory root,
+  ) {
+    if (!capabilities.mobile) {
+      return DurableSession(dir, store: store, redactJournal: _redact);
+    }
+    return DurableSession.stored(
+      FileSessionRepository(dir),
+      suppliedWorkspace: root,
+      redactJournal: _redact,
+    );
+  }
+
+  Directory get _journalDirectory {
+    return (_session.repository as FileSessionRepository).directory;
+  }
+
   late DurableSession _session;
   final String Function()? currentWorkspace;
   final SessionRoute Function()? currentRoute;
@@ -137,9 +160,7 @@ class AgentSession extends ChangeNotifier {
             currentWorkspace!() != (expectedWorkspace ?? workspace.path)) {
           throw StateError('工作区已在其他窗口更改，请重新打开对话');
         }
-        final marker = AtomicJson(
-          File('${_session.directory.path}/retry.json'),
-        );
+        final marker = AtomicJson(File('${_journalDirectory.path}/retry.json'));
         try {
           return await action(marker);
         } finally {
@@ -260,11 +281,7 @@ class AgentSession extends ChangeNotifier {
           _recordReplyRouteCommits(previous);
         }
         final (store, directory) = resolve();
-        final next = DurableSession(
-          directory,
-          store: store,
-          redactJournal: _redact,
-        );
+        final next = _openJournal(directory, store, root);
         final previous = _session;
         try {
           final history = await next.read();
@@ -558,7 +575,7 @@ class AgentSession extends ChangeNotifier {
     }
     // The file journal exposes only complete committed rows, including when
     // a different process is in the middle of appending a record.
-    final events = Session.history(_session.directory).toList();
+    final events = Session.history(_journalDirectory).toList();
     if ((currentWorkspace?.call() ?? workspace.path) != expectedWorkspace) {
       return null;
     }

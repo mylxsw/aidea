@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:askaide/v3/agent/session.dart';
 import 'dart:io';
 import 'package:askaide/v3/models/config.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -7,6 +8,58 @@ import 'package:askaide/v3/app/mobile_sample.dart';
 import 'session_test.dart' show reply;
 
 void main() {
+  test(
+    'mobile file journal holds writes for approval and resumes questions',
+    () async {
+      final f = Fixture(mobile: true);
+      await f.start();
+      await f.app.settings.save(model: const ModelDescriptor('aidea', 'chat'));
+      final agent = f.app.agent;
+      final id = await agent.create('任务');
+      final session = await agent.open(id);
+      final pending = Completer<Approval>();
+      session.addListener(() {
+        if (session.approvals.isNotEmpty && !pending.isCompleted) {
+          pending.complete(session.approvals.single);
+        }
+      });
+      var count = 0;
+      f.server.listen((request) async {
+        await request.drain<void>();
+        switch (++count) {
+          case 1:
+            await reply(
+              request.response,
+              tool: 'write_file',
+              args: {'path': 'report.txt', 'content': 'saved'},
+            );
+          case 3:
+            await reply(
+              request.response,
+              tool: 'ask_user',
+              args: {'question': 'continue?', 'allowFreeText': true},
+            );
+          default:
+            await reply(request.response);
+        }
+      });
+      final file = File('${session.workspace.path}/report.txt');
+      final task = agent.send(id, '写入');
+      final item = await pending.future.timeout(const Duration(seconds: 10));
+      expect(file.existsSync(), isFalse);
+      session.decide(item, Decision.once);
+      expect((await task)?.status, 'completed');
+      expect(file.readAsStringSync(), 'saved');
+      final paused = await agent.send(id, '提问');
+      expect(paused?.status, 'paused');
+      await f.app.dispose();
+      await f.boot();
+      final result = await f.app.agent.resume(id, 'yes');
+      expect(result?.turnId, paused?.turnId);
+      expect(result?.answer, 'hello');
+    },
+  );
+
   test('sample provider streams after a controlled failure', () async {
     final f = Fixture(mobile: true);
     await f.start(login: false);
