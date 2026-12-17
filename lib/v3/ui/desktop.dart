@@ -1470,7 +1470,9 @@ class _DesktopState extends State<Desktop> {
                     onQuote: setQuote,
                     agent: agent,
                     id: meta.id,
-                    account: account,
+                    recharge: app.capabilities.mobile
+                        ? () => mobileNotice('移动端充值尚未开放')
+                        : account,
                     reauthenticate: app.capabilities.mobile
                         ? account
                         : () => showAccount(

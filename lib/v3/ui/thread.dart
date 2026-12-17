@@ -35,7 +35,7 @@ class _Thread extends StatelessWidget {
     required this.onQuote,
     required this.agent,
     required this.id,
-    required this.account,
+    required this.recharge,
     required this.reauthenticate,
     required this.models,
     required this.start,
@@ -48,7 +48,7 @@ class _Thread extends StatelessWidget {
   final ValueChanged<String> suggest, onQuote;
   final AgentService agent;
   final String id;
-  final VoidCallback account, reauthenticate, start;
+  final VoidCallback recharge, reauthenticate, start;
   final Widget models;
   void openPreview(_Preview target) =>
       onPreview(preview?.reselect(target) ?? target);
@@ -149,15 +149,13 @@ class _Thread extends StatelessWidget {
         final showFailure = !session.busy && (error != null || failed != null);
         return LayoutBuilder(
           builder: (context, box) {
-            // The keyboard and composer are already excluded from this viewport.
-            final compact =
-                showFailure && context.aidea.touch && box.maxHeight < 150;
+            final adaptive = showFailure && context.aidea.touch;
             return _MessageList([
               ...children,
               if (showFailure)
                 _FailureCard(
                   key: ValueKey((failed, error)),
-                  compact: compact,
+                  viewport: adaptive ? box.biggest : null,
                   message: error ?? '任务失败',
                   actions: [
                     if (failed != null)
@@ -170,13 +168,13 @@ class _Thread extends StatelessWidget {
                     if (error?.contains('登录') == true)
                       AideaButton('登录', onPressed: reauthenticate),
                     if (error?.contains('智慧果') == true)
-                      AideaButton('去充值', onPressed: account),
+                      AideaButton('去充值', onPressed: recharge),
                     if (error?.contains('30 分钟') == true)
                       AideaButton('新对话', onPressed: start),
                     models,
                   ],
                 ),
-            ], compact: compact);
+            ], adaptive: adaptive);
           },
         );
       },
@@ -909,11 +907,11 @@ class _InspectorState extends State<_Inspector> {
 class _FailureCard extends StatefulWidget {
   const _FailureCard({
     super.key,
-    required this.compact,
+    required this.viewport,
     required this.message,
     required this.actions,
   });
-  final bool compact;
+  final Size? viewport;
   final String message;
   final List<Widget> actions;
 
@@ -922,67 +920,114 @@ class _FailureCard extends StatefulWidget {
 }
 
 class _FailureCardState extends State<_FailureCard> {
+  double? normalHeight;
+  bool yieldedFocus = false;
+
   @override
-  void initState() {
-    super.initState();
-    // A narrow split, a long error or larger text can still need multiple rows.
-    // Yield keyboard space once per failure, without blocking later editing.
-    if (widget.compact) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        final viewport = Scrollable.of(context).position.viewportDimension;
-        if (context.size!.height + 4 > viewport) {
-          context
-              .findAncestorStateOfType<_DesktopState>()
-              ?.editorFocus
-              .unfocus();
-        }
-      });
+  void didUpdateWidget(_FailureCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.viewport?.width != widget.viewport?.width) {
+      normalHeight = null;
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final viewport = widget.viewport;
+    final compact = viewport != null && (normalHeight ?? 0) > viewport.height;
+    if (viewport != null) {
+      // Measure after Wrap has laid out the actual actions. Remember the
+      // normal height so keyboard animation cannot flip the layout back.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || widget.viewport != viewport) return;
+        final height = context.size!.height;
+        if (!compact) {
+          normalHeight = height;
+          if (height > viewport.height) setState(() {});
+          return;
+        }
+        // The shell measures its dock after layout. On keyboard reopen the
+        // first frame can still reserve the full-height composer. Only yield
+        // focus once, and only if the compact card still overflows next frame.
+        if (height > viewport.height && !yieldedFocus) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted ||
+                yieldedFocus ||
+                widget.viewport != viewport ||
+                context.size!.height <= viewport.height) {
+              return;
+            }
+            final editor = context
+                .findAncestorStateOfType<_DesktopState>()
+                ?.editorFocus;
+            if (editor != null && editor.hasFocus) {
+              yieldedFocus = true;
+              editor.unfocus();
+            }
+          });
+          WidgetsBinding.instance.ensureVisualUpdate();
+        }
+      });
+    }
+    final crowded = compact && widget.actions.length > 2;
+    final singleRow =
+        crowded && viewport.height < 2 * context.aidea.metrics.control;
     final reason = Text(
       widget.message,
-      style: context.type.body.copyWith(color: context.colors.critical),
+      style: (singleRow ? context.type.caption : context.type.body).copyWith(
+        color: context.colors.critical,
+      ),
     );
+    final rowGap = crowded ? 2.0 : AideaSpacing.s1;
     final actions = Wrap(
-      spacing: gap,
-      runSpacing: gap,
+      spacing: crowded ? AideaSpacing.s1 : gap,
+      runSpacing: compact ? rowGap : gap,
       children: widget.actions,
     );
-    if (!widget.compact) {
-      return AideaCard(
+    // Include trailing list space in the measured height on touch screens.
+    if (!compact) {
+      final card = AideaCard(
         child: Column(spacing: gap, children: [reason, actions]),
       );
+      return viewport == null
+          ? card
+          : Padding(
+              padding: const EdgeInsets.only(bottom: AideaSpacing.s4),
+              child: card,
+            );
     }
-    return AideaCard(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
-      child: LayoutBuilder(
-        builder: (context, box) {
-          if (box.maxWidth < 480) {
-            return Column(spacing: gap, children: [reason, actions]);
-          }
-          return Row(
-            spacing: gap,
-            children: [
-              Expanded(child: reason),
-              ConstrainedBox(
-                constraints: BoxConstraints(maxWidth: box.maxWidth * .6),
-                child: actions,
-              ),
-            ],
-          );
-        },
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 2),
+      child: AideaCard(
+        padding: EdgeInsets.symmetric(
+          horizontal: crowded ? 8 : 12,
+          vertical: 2,
+        ),
+        child: LayoutBuilder(
+          builder: (context, box) {
+            if (box.maxWidth < 480) {
+              return Column(spacing: rowGap, children: [reason, actions]);
+            }
+            return Row(
+              spacing: crowded ? AideaSpacing.s1 : gap,
+              children: [
+                Expanded(child: reason),
+                ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: box.maxWidth * .6),
+                  child: actions,
+                ),
+              ],
+            );
+          },
+        ),
       ),
     );
   }
 }
 
 class _MessageList extends StatefulWidget {
-  const _MessageList(this.items, {required this.compact});
-  final bool compact;
+  const _MessageList(this.items, {required this.adaptive});
+  final bool adaptive;
   final List<Widget> items;
   @override
   State<_MessageList> createState() => _MessageListState();
@@ -1038,9 +1083,11 @@ class _MessageListState extends State<_MessageList> {
         },
         child: ListView.separated(
           controller: scroll,
-          padding: EdgeInsets.symmetric(
-            horizontal: AideaSpacing.messageInset,
-            vertical: widget.compact ? 2 : AideaSpacing.s4,
+          padding: EdgeInsets.only(
+            left: AideaSpacing.messageInset,
+            right: AideaSpacing.messageInset,
+            top: AideaSpacing.s4,
+            bottom: widget.adaptive ? 0 : AideaSpacing.s4,
           ),
           itemCount: widget.items.length,
           separatorBuilder: (_, _) => const SizedBox(height: AideaSpacing.s5),

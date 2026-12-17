@@ -639,12 +639,28 @@ class AideaAppShellState extends State<AideaAppShell> {
     _desktop = wide;
     final side = widget.sidebar != null && wide && _pinned;
     final width = _width.clamp(200.0, math.min(380.0, math.max(200.0, w - 654))).toDouble();
+    // Leave room for a touch action between the toolbar and the measured dock
+    // even in very short landscape windows with the keyboard open.
+    const toolbarInsets = EdgeInsets.fromLTRB(0, 10, 0, 6);
+    final controlRow = t.metrics.control + 6; // Three points of glass padding per side.
+    final trimToolbar =
+        t.touch &&
+        _dockHeight != null &&
+        box.maxHeight - _dockHeight! < 2 * controlRow + toolbarInsets.vertical;
     return TweenAnimationBuilder<double>(
       tween: Tween(end: side ? 1.0 : 0.0),
       duration: t.motion.drawer,
       curve: Curves.easeOutCubic,
-      builder: (context, fraction, _) =>
-          _frame(context, w, wide, compact, width, fraction, t.touch && box.maxHeight < 340),
+      builder: (context, fraction, _) => _frame(
+        context,
+        w,
+        wide,
+        compact,
+        width,
+        fraction,
+        t.touch && box.maxHeight < 340,
+        trimToolbar ? EdgeInsets.zero : toolbarInsets,
+      ),
     );
   }
 
@@ -656,6 +672,7 @@ class AideaAppShellState extends State<AideaAppShell> {
     double width,
     double fraction,
     bool short,
+    EdgeInsets toolbarInsets,
   ) {
     final phone =
         !wide &&
@@ -763,9 +780,9 @@ class AideaAppShellState extends State<AideaAppShell> {
                                       Theme.of(context).platform == TargetPlatform.macOS
                                 ? AideaSpacing.macWindowControls
                                 : 12,
-                            10,
+                            toolbarInsets.top,
                             12,
-                            6,
+                            toolbarInsets.bottom,
                           ),
                           child: Row(
                             spacing: 8,

@@ -1,6 +1,9 @@
 import 'dart:io';
 
 import 'package:aidea_design/aidea_design.dart';
+import 'package:aidea_design/src/foundation/action.dart' show AideaAction;
+import 'package:askaide/v3/app/bootstrap.dart';
+import 'package:askaide/v3/models/config.dart';
 import 'package:askaide/v3/ui/desktop.dart';
 import 'package:askaide/v3/app/mobile_sample.dart';
 import 'package:flutter/material.dart';
@@ -10,7 +13,162 @@ import 'fixture.dart';
 
 class _Loopback extends HttpOverrides {}
 
+void checkButtons(WidgetTester tester, Rect viewport, List<String> labels) {
+  for (final label in labels) {
+    final button = find.widgetWithText(AideaButton, label);
+    final rect = tester.getRect(button);
+    expect(rect.intersect(viewport).height, greaterThanOrEqualTo(44));
+    for (var y = 0; y < 44; y++) {
+      expect(
+        button.hitTestable(at: Alignment(0, (y - 21.5) * 2 / rect.height)),
+        findsOneWidget,
+      );
+    }
+  }
+}
+
 void main() {
+  for (final (code, action) in [(400, '新对话'), (401, '登录'), (402, '去充值')]) {
+    testWidgets('HTTP $code keeps wrapped actions usable after resize', (
+      t,
+    ) async {
+      final f = Fixture(
+        mobile: true,
+        disposeTimeout: const Duration(seconds: 14),
+      );
+      addTearDown(() {
+        services = null;
+        t.view.reset();
+      });
+      t.view.devicePixelRatio = 1;
+      t.view.physicalSize = const Size(320, 640);
+      t.view.padding = const FakeViewPadding(top: 20);
+
+      late String id;
+      var requests = 0;
+      await t.runAsync(() async {
+        await f.start();
+        await f.app.settings.save(
+          model: const ModelDescriptor('aidea', 'chat'),
+        );
+        await f.app.models.refreshCatalog();
+        id = await f.app.agent.create('probe');
+        await f.app.agent.open(id);
+        f.server.listen((r) async {
+          await r.drain<void>();
+          requests++;
+          r.response.statusCode = code;
+          await r.response.close();
+        });
+      });
+      services = Future.value(f.app);
+      await t.runAsync(() => t.pumpWidget(const AideaApp()));
+      Future<void> wait(bool Function() ready) async {
+        for (int i = 0; i < 180 && !ready(); i++) {
+          await t.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 45)),
+          );
+          await t.pump(const Duration(milliseconds: 50));
+        }
+        expect(ready(), isTrue);
+      }
+
+      final field = find.descendant(
+        of: find.byType(AideaComposer),
+        matching: find.byType(EditableText),
+      );
+      await wait(
+        () =>
+            field.evaluate().isNotEmpty &&
+            find.byType(AideaEmptyState).evaluate().isEmpty,
+      );
+      await t.pumpAndSettle();
+      await t.enterText(field, 'test');
+      t.view.viewInsets = const FakeViewPadding(bottom: 252);
+      await t.pumpAndSettle();
+      final send = find.byWidgetPredicate(
+        (w) => w is AideaAction && w.label == '发送',
+      );
+      final session = f.app.agent.loaded(id)!;
+      await t.runAsync(
+        () => HttpOverrides.runWithHttpOverrides(
+          () => t.tap(send.hitTestable()),
+          _Loopback(),
+        ),
+      );
+      await wait(() => session.failedRequestId != null && !session.busy);
+      await t.pumpAndSettle();
+
+      final reason = find.text((session.error ?? session.conversation.error)!);
+      final list = find
+          .ancestor(of: reason, matching: find.byType(ListView))
+          .first;
+      void checkFailure() {
+        final viewport = t.getRect(list);
+        final body = t.getRect(reason);
+        expect(viewport.intersect(body), body);
+        checkButtons(t, viewport, ['重试', action, '切换模型']);
+      }
+
+      checkFailure();
+      t.widget<EditableText>(field).focusNode.unfocus();
+      t.view.resetViewInsets();
+      await t.pumpAndSettle();
+      checkFailure();
+      await t.tap(field);
+      for (final width in [375.0, 360.0, 320.0]) {
+        t.view.physicalSize = Size(width, 640);
+        for (final inset in [240.0, 252.0, 253.0]) {
+          t.view.viewInsets = FakeViewPadding(bottom: inset);
+          await t.pumpAndSettle();
+          checkFailure();
+          expect(t.widget<EditableText>(field).focusNode.hasFocus, isTrue);
+        }
+      }
+      // Extreme landscape leaves less than one control row without
+      // reclaiming the vertical margins around the toolbar.
+      for (final (size, side, inset) in [
+        (const Size(844, 390), 47.0, 208.0),
+        (const Size(667, 375), 47.0, 197.0),
+        (const Size(568, 320), 0.0, 162.0),
+        (const Size(320, 640), 0.0, 260.0),
+      ]) {
+        t.view.physicalSize = size;
+        t.view.padding = FakeViewPadding(
+          left: side,
+          right: side,
+          top: size.width == 320 ? 20 : 0,
+        );
+        t.view.resetViewInsets();
+        await t.pumpAndSettle();
+        t.view.viewInsets = FakeViewPadding(bottom: inset);
+        await t.pumpAndSettle();
+        checkFailure();
+        expect(t.widget<EditableText>(field).focusNode.hasFocus, isTrue);
+      }
+      if (code != 400) {
+        await t.tap(find.widgetWithText(AideaButton, action));
+        await t.pumpAndSettle();
+        expect(
+          find.text(code == 401 ? '移动端登录尚未开放' : '移动端充值尚未开放'),
+          findsOneWidget,
+        );
+        await t.pump(const Duration(seconds: 5));
+        await t.pumpAndSettle();
+      }
+      await t.enterText(field, '继续输入');
+      await t.pumpAndSettle();
+      expect(t.widget<EditableText>(field).controller.text, '继续输入');
+      expect(requests, 1);
+      await t.pumpWidget(const SizedBox());
+      var closed = false;
+      await t.runAsync(() async {
+        f.app.dispose().then((_) => closed = true);
+      });
+      await wait(() => closed);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+  }
+
   testWidgets(
     'landscape failure actions stay tappable and slow drag leaves the tail',
     (tester) async {
@@ -62,17 +220,7 @@ void main() {
       final viewport = tester.getRect(find.byWidget(scroll.widget));
       expect(viewport.contains(tester.getTopLeft(reason)), isTrue);
       expect(viewport.contains(tester.getBottomRight(reason)), isTrue);
-      for (final label in ['重试', '切换模型']) {
-        final button = find.widgetWithText(AideaButton, label);
-        final rect = tester.getRect(button);
-        expect(rect.intersect(viewport).height, greaterThanOrEqualTo(44));
-        for (var y = 0; y < 44; y++) {
-          expect(
-            button.hitTestable(at: Alignment(0, (y - 21.5) * 2 / rect.height)),
-            findsOneWidget,
-          );
-        }
-      }
+      checkButtons(tester, viewport, ['重试', '切换模型']);
       final gesture = await tester.startGesture(tester.getCenter(reason));
       for (var i = 0; i < 16; i++) {
         await gesture.moveBy(const Offset(0, 6));
