@@ -991,6 +991,7 @@ class _MessageList extends StatefulWidget {
 class _MessageListState extends State<_MessageList> {
   final scroll = ScrollController();
   bool follow = true;
+  bool userScrolling = false;
   @override
   void dispose() {
     scroll.dispose();
@@ -1016,12 +1017,21 @@ class _MessageListState extends State<_MessageList> {
       child: NotificationListener<ScrollNotification>(
         onNotification: (event) {
           if (event.depth == 0) {
-            // Never snap a slow drag back to the tail between pointer updates.
-            if (event is ScrollStartNotification && event.dragDetails != null) {
+            // Only user input changes follow mode. Keyboard and picker resizes
+            // can also emit updates while the list is correcting its offset.
+            if ((event is ScrollStartNotification &&
+                    event.dragDetails != null) ||
+                (event is UserScrollNotification &&
+                    event.direction != ScrollDirection.idle)) {
+              userScrolling = true;
               follow = false;
-            } else if (event is ScrollUpdateNotification ||
-                event is ScrollEndNotification) {
-              follow = event.metrics.extentAfter == 0;
+            }
+            if (userScrolling &&
+                (event is ScrollEndNotification ||
+                    event is UserScrollNotification ||
+                    event is ScrollUpdateNotification)) {
+              follow = event.metrics.extentAfter <= 0.5;
+              if (event is ScrollEndNotification) userScrolling = false;
             }
           }
           return false;

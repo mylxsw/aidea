@@ -81,6 +81,17 @@ void main() {
       await gesture.up();
       await tester.pumpAndSettle();
       expect(scroll.position.extentAfter, greaterThan(48));
+      // Return to the tail, then simulate the picker dismissing and restoring
+      // the keyboard. Layout corrections must not opt out of following.
+      await tester.dragFrom(viewport.center, const Offset(0, -240));
+      await tester.pumpAndSettle();
+      expect(scroll.position.extentAfter, lessThan(1));
+      for (final inset in [0.0, 120.0, 208.0]) {
+        tester.view.viewInsets = FakeViewPadding(bottom: inset);
+        await tester.pumpAndSettle();
+        expect(scroll.position.extentAfter, lessThan(1));
+        expect(find.text('切换模型').hitTestable(), findsOneWidget);
+      }
       await tester.pumpWidget(const SizedBox());
       await tester.runAsync(
         () => f.app.dispose().timeout(const Duration(seconds: 8)),

@@ -5,6 +5,7 @@ import 'package:crypto/crypto.dart';
 import 'package:intl/intl.dart';
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter/services.dart';
 import 'package:aidea_design/aidea_design.dart';
 import 'package:flutter_agent_harness/harness.dart' show ThinkingLevel;
