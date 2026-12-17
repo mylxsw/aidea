@@ -192,22 +192,23 @@ class AideaSidebar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = context.aidea;
-    final drawer = _DrawerScope.of(context);
+    final drawer = context.dependOnInheritedWidgetOfExactType<_DrawerScope>();
     final contents = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: 8,
       children: [
         ?header,
+        ?drawer?.tools,
         if (t.touch) child else Expanded(child: SingleChildScrollView(primary: false, child: child)),
         if (footer != null) ...[Divider(height: .5, thickness: .5, color: t.colors.separator), footer!],
       ],
     );
     return AideaGlassSurface(
       tier: AideaGlassTier.thick,
-      radius: drawer
+      radius: drawer != null
           ? const BorderRadius.horizontal(left: Radius.circular(44), right: Radius.circular(28))
           : BorderRadius.circular(t.touch ? 22 : 12),
-      padding: drawer
+      padding: drawer != null
           ? const EdgeInsets.all(12)
           : t.touch
           ? const EdgeInsets.all(10)
@@ -218,10 +219,10 @@ class AideaSidebar extends StatelessWidget {
 }
 
 class _DrawerScope extends InheritedWidget {
-  const _DrawerScope({required super.child});
-  static bool of(BuildContext context) => context.dependOnInheritedWidgetOfExactType<_DrawerScope>() != null;
+  const _DrawerScope({required super.child, this.tools});
+  final Widget? tools;
   @override
-  bool updateShouldNotify(_DrawerScope oldWidget) => false;
+  bool updateShouldNotify(_DrawerScope oldWidget) => tools != oldWidget.tools;
 }
 
 class _Handle extends StatefulWidget {
@@ -382,6 +383,10 @@ class AideaAppShell extends StatefulWidget {
   final double? taskProgress;
   final int taskCount;
 
+  /// Based on the body after Scaffold, keyboard insets and SafeArea have resized it.
+  static bool shortDockOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_DockViewport>()?.short ?? false;
+
   static AideaAppShellState of(BuildContext context) =>
       context.findAncestorStateOfType<AideaAppShellState>()!;
 
@@ -391,6 +396,13 @@ class AideaAppShell extends StatefulWidget {
 
   @override
   AideaAppShellState createState() => AideaAppShellState();
+}
+
+class _DockViewport extends InheritedWidget {
+  const _DockViewport({required this.short, required super.child});
+  final bool short;
+  @override
+  bool updateShouldNotify(_DockViewport oldWidget) => short != oldWidget.short;
 }
 
 class _InspectorVisibility extends InheritedWidget {
@@ -457,9 +469,9 @@ class AideaAppShellState extends State<AideaAppShell> {
 
   // The host may supply the inspector in the same frame as this request.
   void showInspector(bool open) => setState(() {
+    if (open) _drawer = false;
     _split = open && _canSplit;
     _inspecting = open && !_canSplit;
-    if (_inspecting) _drawer = false;
   });
   void closeDrawer() {
     if (_drawer || _inspecting) {
@@ -552,6 +564,22 @@ class AideaAppShellState extends State<AideaAppShell> {
     );
   }
 
+  Widget _taskBadge(AideaThemeData t) => Padding(
+    padding: EdgeInsets.only(top: 1, left: t.metrics.control - 10),
+    child: IgnorePointer(
+      child: Container(
+        constraints: const BoxConstraints(minWidth: 15, minHeight: 15),
+        padding: const EdgeInsets.symmetric(horizontal: 3),
+        decoration: BoxDecoration(color: t.colors.critical, borderRadius: t.radii.pill),
+        child: Text(
+          widget.taskCount > 99 ? '99+' : '${widget.taskCount}',
+          textAlign: TextAlign.center,
+          style: t.typography.control.copyWith(fontSize: 10, height: 1.5, color: t.colors.onAccent),
+        ),
+      ),
+    ),
+  );
+
   Widget _trailingTools(AideaThemeData t, bool split, bool inspect) => TextFieldTapRegion(
     enabled: !split,
     child: Stack(
@@ -596,22 +624,7 @@ class AideaAppShellState extends State<AideaAppShell> {
           ),
         ),
         // Paint above the glass clip, including when the toolbar is a single circle.
-        if (widget.onTasks != null && widget.taskCount > 0)
-          Padding(
-            padding: EdgeInsets.only(top: 1, left: t.metrics.control - 10),
-            child: IgnorePointer(
-              child: Container(
-                constraints: const BoxConstraints(minWidth: 15, minHeight: 15),
-                padding: const EdgeInsets.symmetric(horizontal: 3),
-                decoration: BoxDecoration(color: t.colors.critical, borderRadius: t.radii.pill),
-                child: Text(
-                  widget.taskCount > 99 ? '99+' : '${widget.taskCount}',
-                  textAlign: TextAlign.center,
-                  style: t.typography.control.copyWith(fontSize: 10, height: 1.5, color: t.colors.onAccent),
-                ),
-              ),
-            ),
-          ),
+        if (widget.onTasks != null && widget.taskCount > 0) _taskBadge(t),
       ],
     ),
   );
@@ -630,11 +643,26 @@ class AideaAppShellState extends State<AideaAppShell> {
       tween: Tween(end: side ? 1.0 : 0.0),
       duration: t.motion.drawer,
       curve: Curves.easeOutCubic,
-      builder: (context, fraction, _) => _frame(context, w, wide, compact, width, fraction),
+      builder: (context, fraction, _) =>
+          _frame(context, w, wide, compact, width, fraction, t.touch && box.maxHeight < 340),
     );
   }
 
-  Widget _frame(BuildContext context, double w, bool wide, bool compact, double width, double fraction) {
+  Widget _frame(
+    BuildContext context,
+    double w,
+    bool wide,
+    bool compact,
+    double width,
+    double fraction,
+    bool short,
+  ) {
+    final phone =
+        !wide &&
+        context.aidea.touch &&
+        MediaQuery.sizeOf(context).shortestSide < 600 &&
+        widget.sidebar != null &&
+        widget.onNewConversation != null;
     final t = context.aidea;
     final left = wide ? (width + (widget.sidebarHasToggle ? 16 : 18)) * fraction : 0.0;
     final split = !compact && w - left >= 720;
@@ -683,9 +711,14 @@ class AideaAppShellState extends State<AideaAppShell> {
             child: _measure(
               _dockKey,
               Padding(
-                padding: EdgeInsets.fromLTRB(inset, 8, inset, compact ? 18 : 16),
+                padding: short
+                    ? EdgeInsets.symmetric(horizontal: inset, vertical: 2)
+                    : EdgeInsets.fromLTRB(inset, 8, inset, compact ? 18 : 16),
                 child: Center(
-                  child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 700), child: widget.dock),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 700),
+                    child: _DockViewport(short: short, child: widget.dock!),
+                  ),
                 ),
               ),
             ),
@@ -742,24 +775,31 @@ class AideaAppShellState extends State<AideaAppShell> {
                               if (widget.sidebar != null && !(widget.sidebarHasToggle && wide && _pinned))
                                 TextFieldTapRegion(
                                   enabled: !wide,
-                                  child: AideaFloatingToolbar(
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      spacing: 2,
-                                      children: [
-                                        AideaIconButton(
-                                          LucideIcons.panelLeft,
-                                          tooltip: sidebarOpen ? '收起侧栏' : '打开侧栏',
-                                          onPressed: toggleSidebar,
+                                  child: Stack(
+                                    clipBehavior: Clip.none,
+                                    children: [
+                                      AideaFloatingToolbar(
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          spacing: 2,
+                                          children: [
+                                            AideaIconButton(
+                                              LucideIcons.panelLeft,
+                                              tooltip: sidebarOpen ? '收起侧栏' : '打开侧栏',
+                                              onPressed: toggleSidebar,
+                                            ),
+                                            if (!phone && widget.onNewConversation != null)
+                                              AideaIconButton(
+                                                LucideIcons.squarePen,
+                                                tooltip: '新对话',
+                                                onPressed: widget.onNewConversation,
+                                              ),
+                                          ],
                                         ),
-                                        if (widget.onNewConversation case final start?)
-                                          AideaIconButton(
-                                            LucideIcons.squarePen,
-                                            tooltip: '新对话',
-                                            onPressed: start,
-                                          ),
-                                      ],
-                                    ),
+                                      ),
+                                      if (phone && widget.taskCount > 0)
+                                        Positioned(top: 0, left: 0, child: _taskBadge(t)),
+                                    ],
                                   ),
                                 ),
                               Expanded(
@@ -769,7 +809,15 @@ class AideaAppShellState extends State<AideaAppShell> {
                                     ? AideaFloatingToolbar(child: widget.toolbar!)
                                     : widget.toolbar!,
                               ),
-                              if (inspect || widget.onTasks != null || widget.onMore != null)
+                              if (phone)
+                                AideaFloatingToolbar(
+                                  child: AideaIconButton(
+                                    LucideIcons.squarePen,
+                                    tooltip: '新对话',
+                                    onPressed: widget.onNewConversation,
+                                  ),
+                                )
+                              else if (inspect || widget.onTasks != null || widget.onMore != null)
                                 _trailingTools(t, split, inspect),
                             ],
                           ),
@@ -831,7 +879,15 @@ class AideaAppShellState extends State<AideaAppShell> {
                         onHorizontalDragEnd: (e) {
                           if ((e.primaryVelocity ?? 0) < -100) closeDrawer();
                         },
-                        child: _DrawerScope(child: widget.sidebar!),
+                        child: _DrawerScope(
+                          tools: phone && (inspect || widget.onTasks != null || widget.onMore != null)
+                              ? Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: _trailingTools(t, split, inspect),
+                                )
+                              : null,
+                          child: widget.sidebar!,
+                        ),
                       ),
                     ),
                   ),

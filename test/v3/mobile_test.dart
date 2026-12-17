@@ -38,6 +38,78 @@ void main() {
     await turn.close();
   });
 
+  testWidgets('phone toolbar and multiline input share the visible viewport', (
+    tester,
+  ) async {
+    final f = Fixture(mobile: true);
+    addTearDown(() {
+      services = null;
+      tester.view.reset();
+    });
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 640);
+    const name = 'An intentionally very long model name for narrow phones';
+    await tester.runAsync(() async {
+      await f.start(login: false);
+      await f.app.settings.save(
+        model: const ModelDescriptor('aidea', 'chat', name: name),
+      );
+    });
+    services = Future.value(f.app);
+    await tester.pumpWidget(const AideaApp());
+    await tester.pumpAndSettle();
+    final model = find.byType(AideaModelPickerPill);
+    final drawer = find.byTooltip('打开侧栏');
+    final create = find.byTooltip('新对话');
+    expect(tester.widget<AideaModelPickerPill>(model).model, name);
+    expect(tester.getCenter(model).dx, closeTo(160, 1));
+    expect(tester.getRect(drawer).right, lessThan(tester.getRect(model).left));
+    expect(
+      tester.getRect(create).left,
+      greaterThan(tester.getRect(model).right),
+    );
+    await tester.tap(drawer);
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('更多').hitTestable(), findsOneWidget);
+    expect(find.byTooltip('任务').hitTestable(), findsOneWidget);
+    await tester.tap(find.byTooltip('收起侧栏').hitTestable().last);
+    await tester.pumpAndSettle();
+
+    final input = find.descendant(
+      of: find.byType(AideaComposer),
+      matching: find.byType(EditableText),
+    );
+    await tester.enterText(input, 'water');
+    tester.view.physicalSize = const Size(844, 390);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 208);
+    var draft = 'water';
+    for (final line in ['', 'a', 'b', 'c', 'd', 'e', 'f', 'g']) {
+      if (line.isNotEmpty) draft += '\n$line';
+      await tester.enterText(input, draft);
+      await tester.pumpAndSettle();
+      final field = tester.getRect(input);
+      expect(field.top - tester.getRect(model).bottom, greaterThan(36));
+      expect(
+        tester.getRect(find.byType(AideaComposer)).bottom,
+        lessThanOrEqualTo(182),
+      );
+      final render = tester.state<EditableTextState>(input).renderEditable;
+      final caret = render.getLocalRectForCaret(
+        TextPosition(offset: draft.length),
+      );
+      expect(caret.top, greaterThanOrEqualTo(-1));
+      expect(caret.bottom, lessThanOrEqualTo(render.size.height + 1));
+    }
+    await tester.tap(find.byTooltip('收起键盘'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<EditableText>(input).focusNode.hasFocus, isFalse);
+    tester.view.resetViewInsets();
+    tester.view.physicalSize = const Size(390, 844);
+    await tester.pumpAndSettle();
+    expect(tester.widget<EditableText>(input).controller.text, draft);
+    await tester.pumpWidget(const SizedBox());
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
   testWidgets('mobile shell, drawer back, rotation, keyboard and drafts', (
     tester,
   ) async {

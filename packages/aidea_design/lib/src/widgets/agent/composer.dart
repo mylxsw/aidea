@@ -215,10 +215,47 @@ class _ComposerState extends State<AideaComposer> {
   @override
   Widget build(BuildContext context) {
     final t = context.aidea, c = t.colors, r = BorderRadius.circular(t.radii.composer);
-    final minInputHeight = t.touch ? 46.0 : 42.0;
+    final short = AideaAppShell.shortDockOf(context);
+    final send = ValueListenableBuilder(
+      valueListenable: controller,
+      builder: (context, value, _) {
+        final busy = widget.busy;
+        final enabled = busy ? widget.onStop != null : _canSend(value);
+        return AideaAction(
+          label: busy ? '停止' : '发送',
+          onPressed: enabled ? (busy ? widget.onStop : _send) : null,
+          child: Container(
+            width: t.touch ? 38 : 32,
+            height: t.touch ? 38 : 32,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: !enabled
+                  ? c.fill
+                  : busy
+                  ? c.label
+                  : c.accentFill,
+            ),
+            child: Icon(
+              busy ? LucideIcons.square : LucideIcons.arrowUp,
+              size: 17,
+              color: !enabled
+                  ? c.labelTertiary
+                  : busy
+                  ? c.bg
+                  : c.onAccent,
+            ),
+          ),
+        );
+      },
+    );
+    final minInputHeight = short
+        ? 40.0
+        : t.touch
+        ? 46.0
+        : 42.0;
     final inputStyle = t.typography.body.copyWith(fontSize: t.touch ? 16 : 14, height: 1.5);
     // Keep the full first line tappable and let larger text grow the field.
-    final verticalPadding = (minInputHeight - inputStyle.fontSize! * inputStyle.height!) / 2;
+    final verticalPadding = short ? 2.0 : (minInputHeight - inputStyle.fontSize! * inputStyle.height!) / 2;
     return DragTarget<String>(
       onWillAcceptWithDetails: (_) => widget.onDrop != null,
       onAcceptWithDetails: (d) => widget.onDrop?.call(d.data),
@@ -230,7 +267,9 @@ class _ComposerState extends State<AideaComposer> {
         ),
         child: AideaGlassSurface(
           radius: r,
-          padding: const EdgeInsets.fromLTRB(12, 6, 6, 6),
+          padding: short
+              ? const EdgeInsets.symmetric(horizontal: 6, vertical: 2)
+              : const EdgeInsets.fromLTRB(12, 6, 6, 6),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -276,7 +315,7 @@ class _ComposerState extends State<AideaComposer> {
                     ],
                   ),
                 ),
-              if (widget.quote != null)
+              if (!short && widget.quote != null)
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                   decoration: BoxDecoration(color: c.glassLens, borderRadius: BorderRadius.circular(12)),
@@ -302,32 +341,50 @@ class _ComposerState extends State<AideaComposer> {
                     ],
                   ),
                 ),
-              Focus(
-                canRequestFocus: false,
-                onKeyEvent: _onKey,
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(minHeight: minInputHeight, maxHeight: 168),
-                  child: TextField(
-                    enabled: widget.enabled,
-                    controller: controller,
-                    focusNode: widget.focusNode,
-                    minLines: 1,
-                    maxLines: 6,
-                    style: inputStyle,
-                    decoration: InputDecoration(
-                      visualDensity: VisualDensity.standard,
-                      isDense: true,
-                      border: InputBorder.none,
-                      contentPadding: EdgeInsets.symmetric(horizontal: 4, vertical: verticalPadding),
-                      hintText: widget.placeholder,
-                      hintMaxLines: 1,
-                      hintStyle: inputStyle.copyWith(color: c.labelTertiary),
+              Row(
+                children: [
+                  Expanded(
+                    child: Focus(
+                      canRequestFocus: false,
+                      onKeyEvent: _onKey,
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(minHeight: minInputHeight, maxHeight: 168),
+                        child: TextField(
+                          enabled: widget.enabled,
+                          controller: controller,
+                          focusNode: widget.focusNode,
+                          minLines: 1,
+                          maxLines: short ? 2 : 6,
+                          keyboardType: TextInputType.multiline,
+                          style: inputStyle,
+                          decoration: InputDecoration(
+                            visualDensity: VisualDensity.standard,
+                            isDense: true,
+                            border: InputBorder.none,
+                            contentPadding: EdgeInsets.symmetric(horizontal: 4, vertical: verticalPadding),
+                            hintText: widget.placeholder,
+                            hintMaxLines: 1,
+                            hintStyle: inputStyle.copyWith(color: c.labelTertiary),
+                          ),
+                        ),
+                      ),
                     ),
                   ),
-                ),
+                  if (short) ...[
+                    if (widget.quote != null)
+                      AideaIconButton(LucideIcons.quote, tooltip: '取消引用', onPressed: widget.onClearQuote),
+                    AideaIconButton(
+                      LucideIcons.chevronDown,
+                      tooltip: '收起键盘',
+                      onPressed: () => FocusScope.of(context).unfocus(),
+                    ),
+                    send,
+                  ],
+                ],
               ),
               LayoutBuilder(
                 builder: (context, box) {
+                  if (short) return const SizedBox.shrink();
                   final labels =
                       box.maxWidth >= (t.touch ? 350 : 316) + (widget.onVoice == null ? 0 : 42) &&
                       MediaQuery.textScalerOf(context).scale(14) <= 16;
@@ -431,38 +488,7 @@ class _ComposerState extends State<AideaComposer> {
                             onPressed: widget.onVoice,
                           ),
                         ),
-                      ValueListenableBuilder(
-                        valueListenable: controller,
-                        builder: (context, value, _) {
-                          final busy = widget.busy;
-                          final enabled = busy ? widget.onStop != null : _canSend(value);
-                          return AideaAction(
-                            label: busy ? '停止' : '发送',
-                            onPressed: enabled ? (busy ? widget.onStop : _send) : null,
-                            child: Container(
-                              width: t.touch ? 38 : 32,
-                              height: t.touch ? 38 : 32,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: !enabled
-                                    ? c.fill
-                                    : busy
-                                    ? c.label
-                                    : c.accentFill,
-                              ),
-                              child: Icon(
-                                busy ? LucideIcons.square : LucideIcons.arrowUp,
-                                size: 17,
-                                color: !enabled
-                                    ? c.labelTertiary
-                                    : busy
-                                    ? c.bg
-                                    : c.onAccent,
-                              ),
-                            ),
-                          );
-                        },
-                      ),
+                      send,
                     ],
                   );
                 },

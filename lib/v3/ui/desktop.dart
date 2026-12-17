@@ -1273,6 +1273,11 @@ class _DesktopState extends State<Desktop> {
                     builder: (context, box) {
                       final narrow = box.maxWidth < 640;
                       return Row(
+                        mainAxisAlignment:
+                            app.capabilities.mobile &&
+                                MediaQuery.sizeOf(context).shortestSide < 600
+                            ? MainAxisAlignment.center
+                            : MainAxisAlignment.start,
                         spacing: gap,
                         children: [
                           Flexible(
@@ -1348,17 +1353,19 @@ class _DesktopState extends State<Desktop> {
                           ),
                         ),
                       if (saved != null)
-                        AideaButtonListItem(
-                          '切换草稿',
-                          subtitle: saved.text.isEmpty
-                              ? saved.quote ?? saved.files.join('、')
-                              : saved.text,
-                          leading: const Icon(LucideIcons.arrowUpDown),
-                          value: saved.files.isEmpty
-                              ? null
-                              : '${saved.files.length} 个附件',
-                          disabled: busy,
-                          onPressed: _switchDraft,
+                        _DockExtra(
+                          child: AideaButtonListItem(
+                            '切换草稿',
+                            subtitle: saved.text.isEmpty
+                                ? saved.quote ?? saved.files.join('、')
+                                : saved.text,
+                            leading: const Icon(LucideIcons.arrowUpDown),
+                            value: saved.files.isEmpty
+                                ? null
+                                : '${saved.files.length} 个附件',
+                            disabled: busy,
+                            onPressed: _switchDraft,
+                          ),
                         ),
                       AideaComposer(
                         sendMode: settings.modifierSend
@@ -1434,13 +1441,15 @@ class _DesktopState extends State<Desktop> {
                             ? (anchor) => level(anchor, meta)
                             : null,
                       ),
-                      Padding(
-                        padding: const EdgeInsets.only(top: 2),
-                        child: Text(
-                          'AIdea 也会出错，重要信息请核对',
-                          style: context.type.caption.copyWith(
-                            fontSize: 11,
-                            color: context.colors.labelTertiary,
+                      _DockExtra(
+                        child: Padding(
+                          padding: const EdgeInsets.only(top: 2),
+                          child: Text(
+                            'AIdea 也会出错，重要信息请核对',
+                            style: context.type.caption.copyWith(
+                              fontSize: 11,
+                              color: context.colors.labelTertiary,
+                            ),
                           ),
                         ),
                       ),
@@ -1621,4 +1630,12 @@ class _SessionRowState extends State<_SessionRow> {
       ),
     );
   }
+}
+
+class _DockExtra extends StatelessWidget {
+  const _DockExtra({required this.child});
+  final Widget child;
+  @override
+  Widget build(BuildContext context) =>
+      AideaAppShell.shortDockOf(context) ? const SizedBox.shrink() : child;
 }
