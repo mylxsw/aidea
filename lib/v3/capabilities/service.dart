@@ -648,13 +648,18 @@ class CapabilityService {
   PolicyOptions policy(
     TurnCapabilities local,
     Future<String> Function(Json) decide,
-    Json model,
-  ) {
+    Json model, {
+    Set<String> pendingTools = const {},
+  }) {
     settings.refresh();
     final disabled = disabledTools;
     final modes = {for (final name in builtInTools) name: modeFor(name)};
     final servers = {for (final s in settings.servers) s.id: s};
-    final custom = settings.toolModes.isNotEmpty || servers.isNotEmpty;
+    // A recovered proposal still needs a person, even after switching to auto.
+    final custom =
+        pendingTools.isNotEmpty ||
+        settings.toolModes.isNotEmpty ||
+        servers.isNotEmpty;
     return PolicyOptions(
       model: model,
       privatePaths: [support.path],
@@ -674,6 +679,12 @@ class CapabilityService {
               : ApprovalMode.ask;
         }
         if (mode == ApprovalMode.deny) return Future.value('deny');
+        if (pendingTools.contains(name) || readTools.contains(name)) {
+          return decide({
+            ...proposal,
+            'offers': ['once'],
+          });
+        }
         if (mode == ApprovalMode.auto) return Future.value('once');
         return decide(proposal);
       },
@@ -681,14 +692,19 @@ class CapabilityService {
         // A session grant must not silently override a later settings change.
         gate.grants.removeWhere((rule) {
           final name = rule['tool'];
-          return !settings.offerSessionApproval ||
+          return pendingTools.contains(name) ||
+              !settings.offerSessionApproval ||
               settings.toolModes[name] == 'ask' ||
               name == 'mcp_invoke' ||
               (name is String && name.startsWith('mcp__'));
         });
         for (final name in readTools) {
           final tool = gate.tools[name];
-          if (tool == null || modes[name] != ApprovalMode.ask) continue;
+          if (tool == null ||
+              (modes[name] != ApprovalMode.ask &&
+                  !pendingTools.contains(name))) {
+            continue;
+          }
           gate.tools[name] = Tool(
             tool.execute,
             workspaceRoot: tool.workspaceRoot,
@@ -697,17 +713,16 @@ class CapabilityService {
             meta: tool.meta,
             start: tool.start,
             validate: tool.validate,
-            prepare: (args, ctx) async {
-              if (await decide({
-                    'name': name,
-                    'arguments': args,
-                    'offers': ['once'],
-                  }) !=
-                  'once') {
-                throw ToolFailure('permissionDenied');
-              }
-              await tool.prepare?.call(args, ctx);
-            },
+            prepare: tool.prepare,
+            // The harness journals approval before execution and can recover it.
+            // Keep the canonical read path for underlying path deny rules.
+            discoveryRoles: {gate.role},
+            resolveCapability: (args) => CapabilityResource(
+              'workspace:$name',
+              tool.metaFor(name).version,
+              readPath: gate.resource(name, args)['path'] as String,
+              requiresApproval: true,
+            ),
           );
         }
         gate.tools.removeWhere((name, _) => disabled.contains(name));

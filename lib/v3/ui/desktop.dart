@@ -741,10 +741,12 @@ class _DesktopState extends State<Desktop> {
       if (session!.conversation.status == 'paused') {
         await agent.resumeWithAnswer(id, QuestionAnswer.text(message));
       } else {
+        final conversation = session!.conversation;
         final result = await agent.send(id, message);
         if (mounted &&
             result?.status == 'completed' &&
-            settings.completionAlerts) {
+            settings.completionAlerts &&
+            taskSucceeded(conversation, result!.turnId)) {
           hud.show('任务已完成');
         }
       }

@@ -118,6 +118,7 @@ void main() {
         await t.pump();
       });
       await ui.flush(t, () => find.text('去恢复').evaluate().isNotEmpty);
+      expect(find.text('取消任务'), findsOneWidget);
       expect(f.app.agent.loaded(id), isNull);
       await io(t, () async {
         await t.tap(find.text('查看全部'));
@@ -130,9 +131,11 @@ void main() {
             find.text('去恢复').evaluate().isNotEmpty,
       );
       expect(find.text('失败'), findsOneWidget);
+      expect(find.text('取消任务'), findsOneWidget);
       expect(journal.readAsBytesSync(), checkpoint);
       await io(t, () => t.tap(find.text('去恢复')));
       await ui.flush(t, () => find.text('继续任务').evaluate().isNotEmpty);
+      expect(find.text('取消任务'), findsOneWidget);
       expect(find.text('已中断'), findsNothing);
       expect(artifact.existsSync(), isFalse);
       expect(calls, 1);

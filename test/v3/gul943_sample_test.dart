@@ -58,7 +58,11 @@ void main() {
           action == 'approve' ? Decision.once : Decision.deny,
         );
       }
-      await sending;
+      final result = await sending;
+      expect(
+        taskSucceeded(session.conversation, result!.turnId),
+        action == 'approve',
+      );
       expect(session.approvals, isEmpty);
       expect(file.existsSync(), action == 'approve');
       if (action == 'approve') {
@@ -91,7 +95,8 @@ void main() {
         session.decide(session.approvals.single, Decision.once);
       }
     });
-    await agent.send(id, '/sample-code');
+    final receipt = await agent.send(id, '/sample-code');
+    expect(taskSucceeded(session.conversation, receipt!.turnId), isFalse);
     expect(file.readAsStringSync(), 'original');
     expect(session.conversation.versions('sample.py'), isEmpty);
     final result = session.conversation.timeline.singleWhere(

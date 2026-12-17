@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_agent_harness/harness.dart';
 import 'package:flutter_agent_harness/questions.dart' show questions, wallClock;
 import 'package:flutter_agent_harness/session.dart' show Session;
+import '../capabilities/config.dart' show ApprovalMode;
 import '../capabilities/service.dart';
 import '../models/config.dart';
 import '../models/router.dart';
@@ -201,6 +202,14 @@ class AgentSession extends ChangeNotifier {
     return until != null && !until.isAfter(wallClock()) ? null : q;
   }
 
+  String? _approvalRun;
+  String? get pausedApprovalRun => _approvalRun;
+
+  Future<void> cancelApproval(String runId) async {
+    if (busy || _approvalRun != runId) throw StateError('待审批任务已变更');
+    await cancelAsync();
+  }
+
   bool get acceptsText {
     if (_pause == null) return true;
     final q = pendingQuestion;
@@ -235,6 +244,9 @@ class AgentSession extends ChangeNotifier {
       sequence: history.sequence,
     );
     final pause = history.pause;
+    _approvalRun = pause?['reason'] == 'awaitingApproval'
+        ? pause!['runId'] as String
+        : null;
     _pause = pause == null
         ? null
         : (
@@ -650,7 +662,9 @@ class AgentSession extends ChangeNotifier {
           await _refresh(marker, _official);
           if (target != _pause) throw StateError('暂停目标已变更，请重新确认');
           await _session.cancelPaused(newId());
+          error = null;
           await _refresh(marker, _official);
+          if (!_closed) notifyListeners();
         });
       }
       return;
@@ -743,6 +757,25 @@ class AgentSession extends ChangeNotifier {
           }
           text = previous.text;
         }
+        final pendingTools = <String>{};
+        final pause = history.pause;
+        if (pause != null && pause['reason'] == 'awaitingApproval') {
+          final calls = pause['checkpoint']?['next']?['calls'];
+          if (calls is! List || calls.isEmpty) {
+            throw StateError('审批记录不完整，请取消任务');
+          }
+          for (final call in calls) {
+            pendingTools.add(call['name'] as String);
+          }
+          router.settings.refresh();
+          if (pendingTools.any(
+            (name) =>
+                capabilities.disabledTools.contains(name) ||
+                capabilities.modeFor(name) == ApprovalMode.deny,
+          )) {
+            throw StateError('当前权限不允许恢复，请取消任务或调整权限');
+          }
+        }
         // Preserve the checkpoint and retry marker when the bound model is gone.
         final provider = router.requireAvailable(model);
         if (waiting.cancelled) return null;
@@ -752,6 +785,7 @@ class AgentSession extends ChangeNotifier {
           thinking,
           text,
           history,
+          pendingTools,
           marker,
           answer,
           provider,
@@ -773,6 +807,7 @@ class AgentSession extends ChangeNotifier {
     ThinkingLevel thinking,
     String text,
     Transcript history,
+    Set<String> pendingTools,
     AtomicJson marker,
     QuestionAnswer? answer,
     ModelProviderConfig? provider,
@@ -889,7 +924,7 @@ class AgentSession extends ChangeNotifier {
         policy: capabilities.policy(local, _ask, {
           'provider': model.provider,
           'model': model.id,
-        }),
+        }, pendingTools: pendingTools),
       );
       if (model.official) unawaited(router.account.refresh());
       return result;

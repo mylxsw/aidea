@@ -61,6 +61,17 @@ AideaTaskStatus _taskOutcome(AideaTaskStatus run, List<AideaTaskStep> steps) {
   };
 }
 
+// Match the submit receipt, not whichever conversation is now visible.
+bool taskSucceeded(Conversation conversation, String runId) {
+  final run = _runs(
+    conversation.timeline.where((e) => e.runId == runId).map((e) => e.data),
+  ).lastOrNull;
+  if (run == null || run.status != AideaTaskStatus.done) return false;
+  final steps = taskSteps(run.tools, run.status.name);
+  return _taskOutcome(run.status, steps) == AideaTaskStatus.done &&
+      steps.every((step) => step.status == AideaTaskStatus.done);
+}
+
 String _timelineStatus(AgentSession session) {
   final active = taskStatus(session);
   if (active != null) return active.label;
@@ -491,6 +502,15 @@ class _TasksState extends State<_Tasks> {
                             );
                           }
                         },
+                      ),
+                    if (resumeApproval && run.runId != null)
+                      AideaButton(
+                        '取消任务',
+                        size: AideaSize.small,
+                        onPressed: () => guard(context, () async {
+                          final session = await widget.agent.open(info.id);
+                          await session.cancelApproval(run.runId!);
+                        }),
                       ),
                     if (touch && current && live.busy)
                       AideaButton(

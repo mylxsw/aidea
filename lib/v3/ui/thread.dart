@@ -619,11 +619,24 @@ class _Thread extends StatelessWidget {
   Widget question(BuildContext context) {
     final q = session.pendingQuestion;
     if (q == null) {
-      return AideaButton(
-        '继续任务',
-        onPressed: () => guard(context, () async {
-          await agent.resume(id);
-        }),
+      return Wrap(
+        spacing: gap,
+        runSpacing: gap,
+        children: [
+          AideaButton(
+            '继续任务',
+            onPressed: () => guard(context, () async {
+              await agent.resume(id);
+            }),
+          ),
+          if (session.pausedApprovalRun case final runId?)
+            AideaButton(
+              '取消任务',
+              role: AideaButtonRole.secondary,
+              onPressed: () =>
+                  guard(context, () => session.cancelApproval(runId)),
+            ),
+        ],
       );
     }
     void answer(QuestionAnswer value) => guard(context, () async {
@@ -1151,7 +1164,9 @@ AideaTaskStatus _stepStatus(List<AideaTaskStep> steps) {
 List<AideaTaskStep> taskSteps(Iterable<TimelineEntry> entries, String? status) {
   final latest = <String?, TimelineEntry>{};
   final original = <String?, TimelineEntry>{};
+  final started = <String?>{};
   for (final entry in entries) {
+    if (entry.kind == TimelineKind.toolStarted) started.add(entry.toolCallId);
     original.putIfAbsent(entry.toolCallId, () => entry);
     latest[entry.toolCallId] = entry;
   }
@@ -1167,6 +1182,17 @@ List<AideaTaskStep> taskSteps(Iterable<TimelineEntry> entries, String? status) {
         'answered' ||
         'declined' when e.tool == 'ask_user' => AideaTaskStatus.done,
         null || 'ok' => AideaTaskStatus.done,
+        // Older read prompts threw before toolStarted. Other rejections
+        // (invalid arguments, missing files, etc.) remain genuine errors.
+        'rejected'
+            when result is Map &&
+                result['reason'] == 'permissionDenied' &&
+                !started.contains(e.toolCallId) &&
+                readTools.contains(e.tool) &&
+                e.tool != 'ask_user' =>
+          AideaTaskStatus.denied,
+        'notStarted' when status == 'cancelled' => AideaTaskStatus.cancelled,
+        'notStarted' => AideaTaskStatus.interrupted,
         'denied' => AideaTaskStatus.denied,
         'cancelled' => AideaTaskStatus.cancelled,
         'interrupted' => AideaTaskStatus.interrupted,
@@ -1187,6 +1213,7 @@ List<AideaTaskStep> taskSteps(Iterable<TimelineEntry> entries, String? status) {
     final detail = switch (resultStatus) {
       'skipped' when reason is String && reason.isNotEmpty => '已跳过 · $reason',
       'declined' || 'skipped' => '已跳过',
+      'notStarted' => '未开始 · ${state.label}',
       'conflict' when proposal['name'] == 'write_file' => '文件冲突，未覆盖',
       _ => state.label,
     };
