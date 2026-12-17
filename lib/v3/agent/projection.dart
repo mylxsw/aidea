@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart' show StringCharacters;
 import 'package:flutter_agent_harness/harness.dart';
 import '../models/router.dart';
+import 'retry.dart';
 
 typedef Message = ({String runId, String role, String text});
 typedef Artifact = ({String path, String operation, String summary});
@@ -207,7 +208,9 @@ class Conversation extends ChangeNotifier {
       return;
     }
     _messages.clear();
+    final replaced = replacedInputs(history);
     for (final turn in history.visibleTurns) {
+      if (replaced.contains(turn.runId)) continue;
       _messages.add((runId: turn.runId, role: 'user', text: turn.userMessage));
       if (turn.answer case final answer?) {
         _messages.add((runId: turn.runId, role: 'assistant', text: answer));
@@ -347,6 +350,9 @@ class Conversation extends ChangeNotifier {
           _runTimes[e['runId']] = entry.at!;
         } else if (!restoring) {
           _runTimes.putIfAbsent(e['runId'], DateTime.now);
+        }
+        if (retryParent(e['requestId']) case final parent?) {
+          _messages.removeWhere((m) => m.runId == parent && m.role == 'user');
         }
         _messages.add((runId: e['runId'], role: 'user', text: e['message']));
         _status = 'running';

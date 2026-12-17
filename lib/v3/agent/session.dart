@@ -12,6 +12,7 @@ import '../models/router.dart';
 import '../security/secret_store.dart';
 import '../settings/store.dart';
 import 'projection.dart';
+import 'retry.dart';
 import 'session_lock.dart';
 
 enum Decision { once, session, deny }
@@ -492,7 +493,7 @@ class AgentSession extends ChangeNotifier {
               ...wire.credentialValues,
               router.account.api.sessionToken() ?? '',
             }..remove('');
-            client = wire;
+            client = retryClient(wire, history, regenerating: true);
           }
           var prepared = false;
           Transcript? latest;
@@ -751,11 +752,15 @@ class AgentSession extends ChangeNotifier {
         }
         if (!resume && answer != null) throw StateError('当前没有待回答的问题');
         final previous = _failure;
+        String? retryOf;
         if (retryTarget != null) {
           if (previous == null || previous.requestId != retryTarget) {
             throw StateError('重试目标已变更，请重新选择失败请求');
           }
           text = previous.text;
+          retryOf = previous.stage == FailureStage.failedTurn
+              ? history.starts.keys.last
+              : retryParent(previous.requestId);
         }
         final pendingTools = <String>{};
         final pause = history.pause;
@@ -789,6 +794,7 @@ class AgentSession extends ChangeNotifier {
           marker,
           answer,
           provider,
+          retryOf,
         );
       }, waiting: waiting);
     } on StateError {
@@ -811,13 +817,14 @@ class AgentSession extends ChangeNotifier {
     AtomicJson marker,
     QuestionAnswer? answer,
     ModelProviderConfig? provider,
+    String? retryOf,
   ) async {
     final pause = history.pause;
     final resume = pause != null;
     final previous = _failure;
     final done = _done = Completer<void>();
     final token = _cancel = Cancellation();
-    final request = _request = newId();
+    final request = _request = retryRequestId(retryOf);
     notifyListeners();
     TurnCapabilities? local;
     String? targetRequest;
@@ -901,7 +908,7 @@ class AgentSession extends ChangeNotifier {
         resume ? '' : _redact(text),
         null,
         (_) async => false,
-        client: client,
+        client: retryClient(client, history, parent: retryOf),
         cancel: token,
         onDelta: receive,
         onThinkingDelta: receive,

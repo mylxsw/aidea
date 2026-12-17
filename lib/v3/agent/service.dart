@@ -11,6 +11,7 @@ import '../models/config.dart';
 import '../models/reasoning.dart';
 import '../models/router.dart';
 import '../settings/store.dart';
+import 'retry.dart';
 import 'session.dart';
 import 'session_lock.dart';
 
@@ -148,11 +149,11 @@ class AgentService extends ChangeNotifier {
   // Read only visible replies. Do not open sessions or search deleted revisions.
   Future<List<String>> searchMessages(String id) async {
     final rows = await FileSessionRepository(_journal(id).$2).history();
+    final history = Transcript.fold(rows);
+    final replaced = replacedInputs(history);
     return [
-      for (final turn in Transcript.fold(rows).visibleTurns) ...[
-        turn.userMessage,
-        ?turn.answer,
-      ],
+      for (final turn in history.visibleTurns)
+        if (!replaced.contains(turn.runId)) ...[turn.userMessage, ?turn.answer],
     ];
   }
 
