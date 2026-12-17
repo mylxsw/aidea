@@ -119,6 +119,12 @@ void main() {
         await t.enterText(find.byKey(const ValueKey('password')), 'test-only');
         await press(t, '登录');
         await t.pump();
+        for (var i = 0; i < 50 && !f.submitted; i++) {
+          await t.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 20)),
+          );
+          await t.pump();
+        }
         expect(f.submitted, isTrue);
         if (reauth) {
           t.view.physicalSize = const Size(844, 390);
