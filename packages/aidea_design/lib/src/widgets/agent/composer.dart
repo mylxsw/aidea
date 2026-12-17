@@ -348,7 +348,11 @@ class _ComposerState extends State<AideaComposer> {
                       canRequestFocus: false,
                       onKeyEvent: _onKey,
                       child: ConstrainedBox(
-                        constraints: BoxConstraints(minHeight: minInputHeight, maxHeight: 168),
+                        // In the short dock, scroll within the adjacent controls’ height.
+                        constraints: BoxConstraints(
+                          minHeight: minInputHeight,
+                          maxHeight: short ? t.metrics.control : 168,
+                        ),
                         child: TextField(
                           enabled: widget.enabled,
                           controller: controller,

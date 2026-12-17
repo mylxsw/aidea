@@ -426,6 +426,24 @@ class AideaAppShellState extends State<AideaAppShell> {
   final _bodyKey = GlobalKey(), _dockKey = GlobalKey(), _toolsKey = GlobalKey();
   double? _dockHeight, _toolsHeight;
   bool _measurementPending = false;
+  Size _available = Size.zero;
+  Size? _shortDockSize;
+  Object? _shortDockOwner;
+
+  /// Called after layout when the body cannot fit even its compact content.
+  /// Latch for this window size so the extra room does not undo the request.
+  void requestShortDock(Object owner) {
+    _shortDockOwner = owner;
+    if (_shortDockSize != _available) setState(() => _shortDockSize = _available);
+  }
+
+  void releaseShortDock(Object owner) {
+    if (!mounted || _shortDockOwner != owner) return;
+    setState(() {
+      _shortDockOwner = null;
+      _shortDockSize = null;
+    });
+  }
 
   // Chrome may grow after attachment changes, wrapping or a text scale change.
   // Keep its intrinsic size out of the scrolling child's layout constraints.
@@ -630,6 +648,7 @@ class AideaAppShellState extends State<AideaAppShell> {
   );
 
   Widget _layout(BuildContext context, BoxConstraints box) {
+    _available = box.biggest;
     final w = box.maxWidth;
     final t = context.aidea;
     final view = AideaViewportClass.fromWidth(w);
@@ -658,7 +677,7 @@ class AideaAppShellState extends State<AideaAppShell> {
         compact,
         width,
         fraction,
-        t.touch && box.maxHeight < 340,
+        t.touch && (box.maxHeight < 340 || _shortDockSize == _available),
         trimToolbar ? EdgeInsets.zero : toolbarInsets,
       ),
     );

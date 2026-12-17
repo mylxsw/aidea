@@ -921,7 +921,18 @@ class _FailureCard extends StatefulWidget {
 
 class _FailureCardState extends State<_FailureCard> {
   double? normalHeight;
-  bool yieldedFocus = false;
+  AideaAppShellState? _shell;
+
+  @override
+  void dispose() {
+    final shell = _shell;
+    if (shell != null) {
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => shell.releaseShortDock(this),
+      );
+    }
+    super.dispose();
+  }
 
   @override
   void didUpdateWidget(_FailureCard oldWidget) {
@@ -946,26 +957,10 @@ class _FailureCardState extends State<_FailureCard> {
           if (height > viewport.height) setState(() {});
           return;
         }
-        // The shell measures its dock after layout. On keyboard reopen the
-        // first frame can still reserve the full-height composer. Only yield
-        // focus once, and only if the compact card still overflows next frame.
-        if (height > viewport.height && !yieldedFocus) {
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (!mounted ||
-                yieldedFocus ||
-                widget.viewport != viewport ||
-                context.size!.height <= viewport.height) {
-              return;
-            }
-            final editor = context
-                .findAncestorStateOfType<_DesktopState>()
-                ?.editorFocus;
-            if (editor != null && editor.hasFocus) {
-              yieldedFocus = true;
-              editor.unfocus();
-            }
-          });
-          WidgetsBinding.instance.ensureVisualUpdate();
+        // Keep the active text connection, selection and composing range.
+        // The dock can scroll the draft instead of dismissing the keyboard.
+        if (height > viewport.height) {
+          (_shell ??= AideaAppShell.of(context)).requestShortDock(this);
         }
       });
     }
@@ -996,12 +991,17 @@ class _FailureCardState extends State<_FailureCard> {
               child: card,
             );
     }
+    // Spend only the space remaining after a full touch target on insets.
+    final spare = (viewport.height - context.aidea.metrics.control).clamp(
+      0.0,
+      6.0,
+    );
     return Padding(
-      padding: const EdgeInsets.only(bottom: 2),
+      padding: EdgeInsets.only(bottom: spare / 3),
       child: AideaCard(
         padding: EdgeInsets.symmetric(
           horizontal: crowded ? 8 : 12,
-          vertical: 2,
+          vertical: spare / 3,
         ),
         child: LayoutBuilder(
           builder: (context, box) {

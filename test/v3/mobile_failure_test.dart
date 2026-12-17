@@ -131,7 +131,12 @@ void main() {
         (const Size(844, 390), 47.0, 208.0),
         (const Size(667, 375), 47.0, 197.0),
         (const Size(568, 320), 0.0, 162.0),
+        (const Size(568, 320), 0.0, 167.0),
         (const Size(320, 640), 0.0, 260.0),
+        (const Size(320, 640), 0.0, 270.0),
+        (const Size(320, 640), 0.0, 280.0),
+        (const Size(320, 640), 0.0, 281.0),
+        (const Size(320, 640), 0.0, 252.0),
       ]) {
         t.view.physicalSize = size;
         t.view.padding = FakeViewPadding(
@@ -145,6 +150,26 @@ void main() {
         await t.pumpAndSettle();
         checkFailure();
         expect(t.widget<EditableText>(field).focusNode.hasFocus, isTrue);
+      }
+      // Do not call enterText on the tester here: that would refocus a
+      // detached editor and mask a lost IME connection during wrapping.
+      for (final draft in [
+        '请帮我整理上面的内容并按照时间顺序列出本次讨论的重点以及下一步可以实施的计划',
+        '''第一行
+第二行
+第三行
+第四行''',
+      ]) {
+        for (var i = 1; i <= draft.length; i++) {
+          t.testTextInput.enterText(draft.substring(0, i));
+          await t.pumpAndSettle();
+          final editor = t.widget<EditableText>(field);
+          expect(editor.focusNode.hasFocus, isTrue);
+          expect(t.testTextInput.hasAnyClients, isTrue);
+          expect(editor.controller.text, draft.substring(0, i));
+          expect(editor.controller.selection.extentOffset, i);
+        }
+        checkFailure();
       }
       if (code != 400) {
         await t.tap(find.widgetWithText(AideaButton, action));
