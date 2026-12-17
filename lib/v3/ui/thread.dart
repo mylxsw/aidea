@@ -143,44 +143,42 @@ class _Thread extends StatelessWidget {
           if (!session.busy && c.status == 'paused') question(context),
           if (session.capabilityWarning case final warning?)
             AideaCard(child: Text(warning)),
-          if (!session.busy && (error != null || failed != null))
-            AideaCard(
-              child: Column(
-                spacing: gap,
-                children: [
-                  Text(
-                    error ?? '任务失败',
-                    style: context.type.body.copyWith(
-                      color: context.colors.critical,
-                    ),
-                  ),
-                  Wrap(
-                    spacing: gap,
-                    runSpacing: gap,
-                    children: [
-                      if (failed != null)
-                        AideaButton(
-                          '重试',
-                          onPressed: () => guard(context, () async {
-                            await agent.retry(id, expectedRequestId: failed);
-                          }),
-                        ),
-                      if (error?.contains('登录') == true)
-                        AideaButton('登录', onPressed: reauthenticate),
-                      if (error?.contains('智慧果') == true)
-                        AideaButton('去充值', onPressed: account),
-                      if (error?.contains('30 分钟') == true)
-                        AideaButton('新对话', onPressed: start),
-                      models,
-                    ],
-                  ),
-                ],
-              ),
-            ),
           if (!session.busy && ['interrupted', 'cancelled'].contains(c.status))
             const Text('已中断'),
         ];
-        return _MessageList(children);
+        final showFailure = !session.busy && (error != null || failed != null);
+        return LayoutBuilder(
+          builder: (context, box) {
+            // The keyboard and composer are already excluded from this viewport.
+            final compact =
+                showFailure && context.aidea.touch && box.maxHeight < 150;
+            return _MessageList([
+              ...children,
+              if (showFailure)
+                _FailureCard(
+                  key: ValueKey((failed, error)),
+                  compact: compact,
+                  message: error ?? '任务失败',
+                  actions: [
+                    if (failed != null)
+                      AideaButton(
+                        '重试',
+                        onPressed: () => guard(context, () async {
+                          await agent.retry(id, expectedRequestId: failed);
+                        }),
+                      ),
+                    if (error?.contains('登录') == true)
+                      AideaButton('登录', onPressed: reauthenticate),
+                    if (error?.contains('智慧果') == true)
+                      AideaButton('去充值', onPressed: account),
+                    if (error?.contains('30 分钟') == true)
+                      AideaButton('新对话', onPressed: start),
+                    models,
+                  ],
+                ),
+            ], compact: compact);
+          },
+        );
       },
     );
   }
@@ -908,8 +906,83 @@ class _InspectorState extends State<_Inspector> {
   };
 }
 
+class _FailureCard extends StatefulWidget {
+  const _FailureCard({
+    super.key,
+    required this.compact,
+    required this.message,
+    required this.actions,
+  });
+  final bool compact;
+  final String message;
+  final List<Widget> actions;
+
+  @override
+  State<_FailureCard> createState() => _FailureCardState();
+}
+
+class _FailureCardState extends State<_FailureCard> {
+  @override
+  void initState() {
+    super.initState();
+    // A narrow split, a long error or larger text can still need multiple rows.
+    // Yield keyboard space once per failure, without blocking later editing.
+    if (widget.compact) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final viewport = Scrollable.of(context).position.viewportDimension;
+        if (context.size!.height + 4 > viewport) {
+          context
+              .findAncestorStateOfType<_DesktopState>()
+              ?.editorFocus
+              .unfocus();
+        }
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final reason = Text(
+      widget.message,
+      style: context.type.body.copyWith(color: context.colors.critical),
+    );
+    final actions = Wrap(
+      spacing: gap,
+      runSpacing: gap,
+      children: widget.actions,
+    );
+    if (!widget.compact) {
+      return AideaCard(
+        child: Column(spacing: gap, children: [reason, actions]),
+      );
+    }
+    return AideaCard(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+      child: LayoutBuilder(
+        builder: (context, box) {
+          if (box.maxWidth < 480) {
+            return Column(spacing: gap, children: [reason, actions]);
+          }
+          return Row(
+            spacing: gap,
+            children: [
+              Expanded(child: reason),
+              ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: box.maxWidth * .6),
+                child: actions,
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
 class _MessageList extends StatefulWidget {
-  const _MessageList(this.items);
+  const _MessageList(this.items, {required this.compact});
+  final bool compact;
   final List<Widget> items;
   @override
   State<_MessageList> createState() => _MessageListState();
@@ -940,18 +1013,24 @@ class _MessageListState extends State<_MessageList> {
         }
         return false;
       },
-      child: NotificationListener<ScrollUpdateNotification>(
+      child: NotificationListener<ScrollNotification>(
         onNotification: (event) {
           if (event.depth == 0) {
-            follow = event.metrics.extentAfter < AideaSpacing.s6;
+            // Never snap a slow drag back to the tail between pointer updates.
+            if (event is ScrollStartNotification && event.dragDetails != null) {
+              follow = false;
+            } else if (event is ScrollUpdateNotification ||
+                event is ScrollEndNotification) {
+              follow = event.metrics.extentAfter == 0;
+            }
           }
           return false;
         },
         child: ListView.separated(
           controller: scroll,
-          padding: const EdgeInsets.symmetric(
+          padding: EdgeInsets.symmetric(
             horizontal: AideaSpacing.messageInset,
-            vertical: AideaSpacing.s4,
+            vertical: widget.compact ? 2 : AideaSpacing.s4,
           ),
           itemCount: widget.items.length,
           separatorBuilder: (_, _) => const SizedBox(height: AideaSpacing.s5),
