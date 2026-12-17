@@ -223,10 +223,14 @@ void main() {
         await t.tap(find.widgetWithText(AideaButton, action));
         await t.pumpAndSettle();
         expect(
-          find.text(code == 401 ? '移动端登录尚未开放' : '移动端充值尚未开放'),
+          code == 401
+              ? find.byType(AideaAuthCard)
+              : find.byType(AideaBalanceCard),
           findsOneWidget,
         );
-        await t.pump(const Duration(seconds: 5));
+        await t.binding.handlePopRoute();
+        await t.pumpAndSettle();
+        if (code == 402) await t.binding.handlePopRoute();
         await t.pumpAndSettle();
       }
       await t.enterText(field, '继续输入');

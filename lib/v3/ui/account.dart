@@ -255,45 +255,49 @@ class _AccountState extends State<_Account> {
         }
         return Material(
           color: Colors.transparent,
-          child: AideaAuthBackground(
-            child: Stack(
-              children: [
-                Positioned.fill(
-                  child: Center(
-                    child: SingleChildScrollView(
-                      padding: inset,
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        spacing: gap,
-                        children: [
-                          card,
-                          AideaButton(
-                            '使用自配模型',
-                            onPressed: () {
-                              Navigator.pop(context);
-                              widget.byok();
-                            },
-                          ),
-                        ],
+          child: Padding(
+            padding: MediaQuery.viewInsetsOf(context),
+            child: AideaAuthBackground(
+              child: Stack(
+                children: [
+                  Positioned.fill(
+                    child: Center(
+                      child: SingleChildScrollView(
+                        padding: inset,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          spacing: gap,
+                          children: [
+                            card,
+                            AideaButton(
+                              '使用自配模型',
+                              onPressed: () {
+                                Navigator.pop(context);
+                                widget.byok();
+                              },
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
-                ),
-                Positioned(
-                  top: gap,
-                  left: Theme.of(context).platform == TargetPlatform.macOS
-                      ? AideaSpacing.macWindowControls
-                      : gap,
-                  child: AideaIconButton.close(
-                    onPressed: () => Navigator.pop(context),
+                  Positioned(
+                    top: gap,
+                    left: Theme.of(context).platform == TargetPlatform.macOS
+                        ? AideaSpacing.macWindowControls
+                        : gap,
+                    child: AideaIconButton.close(
+                      onPressed: () => Navigator.pop(context),
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         );
       }
       return Dialog(
+        insetPadding: context.aidea.touch ? inset : null,
         backgroundColor: Colors.transparent,
         elevation: 0,
         child: SizedBox(
@@ -960,6 +964,10 @@ class _AccountSettingsState extends State<_AccountSettings> {
     ],
   );
 
+  Widget _keyActions(List<Widget> children) => context.aidea.touch
+      ? Wrap(spacing: gap, runSpacing: gap, children: children)
+      : Row(spacing: gap, children: children);
+
   Widget systemHeader(String title) => Row(
     spacing: gap,
     children: [
@@ -1288,15 +1296,16 @@ class _AccountSettingsState extends State<_AccountSettings> {
             child: Row(
               spacing: gap,
               children: [
-                SizedBox.square(
-                  dimension: 44,
-                  child: AideaAccountAvatar(
-                    name: user?.displayName(),
-                    image: user?.avatar?.startsWith('https://') == true
-                        ? NetworkImage(user!.avatar!)
-                        : null,
+                if (!context.aidea.touch || action != '修改昵称')
+                  SizedBox.square(
+                    dimension: 44,
+                    child: AideaAccountAvatar(
+                      name: user?.displayName(),
+                      image: user?.avatar?.startsWith('https://') == true
+                          ? NetworkImage(user!.avatar!)
+                          : null,
+                    ),
                   ),
-                ),
                 if (action == '修改昵称') ...[
                   Expanded(
                     child: AideaTextField(
@@ -1492,33 +1501,30 @@ class _AccountSettingsState extends State<_AccountSettings> {
           if (rows.isNotEmpty) AideaGroupedSurface(children: rows),
           if (creating)
             AideaTextField(controller: name, placeholder: 'API Key 名称'),
-          Row(
-            spacing: gap,
-            children: [
+          _keyActions([
+            AideaButton(
+              creating ? '创建 API Key' : '新建 API Key',
+              role: AideaButtonRole.primary,
+              leading: creating ? null : const Icon(LucideIcons.plus),
+              onPressed: loading
+                  ? null
+                  : () => creating
+                        ? guard(context, create)
+                        : setState(() => creating = true),
+            ),
+            if (creating)
               AideaButton(
-                creating ? '创建 API Key' : '新建 API Key',
-                role: AideaButtonRole.primary,
-                leading: creating ? null : const Icon(LucideIcons.plus),
+                '取消',
                 onPressed: loading
                     ? null
-                    : () => creating
-                          ? guard(context, create)
-                          : setState(() => creating = true),
+                    : () => setState(() {
+                        creating = false;
+                        name.clear();
+                      }),
               ),
-              if (creating)
-                AideaButton(
-                  '取消',
-                  onPressed: loading
-                      ? null
-                      : () => setState(() {
-                          creating = false;
-                          name.clear();
-                        }),
-                ),
-              const Spacer(),
-              AideaButton('刷新', onPressed: loading ? null : keys),
-            ],
-          ),
+            if (!context.aidea.touch) const Spacer(),
+            AideaButton('刷新', onPressed: loading ? null : keys),
+          ]),
         ],
         if (loading) const Center(child: AideaProgressRing()),
         if (error != null && (widget.tab != 5 || managing)) Text(error!),

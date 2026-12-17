@@ -551,7 +551,8 @@ class _DesktopState extends State<Desktop> {
       });
   void preferences([int tab = 0]) {
     if (app.capabilities.mobile) {
-      mobileNotice(tab == 1 ? '移动端服务商设置尚未开放' : '移动端设置尚未开放');
+      shell.currentState?.closeDrawer();
+      showTouchPreferences(context, app, tab, info?.workspace);
       return;
     }
     app.settings.refresh();
@@ -564,7 +565,7 @@ class _DesktopState extends State<Desktop> {
   }
 
   void account() {
-    if (app.capabilities.mobile) return mobileNotice('移动端登录尚未开放');
+    if (app.capabilities.mobile) shell.currentState?.closeDrawer();
     if (app.account.signedIn) {
       preferences(5);
     } else {
@@ -1476,16 +1477,15 @@ class _DesktopState extends State<Desktop> {
                     agent: agent,
                     id: meta.id,
                     recharge: app.capabilities.mobile
-                        ? () => mobileNotice('移动端充值尚未开放')
+                        ? () =>
+                              app.account.signedIn ? preferences(6) : account()
                         : account,
-                    reauthenticate: app.capabilities.mobile
-                        ? account
-                        : () => showAccount(
-                            context,
-                            app,
-                            () => preferences(1),
-                            reauth: true,
-                          ),
+                    reauthenticate: () => showAccount(
+                      context,
+                      app,
+                      () => preferences(1),
+                      reauth: true,
+                    ),
                     models: _Models(
                       app,
                       meta,
