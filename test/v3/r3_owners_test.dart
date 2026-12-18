@@ -15,6 +15,7 @@ void main() {
   late String id;
   late V3AppServices first, second;
   late List<String> prompts;
+  late List<List> continuations;
   const model = ModelDescriptor('aidea', 'demo');
   const task = 'Create one new note';
 
@@ -32,9 +33,11 @@ void main() {
     second = f.app;
     addTearDown(second.dispose);
     prompts = [];
+    continuations = [];
     f.server.listen((r) async {
       final body = jsonDecode(await utf8.decoder.bind(r).join());
-      final last = body['messages'].last;
+      final messages = body['messages'] as List;
+      final last = messages.last;
       if (last['role'] == 'user') {
         prompts.add(last['content']);
         await reply(
@@ -42,7 +45,11 @@ void main() {
           tool: 'write_file',
           args: {'path': 'note-${prompts.length}.md', 'content': 'example'},
         );
-      } else if (prompts.length == 1) {
+        return;
+      }
+      // Only the first continuation after a tool receipt fails.
+      continuations.add(messages);
+      if (continuations.length == 1) {
         r.response.statusCode = 400;
         r.response.write('{"error":{"message":"invalid"}}');
         await r.response.close();
@@ -149,6 +156,8 @@ void main() {
 
   test('two concurrent retries of one failure submit only once', () async {
     final a = await failA();
+    expect(prompts, [task]);
+    expect(continuations, hasLength(1));
     expect((await second.agent.open(id)).failedRequestId, a);
     Future<String?> retry(V3AppServices owner) async {
       try {
@@ -160,11 +169,62 @@ void main() {
 
     final results = await Future.wait([retry(first), retry(second)]);
     expect(results, unorderedEquals(['completed', 'rejected']));
-    expect((await first.agent.open(id)).failedRequestId, isNull);
-    expect((await second.agent.open(id)).failedRequestId, isNull);
-    expect(prompts, [task, task]);
-    expect(note(2).readAsStringSync(), 'example');
-    expect(note(3).existsSync(), isFalse);
+    for (final owner in [first, second]) {
+      final s = await owner.agent.open(id);
+      expect(s.failedRequestId, isNull);
+      expect(s.busy, isFalse);
+    }
+    // The retry resumes from the persisted receipt instead of re-asking.
+    expect(prompts, [task]);
+    expect(continuations, hasLength(2));
+    expect(continuations[1], continuations[0]);
+    final wire = continuations.first;
+    expect(wire.map((m) => m['role']), ['user', 'assistant', 'tool']);
+    expect(wire[0]['content'], task);
+    final call = (wire[1]['tool_calls'] as List).single;
+    expect(call['id'], 'call1');
+    expect(call['function']['name'], 'write_file');
+    expect(jsonDecode(call['function']['arguments']), {
+      'path': 'note-1.md',
+      'content': 'example',
+    });
+    expect(wire[2]['tool_call_id'], 'call1');
+
+    final events = await first.agent.taskEvents(id);
+    expect(await second.agent.taskEvents(id), events);
+    List<Map> of(String type) =>
+        events.where((e) => e['type'] == type).cast<Map>().toList();
+    for (final type in ['toolProposed', 'toolStarted', 'toolFinished']) {
+      expect(of(type), hasLength(1), reason: type);
+      expect(of(type).single['providerId'], 'call1');
+      expect(of(type).single['name'], 'write_file');
+      expect(of(type).single['arguments'], {
+        'path': 'note-1.md',
+        'content': 'example',
+      });
+    }
+    // Auto approval without custom tool modes bypasses the prompt.
+    final policy = of('policyEvaluated');
+    expect(policy.map((p) => p['phase']), ['proposal', 'execution']);
+    for (final p in policy) {
+      expect(p['permissionMode'], 'bypassPermissions');
+      expect(p['verdict'], 'allow');
+    }
+    expect(of('approvalRequested'), isEmpty);
+    expect(of('approvalDecided'), isEmpty);
+    final receipt = of('toolFinished').single['result'] as Map;
+    expect(receipt['status'], 'ok');
+    expect(jsonDecode(wire[2]['content']), receipt);
+    final runs = of('runStarted');
+    expect(runs.map((e) => e['message']), [task, task]);
+    expect(runs.last['requestId'], startsWith('retry:'));
+    expect(of('runFinished').map((e) => e['status']), ['failed', 'completed']);
+
+    expect(note(1).readAsStringSync(), 'example');
+    expect(note(2).existsSync(), isFalse);
+    expect(f.work.listSync().map((e) => e.uri.pathSegments.last), [
+      'note-1.md',
+    ]);
   });
 
   test('a newer completed turn invalidates a stale bound retry', () async {
