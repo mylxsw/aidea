@@ -19,6 +19,33 @@ import UIKit
       switch call.method {
       case "appVersion":
         result(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString"))
+      case "legal", "providerKeyHelp", "releases":
+        // Never accept an arbitrary URL or a user-configured provider endpoint.
+        let key = call.arguments as? String ?? ""
+        let address: String?
+        switch call.method {
+        case "legal":
+          address = ["terms-user", "privacy-policy"].contains(key)
+            ? "https://ai.aicode.cc/\(key).html" : nil
+        case "providerKeyHelp":
+          let pages = [
+            "openai": "https://platform.openai.com/api-keys",
+            "anthropic": "https://platform.claude.com/docs/en/get-api-key",
+            "gemini": "https://aistudio.google.com/apikey",
+            "openrouter": "https://openrouter.ai/settings/keys",
+            "deepseek": "https://api-docs.deepseek.com/zh-cn/",
+            "qwen": "https://help.aliyun.com/zh/model-studio/get-api-key",
+            "kimi": "https://platform.moonshot.cn/console/api-keys",
+            "glm": "https://open.bigmodel.cn/usercenter/proj-mgmt/apikeys",
+            "doubao": "https://console.volcengine.com/ark/region:cn-beijing/docs/api-key",
+            "minimax": "https://platform.minimaxi.com/user-center/basic-information/interface-key",
+          ]
+          address = pages[key]
+        default:
+          address = "https://github.com/mylxsw/aidea/releases/latest"
+        }
+        guard let address, let url = URL(string: address) else { return result(false) }
+        UIApplication.shared.open(url, options: [:]) { result($0) }
       case "support":
         result(FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?.path)
       case "read", "write", "delete":

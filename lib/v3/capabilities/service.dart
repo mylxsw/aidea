@@ -414,6 +414,7 @@ class CapabilityService {
   List<String> unavailableFor(Directory workspace) => [
     for (final server in settings.servers)
       if (server.enabled &&
+          supports(server.type) &&
           (_blocked(workspace, server) || _missing.contains(server.id)))
         server.id,
   ];
@@ -430,6 +431,7 @@ class CapabilityService {
   }
 
   Future<void> _checkCredentials(McpServer server) async {
+    if (!supports(server.type)) return;
     final connection = _connections[server.id];
     var missing = false;
     try {
@@ -559,6 +561,7 @@ class CapabilityService {
   }
 
   Future<bool> needsLogin(McpServer server) async {
+    if (!supports(server.type)) return false;
     if (settings.loginRequired(server.id)) return true;
     final version = settings.connectionVersion(server.id);
     for (final key in server.secretEnv) {
