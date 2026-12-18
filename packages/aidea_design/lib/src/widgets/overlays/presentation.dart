@@ -13,7 +13,13 @@ import '../controls/lists.dart';
 import '../controls/indicators.dart';
 
 /// Retain Material dialog focus, insets and barrier behavior for custom glass dialogs.
-Future<T?> showAideaGlassDialog<T>({required BuildContext context, required WidgetBuilder builder}) {
+/// [useSafeArea] false lets a full-bleed panel paint under the system bars;
+/// the panel then has to keep its own content out of them.
+Future<T?> showAideaGlassDialog<T>({
+  required BuildContext context,
+  required WidgetBuilder builder,
+  bool useSafeArea = true,
+}) {
   final navigator = Navigator.of(context, rootNavigator: true);
   return navigator.push(
     _GlassDialogRoute<T>(
@@ -21,12 +27,19 @@ Future<T?> showAideaGlassDialog<T>({required BuildContext context, required Widg
       builder: builder,
       barrierColor: context.colors.scrim,
       themes: InheritedTheme.capture(from: context, to: navigator.context),
+      useSafeArea: useSafeArea,
     ),
   );
 }
 
 class _GlassDialogRoute<T> extends DialogRoute<T> {
-  _GlassDialogRoute({required super.context, required super.builder, super.barrierColor, super.themes});
+  _GlassDialogRoute({
+    required super.context,
+    required super.builder,
+    super.barrierColor,
+    super.themes,
+    super.useSafeArea,
+  });
 
   @override
   Widget buildTransitions(
