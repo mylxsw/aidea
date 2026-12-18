@@ -71,20 +71,23 @@ class _Thread extends StatelessWidget {
           for (final m in messages)
             if (m.role == 'user') m.runId: m.text,
         };
-        final completed = <String?>{
+        final completed = <String>{
           for (final e in timeline)
             if (e.kind == TimelineKind.runFinished &&
-                e.data['status'] == 'completed')
-              e.runId,
+                e.data['status'] == 'completed' &&
+                e.runId != null)
+              c.inputRun(e.runId!),
         };
-        final events = <String?, List<TimelineEntry>>{};
+        final events = <String, List<TimelineEntry>>{};
         for (final e in timeline) {
           if (e.kind == TimelineKind.modelResponded ||
               e.kind == TimelineKind.approvalRequested ||
               e.kind == TimelineKind.approvalDecided ||
               e.kind == TimelineKind.toolStarted ||
               e.kind == TimelineKind.toolFinished) {
-            (events[e.runId] ??= []).add(e);
+            if (e.runId case final run?) {
+              (events[c.inputRun(run)] ??= []).add(e);
+            }
           }
         }
         final children = <Widget>[
@@ -131,8 +134,8 @@ class _Thread extends StatelessWidget {
               answer(
                 context,
                 m,
-                prompts[m.runId],
-                events[m.runId] ?? [],
+                prompts[c.inputRun(m.runId)],
+                events[c.inputRun(m.runId)] ?? [],
                 m == messages.last,
               ),
           for (final a in c.attempts.entries) ...[

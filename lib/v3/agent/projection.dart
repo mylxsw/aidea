@@ -154,7 +154,11 @@ class Conversation extends ChangeNotifier {
   AideaReasoning? levelOf(TimelineEntry e) => _levels[e.attemptId];
   final _thoughts = <String, Thought>{};
   final _runTimes = <String, DateTime>{};
-  DateTime? runTime(String run) => _runTimes[run];
+  // Group activity by the first input without rewriting attempt IDs. Reply
+  // edits and task history still target the attempt that produced the reply.
+  final _inputs = <String, String>{};
+  String inputRun(String run) => _inputs[run] ?? run;
+  DateTime? runTime(String run) => _runTimes[inputRun(run)];
   Duration elapsed(String id) =>
       DateTime.now().difference(_started[id] ?? DateTime.now());
   Thought? thought(TimelineEntry event) => _thoughts[event.attemptId];
@@ -170,7 +174,8 @@ class Conversation extends ChangeNotifier {
 
   bool replyUsedTools(Transcript history, String runId) => history.events.any(
     (e) =>
-        e['runId'] == runId &&
+        e['runId'] is String &&
+        inputRun(e['runId']) == inputRun(runId) &&
         (e['toolCallId'] != null ||
             const {
               'toolStarted',
@@ -208,15 +213,20 @@ class Conversation extends ChangeNotifier {
       return;
     }
     _messages.clear();
-    final replaced = replacedInputs(history);
+
     for (final turn in history.visibleTurns) {
-      if (replaced.contains(turn.runId)) continue;
-      _messages.add((runId: turn.runId, role: 'user', text: turn.userMessage));
+      if (inputRun(turn.runId) == turn.runId) {
+        _messages.add((
+          runId: turn.runId,
+          role: 'user',
+          text: turn.userMessage,
+        ));
+      }
       if (turn.answer case final answer?) {
         _messages.add((runId: turn.runId, role: 'assistant', text: answer));
       }
       if (turn.deleteOperationId case final operation?) {
-        _deletedReplies[turn.runId] = operation;
+        _deletedReplies[inputRun(turn.runId)] = operation;
       }
     }
     for (final event in history.effectiveEvents) {
@@ -261,6 +271,7 @@ class Conversation extends ChangeNotifier {
   void restore(Transcript history, {required bool official}) {
     _messages.clear();
     _timeline.clear();
+    _inputs.clear();
     _started.clear();
     _usage.clear();
     _artifacts.clear();
@@ -352,9 +363,10 @@ class Conversation extends ChangeNotifier {
           _runTimes.putIfAbsent(e['runId'], DateTime.now);
         }
         if (retryParent(e['requestId']) case final parent?) {
-          _messages.removeWhere((m) => m.runId == parent && m.role == 'user');
+          _inputs[e['runId']] = inputRun(parent);
+        } else {
+          _messages.add((runId: e['runId'], role: 'user', text: e['message']));
         }
-        _messages.add((runId: e['runId'], role: 'user', text: e['message']));
         _status = 'running';
         _error = null;
       case 'runResumed':

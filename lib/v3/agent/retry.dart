@@ -13,45 +13,47 @@ String? retryParent(Object? request) {
   ).firstMatch(request)?.group(1);
 }
 
-Set<String> replacedInputs(Transcript history) => {
-  for (final start in history.starts.values)
-    if (retryParent(start['requestId']) case final parent?) parent,
-};
-
-// Keep the complete attempt and tool journal. Only filter the user inputs
-// replaced by retries, including the retry about to be submitted.
+// A retry is a new journal attempt, but its synthetic user input must not
+// move the original question past tool calls already made on its behalf.
 ModelClient retryClient(
   WireClient wire,
   Transcript history, {
-  String? parent,
+  bool retrying = false,
   bool regenerating = false,
 }) {
-  final replaced = replacedInputs(history);
-  if (parent != null) replaced.add(parent);
-  if (replaced.isEmpty) return wire;
   final omit = <int>{};
   var index = 0;
   for (final e in history.effectiveEvents) {
     if (e['type'] != 'runStarted' && e['type'] != 'inputApplied') continue;
-    if (e['type'] == 'runStarted' && replaced.contains(e['runId'])) {
+    if (e['type'] == 'runStarted' && retryParent(e['requestId']) != null) {
       omit.add(regenerating ? index : e['sequence'] as int);
     }
     index++;
   }
-  return _RetryClient(wire, omit, regenerating);
+  if (omit.isEmpty && !retrying) return wire;
+  return RetryClient._(wire, omit, regenerating);
 }
 
-class _RetryClient
+class RetryClient
     implements
         ModelClient,
         ModelInstructions,
         TokenCounter,
         StreamingMode,
         ModelCredentialSource {
-  _RetryClient(this.wire, this.omit, this.regenerating);
+  RetryClient._(this.wire, this.omit, this.regenerating);
   final WireClient wire;
   final Set<int> omit;
   final bool regenerating;
+
+  // The current attempt is appended after the history snapshot. Use the
+  // actual journal sequence so later steering inputs are never suppressed.
+  void observe(Json event) {
+    if (event['type'] == 'runStarted' &&
+        retryParent(event['requestId']) != null) {
+      omit.add(event['sequence'] as int);
+    }
+  }
 
   // ContextPlanner tags user inputs with their journal sequence. Regeneration
   // instead supplies an uncompressed prefix with just role and text.

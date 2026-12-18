@@ -150,10 +150,13 @@ class AgentService extends ChangeNotifier {
   Future<List<String>> searchMessages(String id) async {
     final rows = await FileSessionRepository(_journal(id).$2).history();
     final history = Transcript.fold(rows);
-    final replaced = replacedInputs(history);
+
     return [
-      for (final turn in history.visibleTurns)
-        if (!replaced.contains(turn.runId)) ...[turn.userMessage, ?turn.answer],
+      for (final turn in history.visibleTurns) ...[
+        if (retryParent(history.starts[turn.runId]?['requestId']) == null)
+          turn.userMessage,
+        ?turn.answer,
+      ],
     ];
   }
 

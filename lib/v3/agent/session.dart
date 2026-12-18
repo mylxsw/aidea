@@ -903,16 +903,22 @@ class AgentSession extends ChangeNotifier {
         official: model.official,
         level: effectiveLevel,
       );
+      final modelClient = retryClient(
+        client,
+        history,
+        retrying: retryOf != null,
+      );
       final result = await _session.submit(
         request,
         resume ? '' : _redact(text),
         null,
         (_) async => false,
-        client: retryClient(client, history, parent: retryOf),
+        client: modelClient,
         cancel: token,
         onDelta: receive,
         onThinkingDelta: receive,
         onEvent: (event) {
+          if (modelClient is RetryClient) modelClient.observe(event);
           receive(event);
           // Update progress outside the thread without rebuilding the shell on text deltas.
           if (!_closed &&
