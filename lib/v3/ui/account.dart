@@ -248,6 +248,42 @@ class _AccountState extends State<_Account> {
     child: accountContent(),
   );
 
+  /// Phones keep the form at the top and the alternative at the screen edge.
+  Widget loginBody(Widget card) {
+    final byok = widget.reauth
+        ? null
+        : AideaAuthAlternative(
+            '使用自配模型',
+            onPressed: committing ? null : () => dismiss(byok: true),
+          );
+    if (!context.aidea.touch || MediaQuery.sizeOf(context).width >= 640) {
+      return Center(
+        child: SingleChildScrollView(
+          padding: inset,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            spacing: gap,
+            children: [card, ?byok],
+          ),
+        ),
+      );
+    }
+    return LayoutBuilder(
+      builder: (_, box) => SingleChildScrollView(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: box.maxHeight),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(24, 72, 24, 8),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [card, ?byok],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget accountContent() => ListenableBuilder(
     listenable: account,
     builder: (context, _) {
@@ -297,27 +333,7 @@ class _AccountState extends State<_Account> {
               child: SafeArea(
                 child: Stack(
                   children: [
-                    Positioned.fill(
-                      child: Center(
-                        child: SingleChildScrollView(
-                          padding: inset,
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            spacing: gap,
-                            children: [
-                              card,
-                              if (!widget.reauth)
-                                AideaButton(
-                                  '使用自配模型',
-                                  onPressed: committing
-                                      ? null
-                                      : () => dismiss(byok: true),
-                                ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
+                    Positioned.fill(child: loginBody(card)),
                     Positioned(
                       top: gap,
                       left: Theme.of(context).platform == TargetPlatform.macOS

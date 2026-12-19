@@ -210,18 +210,241 @@ class _AuthState extends State<AideaAuthCard> {
       mainAxisSize: MainAxisSize.min,
       children: [
         ClipRRect(
-          borderRadius: BorderRadius.circular(phone ? 21 : 14),
+          borderRadius: BorderRadius.circular(phone ? 17 : 14),
           child: Image.asset(
             'assets/aidea.webp',
             package: 'aidea_design',
-            width: phone ? 92 : 60,
-            height: phone ? 92 : 60,
+            width: phone ? 72 : 60,
+            height: phone ? 72 : 60,
           ),
         ),
-        const SizedBox(height: 8),
+        SizedBox(height: phone ? 16 : 8),
         Text(title, style: phone ? t.typography.display : t.typography.title.copyWith(fontSize: 22)),
-        const SizedBox(height: 2),
+        SizedBox(height: phone ? 6 : 2),
         Text('对话、做任务，都在这里', style: t.typography.body.copyWith(color: t.colors.labelSecondary)),
+      ],
+    );
+    final form = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 12,
+      children: [
+        if (first && !phone) Padding(padding: const EdgeInsets.only(bottom: 4), child: hero),
+        if (!first)
+          // The chevron, not its touch target, lines up with the fields.
+          Transform.translate(
+            offset: Offset(phone ? -12 : 0, 0),
+            child: Row(
+              children: [
+                AideaIconButton(
+                  LucideIcons.chevronLeft,
+                  tooltip: '返回',
+                  onPressed: () => go(AideaAuthMode.account),
+                ),
+                Expanded(
+                  child: Text(
+                    title,
+                    style: t.typography.heading.copyWith(
+                      fontSize: phone
+                          ? 24
+                          : t.touch
+                          ? 19
+                          : 17,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        if (error ?? widget.error case final message?)
+          Semantics(
+            liveRegion: true,
+            child: Text(message, style: t.typography.caption.copyWith(color: t.colors.critical)),
+          ),
+        if (!verify)
+          AideaTextField(
+            controller: account,
+            enabled: !widget.busy,
+            placeholder: '手机号或邮箱',
+            leading: const Icon(LucideIcons.user),
+            onSubmitted: first ? (_) => submit() : null,
+            onChanged: (_) => setState(() {
+              resetCountdown();
+              code.clear();
+              error = null;
+            }),
+          )
+        else ...[
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(color: t.colors.glassLens, borderRadius: BorderRadius.circular(14)),
+            child: Row(
+              spacing: 8,
+              children: [
+                Expanded(
+                  child: Text(account.text, style: t.typography.control, overflow: TextOverflow.ellipsis),
+                ),
+                link(
+                  '更换',
+                  widget.busy
+                      ? null
+                      : () {
+                          account.clear();
+                          go(AideaAuthMode.account);
+                        },
+                ),
+              ],
+            ),
+          ),
+          if (widget.newAccount)
+            Text('这个账号还没注册，验证后自动创建', style: t.typography.caption)
+          else
+            AideaSegmentedControl(
+              items: const {false: '验证码登录', true: '密码登录'},
+              value: usePassword,
+              style: AideaSegmentStyle.flat,
+              expanded: true,
+              onChanged: (v) => setState(() {
+                if (widget.busy) return;
+                usePassword = v;
+                password.clear();
+                code.clear();
+                error = null;
+              }),
+            ),
+        ],
+        if (needsCode)
+          AideaTextField(
+            key: const ValueKey('code'),
+            controller: code,
+            enabled: !widget.busy,
+            leading: const Icon(LucideIcons.shieldCheck),
+            placeholder: '验证码',
+            onSubmitted: (_) => submit(),
+            trailing: link(
+              seconds == 0 ? '获取验证码' : '$seconds 秒后重发',
+              widget.busy || seconds > 0 ? null : sendCode,
+            ),
+          ),
+        if (needsPassword)
+          AideaTextField(
+            key: const ValueKey('password'),
+            controller: password,
+            enabled: !widget.busy,
+            leading: const Icon(LucideIcons.lockKeyhole),
+            placeholder: verify
+                ? '密码'
+                : signup
+                ? phone
+                      ? '设置密码'
+                      : '设置密码（8–20 位，含字母和数字）'
+                : '新密码',
+            hint: phone && signup ? '8–20 位，含字母和数字' : null,
+            obscureText: true,
+            revealable: true,
+            onSubmitted: (_) => submit(),
+          ),
+        if (signup || verify && widget.newAccount)
+          AideaTextField(
+            controller: invite,
+            enabled: !widget.busy,
+            leading: const Icon(LucideIcons.ticket),
+            placeholder: '邀请码（选填）',
+            onSubmitted: (_) => submit(),
+          ),
+        AideaButton(
+          first
+              ? '继续'
+              : verify
+              ? widget.newAccount
+                    ? '注册并登录'
+                    : '登录'
+              : title,
+          expanded: true,
+          role: AideaButtonRole.primary,
+          loading: widget.busy,
+          onPressed: submit,
+        ),
+        if (phone && first)
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              link('创建账号', () => go(AideaAuthMode.signup)),
+              SizedBox(height: 12, child: VerticalDivider(width: 1, color: t.colors.separator)),
+              link('忘记密码', () => go(AideaAuthMode.reset)),
+            ],
+          )
+        else if (first || verify && usePassword)
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            children: [
+              if (first) link('创建账号', () => go(AideaAuthMode.signup)),
+              link('忘记密码', () => go(AideaAuthMode.reset)),
+            ],
+          ),
+        if (first && (widget.onApple != null || widget.onWechat != null)) ...[
+          Row(
+            children: [
+              const Expanded(child: Divider()),
+              Text('  其它登录方式  ', style: t.typography.caption),
+              const Expanded(child: Divider()),
+            ],
+          ),
+          Wrap(
+            alignment: WrapAlignment.center,
+            spacing: 14,
+            children: [
+              if (widget.onApple != null)
+                social(LucideIcons.apple, '通过 Apple 登录', widget.onApple!, t.colors.label, t.colors.bg),
+              if (widget.onWechat != null)
+                social(
+                  LucideIcons.messagesSquare,
+                  '微信登录',
+                  widget.onWechat!,
+                  t.colors.card,
+                  const Color(0xff07c160),
+                ),
+            ],
+          ),
+        ],
+        if (first || signup)
+          // Line the 18pt box up with the fields, not its larger touch target.
+          Transform.translate(
+            offset: Offset(t.touch ? (18 - t.metrics.control) / 2 : 0, 0),
+            child: Row(
+              children: [
+                AideaCheckbox(
+                  label: '同意协议',
+                  value: agreed,
+                  onChanged: (v) => setState(() {
+                    agreed = v;
+                    error = null;
+                  }),
+                ),
+                SizedBox(width: t.touch ? 0 : 6),
+                Expanded(
+                  child: Wrap(
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 3,
+                    children: [
+                      Text('已阅读并同意', style: t.typography.caption),
+                      AideaAction(
+                        onPressed: widget.onTerms,
+                        child: Text('用户协议', style: t.typography.caption.copyWith(color: t.colors.accentInk)),
+                      ),
+                      Text('和', style: t.typography.caption),
+                      AideaAction(
+                        onPressed: widget.onPrivacy,
+                        child: Text('隐私政策', style: t.typography.caption.copyWith(color: t.colors.accentInk)),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        if (signup) Center(child: link('已有账号？直接登录', widget.busy ? null : () => go(AideaAuthMode.account))),
       ],
     );
     return Center(
@@ -231,246 +454,44 @@ class _AuthState extends State<AideaAuthCard> {
         constraints: const BoxConstraints(maxWidth: 392),
         child: Column(
           mainAxisSize: MainAxisSize.min,
-          spacing: 20,
+          spacing: phone ? 36 : 20,
           children: [
-            if (phone && first)
-              ConstrainedBox(
-                constraints: const BoxConstraints(minHeight: 240),
-                child: Center(child: hero),
+            if (phone && first) hero,
+            if (phone)
+              form
+            else
+              AideaOverlaySurface(
+                tier: AideaGlassTier.thick,
+                radius: BorderRadius.circular(28),
+                padding: const EdgeInsets.fromLTRB(26, 26, 26, 20),
+                child: form,
               ),
-            AideaOverlaySurface(
-              tier: AideaGlassTier.thick,
-              radius: phone
-                  ? const BorderRadius.vertical(top: Radius.circular(38), bottom: Radius.circular(46))
-                  : BorderRadius.circular(28),
-              padding: phone
-                  // The consent row already brings its own touch-target spacing.
-                  ? EdgeInsets.fromLTRB(20, 22, 20, first ? 12 : 26)
-                  : const EdgeInsets.fromLTRB(26, 26, 26, 20),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                spacing: 12,
-                children: [
-                  if (first && !phone) Padding(padding: const EdgeInsets.only(bottom: 4), child: hero),
-                  if (!first)
-                    Row(
-                      children: [
-                        AideaIconButton(
-                          LucideIcons.chevronLeft,
-                          tooltip: '返回',
-                          onPressed: () => go(AideaAuthMode.account),
-                        ),
-                        Expanded(
-                          child: Text(
-                            title,
-                            style: t.typography.heading.copyWith(
-                              fontSize: t.touch ? 19 : 17,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  if (error ?? widget.error case final message?)
-                    Semantics(
-                      liveRegion: true,
-                      child: Text(message, style: t.typography.caption.copyWith(color: t.colors.critical)),
-                    ),
-                  if (!verify)
-                    AideaTextField(
-                      controller: account,
-                      enabled: !widget.busy,
-                      placeholder: '手机号或邮箱',
-                      leading: const Icon(LucideIcons.user),
-                      onSubmitted: first ? (_) => submit() : null,
-                      onChanged: (_) => setState(() {
-                        resetCountdown();
-                        code.clear();
-                        error = null;
-                      }),
-                    )
-                  else ...[
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                      decoration: BoxDecoration(
-                        color: t.colors.glassLens,
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                      child: Row(
-                        spacing: 8,
-                        children: [
-                          Expanded(
-                            child: Text(
-                              account.text,
-                              style: t.typography.control,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                          link(
-                            '更换',
-                            widget.busy
-                                ? null
-                                : () {
-                                    account.clear();
-                                    go(AideaAuthMode.account);
-                                  },
-                          ),
-                        ],
-                      ),
-                    ),
-                    if (widget.newAccount)
-                      Text('这个账号还没注册，验证后自动创建', style: t.typography.caption)
-                    else
-                      AideaSegmentedControl(
-                        items: const {false: '验证码登录', true: '密码登录'},
-                        value: usePassword,
-                        style: AideaSegmentStyle.flat,
-                        expanded: true,
-                        onChanged: (v) => setState(() {
-                          if (widget.busy) return;
-                          usePassword = v;
-                          password.clear();
-                          code.clear();
-                          error = null;
-                        }),
-                      ),
-                  ],
-                  if (needsCode)
-                    AideaTextField(
-                      key: const ValueKey('code'),
-                      controller: code,
-                      enabled: !widget.busy,
-                      leading: const Icon(LucideIcons.shieldCheck),
-                      placeholder: '验证码',
-                      onSubmitted: (_) => submit(),
-                      trailing: link(
-                        seconds == 0 ? '获取验证码' : '$seconds 秒后重发',
-                        widget.busy || seconds > 0 ? null : sendCode,
-                      ),
-                    ),
-                  if (needsPassword)
-                    AideaTextField(
-                      key: const ValueKey('password'),
-                      controller: password,
-                      enabled: !widget.busy,
-                      leading: const Icon(LucideIcons.lockKeyhole),
-                      placeholder: verify
-                          ? '密码'
-                          : signup
-                          ? '设置密码（8–20 位，含字母和数字）'
-                          : '新密码',
-                      obscureText: true,
-                      revealable: true,
-                      onSubmitted: (_) => submit(),
-                    ),
-                  if (signup || verify && widget.newAccount)
-                    AideaTextField(
-                      controller: invite,
-                      enabled: !widget.busy,
-                      leading: const Icon(LucideIcons.ticket),
-                      placeholder: '邀请码（选填）',
-                      onSubmitted: (_) => submit(),
-                    ),
-                  AideaButton(
-                    first
-                        ? '继续'
-                        : verify
-                        ? widget.newAccount
-                              ? '注册并登录'
-                              : '登录'
-                        : title,
-                    expanded: true,
-                    role: AideaButtonRole.primary,
-                    loading: widget.busy,
-                    onPressed: submit,
-                  ),
-                  if (first || verify && usePassword)
-                    Wrap(
-                      alignment: WrapAlignment.spaceBetween,
-                      children: [
-                        if (first) link('创建账号', () => go(AideaAuthMode.signup)),
-                        link('忘记密码', () => go(AideaAuthMode.reset)),
-                      ],
-                    ),
-                  if (first && (widget.onApple != null || widget.onWechat != null)) ...[
-                    Row(
-                      children: [
-                        const Expanded(child: Divider()),
-                        Text('  其它登录方式  ', style: t.typography.caption),
-                        const Expanded(child: Divider()),
-                      ],
-                    ),
-                    Wrap(
-                      alignment: WrapAlignment.center,
-                      spacing: 14,
-                      children: [
-                        if (widget.onApple != null)
-                          social(
-                            LucideIcons.apple,
-                            '通过 Apple 登录',
-                            widget.onApple!,
-                            t.colors.label,
-                            t.colors.bg,
-                          ),
-                        if (widget.onWechat != null)
-                          social(
-                            LucideIcons.messagesSquare,
-                            '微信登录',
-                            widget.onWechat!,
-                            t.colors.card,
-                            const Color(0xff07c160),
-                          ),
-                      ],
-                    ),
-                  ],
-                  if (first || signup)
-                    // Line the 18pt box up with the fields, not its larger touch target.
-                    Transform.translate(
-                      offset: Offset(t.touch ? (18 - t.metrics.control) / 2 : 0, 0),
-                      child: Row(
-                        children: [
-                          AideaCheckbox(
-                            label: '同意协议',
-                            value: agreed,
-                            onChanged: (v) => setState(() {
-                              agreed = v;
-                              error = null;
-                            }),
-                          ),
-                          SizedBox(width: t.touch ? 0 : 6),
-                          Expanded(
-                            child: Wrap(
-                              crossAxisAlignment: WrapCrossAlignment.center,
-                              spacing: 3,
-                              children: [
-                                Text('已阅读并同意', style: t.typography.caption),
-                                AideaAction(
-                                  onPressed: widget.onTerms,
-                                  child: Text(
-                                    '用户协议',
-                                    style: t.typography.caption.copyWith(color: t.colors.accentInk),
-                                  ),
-                                ),
-                                Text('和', style: t.typography.caption),
-                                AideaAction(
-                                  onPressed: widget.onPrivacy,
-                                  child: Text(
-                                    '隐私政策',
-                                    style: t.typography.caption.copyWith(color: t.colors.accentInk),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  if (signup)
-                    Center(child: link('已有账号？直接登录', widget.busy ? null : () => go(AideaAuthMode.account))),
-                ],
-              ),
-            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// A way past sign-in. A quiet text link, so it never competes with the form.
+class AideaAuthAlternative extends StatelessWidget {
+  const AideaAuthAlternative(this.label, {super.key, required this.onPressed});
+  final String label;
+  final VoidCallback? onPressed;
+  @override
+  Widget build(BuildContext context) {
+    final t = context.aidea, color = t.colors.labelSecondary;
+    return AideaAction(
+      onPressed: onPressed,
+      disabled: onPressed == null,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          spacing: 2,
+          children: [
+            Text(label, style: t.typography.caption.copyWith(color: color)),
+            Icon(LucideIcons.chevronRight, size: 14, color: color),
           ],
         ),
       ),
@@ -484,6 +505,8 @@ class AideaAuthBackground extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
+    // A phone screen is all background: one quiet glow behind the brand.
+    final phone = context.aidea.touch && MediaQuery.sizeOf(context).width < 640;
     return ColoredBox(
       color: context.colors.bgSecondary,
       child: LayoutBuilder(
@@ -491,20 +514,34 @@ class AideaAuthBackground extends StatelessWidget {
           fit: StackFit.expand,
           children: [
             for (final (center, w, h, color) in [
-              (
-                const Alignment(-.64, -.76),
-                520,
-                380,
-                dark ? const Color(0x38ff8c3c) : const Color(0x6bffb05c),
-              ),
-              (
-                const Alignment(.76, -.56),
-                460,
-                400,
-                dark ? const Color(0x24ff468c) : const Color(0x38ff5ea0),
-              ),
-              (const Alignment(.4, .84), 520, 420, dark ? const Color(0x293c8cff) : const Color(0x385cb6ff)),
-              if (!dark) (const Alignment(-.84, .76), 420, 360, const Color(0x4dffd65a)),
+              if (phone)
+                (
+                  const Alignment(0, -.62),
+                  520,
+                  380,
+                  dark ? const Color(0x24ff8c3c) : const Color(0x40ffb05c),
+                ),
+              if (!phone) ...[
+                (
+                  const Alignment(-.64, -.76),
+                  520,
+                  380,
+                  dark ? const Color(0x38ff8c3c) : const Color(0x6bffb05c),
+                ),
+                (
+                  const Alignment(.76, -.56),
+                  460,
+                  400,
+                  dark ? const Color(0x24ff468c) : const Color(0x38ff5ea0),
+                ),
+                (
+                  const Alignment(.4, .84),
+                  520,
+                  420,
+                  dark ? const Color(0x293c8cff) : const Color(0x385cb6ff),
+                ),
+                if (!dark) (const Alignment(-.84, .76), 420, 360, const Color(0x4dffd65a)),
+              ],
             ])
               Positioned.fromRect(
                 rect: Rect.fromCenter(center: center.alongSize(box.biggest), width: h * 2.0, height: h * 2.0),

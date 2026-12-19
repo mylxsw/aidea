@@ -193,12 +193,13 @@ class AideaSidebar extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = context.aidea;
     final drawer = context.dependOnInheritedWidgetOfExactType<_DrawerScope>();
+    // The footer stays at the bottom while the list scrolls above it.
     final contents = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: 8,
       children: [
         ?header,
-        if (t.touch) child else Expanded(child: SingleChildScrollView(primary: false, child: child)),
+        Expanded(child: SingleChildScrollView(primary: false, child: child)),
         if (footer != null) ...[Divider(height: .5, thickness: .5, color: t.colors.separator), footer!],
       ],
     );
@@ -215,7 +216,19 @@ class AideaSidebar extends StatelessWidget {
           : t.touch
           ? const EdgeInsets.all(10)
           : const EdgeInsets.fromLTRB(8, 0, 8, 8),
-      child: t.touch ? SingleChildScrollView(primary: false, child: contents) : contents,
+      child: t.touch
+          // Too short for header and footer (landscape, keyboard): scroll it
+          // all. The tree stays the same so the search field keeps its focus.
+          ? LayoutBuilder(
+              builder: (context, box) => SingleChildScrollView(
+                primary: false,
+                child: SizedBox(
+                  height: math.max(box.maxHeight, MediaQuery.textScalerOf(context).scale(360)),
+                  child: contents,
+                ),
+              ),
+            )
+          : contents,
     );
   }
 }

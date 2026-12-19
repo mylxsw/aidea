@@ -65,8 +65,10 @@ void main() {
     (t) async {
       final f = Fixture(mobile: true);
       await io(t, () => f.start(login: false));
-      await t.binding.setSurfaceSize(const Size(375, 812));
-      addTearDown(() => t.binding.setSurfaceSize(null));
+      // The view, not just the surface, so layout sees a phone-width screen.
+      t.view.devicePixelRatio = 1;
+      t.view.physicalSize = const Size(375, 812);
+      addTearDown(t.view.reset);
       await t.pumpWidget(
         MaterialApp(
           theme: const AideaThemeData(
@@ -85,6 +87,9 @@ void main() {
         expect(shell.drawerOpen, isFalse);
         if (login) {
           expect(find.byType(AideaAuthCard), findsOneWidget);
+          // A quiet link at the foot of the page, not a second button.
+          expect(find.widgetWithText(AideaButton, '使用自配模型'), findsNothing);
+          expect(t.getRect(find.text('使用自配模型')).bottom, greaterThan(812 - 40));
           await tap(t, '使用自配模型');
           expect(find.text('添加服务商'), findsOneWidget);
           await back(t);
