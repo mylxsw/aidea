@@ -90,6 +90,13 @@ void main() {
           // A quiet link at the foot of the page, not a second button.
           expect(find.widgetWithText(AideaButton, '使用自配模型'), findsNothing);
           expect(t.getRect(find.text('使用自配模型')).bottom, greaterThan(812 - 40));
+          // Only the first step closes; later steps go back instead.
+          expect(find.byTooltip('关闭'), findsOneWidget);
+          await tap(t, '创建账号');
+          expect(find.byTooltip('关闭'), findsNothing);
+          await t.tap(find.byTooltip('返回'));
+          await t.pumpAndSettle();
+          expect(find.byTooltip('关闭'), findsOneWidget);
           await tap(t, '使用自配模型');
           expect(find.text('添加服务商'), findsOneWidget);
           await back(t);

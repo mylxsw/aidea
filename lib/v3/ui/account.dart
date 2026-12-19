@@ -248,6 +248,11 @@ class _AccountState extends State<_Account> {
     child: accountContent(),
   );
 
+  /// Later steps have their own back button; closing belongs to the first one.
+  /// Back is locked while a request is pending, so closing returns as the way out.
+  bool get firstStep => mode == AideaAuthMode.account;
+  bool get showClose => firstStep || busy;
+
   /// Phones keep the form at the top and the alternative at the screen edge.
   Widget loginBody(Widget card) {
     final byok = widget.reauth
@@ -273,7 +278,8 @@ class _AccountState extends State<_Account> {
         child: ConstrainedBox(
           constraints: BoxConstraints(minHeight: box.maxHeight),
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(24, 72, 24, 8),
+            // Without the close button the back row takes its place at the top.
+            padding: EdgeInsets.fromLTRB(24, firstStep ? 72 : gap, 24, 8),
             child: Column(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [card, ?byok],
@@ -313,13 +319,14 @@ class _AccountState extends State<_Account> {
               child: Stack(
                 children: [
                   card,
-                  Positioned(
-                    top: gap,
-                    right: gap,
-                    child: AideaIconButton.close(
-                      onPressed: committing ? null : dismiss,
+                  if (showClose)
+                    Positioned(
+                      top: gap,
+                      right: gap,
+                      child: AideaIconButton.close(
+                        onPressed: committing ? null : dismiss,
+                      ),
                     ),
-                  ),
                 ],
               ),
             ),
@@ -334,15 +341,20 @@ class _AccountState extends State<_Account> {
                 child: Stack(
                   children: [
                     Positioned.fill(child: loginBody(card)),
-                    Positioned(
-                      top: gap,
-                      left: Theme.of(context).platform == TargetPlatform.macOS
-                          ? AideaSpacing.macWindowControls
-                          : gap,
-                      child: AideaIconButton.close(
-                        onPressed: committing ? null : dismiss,
+                    if (showClose)
+                      Positioned(
+                        top: gap,
+                        // Away from the back button on later steps.
+                        right: firstStep ? null : gap,
+                        left: !firstStep
+                            ? null
+                            : Theme.of(context).platform == TargetPlatform.macOS
+                            ? AideaSpacing.macWindowControls
+                            : gap,
+                        child: AideaIconButton.close(
+                          onPressed: committing ? null : dismiss,
+                        ),
                       ),
-                    ),
                   ],
                 ),
               ),

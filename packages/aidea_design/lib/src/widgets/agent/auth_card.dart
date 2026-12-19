@@ -409,10 +409,12 @@ class _AuthState extends State<AideaAuthCard> {
           ),
         ],
         if (first || signup)
-          // Line the 18pt box up with the fields, not its larger touch target.
-          Transform.translate(
-            offset: Offset(t.touch ? (18 - t.metrics.control) / 2 : 0, 0),
+          // The box sits inside a wider touch target; pad the other side to match
+          // so what the eye sees is centred.
+          Padding(
+            padding: EdgeInsets.only(right: phone ? (t.metrics.control - 18) / 2 : 0),
             child: Row(
+              mainAxisAlignment: phone ? MainAxisAlignment.center : MainAxisAlignment.start,
               children: [
                 AideaCheckbox(
                   label: '同意协议',
@@ -423,7 +425,7 @@ class _AuthState extends State<AideaAuthCard> {
                   }),
                 ),
                 SizedBox(width: t.touch ? 0 : 6),
-                Expanded(
+                Flexible(
                   child: Wrap(
                     crossAxisAlignment: WrapCrossAlignment.center,
                     spacing: 3,

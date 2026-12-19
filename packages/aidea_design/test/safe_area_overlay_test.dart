@@ -65,9 +65,10 @@ void main() {
     expect(tester.getRect(find.text('侧栏')).top, greaterThanOrEqualTo(59));
   });
 
-  testWidgets('consent box lines up with the login fields', (tester) async {
-    addTearDown(() => tester.binding.setSurfaceSize(null));
-    await tester.binding.setSurfaceSize(size);
+  testWidgets('consent row is centred under the login fields', (tester) async {
+    addTearDown(tester.view.reset);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = size;
     await tester.pumpWidget(
       phone(
         Material(
@@ -77,10 +78,12 @@ void main() {
         ),
       ),
     );
+    // The visible row, box to last link, is centred under the field.
     final box = find
         .descendant(of: find.byType(AideaCheckbox), matching: find.byType(AnimatedContainer))
         .last;
-    expect(tester.getRect(box).left, closeTo(tester.getRect(find.byType(AideaTextField)).left, 1));
+    final centre = (tester.getRect(box).left + tester.getRect(find.text('隐私政策')).right) / 2;
+    expect(centre, closeTo(tester.getRect(find.byType(AideaTextField)).center.dx, 1));
     expect(find.textContaining('自动注册'), findsNothing);
     expect(find.text('其它登录方式', findRichText: true), findsNothing);
   });
