@@ -115,22 +115,12 @@ void main() {
       await mount(t, f);
       await openDrawer(t);
       await io(t, () async {
-        await t.tap(find.byTooltip('任务'));
+        await t.tap(find.widgetWithText(AideaNavItem, '任务'));
         await t.pump();
       });
       await ui.flush(t, () => find.text('去恢复').evaluate().isNotEmpty);
       expect(find.text('取消任务'), findsOneWidget);
       expect(f.app.agent.loaded(id), isNull);
-      await io(t, () async {
-        await t.tap(find.text('查看全部'));
-        await t.pump();
-      });
-      await ui.flush(
-        t,
-        () =>
-            find.text('查看全部').evaluate().isEmpty &&
-            find.text('去恢复').evaluate().isNotEmpty,
-      );
       expect(find.text('失败'), findsOneWidget);
       expect(find.text('取消任务'), findsOneWidget);
       expect(journal.readAsBytesSync(), checkpoint);
@@ -192,11 +182,9 @@ void main() {
     });
     await mount(t, f);
     await openDrawer(t);
-    await t.tap(find.byTooltip('任务'));
+    await t.tap(find.widgetWithText(AideaNavItem, '任务'));
     await t.pumpAndSettle();
     expect(find.text('失败'), findsWidgets);
-    await t.tap(find.text('查看全部'));
-    await t.pumpAndSettle();
     final failed = find.descendant(
       of: find.byType(AideaSegmentedControl<String>),
       matching: find.text('失败'),
@@ -258,7 +246,7 @@ void main() {
     }
 
     await openDrawer(t);
-    await tap(find.byTooltip('任务'));
+    await tap(find.widgetWithText(AideaNavItem, '任务'));
     await tap(find.widgetWithText(AideaButton, '暂停'));
     expect(session.held, isTrue);
     await tap(find.byTooltip('定时继续'));
@@ -303,9 +291,7 @@ void main() {
     }
 
     await openDrawer(t);
-    await navigate(find.byTooltip('任务'));
-    expect(find.text('First task'), findsOneWidget);
-    await navigate(find.text('查看全部'));
+    await navigate(find.widgetWithText(AideaNavItem, '任务'));
     expect(find.text('First task'), findsOneWidget);
     expect(find.text('失败'), findsOneWidget);
     await io(t, () => t.tap(find.widgetWithText(AideaButton, '查看')));
@@ -499,7 +485,7 @@ void main() {
         await tap('展开全部 8 行');
         expect(inCard(source), findsOneWidget);
         await openDrawer(t);
-        await t.tap(find.byTooltip('任务'));
+        await t.tap(find.widgetWithText(AideaNavItem, '任务'));
         await t.pumpAndSettle();
         if (decisionLabel == '停止') {
           await t.tap(find.widgetWithText(AideaButton, '停止'));
@@ -507,8 +493,9 @@ void main() {
           await io(t, () => t.tap(find.text('去确认')));
           await ui.flush(
             t,
-            () => find.byTooltip('打开侧栏').hitTestable().evaluate().isNotEmpty,
+            () => find.byType(AideaComposer).evaluate().isNotEmpty,
           );
+          await t.pumpAndSettle();
           await tap(decisionLabel);
         }
         await ui.flush(t, () => completed);
@@ -533,12 +520,9 @@ void main() {
           final label = decisionLabel == '停止' ? '已取消' : '已拒绝';
           if (decisionLabel == '拒绝') {
             await openDrawer(t);
-            await t.tap(find.byTooltip('任务'));
+            await t.tap(find.widgetWithText(AideaNavItem, '任务'));
             await t.pumpAndSettle();
           }
-          expect(find.text(label), findsWidgets);
-          await t.tap(find.text('查看全部'));
-          await t.pumpAndSettle();
           expect(find.text(label), findsWidgets);
           expect(find.text('失败'), findsOneWidget); // filter only
           await io(t, () => t.tap(find.widgetWithText(AideaButton, '查看')));

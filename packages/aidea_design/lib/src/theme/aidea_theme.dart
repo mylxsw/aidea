@@ -61,6 +61,15 @@ class AideaThemeData extends ThemeExtension<AideaThemeData> {
       dividerColor: c.separator,
       iconTheme: IconThemeData(color: c.icon, size: metrics.icon),
       splashFactory: NoSplash.splashFactory,
+      snackBarTheme: SnackBarThemeData(
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: c.card,
+        contentTextStyle: t.body.copyWith(color: c.label),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: BorderSide(width: .5, color: c.separator),
+        ),
+      ),
       hoverColor: c.hover,
       focusColor: c.accentTint,
       textSelectionTheme: TextSelectionThemeData(cursorColor: c.accent, selectionColor: c.accentTint),

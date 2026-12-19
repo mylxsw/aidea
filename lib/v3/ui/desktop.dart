@@ -787,7 +787,7 @@ class _DesktopState extends State<Desktop> {
                 value: '任务详情',
                 icon: LucideIcons.listChecks,
               ),
-            if (!desktopPlatform && row == null)
+            if (!desktopPlatform && !app.capabilities.mobile && row == null)
               AideaMenuEntry(
                 '工作区 · ${p.basename(s.workspace)}',
                 subtitle: displayPath(s.workspace),
@@ -996,30 +996,35 @@ class _DesktopState extends State<Desktop> {
     for (final s in rows) {
       (groups[group(s)] ??= []).add(s);
     }
+    // A phone drawer closes from its scrim, and "新对话" is listed below.
+    final phone =
+        app.capabilities.mobile &&
+        MediaQuery.sizeOf(context).shortestSide < 600;
     return AideaSidebar(
       header: Column(
         children: [
-          SizedBox(
-            height: AideaSpacing.sidebarToolbar,
-            child: Row(
-              children: [
-                const Spacer(),
-                Builder(
-                  builder: (c) => AideaIconButton(
-                    LucideIcons.panelLeft,
-                    tooltip: '收起侧栏',
-                    onPressed: AideaAppShell.of(c).toggleSidebar,
+          if (!phone)
+            SizedBox(
+              height: AideaSpacing.sidebarToolbar,
+              child: Row(
+                children: [
+                  const Spacer(),
+                  Builder(
+                    builder: (c) => AideaIconButton(
+                      LucideIcons.panelLeft,
+                      tooltip: '收起侧栏',
+                      onPressed: AideaAppShell.of(c).toggleSidebar,
+                    ),
                   ),
-                ),
-                const SizedBox(width: 2),
-                AideaIconButton(
-                  LucideIcons.squarePen,
-                  tooltip: '新建任务',
-                  onPressed: start,
-                ),
-              ],
+                  const SizedBox(width: 2),
+                  AideaIconButton(
+                    LucideIcons.squarePen,
+                    tooltip: '新建任务',
+                    onPressed: start,
+                  ),
+                ],
+              ),
             ),
-          ),
           Padding(
             padding: const EdgeInsets.fromLTRB(8, 6, 8, 12),
             child: Row(
@@ -1259,8 +1264,6 @@ class _DesktopState extends State<Desktop> {
                 ? null
                 : meta != null
                 ? () => menu(meta)
-                : app.capabilities.mobile
-                ? () => workspaceMenu(moreKey.currentContext!)
                 : null,
             sidebar: sidebar(),
             sidebarHasToggle: true,

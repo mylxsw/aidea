@@ -368,12 +368,9 @@ void main() {
       await t.pumpAndSettle();
       await t.tap(find.text('游客模式'));
       await t.pumpAndSettle();
-      await t.tap(find.byIcon(LucideIcons.apple));
-      await t.pumpAndSettle();
-      expect(find.textContaining('Apple 登录尚未配置'), findsOneWidget);
-      await t.tap(find.byIcon(LucideIcons.messagesSquare));
-      await t.pumpAndSettle();
-      expect(find.textContaining('微信登录尚未配置'), findsOneWidget);
+      // Social login stays hidden until it is actually wired up.
+      expect(find.byIcon(LucideIcons.apple), findsNothing);
+      expect(find.byIcon(LucideIcons.messagesSquare), findsNothing);
       await t.tap(find.text('创建账号'));
       await t.pumpAndSettle();
       expect(find.text('获取验证码'), findsOneWidget);

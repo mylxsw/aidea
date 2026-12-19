@@ -244,7 +244,8 @@ class _AuthState extends State<AideaAuthCard> {
                   ? const BorderRadius.vertical(top: Radius.circular(38), bottom: Radius.circular(46))
                   : BorderRadius.circular(28),
               padding: phone
-                  ? const EdgeInsets.fromLTRB(20, 22, 20, 26)
+                  // The consent row already brings its own touch-target spacing.
+                  ? EdgeInsets.fromLTRB(20, 22, 20, first ? 12 : 26)
                   : const EdgeInsets.fromLTRB(26, 26, 26, 20),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -282,7 +283,6 @@ class _AuthState extends State<AideaAuthCard> {
                       enabled: !widget.busy,
                       placeholder: '手机号或邮箱',
                       leading: const Icon(LucideIcons.user),
-                      hint: first ? '未注册的账号验证后将自动注册' : null,
                       onSubmitted: first ? (_) => submit() : null,
                       onChanged: (_) => setState(() {
                         resetCountdown();
@@ -425,42 +425,46 @@ class _AuthState extends State<AideaAuthCard> {
                     ),
                   ],
                   if (first || signup)
-                    Row(
-                      children: [
-                        AideaCheckbox(
-                          label: '同意协议',
-                          value: agreed,
-                          onChanged: (v) => setState(() {
-                            agreed = v;
-                            error = null;
-                          }),
-                        ),
-                        const SizedBox(width: 6),
-                        Expanded(
-                          child: Wrap(
-                            crossAxisAlignment: WrapCrossAlignment.center,
-                            spacing: 3,
-                            children: [
-                              Text('已阅读并同意', style: t.typography.caption),
-                              AideaAction(
-                                onPressed: widget.onTerms,
-                                child: Text(
-                                  '用户协议',
-                                  style: t.typography.caption.copyWith(color: t.colors.accentInk),
-                                ),
-                              ),
-                              Text('和', style: t.typography.caption),
-                              AideaAction(
-                                onPressed: widget.onPrivacy,
-                                child: Text(
-                                  '隐私政策',
-                                  style: t.typography.caption.copyWith(color: t.colors.accentInk),
-                                ),
-                              ),
-                            ],
+                    // Line the 18pt box up with the fields, not its larger touch target.
+                    Transform.translate(
+                      offset: Offset(t.touch ? (18 - t.metrics.control) / 2 : 0, 0),
+                      child: Row(
+                        children: [
+                          AideaCheckbox(
+                            label: '同意协议',
+                            value: agreed,
+                            onChanged: (v) => setState(() {
+                              agreed = v;
+                              error = null;
+                            }),
                           ),
-                        ),
-                      ],
+                          SizedBox(width: t.touch ? 0 : 6),
+                          Expanded(
+                            child: Wrap(
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              spacing: 3,
+                              children: [
+                                Text('已阅读并同意', style: t.typography.caption),
+                                AideaAction(
+                                  onPressed: widget.onTerms,
+                                  child: Text(
+                                    '用户协议',
+                                    style: t.typography.caption.copyWith(color: t.colors.accentInk),
+                                  ),
+                                ),
+                                Text('和', style: t.typography.caption),
+                                AideaAction(
+                                  onPressed: widget.onPrivacy,
+                                  child: Text(
+                                    '隐私政策',
+                                    style: t.typography.caption.copyWith(color: t.colors.accentInk),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   if (signup)
                     Center(child: link('已有账号？直接登录', widget.busy ? null : () => go(AideaAuthMode.account))),

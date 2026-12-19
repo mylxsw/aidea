@@ -17,6 +17,8 @@ void showAccount(
 }) {
   showAideaGlassDialog<void>(
     context: context,
+    // The touch login page paints under the system bars and insets itself.
+    useSafeArea: !context.aidea.touch,
     builder: (_) => _Account(app, byok, reauth: reauth, purchase: purchase),
   );
 }
@@ -80,9 +82,6 @@ class _AccountState extends State<_Account> {
     }
   }
 
-  void unavailable(String provider) => setState(() {
-    error = '$provider登录尚未配置，请使用手机号或邮箱，通过验证码或密码登录。';
-  });
   void sendCode(String name, AideaAuthMode value) => run(() async {
     final type = name.contains('@') ? 'email' : 'sms';
     codeId = null;
@@ -258,9 +257,6 @@ class _AccountState extends State<_Account> {
           newAccount: newAccount,
           busy: busy,
           error: error ?? account.error,
-          socialUnavailable: true,
-          onApple: () => unavailable('Apple '),
-          onWechat: () => unavailable('微信'),
           onSubmit: submit,
           onSendCode: sendCode,
           onModeChanged: (v) => setState(() {
@@ -298,45 +294,47 @@ class _AccountState extends State<_Account> {
           child: Padding(
             padding: MediaQuery.viewInsetsOf(context),
             child: AideaAuthBackground(
-              child: Stack(
-                children: [
-                  Positioned.fill(
-                    child: Center(
-                      child: SingleChildScrollView(
-                        padding: inset,
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          spacing: gap,
-                          children: [
-                            card,
-                            if (!widget.reauth)
-                              AideaButton(
-                                '使用自配模型',
-                                onPressed: committing
-                                    ? null
-                                    : () => dismiss(byok: true),
-                              ),
-                          ],
+              child: SafeArea(
+                child: Stack(
+                  children: [
+                    Positioned.fill(
+                      child: Center(
+                        child: SingleChildScrollView(
+                          padding: inset,
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            spacing: gap,
+                            children: [
+                              card,
+                              if (!widget.reauth)
+                                AideaButton(
+                                  '使用自配模型',
+                                  onPressed: committing
+                                      ? null
+                                      : () => dismiss(byok: true),
+                                ),
+                            ],
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                  Positioned(
-                    top: gap,
-                    left: Theme.of(context).platform == TargetPlatform.macOS
-                        ? AideaSpacing.macWindowControls
-                        : gap,
-                    child: AideaIconButton.close(
-                      onPressed: committing ? null : dismiss,
+                    Positioned(
+                      top: gap,
+                      left: Theme.of(context).platform == TargetPlatform.macOS
+                          ? AideaSpacing.macWindowControls
+                          : gap,
+                      child: AideaIconButton.close(
+                        onPressed: committing ? null : dismiss,
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),
         );
       }
-      return Dialog(
+      final panel = Dialog(
         insetPadding: context.aidea.touch ? inset : null,
         backgroundColor: Colors.transparent,
         elevation: 0,
@@ -438,6 +436,7 @@ class _AccountState extends State<_Account> {
           ),
         ),
       );
+      return context.aidea.touch ? SafeArea(child: panel) : panel;
     },
   );
 }

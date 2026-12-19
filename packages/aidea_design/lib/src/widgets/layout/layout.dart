@@ -198,18 +198,20 @@ class AideaSidebar extends StatelessWidget {
       spacing: 8,
       children: [
         ?header,
-        ?drawer?.tools,
         if (t.touch) child else Expanded(child: SingleChildScrollView(primary: false, child: child)),
         if (footer != null) ...[Divider(height: .5, thickness: .5, color: t.colors.separator), footer!],
       ],
     );
+    final bleed = drawer?.bleed;
     return AideaGlassSurface(
       tier: AideaGlassTier.thick,
-      radius: drawer != null
+      radius: bleed != null
+          ? const BorderRadius.horizontal(right: Radius.circular(28))
+          : drawer != null
           ? const BorderRadius.horizontal(left: Radius.circular(44), right: Radius.circular(28))
           : BorderRadius.circular(t.touch ? 22 : 12),
       padding: drawer != null
-          ? const EdgeInsets.all(12)
+          ? const EdgeInsets.all(12) + (bleed ?? EdgeInsets.zero)
           : t.touch
           ? const EdgeInsets.all(10)
           : const EdgeInsets.fromLTRB(8, 0, 8, 8),
@@ -219,10 +221,12 @@ class AideaSidebar extends StatelessWidget {
 }
 
 class _DrawerScope extends InheritedWidget {
-  const _DrawerScope({required super.child, this.tools});
-  final Widget? tools;
+  const _DrawerScope({required super.child, this.bleed});
+
+  /// System insets a full-height phone drawer paints under. Null when floating.
+  final EdgeInsets? bleed;
   @override
-  bool updateShouldNotify(_DrawerScope oldWidget) => tools != oldWidget.tools;
+  bool updateShouldNotify(_DrawerScope oldWidget) => bleed != oldWidget.bleed;
 }
 
 class _Handle extends StatefulWidget {
@@ -867,12 +871,33 @@ class AideaAppShellState extends State<AideaAppShell> {
                                     ? AideaFloatingToolbar(child: widget.toolbar!)
                                     : widget.toolbar!,
                               ),
+                              // Phones reach tasks through the drawer; its badge sits on the toggle.
                               if (phone)
                                 AideaFloatingToolbar(
-                                  child: AideaIconButton(
-                                    LucideIcons.squarePen,
-                                    tooltip: '新对话',
-                                    onPressed: widget.onNewConversation,
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    spacing: 2,
+                                    children: [
+                                      if (inspect)
+                                        AideaIconButton(
+                                          LucideIcons.panelRight,
+                                          tooltip: '检视面板',
+                                          active: inspectorOpen,
+                                          onPressed: toggleInspector,
+                                        ),
+                                      if (widget.onMore != null)
+                                        AideaIconButton(
+                                          LucideIcons.ellipsis,
+                                          key: widget.moreKey,
+                                          tooltip: '更多',
+                                          onPressed: widget.onMore,
+                                        ),
+                                      AideaIconButton(
+                                        LucideIcons.squarePen,
+                                        tooltip: '新对话',
+                                        onPressed: widget.onNewConversation,
+                                      ),
+                                    ],
                                   ),
                                 )
                               else if (inspect || widget.onTasks != null || widget.onMore != null)
@@ -920,10 +945,10 @@ class AideaAppShellState extends State<AideaAppShell> {
           if (!wide && widget.sidebar != null)
             Positioned(
               key: const ValueKey('drawer'),
-              left: 8,
-              top: 8,
-              bottom: 8,
-              width: math.min(326, w * .84),
+              left: phone ? -system.left : 8,
+              top: phone ? -system.top : 8,
+              bottom: phone ? -system.bottom : 8,
+              width: math.min(326, w * .84) + (phone ? system.left : 0),
               child: FocusScope(
                 node: _drawerScope,
                 canRequestFocus: drawer,
@@ -942,11 +967,8 @@ class AideaAppShellState extends State<AideaAppShell> {
                           if ((e.primaryVelocity ?? 0) < -100) closeDrawer();
                         },
                         child: _DrawerScope(
-                          tools: phone && (inspect || widget.onTasks != null || widget.onMore != null)
-                              ? Align(
-                                  alignment: Alignment.centerLeft,
-                                  child: _trailingTools(t, split, inspect),
-                                )
+                          bleed: phone
+                              ? EdgeInsets.fromLTRB(system.left, system.top, 0, system.bottom)
                               : null,
                           child: widget.sidebar!,
                         ),
