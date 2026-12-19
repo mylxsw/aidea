@@ -70,9 +70,12 @@ void main() {
     );
     await tester.tap(drawer);
     await tester.pumpAndSettle();
-    expect(find.byTooltip('更多').hitTestable(), findsOneWidget);
-    expect(find.byTooltip('任务').hitTestable(), findsOneWidget);
-    await tester.tap(find.byTooltip('收起侧栏').hitTestable().last);
+    // The drawer only lists destinations: no toolbar copies, nothing to toast.
+    for (final tip in ['更多', '任务', '收起侧栏', '新建任务']) {
+      expect(find.byTooltip(tip).hitTestable(), findsNothing);
+    }
+    expect(find.widgetWithText(AideaNavItem, '任务'), findsOneWidget);
+    await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
 
     final input = find.descendant(

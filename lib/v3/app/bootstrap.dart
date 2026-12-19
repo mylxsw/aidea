@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:ui' show AppExitResponse;
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 import 'package:aidea_design/aidea_design.dart';
 import '../ui/desktop.dart';
 import 'services.dart';
@@ -85,6 +86,13 @@ class _AppState extends State<AideaApp> {
             theme: theme(Brightness.light),
             darkTheme: theme(Brightness.dark),
             themeMode: ThemeMode.values.byName(app.settings.appearance.name),
+            // No AppBar sets this, so follow the app theme rather than the system.
+            builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
+              value: Theme.of(context).brightness == Brightness.dark
+                  ? SystemUiOverlayStyle.light
+                  : SystemUiOverlayStyle.dark,
+              child: child!,
+            ),
             home: Desktop(app),
           );
         },
