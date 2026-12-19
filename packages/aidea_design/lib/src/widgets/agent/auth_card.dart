@@ -340,7 +340,6 @@ class _AuthState extends State<AideaAuthCard> {
                       ? '设置密码'
                       : '设置密码（8–20 位，含字母和数字）'
                 : '新密码',
-            hint: phone && signup ? '8–20 位，含字母和数字' : null,
             obscureText: true,
             revealable: true,
             onSubmitted: (_) => submit(),

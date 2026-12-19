@@ -144,7 +144,7 @@ void main() {
     expect(tester.getRect(find.byType(AideaTextField)).width, greaterThan(360));
   });
 
-  testWidgets('phone signup keeps the password policy readable', (tester) async {
+  testWidgets('phone signup shows only the short password placeholder', (tester) async {
     addTearDown(tester.view.reset);
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = size;
@@ -158,7 +158,7 @@ void main() {
       ),
     );
     expect(find.text('设置密码'), findsOneWidget);
-    expect(find.text('8–20 位，含字母和数字'), findsOneWidget);
+    expect(find.textContaining('8–20 位'), findsNothing);
   });
 
   test('snack bars float on the card colour instead of the Material default', () {
