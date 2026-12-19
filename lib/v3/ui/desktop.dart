@@ -1540,7 +1540,8 @@ class _DesktopState extends State<Desktop> {
     return Padding(
       padding: EdgeInsets.only(
         top: chrome.top,
-        right: context.aidea.touch ? 0 : AideaSpacing.s6,
+        left: context.aidea.touch ? AideaSpacing.s4 : 0,
+        right: context.aidea.touch ? AideaSpacing.s4 : AideaSpacing.s6,
         bottom: chrome.bottom.clamp(chrome.top + 120, double.infinity),
       ),
       child: Center(

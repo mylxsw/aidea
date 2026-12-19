@@ -182,8 +182,11 @@ Future<void> showTouchPreferences(
   String? workspace,
 ) {
   app.settings.refresh();
+  // A phone shows the panel full-bleed and keeps its content inside the safe
+  // area, so the surface does not stop short of the screen edges.
   return showAideaGlassDialog<void>(
     context: context,
+    useSafeArea: MediaQuery.sizeOf(context).width >= 640,
     builder: (context) {
       final compact = MediaQuery.sizeOf(context).width < 640;
       return Dialog(
@@ -197,7 +200,9 @@ Future<void> showTouchPreferences(
             radius: BorderRadius.circular(
               compact ? 0 : context.aidea.radii.sheet,
             ),
-            child: _Preferences(app, tab, workspace),
+            child: compact
+                ? SafeArea(child: _Preferences(app, tab, workspace))
+                : _Preferences(app, tab, workspace),
           ),
         ),
       );

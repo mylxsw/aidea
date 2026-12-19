@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'dart:ui' show AppExitResponse;
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:aidea_design/aidea_design.dart';
 import '../ui/desktop.dart';
@@ -11,7 +12,12 @@ AppLifecycleListener? _lifecycle;
 void bootstrap() {
   if (!Platform.isMacOS && !Platform.isAndroid && !Platform.isIOS) return;
   services = V3AppServices.bootstrap();
-  services!.ignore();
+  services!.then<void>(
+    (_) {},
+    onError: (Object error, StackTrace stack) {
+      if (kDebugMode) debugPrint('AIdea bootstrap failed: $error\n$stack');
+    },
+  );
   _lifecycle ??= AppLifecycleListener(
     onResume: () async {
       if (Platform.isMacOS) return;

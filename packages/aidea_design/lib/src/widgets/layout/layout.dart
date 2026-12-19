@@ -413,6 +413,17 @@ class _InspectorVisibility extends InheritedWidget {
   bool updateShouldNotify(_InspectorVisibility oldWidget) => open != oldWidget.open;
 }
 
+/// Clips to the box grown by [insets], so an overlay can cover the safe area.
+class _OutsetClipper extends CustomClipper<Rect> {
+  const _OutsetClipper(this.insets);
+  final EdgeInsets insets;
+  @override
+  Rect getClip(Size size) =>
+      Rect.fromLTRB(-insets.left, -insets.top, size.width + insets.right, size.height + insets.bottom);
+  @override
+  bool shouldReclip(_OutsetClipper old) => old.insets != insets;
+}
+
 class AideaAppShellState extends State<AideaAppShell> {
   final _drawerScope = FocusScopeNode(debugLabel: 'AIdea drawer');
   final _inspectorScope = FocusScopeNode(debugLabel: 'AIdea inspector');
@@ -427,6 +438,8 @@ class AideaAppShellState extends State<AideaAppShell> {
   double? _dockHeight, _toolsHeight;
   bool _measurementPending = false;
   Size _available = Size.zero;
+  // System insets removed by the SafeArea below; the modal scrim paints into them.
+  EdgeInsets _systemInsets = EdgeInsets.zero;
   Size? _shortDockSize;
   Object? _shortDockOwner;
 
@@ -548,7 +561,12 @@ class AideaAppShellState extends State<AideaAppShell> {
   }
 
   @override
-  Widget build(BuildContext context) => ColoredBox(
+  Widget build(BuildContext context) {
+    _systemInsets = MediaQuery.paddingOf(context);
+    return _buildShell(context);
+  }
+
+  Widget _buildShell(BuildContext context) => ColoredBox(
     color: context.colors.bg,
     // A resizing Scaffold already removes this inset from its body. Otherwise
     // shrink the entire viewport once, keeping the scrolling area and dock in sync.
@@ -775,8 +793,11 @@ class AideaAppShellState extends State<AideaAppShell> {
         child: content,
       );
     }
+    final system = _systemInsets;
     final frame = ClipRect(
+      clipper: _OutsetClipper(system),
       child: Stack(
+        clipBehavior: Clip.none,
         children: [
           Positioned.fill(
             left: left,
@@ -884,7 +905,11 @@ class AideaAppShellState extends State<AideaAppShell> {
             ),
           ],
           if (modal)
-            Positioned.fill(
+            Positioned(
+              left: -system.left,
+              top: -system.top,
+              right: -system.right,
+              bottom: -system.bottom,
               child: ModalBarrier(
                 dismissible: true,
                 onDismiss: closeDrawer,

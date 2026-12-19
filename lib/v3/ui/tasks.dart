@@ -679,7 +679,11 @@ class _TasksState extends State<_Tasks> {
               const SizedBox(height: gap),
               SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
+                // Glass blurs only a patch of the backdrop inside a scroller.
                 child: AideaSegmentedControl<String>(
+                  style: touch
+                      ? AideaSegmentStyle.flat
+                      : AideaSegmentStyle.glass,
                   items: {
                     for (final option in [
                       '全部',

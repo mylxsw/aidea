@@ -1,7 +1,9 @@
 import 'dart:convert';
+import 'dart:developer' as developer;
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter_agent_harness/harness.dart' show newId;
 
 import '../models/config.dart';
@@ -35,10 +37,41 @@ print(totals(sales))''',
   ),
 };
 
+var _inputRegistered = false;
+
+// Lets a debug acceptance script on a simulator tap and scroll through the
+// VM service, since `simctl` has no touch input. Logical pixels, one event
+// per call: phase is down, move or up.
+void _registerInput() {
+  if (_inputRegistered) return;
+  _inputRegistered = true;
+  developer.registerExtension('ext.aidea.pointer', (_, args) async {
+    final x = double.parse(args['x']!);
+    final y = double.parse(args['y']!);
+    final pointer = int.parse(args['pointer']!);
+    final position = Offset(x, y);
+    final event = switch (args['phase']) {
+      'down' => PointerDownEvent(pointer: pointer, position: position),
+      'move' => PointerMoveEvent(
+        pointer: pointer,
+        position: position,
+        delta: Offset(
+          double.parse(args['dx'] ?? '0'),
+          double.parse(args['dy'] ?? '0'),
+        ),
+      ),
+      _ => PointerUpEvent(pointer: pointer, position: position),
+    };
+    GestureBinding.instance.handlePointerEvent(event);
+    return developer.ServiceExtensionResponse.result('{}');
+  });
+}
+
 Future<HttpServer> startSample(V3AppServices app) async {
   if (!kDebugMode || !app.capabilities.mobile) {
     throw StateError('仅限移动端调试样例');
   }
+  _registerInput();
   final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
   try {
     final provider = ModelProviderConfig(
