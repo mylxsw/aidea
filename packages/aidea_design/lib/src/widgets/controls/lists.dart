@@ -23,6 +23,8 @@ class AideaButtonListItem extends StatelessWidget implements AideaGroupedRow {
     this.title, {
     super.key,
     this.subtitle,
+    this.titleSpan,
+    this.subtitleSpan,
     this.leading,
     this.value,
     this.trailing,
@@ -35,6 +37,10 @@ class AideaButtonListItem extends StatelessWidget implements AideaGroupedRow {
   });
   final String title;
   final String? subtitle, value;
+
+  /// Optional search emphasis while keeping the plain title/snippet available
+  /// to tooltips, accessibility and clients of this shared row.
+  final InlineSpan? titleSpan, subtitleSpan;
   final Widget? leading, trailing;
   final bool selected, danger, checked, chevron, disabled;
   final VoidCallback? onPressed;
@@ -95,8 +101,8 @@ class AideaButtonListItem extends StatelessWidget implements AideaGroupedRow {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            title,
+                          Text.rich(
+                            titleSpan ?? TextSpan(text: title),
                             style: t.typography.body.copyWith(
                               fontWeight: selected
                                   ? FontWeight.w600
@@ -111,8 +117,8 @@ class AideaButtonListItem extends StatelessWidget implements AideaGroupedRow {
                           if (subtitle != null)
                             Tooltip(
                               message: subtitle!,
-                              child: Text(
-                                subtitle!,
+                              child: Text.rich(
+                                subtitleSpan ?? TextSpan(text: subtitle!),
                                 style: t.typography.caption.copyWith(
                                   color: grouped && c.isDark ? c.labelTertiary : c.labelSecondary,
                                 ),

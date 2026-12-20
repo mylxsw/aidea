@@ -1,5 +1,17 @@
 part of 'desktop.dart';
 
+String threadDateLabel(DateTime at, {DateTime? now}) {
+  final local = at.toLocal();
+  final today = (now ?? DateTime.now()).toLocal();
+  final day = DateTime(today.year, today.month, today.day);
+  final date = DateTime(local.year, local.month, local.day);
+  if (date == day) return '今天 ${DateFormat('HH:mm').format(local)}';
+  if (date == DateTime(day.year, day.month, day.day - 1)) {
+    return '昨天 ${DateFormat('HH:mm').format(local)}';
+  }
+  return DateFormat('M/d').format(local);
+}
+
 ({String text, List<String> files})? _attachmentMessage(String message) {
   final match = RegExp(r'(?:^|\n)工作区附件：(\[.*\])$').firstMatch(message);
   if (match == null) return null;
@@ -95,10 +107,7 @@ class _Thread extends StatelessWidget {
             if (m.role == 'user') ...[
               if (c.runTime(m.runId) case final at?)
                 Center(
-                  child: Text(
-                    DateFormat('MM/dd HH:mm').format(at.toLocal()),
-                    style: context.type.caption,
-                  ),
+                  child: Text(threadDateLabel(at), style: context.type.caption),
                 ),
               ...userMessage(m.text),
               if (c.deletedReply(m.runId) case final deletion?)
@@ -165,12 +174,20 @@ class _Thread extends StatelessWidget {
         return LayoutBuilder(
           builder: (context, box) {
             final adaptive = showFailure && context.aidea.touch;
+            final phone = AideaAppShell.edgeToEdge(context);
+            final padding = phone
+                ? MediaQuery.paddingOf(context)
+                : EdgeInsets.zero;
+            final viewport = Size(
+              box.maxWidth,
+              (box.maxHeight - padding.vertical).clamp(0.0, double.infinity),
+            );
             return _MessageList([
               ...children,
               if (showFailure)
                 _FailureCard(
                   key: ValueKey((failed, error)),
-                  viewport: adaptive ? box.biggest : null,
+                  viewport: adaptive ? viewport : null,
                   message: error ?? '任务失败',
                   actions: [
                     if (failed != null)
@@ -282,6 +299,9 @@ class _Thread extends StatelessWidget {
           : AideaMessageMeta(
               provider: modelMark(origin),
               model: origin.name ?? origin.id,
+              thinking: response == null
+                  ? null
+                  : session.conversation.thought(response)?.level.label,
               byok: !origin.official,
               cost: cost is int && cost >= 0 ? cost : null,
             ),
@@ -455,12 +475,21 @@ class _Thread extends StatelessWidget {
     final steps = taskSteps(entries, status);
     if (steps.isEmpty) return;
 
+    final run = entries.last.runId;
+    final current =
+        run != null &&
+        c.messages.isNotEmpty &&
+        c.inputRun(run) == c.messages.last.runId;
     yield AideaTaskCard(
       key: ValueKey(entries.first.toolCallId ?? entries.first.sequence),
       title: intent,
       steps: steps,
       progress: AideaTaskStep.overallProgress(steps),
-      status: _stepStatus(steps),
+      status: current && session.held
+          ? AideaTaskStatus.paused
+          : _stepStatus(steps),
+      onPause: current && session.canHold ? session.hold : null,
+      onResume: current && session.held ? session.continueTurn : null,
     );
     final requested = entries
         .where((e) => e.kind == TimelineKind.approvalRequested)
@@ -469,12 +498,32 @@ class _Thread extends StatelessWidget {
     for (final e in entries) {
       if (e.kind == TimelineKind.approvalDecided &&
           requested.contains(e.toolCallId)) {
+        final finished = entries
+            .where(
+              (receipt) =>
+                  receipt.kind == TimelineKind.toolFinished &&
+                  receipt.toolCallId == e.toolCallId,
+            )
+            .lastOrNull;
+        final approved = e.data['approved'] == true;
+        final outcome = approved
+            ? taskSteps([e, ?finished], status).first.status
+            : AideaTaskStatus.denied;
+        final result = finished?.data['result'];
+        final path = e.data['arguments']?['path'];
+        final resolution = !approved
+            ? '未执行 · ${toolSummary(e.data)}'
+            : outcome == AideaTaskStatus.done && finished != null
+            ? '${toolSummary(e.data)} · 已完成${result is Map && result['replacements'] is int ? ' · ${result['replacements']} 处替换' : ''}'
+            : result is Map && result['status'] == 'conflict' && path is String
+            ? '文件冲突，未覆盖 $path'
+            : '${outcome.label} · ${toolSummary(e.data)}';
         yield AideaConfirmCard(
           title: toolSummary(e.data),
           details: const {},
-          decision: e.data['approved'] == true
-              ? AideaDecision.approved
-              : AideaDecision.rejected,
+          decision: approved ? AideaDecision.approved : AideaDecision.rejected,
+          resolution: resolution,
+          outcome: outcome,
           onDecision: (_) {},
         );
       }
@@ -546,7 +595,17 @@ class _Thread extends StatelessWidget {
         }[key]!;
         addDetail(longContent, label, value);
         if (key == 'content') {
-          addDetail(details, '大小', '${utf8.encode(value).length} 字节');
+          final path = arguments['path'];
+          final language = path is String ? _sourceLanguage(path) : null;
+          addDetail(
+            details,
+            '内容',
+            [
+              ?language,
+              '${const LineSplitter().convert(value).length} 行',
+              '${utf8.encode(value).length} 字节',
+            ].join(' · '),
+          );
         }
         continue;
       }
@@ -598,7 +657,10 @@ class _Thread extends StatelessWidget {
       _ => null,
     };
     final impact = switch (name) {
-      'write_file' => '创建文件，或覆盖同名文件。',
+      'write_file' =>
+        arguments.containsKey('expectedVersion')
+            ? '仅在原版本匹配时替换文件，版本冲突不会覆盖。'
+            : '只新建文件，不覆盖已有文件。',
       'edit_file' => '替换现有文件中的指定内容。',
       'delete_file' => '删除指定文件。',
       'run_command' || 'run_shell' => '命令可能修改文件或启动进程。',
@@ -746,154 +808,187 @@ class _InspectorState extends State<_Inspector> {
       scan = root == null ? null : app.capabilities.scan(Directory(root!));
     }
     final servers = app.settings.servers.where((s) => s.enabled);
-    return ColoredBox(
-      color: context.colors.bgSecondary,
-      child: AideaGlassSurface(
-        radius: BorderRadius.zero,
-        child: SafeArea(
-          child: ListView(
-            padding: inset,
+    final phone = context.aidea.touch && MediaQuery.sizeOf(context).width < 640;
+    final content = ListView(
+      padding: inset,
+      children: [
+        Row(
+          children: [
+            if (phone) AideaIconButton.close(onPressed: widget.close),
+            Expanded(
+              child: Text(
+                '任务详情',
+                textAlign: phone ? TextAlign.center : TextAlign.start,
+                style: phone ? context.type.heading : context.type.title,
+              ),
+            ),
+            if (phone)
+              const SizedBox(width: 44)
+            else
+              AideaIconButton.close(onPressed: widget.close),
+          ],
+        ),
+        AideaSection(
+          title: '工作区',
+          child: AideaGroupedSurface(
             children: [
-              Row(
-                children: [
-                  Expanded(child: Text('任务详情', style: context.type.title)),
-                  AideaIconButton.close(onPressed: widget.close),
-                ],
+              AideaButtonListItem(
+                root == null ? '未选择' : p.basename(root!),
+                subtitle: root == null ? null : displayPath(root!),
+                leading: const Icon(LucideIcons.folder),
               ),
-              AideaSection(
-                title: '工作区',
-                child: AideaGroupedSurface(
-                  children: [
-                    AideaButtonListItem(
-                      root == null ? '未选择' : p.basename(root!),
-                      subtitle: root == null ? null : displayPath(root!),
-                      leading: const Icon(LucideIcons.folder),
-                    ),
-                    for (final path in app.settings.skillDirectories)
-                      AideaButtonListItem(
-                        'Skill 目录',
-                        subtitle: displayPath(path),
-                        leading: Icon(
-                          app.failedDirectories.value.contains(path)
-                              ? LucideIcons.folderX
-                              : LucideIcons.folder,
-                        ),
-                      ),
-                    AideaButtonListItem(
-                      'MCP',
-                      subtitle: servers.isEmpty
-                          ? '未启用'
-                          : servers.map((s) => s.id).join(' · '),
-                    ),
-                    if (root != null)
-                      FutureBuilder<List<SkillInfo>>(
-                        future: scan,
-                        builder: (context, snapshot) {
-                          final names = snapshot.data
-                              ?.where((s) => s.enabled)
-                              .map((s) => s.name)
-                              .join(' · ');
-                          return AideaButtonListItem(
-                            'Skills',
-                            subtitle: snapshot.hasError
-                                ? '扫描失败'
-                                : names == null
-                                ? '扫描中'
-                                : names.isEmpty
-                                ? '未启用'
-                                : names,
-                          );
-                        },
-                      ),
-                  ],
+              for (final path in app.settings.skillDirectories)
+                AideaButtonListItem(
+                  'Skill 目录',
+                  subtitle: displayPath(path),
+                  leading: Icon(
+                    app.failedDirectories.value.contains(path)
+                        ? LucideIcons.folderX
+                        : LucideIcons.folder,
+                  ),
                 ),
+              AideaButtonListItem(
+                'MCP',
+                subtitle: servers.isEmpty
+                    ? '未启用'
+                    : servers.map((s) => s.id).join(' · '),
               ),
-              if (c != null)
-                ListenableBuilder(
-                  listenable: c,
-                  builder: (context, _) {
-                    final events = c.timeline;
-                    final attached = _attachmentPaths(
-                      c,
-                    ).difference(c.artifacts.keys.toSet());
-                    return Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      spacing: gap,
-                      children: [
-                        AideaSection(
-                          title: 'Token 用量',
-                          child: AideaCard(
-                            child: Text(
-                              '输入  ${c.inputTokens}     输出  ${c.outputTokens}',
-                            ),
-                          ),
-                        ),
-                        AideaSection(
-                          title: '文件与产物',
-                          child: AideaGroupedSurface(
-                            children: [
-                              for (final path in attached)
-                                AideaButtonListItem(
-                                  path,
-                                  leading: const Icon(LucideIcons.paperclip),
-                                  chevron: true,
-                                  onPressed: () =>
-                                      widget.select(_Preview.file(path)),
-                                ),
-                              if (c.artifacts.isEmpty && attached.isEmpty)
-                                const AideaButtonListItem('暂无文件'),
-                              for (final a in c.artifacts.values)
-                                AideaButtonListItem(
-                                  a.path,
-                                  subtitle:
-                                      '${a.operation} · ${shortVersion(a.summary)}',
-                                  leading: const Icon(LucideIcons.fileText),
-                                  chevron: true,
-                                  onPressed: () =>
-                                      widget.select(_Preview.file(a.path)),
-                                ),
-                            ],
-                          ),
-                        ),
-                        AideaSection(
-                          title: '执行时间线',
-                          trailing: Text(
-                            _timelineStatus(widget.session!),
-                            style: context.type.caption,
-                          ),
-                          child: AideaCard(
-                            child: Column(
-                              children: [
-                                for (final e in events.reversed.where(
-                                  (e) => labels.containsKey(e.kind),
-                                ))
-                                  AideaButtonListItem(
-                                    [labels[e.kind]!, ?e.tool].join(' · '),
-                                    leading: Icon(
-                                      LucideIcons.circle,
-                                      color: context.colors.accent,
-                                    ),
-                                    value: e.at?.toLocal().toString().substring(
-                                      11,
-                                      19,
-                                    ),
-                                  ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ],
+              if (root != null)
+                FutureBuilder<List<SkillInfo>>(
+                  future: scan,
+                  builder: (context, snapshot) {
+                    final names = snapshot.data
+                        ?.where((s) => s.enabled)
+                        .map((s) => s.name)
+                        .join(' · ');
+                    return AideaButtonListItem(
+                      'Skills',
+                      subtitle: snapshot.hasError
+                          ? '扫描失败'
+                          : names == null
+                          ? '扫描中'
+                          : names.isEmpty
+                          ? '未启用'
+                          : names,
                     );
                   },
-                )
-              else
-                AideaSection(
-                  title: '执行时间线',
-                  child: Text('暂无任务', style: context.type.caption),
                 ),
             ],
           ),
         ),
+        if (c != null)
+          ListenableBuilder(
+            listenable: c,
+            builder: (context, _) {
+              final events = c.timeline;
+              final attached = _attachmentPaths(
+                c,
+              ).difference(c.artifacts.keys.toSet());
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: gap,
+                children: [
+                  AideaSection(
+                    title: 'Token 用量',
+                    child: AideaCard(
+                      child: Text(
+                        '输入  ${c.inputTokens}     输出  ${c.outputTokens}',
+                      ),
+                    ),
+                  ),
+                  AideaSection(
+                    title: '文件与产物',
+                    child: AideaGroupedSurface(
+                      children: [
+                        for (final path in attached)
+                          AideaButtonListItem(
+                            path,
+                            leading: const Icon(LucideIcons.paperclip),
+                            chevron: true,
+                            onPressed: () => widget.select(_Preview.file(path)),
+                          ),
+                        if (c.artifacts.isEmpty && attached.isEmpty)
+                          const AideaButtonListItem('暂无文件'),
+                        for (final a in c.artifacts.values)
+                          AideaButtonListItem(
+                            a.path,
+                            subtitle:
+                                '${a.operation} · ${shortVersion(a.summary)}',
+                            leading: const Icon(LucideIcons.fileText),
+                            chevron: true,
+                            onPressed: () =>
+                                widget.select(_Preview.file(a.path)),
+                          ),
+                      ],
+                    ),
+                  ),
+                  AideaSection(
+                    title: '执行时间线',
+                    trailing: Text(
+                      _timelineStatus(widget.session!),
+                      style: context.type.caption,
+                    ),
+                    child: AideaCard(
+                      child: Column(
+                        children: [
+                          for (final e in events.reversed.where(
+                            (e) => labels.containsKey(e.kind),
+                          ))
+                            AideaButtonListItem(
+                              [
+                                labels[e.kind]!,
+                                if (e.tool != null) toolDisplayName(e.tool),
+                              ].join(' · '),
+                              onPressed: () => modal<void>(
+                                context,
+                                SingleChildScrollView(
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    spacing: gap,
+                                    children: [
+                                      Text('技术详情', style: context.type.heading),
+                                      SelectableText(
+                                        const JsonEncoder.withIndent(
+                                          '  ',
+                                        ).convert(e.data),
+                                        style: context.type.mono,
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                              leading: Icon(
+                                LucideIcons.circle,
+                                color: context.colors.accent,
+                              ),
+                              value: e.at?.toLocal().toString().substring(
+                                11,
+                                19,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              );
+            },
+          )
+        else
+          AideaSection(
+            title: '执行时间线',
+            child: Text('暂无任务', style: context.type.caption),
+          ),
+      ],
+    );
+    if (phone) return content;
+    return ColoredBox(
+      color: context.colors.bgSecondary,
+      child: AideaGlassSurface(
+        radius: BorderRadius.zero,
+        child: SafeArea(child: content),
       ),
     );
   }
@@ -1056,6 +1151,8 @@ class _MessageListState extends State<_MessageList> {
 
   @override
   Widget build(BuildContext context) {
+    final phone = AideaAppShell.edgeToEdge(context);
+    final padding = MediaQuery.paddingOf(context);
     return NotificationListener<ScrollMetricsNotification>(
       onNotification: (event) {
         if (event.depth == 0 && follow) {
@@ -1095,10 +1192,14 @@ class _MessageListState extends State<_MessageList> {
         child: ListView.separated(
           controller: scroll,
           padding: EdgeInsets.only(
-            left: AideaSpacing.messageInset,
-            right: AideaSpacing.messageInset,
-            top: AideaSpacing.s4,
-            bottom: widget.adaptive ? 0 : AideaSpacing.s4,
+            left: phone ? 18 : AideaSpacing.messageInset,
+            right: phone ? 18 : AideaSpacing.messageInset,
+            top: phone ? padding.top : AideaSpacing.s4,
+            bottom: phone
+                ? padding.bottom
+                : widget.adaptive
+                ? 0
+                : AideaSpacing.s4,
           ),
           itemCount: widget.items.length,
           separatorBuilder: (_, _) => const SizedBox(height: AideaSpacing.s5),

@@ -514,6 +514,7 @@ class _ModelListState extends State<_ModelList> {
         AideaTextField(
           placeholder: '搜索模型或服务商',
           leading: const Icon(LucideIcons.search),
+          translucent: true,
           clearable: true,
           onChanged: (v) => setState(() => query = v),
         ),

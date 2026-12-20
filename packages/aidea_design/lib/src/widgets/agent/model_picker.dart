@@ -64,19 +64,26 @@ class AideaModelPicker extends StatelessWidget {
   final String? triggerLabel;
   @override
   Widget build(BuildContext context) {
-    void show() => showAideaPopover<void>(context, width: 380, builder: (_) => _PickerMenu(this));
+    // Phones open the prototype's full `models` sheet; wider screens anchor
+    // the same panel as a popover.
+    void show() => context.aidea.touch && MediaQuery.sizeOf(context).width < 640
+        ? showAideaSheet<void>(
+            context,
+            title: '模型',
+            fullScreen: true,
+            padding: const EdgeInsets.fromLTRB(10, 0, 10, 20),
+            builder: (_) => _PickerMenu(this, phone: true),
+          )
+        : showAideaPopover<void>(context, width: 380, builder: (_) => _PickerMenu(this));
     if (triggerLabel != null) return AideaButton(triggerLabel!, onPressed: show);
-    return AideaModelPickerPill(
-      provider: model.provider,
-      model: model.name,
-      onPressed: show,
-    );
+    return AideaModelPickerPill(provider: model.provider, model: model.name, onPressed: show);
   }
 }
 
 class _PickerMenu extends StatefulWidget {
-  const _PickerMenu(this.picker);
+  const _PickerMenu(this.picker, {this.phone = false});
   final AideaModelPicker picker;
+  final bool phone;
   @override
   State<_PickerMenu> createState() => _MenuState();
 }
@@ -198,7 +205,7 @@ class _MenuState extends State<_PickerMenu> {
         child: Container(
           key: active ? highlightedKey : null,
           padding: EdgeInsets.symmetric(horizontal: 10, vertical: t.touch ? 10 : 7),
-          constraints: BoxConstraints(minHeight: t.touch ? 64 : 52),
+          constraints: const BoxConstraints(minHeight: 52),
           decoration: BoxDecoration(
             color: active ? t.colors.glassLens : null,
             borderRadius: BorderRadius.circular(12),
@@ -243,7 +250,7 @@ class _MenuState extends State<_PickerMenu> {
                     if (m.subtitle.isNotEmpty)
                       Text(
                         m.subtitle,
-                        style: t.typography.caption,
+                        style: t.typography.caption.copyWith(color: t.colors.labelTertiary),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
@@ -267,97 +274,110 @@ class _MenuState extends State<_PickerMenu> {
       1 => '该模型始终思考',
       _ => '支持 $count 档',
     };
-    final empty = current.id.isEmpty;
-    final thinking = Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        spacing: 8,
+    final phone = widget.phone;
+    final hintStyle = t.typography.caption.copyWith(color: t.colors.labelTertiary);
+    final thinking = Container(
+      padding: const EdgeInsets.fromLTRB(14, 9, 14, 10),
+      decoration: BoxDecoration(
+        border: Border(
+          top: phone ? BorderSide.none : BorderSide(color: t.colors.separator, width: .5),
+          bottom: phone ? BorderSide(color: t.colors.separator, width: .5) : BorderSide.none,
+        ),
+      ),
+      child: Row(
+        spacing: 6,
         children: [
-          Row(
-            spacing: 6,
-            children: [
-              Icon(LucideIcons.gauge, size: 14, color: t.colors.labelSecondary),
-              Text(
-                '思考级别',
-                style: t.typography.control.copyWith(
-                  fontSize: t.touch ? 13 : 12,
-                  color: t.colors.labelSecondary,
-                ),
-              ),
-              Expanded(
-                child: Text(
-                  empty ? '请先选择模型' : '${current.name} · $description',
-                  maxLines: 1,
-                  style: t.typography.caption,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.end,
-                ),
-              ),
-            ],
+          Icon(LucideIcons.gauge, size: 14, color: t.colors.labelTertiary),
+          Expanded(
+            child: Text(
+              current.id.isEmpty
+                  ? '请先选择模型'
+                  : '${current.name} · $description${count > 1 ? ' · 在输入栏调整思考级别' : ''}',
+              style: hintStyle,
+            ),
           ),
         ],
       ),
     );
-    final phone = t.touch && MediaQuery.sizeOf(context).width < 640;
+    final list = MouseRegion(
+      // A popover opening beneath a stationary cursor is not navigation.
+      onHover: pointerMoved ? null : (_) => setState(() => pointerMoved = true),
+      child: SingleChildScrollView(
+        primary: false,
+        child: Column(
+          children: [
+            if (results.isEmpty)
+              Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  spacing: 12,
+                  children: [
+                    Icon(LucideIcons.search, color: t.colors.labelTertiary),
+                    Text('没有匹配的模型', style: hintStyle),
+                  ],
+                ),
+              ),
+            for (final (i, m) in results.indexed) ...[
+              if (i == 0 || results[i - 1].byok != m.byok || results[i - 1].group != m.group)
+                Padding(
+                  padding: EdgeInsets.fromLTRB(10, t.touch ? 12 : 10, 10, t.touch ? 6 : 4),
+                  child: Row(
+                    spacing: 8,
+                    children: [
+                      Expanded(
+                        child: Text(
+                          m.group,
+                          style: hintStyle.copyWith(fontWeight: FontWeight.w600),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      Text(m.byok ? '自有 Key' : '智慧果', style: hintStyle),
+                    ],
+                  ),
+                ),
+              row(i, m),
+            ],
+          ],
+        ),
+      ),
+    );
+    final field = AideaTextField(
+      controller: search,
+      focusNode: focus,
+      placeholder: '搜索模型或服务商',
+      leading: const Icon(LucideIcons.search),
+      clearable: true,
+      translucent: true,
+      onChanged: (s) {
+        final empty = s.trim().isEmpty;
+        results = empty ? all : filtered(s);
+        highlight(empty ? null : 0);
+      },
+      onSubmitted: (_) => submit(),
+    );
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
-      spacing: 8,
+      spacing: phone ? 0 : 8,
       children: [
-        AideaTextField(
-          controller: search,
-          focusNode: focus,
-          placeholder: '搜索模型或服务商',
-          leading: const Icon(LucideIcons.search),
-          clearable: true,
-          onChanged: (s) {
-            final empty = s.trim().isEmpty;
-            results = empty ? all : filtered(s);
-            highlight(empty ? null : 0);
-          },
-          onSubmitted: (_) => submit(),
-        ),
-        if (phone) ...[thinking, const Divider(height: 1)],
-        ConstrainedBox(
-          // Keep both footer actions inside the 500 px popover.
-          constraints: BoxConstraints(maxHeight: t.touch ? 260 : 300),
-          // A popover opening beneath a stationary cursor is not navigation.
-          child: MouseRegion(
-            onHover: pointerMoved ? null : (_) => setState(() => pointerMoved = true),
-            child: SingleChildScrollView(
-              primary: false,
-              child: Column(
-                children: [
-                  if (results.isEmpty) Text('没有匹配的模型', style: t.typography.caption),
-                  for (final (i, m) in results.indexed) ...[
-                    if (i == 0 || results[i - 1].byok != m.byok || results[i - 1].group != m.group)
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(10, 10, 10, 4),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                m.group,
-                                style: t.typography.caption,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                            Text(m.byok ? '自有 Key · BYOK' : 'AIdea · 智慧果', style: t.typography.caption),
-                          ],
-                        ),
-                      ),
-                    row(i, m),
-                  ],
-                ],
-              ),
-            ),
+        if (phone) ...[
+          Padding(padding: const EdgeInsets.fromLTRB(10, 10, 10, 4), child: field),
+          thinking,
+          const SizedBox(height: 4),
+          Expanded(
+            child: Padding(padding: const EdgeInsets.fromLTRB(6, 0, 6, 6), child: list),
           ),
-        ),
-        const Divider(height: 1),
-        if (!phone) ...[thinking, const Divider(height: 1)],
+        ] else ...[
+          field,
+          ConstrainedBox(
+            // Keep both footer actions inside the 500 px popover.
+            constraints: BoxConstraints(maxHeight: t.touch ? 260 : 300),
+            child: list,
+          ),
+          thinking,
+        ],
         Padding(
-          padding: const EdgeInsets.only(right: 12),
+          padding: phone ? const EdgeInsets.fromLTRB(10, 2, 10, 10) : const EdgeInsets.only(right: 12),
           child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [

@@ -198,6 +198,7 @@ class AideaCard extends StatelessWidget {
     this.border,
     this.tint,
     this.shadows,
+    this.radius,
   });
   final Widget child;
   final EdgeInsetsGeometry padding;
@@ -206,9 +207,13 @@ class AideaCard extends StatelessWidget {
   final Border? border;
   final Color? tint;
   final List<BoxShadow>? shadows;
+
+  /// Overrides the card radius for prototype tiles with a fixed corner, such
+  /// as the 16 pt welcome starters.
+  final double? radius;
   @override
   Widget build(BuildContext context) {
-    final t = context.aidea, c = t.colors, r = BorderRadius.circular(t.radii.card);
+    final t = context.aidea, c = t.colors, r = BorderRadius.circular(radius ?? t.radii.card);
     final card = DecoratedBox(
       decoration: BoxDecoration(
         color: tint == null ? c.card : Color.alphaBlend(tint!, c.card),

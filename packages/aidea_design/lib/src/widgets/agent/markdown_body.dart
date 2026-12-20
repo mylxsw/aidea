@@ -262,6 +262,8 @@ class AideaDataTable extends StatelessWidget {
     final border = (c.isDark ? Colors.white : Colors.black).withValues(alpha: c.isDark ? .16 : .10);
     final stripe = c.isDark ? const Color(0x08FFFFFF) : const Color(0x063C3228);
     final rows = data.rows.skip(startRow + 1).take(rowCount ?? data.rows.length);
+    final phone = t.touch && MediaQuery.sizeOf(context).shortestSide < 600;
+    final fitColumns = phone && data.headers.length <= 4;
     return LayoutBuilder(
       builder: (context, constraints) => DecoratedBox(
         position: DecorationPosition.foreground,
@@ -275,9 +277,14 @@ class AideaDataTable extends StatelessWidget {
             scrollDirection: Axis.horizontal,
             primary: false,
             child: ConstrainedBox(
-              constraints: BoxConstraints(minWidth: constraints.hasBoundedWidth ? constraints.maxWidth : 0),
+              constraints: BoxConstraints(
+                minWidth: constraints.hasBoundedWidth ? constraints.maxWidth : 0,
+                maxWidth: fitColumns && constraints.hasBoundedWidth ? constraints.maxWidth : double.infinity,
+              ),
               child: Table(
-                defaultColumnWidth: const IntrinsicColumnWidth(flex: 1),
+                defaultColumnWidth: fitColumns
+                    ? const FlexColumnWidth()
+                    : const IntrinsicColumnWidth(flex: 1),
                 defaultVerticalAlignment: TableCellVerticalAlignment.top,
                 border: TableBorder(horizontalInside: BorderSide(color: c.separator, width: .5)),
                 children: [
@@ -295,7 +302,7 @@ class AideaDataTable extends StatelessWidget {
                         for (final (j, cell) in row.indexed)
                           Padding(
                             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                            child: _cell(context, cell, i, j),
+                            child: _cell(context, cell, i, j, wrap: fitColumns),
                           ),
                       ],
                     ),
@@ -308,11 +315,11 @@ class AideaDataTable extends StatelessWidget {
     );
   }
 
-  Widget _cell(BuildContext context, String cell, int row, int column) {
+  Widget _cell(BuildContext context, String cell, int row, int column, {bool wrap = false}) {
     final t = context.aidea;
     final text = Text.rich(
       cellSpan?.call(row == 0 ? 0 : row + startRow, column) ?? TextSpan(text: cell),
-      softWrap: column != 0,
+      softWrap: wrap || column != 0,
       textAlign: data.metrics.containsKey(column)
           ? TextAlign.right
           : column < alignments.length
@@ -327,28 +334,34 @@ class AideaDataTable extends StatelessWidget {
     );
     final label = highlightLabel;
     if (column != 0 || !highlightedRows.contains(row - 1) || label == null) return text;
-    // A row includes both children in the column's intrinsic width.
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      spacing: 6,
-      children: [
-        text,
-        SelectionContainer.disabled(
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-            decoration: BoxDecoration(color: t.colors.accentTint, borderRadius: BorderRadius.circular(5)),
-            child: Text(
-              label,
-              style: t.typography.caption.copyWith(
-                color: t.colors.accentInk,
-                fontSize: 10,
-                fontWeight: FontWeight.w700,
-              ),
+    final children = <Widget>[
+      text,
+      SelectionContainer.disabled(
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+          decoration: BoxDecoration(color: t.colors.accentTint, borderRadius: BorderRadius.circular(5)),
+          child: Text(
+            label,
+            style: t.typography.caption.copyWith(
+              color: t.colors.accentInk,
+              fontSize: 10,
+              fontWeight: FontWeight.w700,
             ),
           ),
         ),
-      ],
-    );
+      ),
+    ];
+    // Fixed-width phone columns must wrap the badge instead of overflowing.
+    if (wrap) {
+      return Wrap(
+        spacing: 6,
+        runSpacing: 3,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: children,
+      );
+    }
+    // Preserve intrinsic widths for wider, horizontally scrolling tables.
+    return Row(mainAxisSize: MainAxisSize.min, spacing: 6, children: children);
   }
 }
 
@@ -370,16 +383,15 @@ class AideaCodeBlock extends StatefulWidget {
   State<AideaCodeBlock> createState() => _CodeState();
 }
 
-const _codeStringsAndComments =
-    r'''//[^\n]*|#[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|''';
+const _codeStringsAndComments = r'''//[^\n]*|#[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|''';
 const _codeKeywordsAndNumbers =
     r'\b(?:async|await|import|from|return|const|let|var|final|void|def|class|if|else|for|while|function|func|int|String|true|false|null|print|\d+(?:\.\d+)?)\b';
 const _functionCall = r'|(\b[A-Za-z_]\w*)(?=[ \t]*\()';
 final _markdownTokens = RegExp(_codeStringsAndComments + _codeKeywordsAndNumbers);
 final _sourceTokens = RegExp(
-  _markdownTokens.pattern
-  + r'|\b(?:in|elif|with|as|not|and|or|None|True|False|try|except|raise|continue|break|lambda|pass)\b'
-  + _functionCall,
+  _markdownTokens.pattern +
+      r'|\b(?:in|elif|with|as|not|and|or|None|True|False|try|except|raise|continue|break|lambda|pass)\b' +
+      _functionCall,
 );
 const _pythonDocStrings =
     r'"""[\s\S]*?(?:"""|$)|'
@@ -418,10 +430,12 @@ TextSpan _highlightCode(
         c.isDark ? const Color(0xFF6BD1C6) : const Color(0xFF2F7D86),
       _ => c.isDark ? const Color(0xFFFF7AB2) : (sourcePreview ? const Color(0xFFAD3DA4) : c.purple),
     };
-    spans.add(TextSpan(
-      text: token,
-      style: TextStyle(color: color, fontStyle: sourcePreview && comment ? FontStyle.italic : null),
-    ));
+    spans.add(
+      TextSpan(
+        text: token,
+        style: TextStyle(color: color, fontStyle: sourcePreview && comment ? FontStyle.italic : null),
+      ),
+    );
     end = match.end;
   }
   if (end < source.length) spans.add(TextSpan(text: source.substring(end)));
@@ -502,10 +516,7 @@ class _CodeState extends State<AideaCodeBlock> {
                   Expanded(
                     child: Text(
                       filename,
-                      style: t.typography.mono.copyWith(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w600,
-                      ),
+                      style: t.typography.mono.copyWith(fontSize: 12.5, fontWeight: FontWeight.w600),
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
@@ -519,7 +530,11 @@ class _CodeState extends State<AideaCodeBlock> {
                     ),
                 ] else ...[
                   Expanded(
-                    child: Text(widget.language, style: t.typography.caption, overflow: TextOverflow.ellipsis),
+                    child: Text(
+                      widget.language,
+                      style: t.typography.caption,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
                   if (widget.showCopy)
                     AideaButton(
@@ -545,10 +560,7 @@ class _CodeState extends State<AideaCodeBlock> {
                     child: Padding(
                       padding: const EdgeInsets.only(right: 14),
                       child: Text(
-                        List.generate(
-                          lineCount,
-                          (i) => '${i + 1}',
-                        ).join('\n'),
+                        List.generate(lineCount, (i) => '${i + 1}').join('\n'),
                         textAlign: TextAlign.right,
                         style: codeStyle.copyWith(color: c.labelTertiary),
                       ),

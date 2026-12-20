@@ -52,10 +52,7 @@ class AideaProviderMark extends StatelessWidget {
       child: Container(
         width: side,
         height: side,
-        decoration: BoxDecoration(
-          color: context.colors.fill,
-          borderRadius: radius,
-        ),
+        decoration: BoxDecoration(color: context.colors.fill, borderRadius: radius),
         foregroundDecoration: BoxDecoration(
           borderRadius: radius,
           border: Border.all(color: const Color.fromRGBO(0, 0, 0, .12), width: .5),

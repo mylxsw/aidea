@@ -3,12 +3,14 @@ import 'dart:math' as math;
 import 'package:flutter/gestures.dart' show kPrimaryMouseButton;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../theme/aidea_theme.dart';
 import '../../foundation/action.dart';
 import '../../tokens/metrics.dart';
 import '../surface/materials.dart';
+import '../overlays/presentation.dart';
 import '../controls/indicators.dart';
 import '../agent/tasks.dart';
 import '../controls/buttons.dart';
@@ -67,11 +69,12 @@ class AideaPageContainer extends StatelessWidget {
 }
 
 class AideaFloatingToolbar extends StatelessWidget {
-  const AideaFloatingToolbar({super.key, required this.child});
+  const AideaFloatingToolbar({super.key, required this.child, this.padding = const EdgeInsets.all(3)});
   final Widget child;
+  final EdgeInsetsGeometry padding;
   @override
   Widget build(BuildContext context) =>
-      AideaGlassSurface(radius: context.aidea.radii.pill, padding: const EdgeInsets.all(3), child: child);
+      AideaGlassSurface(radius: context.aidea.radii.pill, padding: padding, child: child);
 }
 
 class AideaNavItem extends StatelessWidget {
@@ -146,38 +149,48 @@ class _ConversationRowState extends State<AideaConversationRow> {
       AideaTaskStatus.paused => Icon(LucideIcons.pause, size: 12, color: t.colors.labelTertiary),
       _ => null,
     };
-    final more = widget.onMore != null && (hover || focus || widget.menuOpen || t.touch);
-    return MouseRegion(
-      onEnter: (_) => setState(() => hover = true),
-      onExit: (_) => setState(() => hover = false),
-      child: Focus(
-        canRequestFocus: false,
-        onFocusChange: (value) => setState(() => focus = value),
-        child: AideaButtonListItem(
-          widget.title,
-          subtitle: widget.subtitle,
-          selected: widget.selected,
-          onPressed: widget.onPressed,
-          trailing: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (!more && marker != null) Semantics(label: widget.status!.label, child: marker),
-              // Keep the keyboard action in the focus traversal order while its visual is hidden.
-              if (widget.onMore != null)
-                ClipRect(
-                  key: const ValueKey('more'),
-                  child: Align(
-                    widthFactor: more ? 1 : 0,
-                    child: AideaIconButton(
-                      LucideIcons.ellipsis,
-                      key: widget.moreKey,
-                      tooltip: widget.moreTooltip,
-                      size: AideaSize.small,
-                      onPressed: widget.onMore,
+    final phone = AideaAppShell.edgeToEdge(context);
+    final more = widget.onMore != null && !phone && (hover || focus || widget.menuOpen || t.touch);
+    return Semantics(
+      customSemanticsActions: widget.onMore == null
+          ? null
+          : {CustomSemanticsAction(label: '对话操作'): widget.onMore!},
+      child: GestureDetector(
+        onLongPress: widget.onMore,
+        onSecondaryTap: widget.onMore,
+        child: MouseRegion(
+          onEnter: (_) => setState(() => hover = true),
+          onExit: (_) => setState(() => hover = false),
+          child: Focus(
+            canRequestFocus: false,
+            onFocusChange: (value) => setState(() => focus = value),
+            child: AideaButtonListItem(
+              widget.title,
+              subtitle: widget.subtitle,
+              selected: widget.selected,
+              onPressed: widget.onPressed,
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (!more && marker != null) Semantics(label: widget.status!.label, child: marker),
+                  // Keep the keyboard action in the focus traversal order while its visual is hidden.
+                  if (widget.onMore != null)
+                    ClipRect(
+                      key: const ValueKey('more'),
+                      child: Align(
+                        widthFactor: more ? 1 : 0,
+                        child: AideaIconButton(
+                          LucideIcons.ellipsis,
+                          key: widget.moreKey,
+                          tooltip: widget.moreTooltip,
+                          size: AideaSize.small,
+                          onPressed: widget.onMore,
+                        ),
+                      ),
                     ),
-                  ),
-                ),
-            ],
+                ],
+              ),
+            ),
           ),
         ),
       ),
@@ -203,16 +216,23 @@ class AideaSidebar extends StatelessWidget {
         if (footer != null) ...[Divider(height: .5, thickness: .5, color: t.colors.separator), footer!],
       ],
     );
-    final bleed = drawer?.bleed;
+    final safe = drawer?.safeInsets;
     return AideaGlassSurface(
       tier: AideaGlassTier.thick,
-      radius: bleed != null
-          ? const BorderRadius.horizontal(right: Radius.circular(28))
-          : drawer != null
+      radius: drawer != null
           ? const BorderRadius.horizontal(left: Radius.circular(44), right: Radius.circular(28))
           : BorderRadius.circular(t.touch ? 22 : 12),
-      padding: drawer != null
-          ? const EdgeInsets.all(12) + (bleed ?? EdgeInsets.zero)
+      // The phone drawer floats outside SafeArea. Keep its design padding as
+      // a minimum, growing only where system chrome would cover its contents.
+      padding: safe != null
+          ? EdgeInsets.fromLTRB(
+              math.max(12, safe.left),
+              math.max(50, safe.top),
+              12,
+              math.max(18, safe.bottom),
+            )
+          : drawer != null
+          ? const EdgeInsets.all(12)
           : t.touch
           ? const EdgeInsets.all(10)
           : const EdgeInsets.fromLTRB(8, 0, 8, 8),
@@ -234,12 +254,13 @@ class AideaSidebar extends StatelessWidget {
 }
 
 class _DrawerScope extends InheritedWidget {
-  const _DrawerScope({required super.child, this.bleed});
+  const _DrawerScope({required super.child, this.safeInsets});
 
-  /// System insets a full-height phone drawer paints under. Null when floating.
-  final EdgeInsets? bleed;
+  /// System insets remaining inside the floating phone drawer's edges.
+  /// Null for nonphone drawers, whose bounds already respect SafeArea.
+  final EdgeInsets? safeInsets;
   @override
-  bool updateShouldNotify(_DrawerScope oldWidget) => bleed != oldWidget.bleed;
+  bool updateShouldNotify(_DrawerScope oldWidget) => safeInsets != oldWidget.safeInsets;
 }
 
 class _Handle extends StatefulWidget {
@@ -364,6 +385,7 @@ class AideaAppShell extends StatefulWidget {
     this.extendBody = false,
     this.dock,
     this.inspector,
+    this.inspectorOwnsHeader = false,
     this.initialSidebarWidth = 236,
     this.sidebarHasToggle = false,
     this.onNewConversation,
@@ -376,10 +398,20 @@ class AideaAppShell extends StatefulWidget {
     this.taskProgress,
     this.taskCount = 0,
     this.onMore,
+    this.dockFade = true,
   });
   final Widget child;
   final AideaSidebar? sidebar;
   final Widget? toolbar, dock, inspector;
+
+  /// Phones dissolve scrolling content into the page behind the glass dock,
+  /// like the prototype's chat pane. Static content such as an empty state
+  /// has nothing underneath the dock and opts out.
+  final bool dockFade;
+
+  /// The overlay inspector supplies its own header and dismissal action.
+  /// Defaults to the shell's generic close button; split panes are unaffected.
+  final bool inspectorOwnsHeader;
 
   /// Set to false for a toolbar composed of separate glass capsules.
   final bool wrapToolbar;
@@ -403,6 +435,17 @@ class AideaAppShell extends StatefulWidget {
   /// Based on the body after Scaffold, keyboard insets and SafeArea have resized it.
   static bool shortDockOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<_DockViewport>()?.short ?? false;
+
+  /// Phones lay out their body and chrome edge to edge, measured from the
+  /// screen like the prototype. Hosts above the shell use this to opt
+  /// their content into scrolling under the status bar and home indicator.
+  static bool edgeToEdge(BuildContext context) {
+    final size = MediaQuery.sizeOf(context);
+    return context.aidea.touch &&
+        size.shortestSide < 600 &&
+        AideaViewportClass.fromWidth(size.width - MediaQuery.paddingOf(context).horizontal) !=
+            AideaViewportClass.expanded;
+  }
 
   static AideaAppShellState of(BuildContext context) =>
       context.findAncestorStateOfType<AideaAppShellState>()!;
@@ -430,6 +473,32 @@ class _InspectorVisibility extends InheritedWidget {
   bool updateShouldNotify(_InspectorVisibility oldWidget) => open != oldWidget.open;
 }
 
+/// The prototype's phone `.edgefade` and `.botfade`: content scrolling under
+/// the translucent toolbar or dock dissolves into the page background.
+class _ChromeFade extends StatelessWidget {
+  const _ChromeFade({required this.bottom});
+  final bool bottom;
+  @override
+  Widget build(BuildContext context) {
+    final bg = context.colors.bg;
+    return IgnorePointer(
+      child: DecoratedBox(
+        key: ValueKey(bottom ? 'dock-fade' : 'toolbar-fade'),
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: bottom ? Alignment.bottomCenter : Alignment.topCenter,
+            end: bottom ? Alignment.topCenter : Alignment.bottomCenter,
+            colors: bottom
+                ? [bg, bg.withValues(alpha: .88), bg.withValues(alpha: 0)]
+                : [bg, bg, bg.withValues(alpha: .9), bg.withValues(alpha: 0)],
+            stops: bottom ? const [0, .45, 1] : const [0, .52, .76, 1],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// Clips to the box grown by [insets], so an overlay can cover the safe area.
 class _OutsetClipper extends CustomClipper<Rect> {
   const _OutsetClipper(this.insets);
@@ -455,8 +524,11 @@ class AideaAppShellState extends State<AideaAppShell> {
   double? _dockHeight, _toolsHeight;
   bool _measurementPending = false;
   Size _available = Size.zero;
-  // System insets removed by the SafeArea below; the modal scrim paints into them.
+  // System insets around the shell. Phones keep their vertical insets inside
+  // the frame and place content under them; otherwise SafeArea removes them
+  // and only the modal scrim paints into them.
   EdgeInsets _systemInsets = EdgeInsets.zero;
+  bool _phone = false;
   Size? _shortDockSize;
   Object? _shortDockOwner;
 
@@ -580,22 +652,33 @@ class AideaAppShellState extends State<AideaAppShell> {
   @override
   Widget build(BuildContext context) {
     _systemInsets = MediaQuery.paddingOf(context);
+    _phone = AideaAppShell.edgeToEdge(context);
     return _buildShell(context);
   }
 
-  Widget _buildShell(BuildContext context) => ColoredBox(
-    color: context.colors.bg,
-    // A resizing Scaffold already removes this inset from its body. Otherwise
-    // shrink the entire viewport once, keeping the scrolling area and dock in sync.
-    child: Padding(
-      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
-      child: MediaQuery.removeViewInsets(
-        context: context,
-        removeBottom: true,
-        child: SafeArea(child: LayoutBuilder(builder: _layout)),
+  // Vertical system insets that the phone frame covers instead of avoiding.
+  EdgeInsets get _bleed =>
+      _phone ? EdgeInsets.only(top: _systemInsets.top, bottom: _systemInsets.bottom) : EdgeInsets.zero;
+
+  Widget _buildShell(BuildContext context) {
+    final data = MediaQuery.of(context);
+    return ColoredBox(
+      color: context.colors.bg,
+      // A resizing Scaffold already removes the keyboard inset from its body.
+      // Otherwise shrink the entire viewport once, keeping the scrolling area
+      // and dock in sync. Then apply the safe area like SafeArea would, except
+      // for the vertical insets of an edge-to-edge phone frame.
+      child: Padding(
+        padding: EdgeInsets.only(bottom: data.viewInsets.bottom) + data.padding - _bleed,
+        child: MediaQuery(
+          data: data
+              .removeViewInsets(removeBottom: true)
+              .removePadding(removeLeft: true, removeTop: true, removeRight: true, removeBottom: true),
+          child: LayoutBuilder(builder: _layout),
+        ),
       ),
-    ),
-  );
+    );
+  }
 
   Widget _toolbar(Widget content) {
     final child = _measure(_toolsKey, content);
@@ -633,54 +716,58 @@ class AideaAppShellState extends State<AideaAppShell> {
     ),
   );
 
-  Widget _trailingTools(AideaThemeData t, bool split, bool inspect) => TextFieldTapRegion(
-    enabled: !split,
-    child: Stack(
-      clipBehavior: Clip.none,
-      children: [
-        AideaFloatingToolbar(
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            spacing: 2,
-            children: [
-              if (widget.onTasks != null)
-                Tooltip(
-                  key: widget.tasksKey,
-                  message: '任务',
-                  child: AideaAction(
-                    onPressed: widget.onTasks,
-                    child: SizedBox.square(
-                      dimension: t.metrics.control,
-                      child: Center(
-                        child: widget.taskProgress == null
-                            ? Icon(LucideIcons.listChecks, size: t.metrics.icon)
-                            : AideaProgressRing(value: widget.taskProgress == 0 ? null : widget.taskProgress),
+  Widget _trailingTools(AideaThemeData t, bool split, bool inspect, EdgeInsetsGeometry padding) =>
+      TextFieldTapRegion(
+        enabled: !split,
+        child: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            AideaFloatingToolbar(
+              padding: padding,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                spacing: 2,
+                children: [
+                  if (widget.onTasks != null)
+                    Tooltip(
+                      key: widget.tasksKey,
+                      message: '任务',
+                      child: AideaAction(
+                        onPressed: widget.onTasks,
+                        child: SizedBox.square(
+                          dimension: t.metrics.control,
+                          child: Center(
+                            child: widget.taskProgress == null
+                                ? Icon(LucideIcons.listChecks, size: t.metrics.icon)
+                                : AideaProgressRing(
+                                    value: widget.taskProgress == 0 ? null : widget.taskProgress,
+                                  ),
+                          ),
+                        ),
                       ),
                     ),
-                  ),
-                ),
-              if (inspect)
-                AideaIconButton(
-                  LucideIcons.panelRight,
-                  tooltip: '检视面板',
-                  active: inspectorOpen,
-                  onPressed: toggleInspector,
-                ),
-              if (widget.onMore != null)
-                AideaIconButton(
-                  LucideIcons.ellipsis,
-                  key: widget.moreKey,
-                  tooltip: '更多',
-                  onPressed: widget.onMore,
-                ),
-            ],
-          ),
+                  if (inspect)
+                    AideaIconButton(
+                      LucideIcons.panelRight,
+                      tooltip: '检视面板',
+                      active: inspectorOpen,
+                      onPressed: toggleInspector,
+                    ),
+                  if (widget.onMore != null)
+                    AideaIconButton(
+                      LucideIcons.ellipsis,
+                      key: widget.moreKey,
+                      tooltip: '更多',
+                      onPressed: widget.onMore,
+                    ),
+                ],
+              ),
+            ),
+            // Paint above the glass clip, including when the toolbar is a single circle.
+            if (widget.onTasks != null && widget.taskCount > 0) _taskBadge(t),
+          ],
         ),
-        // Paint above the glass clip, including when the toolbar is a single circle.
-        if (widget.onTasks != null && widget.taskCount > 0) _taskBadge(t),
-      ],
-    ),
-  );
+      );
 
   Widget _layout(BuildContext context, BoxConstraints box) {
     _available = box.biggest;
@@ -695,12 +782,16 @@ class AideaAppShellState extends State<AideaAppShell> {
     final width = _width.clamp(200.0, math.min(380.0, math.max(200.0, w - 654))).toDouble();
     // Leave room for a touch action between the toolbar and the measured dock
     // even in very short landscape windows with the keyboard open.
-    const toolbarInsets = EdgeInsets.fromLTRB(0, 10, 0, 6);
-    final controlRow = t.metrics.control + 6; // Three points of glass padding per side.
+    final phone = _phone;
+    // The prototype's capsule starts at screen y=56 on an iPhone (59 - 3),
+    // not at a negative offset inside a hard-clipped SafeArea.
+    final toolbarTop = phone ? math.max(8.0, _systemInsets.top - 3) : 0.0;
+    final toolbarInsets = EdgeInsets.fromLTRB(0, phone ? 0 : 10, 0, 6);
+    final controlRow = t.metrics.control + (phone ? 4 : 6);
     final trimToolbar =
         t.touch &&
         _dockHeight != null &&
-        box.maxHeight - _dockHeight! < 2 * controlRow + toolbarInsets.vertical;
+        box.maxHeight - _dockHeight! - toolbarTop < 2 * controlRow + toolbarInsets.vertical;
     return TweenAnimationBuilder<double>(
       tween: Tween(end: side ? 1.0 : 0.0),
       duration: t.motion.drawer,
@@ -710,10 +801,13 @@ class AideaAppShellState extends State<AideaAppShell> {
         w,
         wide,
         compact,
+        phone,
         width,
         fraction,
-        t.touch && (box.maxHeight < 340 || _shortDockSize == _available),
+        t.touch && (box.maxHeight - _bleed.vertical < 340 || _shortDockSize == _available),
         trimToolbar ? EdgeInsets.zero : toolbarInsets,
+        // Reclaim the phone's outer gap too, without moving controls into the safe area.
+        trimToolbar ? math.min(0.0, toolbarTop) : toolbarTop,
       ),
     );
   }
@@ -723,18 +817,20 @@ class AideaAppShellState extends State<AideaAppShell> {
     double w,
     bool wide,
     bool compact,
+    bool phone,
     double width,
     double fraction,
     bool short,
     EdgeInsets toolbarInsets,
+    double toolbarTop,
   ) {
-    final phone =
-        !wide &&
-        context.aidea.touch &&
-        MediaQuery.sizeOf(context).shortestSide < 600 &&
-        widget.sidebar != null &&
-        widget.onNewConversation != null;
+    final phoneNavigation = phone && widget.sidebar != null && widget.onNewConversation != null;
     final t = context.aidea;
+    final system = _systemInsets - _bleed;
+    final glassPadding = EdgeInsets.all(phone ? 2 : 3);
+    // The phone dock is 24 points from the screen or keyboard edge. Very
+    // short viewports use compact controls above the remaining safe inset.
+    final dockBottom = phone ? (short ? _systemInsets.bottom : 24.0) : 0.0;
     final left = wide ? (width + (widget.sidebarHasToggle ? 16 : 18)) * fraction : 0.0;
     // Keep the phone inspector mounted across portrait and landscape.
     final split = !phone && !compact && w - left >= 720;
@@ -751,7 +847,7 @@ class AideaAppShellState extends State<AideaAppShell> {
           ? _inspectorScope
           : null,
     );
-    final inset = compact ? 10.0 : 24.0;
+    final inset = phone || compact ? 10.0 : 24.0;
     final tools =
         widget.toolbar != null ||
         widget.sidebar != null ||
@@ -759,14 +855,25 @@ class AideaAppShellState extends State<AideaAppShell> {
         widget.onTasks != null ||
         widget.onMore != null;
     _measureChrome();
-    final safe = EdgeInsets.only(
-      top: tools ? (_toolsHeight ?? t.metrics.control + 20) : 0,
-      bottom: widget.dock == null ? 0 : (_dockHeight ?? 120),
-    );
     final underlap = widget.extendBody || widget.child is AideaPageContainer || widget.child is ScrollView;
+    final safe = EdgeInsets.only(
+      top: tools
+          ? math.max(
+              phone && underlap && !short ? 112 : 0,
+              toolbarTop + (_toolsHeight ?? t.metrics.control + (phone ? 4 + toolbarInsets.vertical : 20)),
+            )
+          : 0,
+      bottom: widget.dock == null
+          ? (phone ? _systemInsets.bottom : 0)
+          : math.max(
+              phone && underlap && widget.dockFade && !short ? 200 : 0,
+              dockBottom + (_dockHeight ?? 120),
+            ),
+    );
     Widget content = Stack(
       key: _bodyKey,
       fit: StackFit.expand,
+      clipBehavior: phone ? Clip.none : Clip.hardEdge,
       children: [
         if (underlap)
           MediaQuery(
@@ -775,17 +882,28 @@ class AideaAppShellState extends State<AideaAppShell> {
           )
         else
           Padding(padding: safe, child: widget.child),
+        if (phone && widget.dock != null && widget.dockFade && underlap)
+          const Positioned(left: 0, right: 0, bottom: 0, height: 150, child: _ChromeFade(bottom: true)),
         if (widget.dock != null)
           Positioned(
             left: 0,
             right: 0,
-            bottom: 0,
+            bottom: dockBottom,
             child: _measure(
               _dockKey,
               Padding(
                 padding: short
                     ? EdgeInsets.symmetric(horizontal: inset, vertical: 2)
-                    : EdgeInsets.fromLTRB(inset, 8, inset, compact ? 18 : 16),
+                    : EdgeInsets.fromLTRB(
+                        inset,
+                        8,
+                        inset,
+                        phone
+                            ? 0
+                            : compact
+                            ? 18
+                            : 16,
+                      ),
                 child: Center(
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 700),
@@ -810,7 +928,6 @@ class AideaAppShellState extends State<AideaAppShell> {
         child: content,
       );
     }
-    final system = _systemInsets;
     final frame = ClipRect(
       clipper: _OutsetClipper(system),
       child: Stack(
@@ -821,14 +938,24 @@ class AideaAppShellState extends State<AideaAppShell> {
             child: ExcludeFocus(
               excluding: modal,
               child: Stack(
+                key: const ValueKey('shell-chrome'),
                 fit: StackFit.expand,
+                clipBehavior: phone ? Clip.none : Clip.hardEdge,
                 children: [
                   content,
-                  if (tools)
+                  if (phone && tools)
                     Positioned(
                       left: 0,
                       right: 0,
                       top: 0,
+                      height: math.max(126, safe.top + 14),
+                      child: const _ChromeFade(bottom: false),
+                    ),
+                  if (tools)
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      top: toolbarTop,
                       child: _toolbar(
                         Padding(
                           padding: EdgeInsets.fromLTRB(
@@ -837,13 +964,15 @@ class AideaAppShellState extends State<AideaAppShell> {
                                 : widget.sidebarHasToggle &&
                                       Theme.of(context).platform == TargetPlatform.macOS
                                 ? AideaSpacing.macWindowControls
+                                : phone
+                                ? 14
                                 : 12,
                             toolbarInsets.top,
-                            12,
+                            phone ? 14 : 12,
                             toolbarInsets.bottom,
                           ),
                           child: Row(
-                            spacing: 8,
+                            spacing: phone ? 10 : 8,
                             children: [
                               // A mouse down outside the editor normally clears focus
                               // before the button's tap can remember it for dismissal.
@@ -854,6 +983,7 @@ class AideaAppShellState extends State<AideaAppShell> {
                                     clipBehavior: Clip.none,
                                     children: [
                                       AideaFloatingToolbar(
+                                        padding: glassPadding,
                                         child: Row(
                                           mainAxisSize: MainAxisSize.min,
                                           spacing: 2,
@@ -863,7 +993,7 @@ class AideaAppShellState extends State<AideaAppShell> {
                                               tooltip: sidebarOpen ? '收起侧栏' : '打开侧栏',
                                               onPressed: toggleSidebar,
                                             ),
-                                            if (!phone && widget.onNewConversation != null)
+                                            if (!phoneNavigation && widget.onNewConversation != null)
                                               AideaIconButton(
                                                 LucideIcons.squarePen,
                                                 tooltip: '新对话',
@@ -872,7 +1002,7 @@ class AideaAppShellState extends State<AideaAppShell> {
                                           ],
                                         ),
                                       ),
-                                      if (phone && widget.taskCount > 0)
+                                      if (phoneNavigation && widget.taskCount > 0)
                                         Positioned(top: 0, left: 0, child: _taskBadge(t)),
                                     ],
                                   ),
@@ -881,40 +1011,21 @@ class AideaAppShellState extends State<AideaAppShell> {
                                 child: widget.toolbar == null
                                     ? const SizedBox.shrink()
                                     : widget.wrapToolbar
-                                    ? AideaFloatingToolbar(child: widget.toolbar!)
+                                    ? AideaFloatingToolbar(padding: glassPadding, child: widget.toolbar!)
                                     : widget.toolbar!,
                               ),
                               // Phones reach tasks through the drawer; its badge sits on the toggle.
-                              if (phone)
+                              if (phoneNavigation)
                                 AideaFloatingToolbar(
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    spacing: 2,
-                                    children: [
-                                      if (inspect)
-                                        AideaIconButton(
-                                          LucideIcons.panelRight,
-                                          tooltip: '检视面板',
-                                          active: inspectorOpen,
-                                          onPressed: toggleInspector,
-                                        ),
-                                      if (widget.onMore != null)
-                                        AideaIconButton(
-                                          LucideIcons.ellipsis,
-                                          key: widget.moreKey,
-                                          tooltip: '更多',
-                                          onPressed: widget.onMore,
-                                        ),
-                                      AideaIconButton(
-                                        LucideIcons.squarePen,
-                                        tooltip: '新对话',
-                                        onPressed: widget.onNewConversation,
-                                      ),
-                                    ],
+                                  padding: glassPadding,
+                                  child: AideaIconButton(
+                                    LucideIcons.squarePen,
+                                    tooltip: '新对话',
+                                    onPressed: widget.onNewConversation,
                                   ),
                                 )
                               else if (inspect || widget.onTasks != null || widget.onMore != null)
-                                _trailingTools(t, split, inspect),
+                                _trailingTools(t, split, inspect, glassPadding),
                             ],
                           ),
                         ),
@@ -958,10 +1069,10 @@ class AideaAppShellState extends State<AideaAppShell> {
           if (!wide && widget.sidebar != null)
             Positioned(
               key: const ValueKey('drawer'),
-              left: phone ? -system.left : 8,
-              top: phone ? -system.top : 8,
-              bottom: phone ? -system.bottom : 8,
-              width: math.min(326, w * .84) + (phone ? system.left : 0),
+              left: phone ? 8 - system.left : 8,
+              top: phone ? 8 - system.top : 8,
+              bottom: phone ? 8 - system.bottom : 8,
+              width: math.min(326, (w + (phone ? system.horizontal : 0)) * .84),
               child: FocusScope(
                 node: _drawerScope,
                 canRequestFocus: drawer,
@@ -980,8 +1091,13 @@ class AideaAppShellState extends State<AideaAppShell> {
                           if ((e.primaryVelocity ?? 0) < -100) closeDrawer();
                         },
                         child: _DrawerScope(
-                          bleed: phone
-                              ? EdgeInsets.fromLTRB(system.left, system.top, 0, system.bottom)
+                          safeInsets: phone
+                              ? EdgeInsets.fromLTRB(
+                                  math.max(0, _systemInsets.left - 8),
+                                  math.max(0, _systemInsets.top - 8),
+                                  0,
+                                  math.max(0, _systemInsets.bottom - 8),
+                                )
                               : null,
                           child: widget.sidebar!,
                         ),
@@ -993,24 +1109,62 @@ class AideaAppShellState extends State<AideaAppShell> {
             ),
           if (inspecting)
             Positioned(
-              top: 8,
+              top: phone ? math.max(54, _systemInsets.top - 5) : 8,
               bottom: 8,
               right: 8,
               width: math.min(480, w - 16),
               child: FocusScope(
                 node: _inspectorScope,
                 onKeyEvent: _panelKey,
-                child: AideaCard(
-                  child: Column(
-                    children: [
-                      Align(
-                        alignment: Alignment.centerLeft,
-                        child: AideaIconButton.close(onPressed: closeDrawer),
+                child: phone
+                    ? AideaOverlaySurface(
+                        radius: const BorderRadius.vertical(
+                          top: Radius.circular(38),
+                          bottom: Radius.circular(46),
+                        ),
+                        child: Column(
+                          children: [
+                            GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onVerticalDragEnd: (event) {
+                                if ((event.primaryVelocity ?? 0) > 650) closeDrawer();
+                              },
+                              child: SizedBox(
+                                height: 18,
+                                width: double.infinity,
+                                child: Center(
+                                  child: Container(
+                                    width: 36,
+                                    height: 5,
+                                    decoration: BoxDecoration(
+                                      color: t.colors.labelTertiary.withValues(alpha: .5),
+                                      borderRadius: t.radii.pill,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            if (!widget.inspectorOwnsHeader)
+                              Align(
+                                alignment: Alignment.centerLeft,
+                                child: AideaIconButton.close(onPressed: closeDrawer),
+                              ),
+                            Expanded(child: widget.inspector!),
+                          ],
+                        ),
+                      )
+                    : AideaCard(
+                        child: Column(
+                          children: [
+                            if (!widget.inspectorOwnsHeader)
+                              Align(
+                                alignment: Alignment.centerLeft,
+                                child: AideaIconButton.close(onPressed: closeDrawer),
+                              ),
+                            Expanded(child: widget.inspector!),
+                          ],
+                        ),
                       ),
-                      Expanded(child: widget.inspector!),
-                    ],
-                  ),
-                ),
               ),
             ),
         ],

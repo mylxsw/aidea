@@ -18,9 +18,13 @@ SkillDraft _document(List<String> tags) => SkillDraft(
   summary: '说明与短语分别保存',
 );
 
-Future<void> _view(WidgetTester t) async {
-  await ui.flush(t, () => find.text('查看 Skill').evaluate().isNotEmpty);
-  await tap(t, '查看 Skill');
+Future<void> _view(WidgetTester t, String name) async {
+  final row = find.widgetWithText(AideaButtonListItem, name);
+  await ui.flush(t, () => row.evaluate().isNotEmpty);
+  await t.ensureVisible(row);
+  await t.pumpAndSettle();
+  await t.tap(row);
+  await t.pumpAndSettle();
   await ui.flush(
     t,
     () =>
@@ -51,7 +55,7 @@ void main() {
         await tap(t, '读论文模板');
         if (editing) {
           await press(t, '保存');
-          await _view(t);
+          await _view(t, 'read-paper');
         }
         await _pending(t, ' 另一种说法 ');
         await t.testTextInput.receiveAction(TextInputAction.done);
@@ -63,7 +67,7 @@ void main() {
             .data!;
         expect(preview, contains('triggers: ["帮我读这篇论文","另一种说法"]'));
         await press(t, '保存');
-        await _view(t);
+        await _view(t, 'read-paper');
         expect(find.text('编辑 Skill'), findsOneWidget);
         await io(t, () async {
           final file = File(
@@ -92,7 +96,7 @@ void main() {
         await file.writeAsString(initial);
       });
       await open(t, f, 'Skills');
-      await _view(t);
+      await _view(t, 'review');
       if (mode == 'external' || mode == 'unrecognized') {
         expect(find.text('保存'), findsNothing);
         await tap(t, '复制并修改');
@@ -103,7 +107,7 @@ void main() {
         expect(find.text('编辑 Skill'), findsOneWidget);
         await tap(t, '取消');
         expect(file.readAsStringSync(), initial);
-        await _view(t);
+        await _view(t, 'review');
         if (mode == 'concurrent') {
           final changed = '$initial并发补充\n';
           await io(t, () async {
@@ -117,7 +121,7 @@ void main() {
           expect(file.readAsStringSync(), changed);
         } else {
           await press(t, '保存');
-          await _view(t);
+          await _view(t, 'review');
           expect(file.readAsStringSync(), _document(['乙', '甲、丙']).markdown);
           expect(find.text('编辑 Skill'), findsOneWidget);
         }

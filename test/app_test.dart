@@ -152,7 +152,7 @@ void main() {
       expect(f.contents, isNot(contains('test-header-secret')));
       for (final pair in {
         'Skills': '添加目录',
-        'MCP 服务器': '添加服务器',
+        'MCP 服务器': '添加 MCP 服务器',
         '工具与审批': '审批策略',
         '通用': '降低透明度',
       }.entries) {

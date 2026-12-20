@@ -278,28 +278,38 @@ class AideaChip extends StatelessWidget {
     this.labelColor,
     this.leading,
     this.selected = false,
+    this.inkSelected = false,
+    this.size = AideaSize.regular,
     required this.onPressed,
   });
+  final AideaSize size;
   final String label;
   final Color? labelColor;
   final Widget? leading;
   final bool selected;
+
+  /// History/search filters use the prototype's monochrome selected pill.
+  final bool inkSelected;
   final VoidCallback? onPressed;
   @override
   Widget build(BuildContext context) {
-    final t = context.aidea, c = t.colors, fg = selected ? c.accentInk : labelColor ?? c.label;
+    final t = context.aidea, c = t.colors;
+    final fg = selected ? (inkSelected ? c.bg : c.accentInk) : labelColor ?? c.label;
     return AideaAction(
       onPressed: onPressed,
       disabled: onPressed == null,
       selected: selected,
       child: AnimatedContainer(
         duration: t.motion.feedback,
-        constraints: BoxConstraints(minHeight: t.touch ? 36 : 30),
-        padding: EdgeInsets.symmetric(horizontal: t.touch ? 15 : 13),
+        constraints: BoxConstraints(minHeight: size == AideaSize.small ? 26 : (t.touch ? 36 : 30)),
+        padding: EdgeInsets.symmetric(horizontal: size == AideaSize.small ? 10 : (t.touch ? 15 : 13)),
         decoration: BoxDecoration(
           borderRadius: t.radii.pill,
-          color: selected ? c.accentTint : c.fillSecondary,
-          border: Border.all(width: .5, color: selected ? c.accent.withValues(alpha: .48) : c.hairline),
+          color: selected ? (inkSelected ? c.label : c.accentTint) : c.fillSecondary,
+          border: Border.all(
+            width: .5,
+            color: selected ? (inkSelected ? c.label : c.accent.withValues(alpha: .48)) : c.hairline,
+          ),
         ),
         child: IconTheme(
           data: IconThemeData(color: fg, size: t.metrics.smallIcon),
@@ -312,7 +322,11 @@ class AideaChip extends StatelessWidget {
                 child: Text(
                   label,
                   overflow: TextOverflow.ellipsis,
-                  style: t.typography.body.copyWith(color: fg, fontWeight: FontWeight.w500),
+                  style: t.typography.body.copyWith(
+                    color: fg,
+                    fontWeight: FontWeight.w500,
+                    fontSize: size == AideaSize.small ? 12 : null,
+                  ),
                 ),
               ),
             ],

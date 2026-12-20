@@ -168,10 +168,16 @@ void main() {
       // detached editor and mask a lost IME connection during wrapping.
       for (final draft in [
         '请帮我整理上面的内容并按照时间顺序列出本次讨论的重点以及下一步可以实施的计划',
+        // Exceed both the regular six-line editor and the compact dock;
+        // a four-line draft may now fit after reclaiming the chrome insets.
         '''第一行
 第二行
 第三行
-第四行''',
+第四行
+第五行
+第六行
+第七行
+第八行''',
       ]) {
         for (var i = 1; i <= draft.length; i++) {
           t.testTextInput.enterText(draft.substring(0, i));
@@ -214,7 +220,7 @@ void main() {
 
       final render = t.state<EditableTextState>(field).renderEditable;
       expect(render.offset.pixels, greaterThan(0));
-      await t.drag(field, const Offset(0, 80));
+      await t.drag(field, Offset(0, render.offset.pixels + 80));
       await t.pumpAndSettle();
       expect(render.offset.pixels, closeTo(0, 0.1));
       expect(input.controller.value, value);

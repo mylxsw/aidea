@@ -60,12 +60,20 @@ void main() {
         name: 'DeepSeek V3',
         supportReasoning: true,
       );
+      const alternate = ModelDescriptor(
+        'local',
+        'alternate',
+        name: 'Alternate',
+        supportReasoning: true,
+      );
       await io(t, () async {
         await f.start(login: false);
         await f.app.settings.save(
           workspace: f.work.path,
           model: model,
           catalog: [model],
+          customModels: [alternate],
+          providers: [ModelProviderConfig('local', f.url)],
           thinking: ThinkingLevel.medium,
         );
       });
@@ -134,9 +142,30 @@ void main() {
       await t.tap(find.byType(AideaModelPickerPill));
       await t.pumpAndSettle();
       expect(find.text('关闭'), findsNothing);
-      expect(find.textContaining('支持 4 档'), findsOneWidget);
-      Navigator.pop(t.element(find.text('思考级别')));
+      expect(find.text('智慧果'), findsOneWidget);
+      expect(find.text('自有 Key'), findsOneWidget);
+      expect(find.text('DeepSeek V3 · 支持 4 档 · 在输入栏调整思考级别'), findsOneWidget);
+      await io(t, () => t.tap(find.text('Alternate')));
+      await ui.flush(t, () => f.app.settings.model?.id == alternate.id);
       await t.pumpAndSettle();
+      expect(find.byType(AideaPopover), findsNothing);
+      expect(
+        t.widget<AideaModelPickerPill>(find.byType(AideaModelPickerPill)).model,
+        'Alternate',
+      );
+      expect(f.app.settings.thinking, ThinkingLevel.high);
+      expect(find.text('思考 · 高'), findsOneWidget);
+      await t.tap(find.byType(AideaModelPickerPill));
+      await t.pumpAndSettle();
+      expect(find.text('Alternate · 支持 4 档 · 在输入栏调整思考级别'), findsOneWidget);
+      await io(t, () => t.tap(find.text('DeepSeek V3')));
+      await ui.flush(t, () => f.app.settings.model?.id == model.id);
+      await t.pumpAndSettle();
+      expect(
+        t.widget<AideaModelPickerPill>(find.byType(AideaModelPickerPill)).model,
+        'DeepSeek V3',
+      );
+      expect(f.app.settings.thinking, ThinkingLevel.high);
       await io(t, () => t.tap(find.text('思考 · 高')));
       await t.pumpAndSettle();
       await io(t, () => t.tap(find.text('关闭')));

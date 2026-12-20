@@ -188,6 +188,7 @@ class _GalleryState extends State<AideaDesignGallery> {
               focusNode: _focus,
               placeholder: '搜索组件',
               leading: const Icon(LucideIcons.search),
+              translucent: true,
               trailing: _search.text.isEmpty
                   ? AideaKeycap(Theme.of(context).platform == TargetPlatform.macOS ? '⌘K' : 'Ctrl K')
                   : AideaIconButton(

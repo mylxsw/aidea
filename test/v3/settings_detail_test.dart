@@ -203,16 +203,24 @@ void main() {
         '周报': 'weekly-report',
         '旅行规划模板': 'travel-plan',
       }.entries) {
-        await ui.flush(t, () => find.text('查看 Skill').evaluate().isNotEmpty);
-        await t.drag(find.byType(ListView).last, const Offset(0, -360));
+        await ui.flush(t, () => find.text('legacy').evaluate().isNotEmpty);
+        final template = find.widgetWithText(AideaButtonListItem, item.key);
+        await t.scrollUntilVisible(
+          template,
+          200,
+          scrollable: find.descendant(
+            of: find.byType(ListView).last,
+            matching: find.byType(Scrollable),
+          ),
+        );
         await t.pumpAndSettle();
         await tap(t, item.key);
         expect(value('名称'), item.value);
         expect(value('一句话说明').isEmpty, item.value.isEmpty);
         await tap(t, '取消');
       }
-      await ui.flush(t, () => find.text('查看 Skill').evaluate().isNotEmpty);
-      await tap(t, '查看 Skill');
+      await ui.flush(t, () => find.text('legacy').evaluate().isNotEmpty);
+      await tap(t, 'legacy');
       await ui.flush(t, () => find.text('编辑 Skill').evaluate().isNotEmpty);
       expect(value('一句话说明'), '原触发词');
       expect(find.text('原触发词'), findsWidgets);

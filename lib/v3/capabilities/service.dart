@@ -238,9 +238,17 @@ class CapabilityService {
     if (settings.approval == ApprovalMode.deny && !readTools.contains(name)) {
       return ApprovalMode.deny;
     }
-    return ApprovalMode.values.asNameMap()[settings.toolModes[name]] ??
-        (readTools.contains(name) ? ApprovalMode.auto : settings.approval);
+    return _chosenMode(name);
   }
+
+  ApprovalMode _chosenMode(String name) =>
+      ApprovalMode.values.asNameMap()[settings.toolModes[name]] ??
+      (readTools.contains(name) ? ApprovalMode.auto : settings.approval);
+
+  /// Whether a tool asks before it runs once it is switched on. The composer
+  /// marks these tools even while they are off.
+  bool asksFirst(String name) =>
+      requiresConfirmation(name) || _chosenMode(name) == ApprovalMode.ask;
 
   Future<void> changeMode(String name, ApprovalMode mode) async {
     if (!builtInTools.contains(name)) throw StateError('无法修改该工具');

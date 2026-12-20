@@ -20,6 +20,7 @@ class AideaTextField extends StatefulWidget {
     this.enabled = true,
     this.clearable = false,
     this.revealable = false,
+    this.translucent = false,
     this.onChanged,
     this.onSubmitted,
   });
@@ -28,6 +29,10 @@ class AideaTextField extends StatefulWidget {
   final String? placeholder, label, hint, error;
   final Widget? leading, trailing;
   final bool obscureText, enabled, clearable, revealable;
+
+  /// Let the host glass show through, like the prototype's `.fld` search
+  /// field. Form fields keep the opaque fill so entry stays legible on cards.
+  final bool translucent;
   final ValueChanged<String>? onChanged, onSubmitted;
   @override
   State<AideaTextField> createState() => _FieldState();
@@ -89,7 +94,8 @@ class _FieldState extends State<AideaTextField> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: 6,
       children: [
-        if (widget.label != null) Text(widget.label!, style: t.typography.caption),
+        if (widget.label != null)
+          Text(widget.label!, style: t.typography.caption.copyWith(fontWeight: FontWeight.w500)),
         Opacity(
           opacity: widget.enabled ? 1 : .48,
           child: IgnorePointer(
@@ -104,7 +110,7 @@ class _FieldState extends State<AideaTextField> {
                 padding: EdgeInsets.symmetric(horizontal: t.touch ? 16 : 12),
                 decoration: BoxDecoration(
                   borderRadius: t.radii.pill,
-                  color: Color.alphaBlend(c.fillSecondary, c.card),
+                  color: widget.translucent ? c.fillSecondary : Color.alphaBlend(c.fillSecondary, c.card),
                   boxShadow: focused && widget.enabled
                       ? [
                           err
@@ -169,9 +175,13 @@ class _FieldState extends State<AideaTextField> {
           ),
         ),
         if (err || widget.hint != null)
+          // The prototype's `.field .hint`: half a point under the caption size.
           Text(
             widget.error ?? widget.hint!,
-            style: t.typography.caption.copyWith(color: err ? c.critical : c.labelSecondary),
+            style: t.typography.caption.copyWith(
+              fontSize: t.touch ? 12.5 : 11.5,
+              color: err ? c.critical : c.labelTertiary,
+            ),
           ),
       ],
     );

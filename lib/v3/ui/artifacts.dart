@@ -89,6 +89,16 @@ Future<void> exportMarkdown(BuildContext context, String name, String body) =>
 // extensions other than .md. Keep the existing channel contract.
 Future<void> _exportText(BuildContext context, String name, String body) =>
     guard(context, () async {
+      if (Platform.isIOS) {
+        final completed = await MacSecretStore.channel.invokeMethod<bool>(
+          'exportMarkdown',
+          {'name': p.basename(name), 'body': body},
+        );
+        if (completed == true && context.mounted) {
+          notify(context, '已导出', warning: false);
+        }
+        return;
+      }
       if (context.aidea.touch) {
         // Mobile runners have no native save panel. Never write to a guessed
         // public path or put user content on the clipboard without consent.
@@ -982,249 +992,256 @@ class _ArtifactPreviewState extends State<_ArtifactPreview> {
           builder: (context, _) => _buildPreview(context),
         );
 
-  Widget _buildPreview(BuildContext context) => SafeArea(
-    child: Padding(
-      padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
-      child: FutureBuilder<_Disk>(
-        future: disk,
-        builder: (context, snapshot) {
-          if (snapshot.connectionState != ConnectionState.done) {
-            return const Center(child: AideaProgressRing());
+  Widget _buildPreview(BuildContext context) => Padding(
+    padding:
+        EdgeInsets.fromLTRB(
+          AideaAppShell.edgeToEdge(context) ? 12 : 20,
+          8,
+          AideaAppShell.edgeToEdge(context) ? 12 : 20,
+          0,
+        ) +
+        (AideaAppShell.edgeToEdge(context)
+            ? EdgeInsets.zero
+            : MediaQuery.paddingOf(context)),
+    child: FutureBuilder<_Disk>(
+      future: disk,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState != ConnectionState.done) {
+          return const Center(child: AideaProgressRing());
+        }
+        final file = widget.target.reply == null;
+        final data = snapshot.data;
+        final c = widget.conversation;
+        final artifact = file ? c.artifacts[path] : null;
+        final history = file ? c.versions(path) : const <ArtifactVersion>[];
+        final versions = {for (final (i, v) in history.indexed) 'v${i + 1}': v};
+        final match =
+            history.lastOrNull?.hash == data?.hash && history.isNotEmpty;
+        final diskLabel = match ? versions.keys.last : '当前';
+        final target = widget.target.version;
+        final initial = versions.entries
+            .where(
+              (e) =>
+                  e.value.sequence == target?.sequence &&
+                  e.value.runId == target?.runId,
+            )
+            .firstOrNull
+            ?.key;
+        final label = initial ?? diskLabel;
+        final version = initial == null ? null : versions[initial];
+        final body = file
+            ? version?.body ?? data?.body
+            : widget.target.replyBody(widget.session, widget.root);
+        String? currentBody() {
+          if (!mounted) return null;
+          if (file) return body;
+          // A callback retained from an old local view is no longer active.
+          final target = widget.target;
+          if (target.replyBody(widget.session, widget.root) != body) {
+            return null;
           }
-          final file = widget.target.reply == null;
-          final data = snapshot.data;
-          final c = widget.conversation;
-          final artifact = file ? c.artifacts[path] : null;
-          final history = file ? c.versions(path) : const <ArtifactVersion>[];
-          final versions = {
-            for (final (i, v) in history.indexed) 'v${i + 1}': v,
-          };
-          final match =
-              history.lastOrNull?.hash == data?.hash && history.isNotEmpty;
-          final diskLabel = match ? versions.keys.last : '当前';
-          final target = widget.target.version;
-          final initial = versions.entries
-              .where(
-                (e) =>
-                    e.value.sequence == target?.sequence &&
-                    e.value.runId == target?.runId,
-              )
-              .firstOrNull
-              ?.key;
-          final label = initial ?? diskLabel;
-          final version = initial == null ? null : versions[initial];
-          final body = file
-              ? version?.body ?? data?.body
-              : widget.target.replyBody(widget.session, widget.root);
-          String? currentBody() {
-            if (!mounted) return null;
-            if (file) return body;
-            // A callback retained from an old local view is no longer active.
-            final target = widget.target;
-            if (target.replyBody(widget.session, widget.root) != body) {
-              return null;
-            }
-            final current = target.readReply(widget.session, widget.root)?.body;
-            return mounted && identical(target, widget.target) ? current : null;
-          }
+          final current = target.readReply(widget.session, widget.root)?.body;
+          return mounted && identical(target, widget.target) ? current : null;
+        }
 
-          final preview = widget.target;
-          final reply = preview.reply;
-          final revision = reply == null
-              ? null
-              : widget.session.visibleReply(reply.runId);
-          if (file) {
-            widget.target.syncDisplayedRevision(
-              version ?? (match ? history.last : null),
-              data?.hash,
-            );
-          }
-          final hash = version?.hash ?? artifact?.summary;
-          final changed =
-              hash != null && hash.length == 64 && data?.hash != null
-              ? hash != data?.hash
-              : null;
-          final status = switch (changed) {
-            _ when !file => body == null ? '此回复已不可用' : '对话回复',
-            _ when snapshot.hasError && version == null => '无法打开文件，请检查路径与权限',
-            _ when version != null && !match && snapshot.hasError =>
-              '历史版本 · 无法访问磁盘文件',
-            true when version != null => '历史版本 · 与当前磁盘内容不同',
-            true when body != null && body.trim().isNotEmpty =>
-              '文件已在磁盘上更改，以下为当前内容',
-            true => '文件已在磁盘上更改',
-            false => '磁盘内容与记录版本一致',
-            _ when version != null => '历史版本 · 未核对磁盘文件',
-            _ => '当前磁盘文件 · 未核对版本',
-          };
-          final markdown = _isMarkdown(path);
-          final language = _sourceLanguage(path);
-          final table = body == null ? null : parseArtifactTable(path, body);
-          final series =
-              body != null &&
-                  markdown &&
-                  (table == null || _isTimeSeries(table))
-              ? ReportSeries.parse(body)
-              : null;
-          final dataset = series == null ? table : null;
-          final heading = series == null || body == null
-              ? null
-              : RegExp(r'^# +([^\r\n]+)\r?\n').firstMatch(body);
-          final copyLabel = dataset != null || markdown ? '复制为 Markdown' : '复制';
-          final copied = dataset != null || markdown ? '已复制 Markdown' : '已复制';
-          final title =
-              dataset?.title ??
-              heading?[1] ??
-              (file ? p.basename(path) : '回复预览');
-          final labels = [...versions.keys, if (!match && file) diskLabel];
-          final scrollVersions = context.aidea.touch && labels.length > 2;
-          void changeVersion(String v) =>
-              widget.select(widget.target.selectVersion(versions[v]));
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            spacing: gap,
-            children: [
-              AideaArtifactHeader(
-                title: title,
-                subtitle: file ? '$label · $status' : status,
-                versions: scrollVersions ? const [] : labels,
-                version: label,
-                onVersionChanged: changeVersion,
-                copyTooltip: copyLabel,
-                onCopyMarkdown: body == null
-                    ? null
-                    : () => guard(context, () async {
+        final preview = widget.target;
+        final reply = preview.reply;
+        final revision = reply == null
+            ? null
+            : widget.session.visibleReply(reply.runId);
+        if (file) {
+          widget.target.syncDisplayedRevision(
+            version ?? (match ? history.last : null),
+            data?.hash,
+          );
+        }
+        final hash = version?.hash ?? artifact?.summary;
+        final changed = hash != null && hash.length == 64 && data?.hash != null
+            ? hash != data?.hash
+            : null;
+        final status = switch (changed) {
+          _ when !file => body == null ? '此回复已不可用' : '对话回复',
+          _ when snapshot.hasError && version == null => '无法打开文件，请检查路径与权限',
+          _ when version != null && !match && snapshot.hasError =>
+            '历史版本 · 无法访问磁盘文件',
+          true when version != null => '历史版本 · 与当前磁盘内容不同',
+          true when body != null && body.trim().isNotEmpty =>
+            '文件已在磁盘上更改，以下为当前内容',
+          true => '文件已在磁盘上更改',
+          false => '磁盘内容与记录版本一致',
+          _ when version != null => '历史版本 · 未核对磁盘文件',
+          _ => '当前磁盘文件 · 未核对版本',
+        };
+        final markdown = _isMarkdown(path);
+        final language = _sourceLanguage(path);
+        final table = body == null ? null : parseArtifactTable(path, body);
+        final series =
+            body != null && markdown && (table == null || _isTimeSeries(table))
+            ? ReportSeries.parse(body)
+            : null;
+        final dataset = series == null ? table : null;
+        final heading = series == null || body == null
+            ? null
+            : RegExp(r'^# +([^\r\n]+)\r?\n').firstMatch(body);
+        final copyLabel = dataset != null || markdown ? '复制为 Markdown' : '复制';
+        final copied = dataset != null || markdown ? '已复制 Markdown' : '已复制';
+        final title =
+            dataset?.title ?? heading?[1] ?? (file ? p.basename(path) : '回复预览');
+        final labels = [...versions.keys, if (!match && file) diskLabel];
+        final scrollVersions =
+            context.aidea.touch &&
+            MediaQuery.sizeOf(context).shortestSide >= 600 &&
+            labels.length > 2;
+        void changeVersion(String v) =>
+            widget.select(widget.target.selectVersion(versions[v]));
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: gap,
+          children: [
+            AideaArtifactHeader(
+              title: title,
+              subtitle: file ? '$label · $status' : status,
+              versions: scrollVersions ? const [] : labels,
+              version: label,
+              onVersionChanged: changeVersion,
+              copyTooltip: copyLabel,
+              onCopyMarkdown: body == null
+                  ? null
+                  : () => guard(context, () async {
+                      final current = currentBody();
+                      if (!context.mounted || current == null) return;
+                      await Clipboard.setData(
+                        ClipboardData(
+                          text: markdown
+                              ? current
+                              : dataset?.toMarkdown() ?? current,
+                        ),
+                      );
+                      if (context.mounted) {
+                        AideaHudOverlay.of(context).show(copied);
+                      }
+                    }),
+              exportFormats: dataset == null
+                  ? const {}
+                  : {
+                      'CSV': () => guard(context, () async {
                         final current = currentBody();
                         if (!context.mounted || current == null) return;
-                        await Clipboard.setData(
-                          ClipboardData(
-                            text: markdown
-                                ? current
-                                : dataset?.toMarkdown() ?? current,
-                          ),
-                        );
-                        if (context.mounted) {
-                          AideaHudOverlay.of(context).show(copied);
-                        }
-                      }),
-                exportFormats: dataset == null
-                    ? const {}
-                    : {
-                        'CSV': () => guard(context, () async {
-                          final current = currentBody();
-                          if (!context.mounted || current == null) return;
-                          final csv = file
-                              ? (markdown ? dataset.toCsv() : current)
-                              : parseArtifactTable(path, current)?.toCsv();
-                          if (csv != null) {
-                            await _exportText(
-                              context,
-                              p.setExtension(path, '.csv'),
-                              csv,
-                            );
-                          }
-                        }),
-                        'Markdown': () => guard(context, () async {
-                          final current = currentBody();
-                          if (!context.mounted || current == null) return;
-                          await exportMarkdown(
+                        final csv = file
+                            ? (markdown ? dataset.toCsv() : current)
+                            : parseArtifactTable(path, current)?.toCsv();
+                        if (csv != null) {
+                          await _exportText(
                             context,
-                            path,
-                            markdown ? current : dataset.toMarkdown(),
+                            p.setExtension(path, '.csv'),
+                            csv,
                           );
-                        }),
-                      },
-                onExport: body == null || dataset != null
-                    ? null
-                    : () => guard(context, () async {
-                        final current = currentBody();
-                        if (!context.mounted || current == null) return;
-                        if (markdown) {
-                          await exportMarkdown(context, path, current);
-                        } else {
-                          await _exportText(context, path, current);
                         }
                       }),
-                onClose: widget.close,
-              ),
-              Expanded(
-                child: ListView(
-                  primary: false,
-                  padding: const EdgeInsets.only(bottom: 20),
-                  children: [
-                    if (scrollVersions)
-                      SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        child: AideaSegmentedControl<String>(
-                          items: {for (final v in labels) v: v},
-                          value: label,
-                          onChanged: changeVersion,
-                        ),
+                      'Markdown': () => guard(context, () async {
+                        final current = currentBody();
+                        if (!context.mounted || current == null) return;
+                        await exportMarkdown(
+                          context,
+                          path,
+                          markdown ? current : dataset.toMarkdown(),
+                        );
+                      }),
+                    },
+              onExport: body == null || dataset != null
+                  ? null
+                  : () => guard(context, () async {
+                      final current = currentBody();
+                      if (!context.mounted || current == null) return;
+                      if (markdown) {
+                        await exportMarkdown(context, path, current);
+                      } else {
+                        await _exportText(context, path, current);
+                      }
+                    }),
+              onClose: widget.close,
+            ),
+            Expanded(
+              child: ListView(
+                primary: false,
+                padding: EdgeInsets.only(
+                  bottom: AideaAppShell.edgeToEdge(context) ? 28 : 20,
+                ),
+                children: [
+                  if (scrollVersions)
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: AideaSegmentedControl<String>(
+                        items: {for (final v in labels) v: v},
+                        value: label,
+                        onChanged: changeVersion,
                       ),
-                    if (body != null && body.isNotEmpty && language != null)
-                      AideaQuoteSelection(
-                        onQuote: widget.onQuote,
-                        child: AideaCodeBlock(
-                          body,
-                          language,
-                          lineNumbers: true,
-                          filename: p.basename(path),
-                        ),
-                      )
-                    else
-                      AideaCard(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          spacing: gap,
-                          children: [
-                            if (series != null && heading != null)
-                              Text(title, style: context.type.title),
-                            if (series != null) series.summary(context),
-                            if (dataset != null)
-                              _ArtifactDataset(
-                                dataset,
-                                title: dataset.title,
-                                view: widget.target.datasetView,
-                                onChanged: (value) => setState(
-                                  () => widget.target.datasetView = value,
-                                ),
-                                onQuote: widget.onQuote,
-                              )
-                            else if (body == null)
-                              Text(
-                                !file
-                                    ? '当前没有可预览的回复'
-                                    : snapshot.hasError
-                                    ? '无法打开文件，请检查路径与权限'
-                                    : '仅预览 256 KB 以内的 UTF-8 文本',
-                              )
-                            else if (body.isEmpty)
-                              const Text('空文件')
-                            else if (markdown)
-                              AideaMarkdownBody(
-                                series != null && heading != null
-                                    ? body.substring(heading.end)
-                                    : body,
-                                onQuote: widget.onQuote,
-                                canCopyCode: file
-                                    ? null
-                                    : () =>
-                                          mounted &&
-                                          identical(preview, widget.target) &&
-                                          preview.canCopyReplyCode(
-                                            widget.session,
-                                            widget.root,
-                                            revision,
-                                          ),
-                              )
-                            else
-                              AideaQuoteSelection(
-                                onQuote: widget.onQuote,
-                                child: Text(body, style: context.type.mono),
+                    ),
+                  if (body != null && body.isNotEmpty && language != null)
+                    AideaQuoteSelection(
+                      onQuote: widget.onQuote,
+                      child: AideaCodeBlock(
+                        body,
+                        language,
+                        lineNumbers: true,
+                        filename: p.basename(path),
+                      ),
+                    )
+                  else
+                    AideaCard(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        spacing: gap,
+                        children: [
+                          if (series != null && heading != null)
+                            Text(title, style: context.type.title),
+                          if (series != null) series.summary(context),
+                          if (dataset != null)
+                            _ArtifactDataset(
+                              dataset,
+                              title: dataset.title,
+                              view: widget.target.datasetView,
+                              onChanged: (value) => setState(
+                                () => widget.target.datasetView = value,
                               ),
-                          ],
-                        ),
+                              onQuote: widget.onQuote,
+                            )
+                          else if (body == null)
+                            Text(
+                              !file
+                                  ? '当前没有可预览的回复'
+                                  : snapshot.hasError
+                                  ? '无法打开文件，请检查路径与权限'
+                                  : '仅预览 256 KB 以内的 UTF-8 文本',
+                            )
+                          else if (body.isEmpty)
+                            const Text('空文件')
+                          else if (markdown)
+                            AideaMarkdownBody(
+                              series != null && heading != null
+                                  ? body.substring(heading.end)
+                                  : body,
+                              onQuote: widget.onQuote,
+                              canCopyCode: file
+                                  ? null
+                                  : () =>
+                                        mounted &&
+                                        identical(preview, widget.target) &&
+                                        preview.canCopyReplyCode(
+                                          widget.session,
+                                          widget.root,
+                                          revision,
+                                        ),
+                            )
+                          else
+                            AideaQuoteSelection(
+                              onQuote: widget.onQuote,
+                              child: Text(body, style: context.type.mono),
+                            ),
+                        ],
                       ),
+                    ),
+                  if (!AideaAppShell.edgeToEdge(context))
                     Row(
                       children: [
                         AideaIconButton(
@@ -1249,18 +1266,27 @@ class _ArtifactPreviewState extends State<_ArtifactPreview> {
                           ),
                       ],
                     ),
-                    if (file)
-                      SelectableText(
-                        [path, if (hash != null) '记录版本 · $hash'].join('\n'),
+                  if (file)
+                    Tooltip(
+                      message: [
+                        path,
+                        if (hash != null) '记录版本 · $hash',
+                      ].join('\n'),
+                      child: SelectableText(
+                        [
+                          path,
+                          if (hash != null)
+                            '记录版本 · ${AideaAppShell.edgeToEdge(context) && hash.length > 16 ? '${hash.substring(0, 12)}…${hash.substring(hash.length - 4)}' : hash}',
+                        ].join('\n'),
                         style: context.type.caption,
                       ),
-                  ],
-                ),
+                    ),
+                ],
               ),
-            ],
-          );
-        },
-      ),
+            ),
+          ],
+        );
+      },
     ),
   );
 }

@@ -69,9 +69,25 @@ void main() {
     expect(find.text('文件任务'), findsOneWidget);
     await tester.tap(find.byType(AideaModelPickerPill));
     await tester.pumpAndSettle();
-    expect(find.text('思考级别'), findsOneWidget);
-    Navigator.of(tester.element(find.text('思考级别'))).pop();
+    expect(find.text('Chat · 该模型不支持思考'), findsOneWidget);
+    expect(find.text('智慧果'), findsOneWidget);
+    await tester.runAsync(
+      () => tester.tap(
+        find.descendant(
+          of: find.byType(AideaPopover),
+          matching: find.text('Chat'),
+        ),
+      ),
+    );
+    await waitFor(() => f.app.agent.info(id).model.name == 'Chat');
     await tester.pumpAndSettle();
+    expect(find.byType(AideaPopover), findsNothing);
+    expect(
+      tester
+          .widget<AideaModelPickerPill>(find.byType(AideaModelPickerPill))
+          .model,
+      'Chat',
+    );
     for (final type in ['thinkingDelta', 'textDelta']) {
       session.conversation.accept({
         'type': type,
@@ -168,9 +184,16 @@ void main() {
     await waitFor(() => find.byType(AideaConfirmCard).evaluate().isNotEmpty);
     expect(session.approvals, hasLength(1));
     final actions = find
-        .ancestor(of: find.text('批准'), matching: find.byType(Wrap))
+        .ancestor(
+          of: find.widgetWithText(AideaButton, '批准'),
+          matching: find.byType(Row),
+        )
         .first;
-    expect(tester.widget<Wrap>(actions).alignment, WrapAlignment.end);
+    final footer = find.ancestor(of: actions, matching: find.byType(Row)).first;
+    expect(
+      tester.getRect(actions).right,
+      closeTo(tester.getRect(footer).right, 0.1),
+    );
     await tester.ensureVisible(find.text('批准'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('批准'));

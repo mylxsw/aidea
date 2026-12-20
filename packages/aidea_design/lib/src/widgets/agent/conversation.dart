@@ -7,6 +7,7 @@ import '../../theme/aidea_theme.dart';
 
 import '../../foundation/action.dart';
 import '../controls/indicators.dart';
+import '../surface/app_icon.dart';
 import '../surface/materials.dart';
 
 class AideaMessageBubble extends StatefulWidget {
@@ -125,7 +126,7 @@ class AideaArtifactCard extends StatelessWidget {
     padding: const EdgeInsets.all(8),
     child: LayoutBuilder(
       builder: (context, box) {
-        final small = box.maxWidth < 330;
+        final small = box.maxWidth < 260 || MediaQuery.textScalerOf(context).scale(15) > 22;
         final image = ClipRRect(
           borderRadius: BorderRadius.circular(10),
           child: SizedBox(width: small ? double.infinity : 128, height: small ? 124 : 84, child: preview),
@@ -154,7 +155,8 @@ class AideaArtifactCard extends StatelessWidget {
               ],
             ),
             Text(title, style: context.type.heading, maxLines: 1, overflow: TextOverflow.ellipsis),
-            if (subtitle != null) Text(subtitle!, style: context.type.caption),
+            if (subtitle != null && subtitle != title)
+              Text(subtitle!, style: context.type.caption, maxLines: 2, overflow: TextOverflow.ellipsis),
           ],
         );
         return small
@@ -195,108 +197,104 @@ class AideaEmptyState extends StatelessWidget {
   final List<AideaStarter> starters;
   final ValueChanged<String> onPrompt;
   @override
-  Widget build(BuildContext context) => Center(
-    child: ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 600),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          DecoratedBox(
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(15),
-              boxShadow: context.colors.cardShadow,
-            ),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(15),
-              child: Image.asset('assets/aidea.webp', package: 'aidea_design', width: 56, height: 56),
-            ),
-          ),
-          const SizedBox(height: 12),
-          Text(
-            title,
-            textAlign: TextAlign.center,
-            style: context.type.display.copyWith(fontSize: 26, height: 1.45, letterSpacing: -.52),
-          ),
-          if (subtitle != null) ...[
-            const SizedBox(height: 6),
+  Widget build(BuildContext context) {
+    final t = context.aidea, c = t.colors;
+    // Phones enlarge the bulb and stack the starters in one tighter column.
+    final phone = t.touch && MediaQuery.sizeOf(context).width < 640;
+    final gap = phone ? 8.0 : 10.0;
+    final items = [
+      ...starters,
+      for (final (i, prompt) in prompts.indexed)
+        AideaStarter(
+          prompt,
+          icon: const [
+            LucideIcons.trendingUp,
+            LucideIcons.mapPin,
+            LucideIcons.fileText,
+            LucideIcons.sparkles,
+          ][i % 4],
+        ),
+    ];
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 600),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            AideaAppIcon(size: phone ? 64 : 56),
+            const SizedBox(height: 12),
             Text(
-              subtitle!,
+              title,
               textAlign: TextAlign.center,
-              style: context.type.body.copyWith(color: context.colors.labelSecondary),
+              style: t.typography.display.copyWith(fontSize: 26, height: 1.45, letterSpacing: -.52),
+            ),
+            if (subtitle != null) ...[
+              const SizedBox(height: 6),
+              Text(
+                subtitle!,
+                textAlign: TextAlign.center,
+                style: t.typography.body.copyWith(color: c.labelSecondary),
+              ),
+            ],
+            SizedBox(height: phone ? 20 : 26),
+            LayoutBuilder(
+              builder: (context, box) {
+                final single = phone || box.maxWidth < 480;
+                return Wrap(
+                  spacing: gap,
+                  runSpacing: gap,
+                  children: [
+                    for (final item in items)
+                      SizedBox(
+                        width: single ? box.maxWidth : (box.maxWidth - gap) / 2,
+                        child: AideaCard(
+                          radius: 16,
+                          shadows: const [
+                            BoxShadow(color: Color(0x08000000), offset: Offset(0, 1), blurRadius: 2),
+                          ],
+                          onPressed: () => onPrompt(item.prompt ?? item.title),
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            spacing: 12,
+                            children: [
+                              Container(
+                                width: 32,
+                                height: 32,
+                                decoration: BoxDecoration(
+                                  color: item.color ?? c.accentFill,
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: Icon(item.icon, color: Colors.white, size: t.metrics.smallIcon),
+                              ),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  spacing: 1,
+                                  children: [
+                                    Text(
+                                      item.title,
+                                      style: t.typography.body.copyWith(fontWeight: FontWeight.w600),
+                                    ),
+                                    if (item.subtitle != null)
+                                      Text(
+                                        item.subtitle!,
+                                        style: t.typography.caption.copyWith(color: c.labelTertiary),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                  ],
+                );
+              },
             ),
           ],
-          const SizedBox(height: 26),
-          LayoutBuilder(
-            builder: (context, box) => Wrap(
-              spacing: 10,
-              runSpacing: 10,
-              children: [
-                for (final item in [
-                  ...starters,
-                  for (final (i, prompt) in prompts.indexed)
-                    AideaStarter(
-                      prompt,
-                      icon: const [
-                        LucideIcons.trendingUp,
-                        LucideIcons.mapPin,
-                        LucideIcons.fileText,
-                        LucideIcons.sparkles,
-                      ][i % 4],
-                    ),
-                ])
-                  SizedBox(
-                    width: box.maxWidth < 480 ? box.maxWidth : (box.maxWidth - 10) / 2,
-                    child: AideaCard(
-                      shadows: const [
-                        BoxShadow(color: Color(0x08000000), offset: Offset(0, 1), blurRadius: 2),
-                      ],
-                      onPressed: () => onPrompt(item.prompt ?? item.title),
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        spacing: 12,
-                        children: [
-                          Container(
-                            width: 32,
-                            height: 32,
-                            decoration: BoxDecoration(
-                              color: item.color ?? context.colors.accentFill,
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            child: Icon(
-                              item.icon,
-                              color: Colors.white,
-                              size: context.aidea.metrics.smallIcon,
-                            ),
-                          ),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              spacing: 1,
-                              children: [
-                                Text(
-                                  item.title,
-                                  style: context.type.body.copyWith(fontWeight: FontWeight.w600),
-                                ),
-                                if (item.subtitle != null)
-                                  Text(
-                                    item.subtitle!,
-                                    style: context.type.caption.copyWith(
-                                      color: context.colors.labelSecondary,
-                                    ),
-                                  ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        ],
+        ),
       ),
-    ),
-  );
+    );
+  }
 }

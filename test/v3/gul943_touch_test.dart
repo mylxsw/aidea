@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:aidea_design/aidea_design.dart';
+import 'package:aidea_design/src/foundation/action.dart' show AideaAction;
 import 'package:askaide/v3/agent/projection.dart' show Conversation;
 import 'package:askaide/v3/agent/session.dart';
 import 'package:askaide/v3/security/secret_store.dart';
@@ -119,11 +120,15 @@ void main() {
         await t.pump();
       });
       await ui.flush(t, () => find.text('去恢复').evaluate().isNotEmpty);
-      expect(find.text('取消任务'), findsOneWidget);
+      expect(find.text('取消任务'), findsNothing);
       expect(f.app.agent.loaded(id), isNull);
       expect(find.text('失败'), findsOneWidget);
+      await t.tap(find.byTooltip('任务操作'));
+      await t.pumpAndSettle();
       expect(find.text('取消任务'), findsOneWidget);
       expect(journal.readAsBytesSync(), checkpoint);
+      await t.tap(find.byTooltip('关闭').last);
+      await t.pumpAndSettle();
       await io(t, () => t.tap(find.text('去恢复')));
       await ui.flush(t, () => find.text('继续任务').evaluate().isNotEmpty);
       expect(find.text('取消任务'), findsOneWidget);
@@ -249,13 +254,16 @@ void main() {
     await tap(find.widgetWithText(AideaNavItem, '任务'));
     await tap(find.widgetWithText(AideaButton, '暂停'));
     expect(session.held, isTrue);
+    await tap(find.byTooltip('任务操作'));
     await tap(find.byTooltip('定时继续'));
     expect(find.textContaining('后台可能暂停'), findsOneWidget);
     await tap(find.text('5 分钟后继续'));
     await ui.flush(t, () => f.app.agent.info(id).plan != null);
+    await tap(find.byTooltip('任务操作'));
     await tap(find.text('暂停计划'));
     await ui.flush(t, () => f.app.agent.info(id).plan?.paused == true);
     release.complete();
+    await tap(find.byTooltip('任务操作'));
     await tap(find.text('恢复计划'));
     await ui.flush(t, () => f.app.agent.info(id).plan?.paused == false);
     await tap(find.text('立即继续'));
@@ -373,10 +381,17 @@ void main() {
       expect(find.byType(AideaDataTable), findsOneWidget);
       final table = find.byType(AideaDataTable);
       final lastColumn = find.descendant(of: table, matching: find.text('重量'));
-      final before = t.getCenter(lastColumn).dx;
+      final tableBounds = t.getRect(table);
+      expect(t.getRect(lastColumn).right, lessThanOrEqualTo(tableBounds.right));
+      final horizontal = find.descendant(
+        of: table,
+        matching: find.byType(Scrollable),
+      );
+      expect(t.state<ScrollableState>(horizontal).position.maxScrollExtent, 0);
       await t.drag(table, const Offset(-180, 0));
       await t.pumpAndSettle();
-      expect(t.getCenter(lastColumn).dx, lessThan(before));
+      expect(t.getRect(lastColumn).right, lessThanOrEqualTo(tableBounds.right));
+      expect(t.takeException(), isNull);
       await tap(find.text('图表'));
       for (final size in [const Size(812, 375), const Size(375, 812)]) {
         t.view.physicalSize = size;
@@ -487,15 +502,21 @@ void main() {
         await openDrawer(t);
         await t.tap(find.widgetWithText(AideaNavItem, '任务'));
         await t.pumpAndSettle();
+        await io(t, () => t.tap(find.text('去确认')));
+        await ui.flush(
+          t,
+          () => find.byType(AideaComposer).evaluate().isNotEmpty,
+        );
+        await t.pumpAndSettle();
         if (decisionLabel == '停止') {
-          await t.tap(find.widgetWithText(AideaButton, '停止'));
-        } else {
-          await io(t, () => t.tap(find.text('去确认')));
-          await ui.flush(
-            t,
-            () => find.byType(AideaComposer).evaluate().isNotEmpty,
+          final stop = find.descendant(
+            of: find.byType(AideaComposer),
+            matching: find.byWidgetPredicate(
+              (w) => w is AideaAction && w.label == '停止',
+            ),
           );
-          await t.pumpAndSettle();
+          await t.tap(stop);
+        } else {
           await tap(decisionLabel);
         }
         await ui.flush(t, () => completed);
@@ -518,11 +539,9 @@ void main() {
         } else {
           expect(find.byType(AideaArtifactCard), findsNothing);
           final label = decisionLabel == '停止' ? '已取消' : '已拒绝';
-          if (decisionLabel == '拒绝') {
-            await openDrawer(t);
-            await t.tap(find.widgetWithText(AideaNavItem, '任务'));
-            await t.pumpAndSettle();
-          }
+          await openDrawer(t);
+          await t.tap(find.widgetWithText(AideaNavItem, '任务'));
+          await t.pumpAndSettle();
           expect(find.text(label), findsWidgets);
           expect(find.text('失败'), findsOneWidget); // filter only
           await io(t, () => t.tap(find.widgetWithText(AideaButton, '查看')));

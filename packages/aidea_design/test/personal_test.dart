@@ -150,7 +150,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(EditableText), 'K2');
     await tester.pump();
-    expect(find.text('自有 Key · BYOK'), findsNothing);
+    expect(find.text('自有 Key'), findsNothing);
     await tester.testTextInput.receiveAction(TextInputAction.done);
     await tester.pumpAndSettle();
     expect(selected!.model.id, 'c');

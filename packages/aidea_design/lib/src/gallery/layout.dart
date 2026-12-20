@@ -487,6 +487,7 @@ class _SandboxState extends State<_Sandbox> {
                       trailing: wide ? const AideaKeycap('⌘K') : null,
                       placeholder: '搜索对话',
                       leading: const Icon(LucideIcons.search),
+                      translucent: true,
                       clearable: true,
                       onChanged: (v) => setState(() => filter = v.trim()),
                     ),

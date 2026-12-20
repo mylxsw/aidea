@@ -6,6 +6,7 @@ import 'package:askaide/v3/security/secret_store.dart';
 import 'package:askaide/v3/ui/desktop.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'artifact_review_test.dart' as review;
@@ -186,6 +187,132 @@ void main() {
   );
 
   testWidgets(
+    'phone preview owns one close and keeps historical copy, export and metadata',
+    (t) async {
+      final f = Fixture(mobile: true);
+      late Conversation c;
+      final bodies = ['# 初稿\n\n内容 A', '# 修订\n\n内容 B', '# 定稿\n\n内容 C'];
+      await io(t, () async {
+        await ui.start(f, signedIn: false);
+        final id = await f.app.agent.create('手机成果物');
+        c = (await f.app.agent.open(id)).conversation;
+        File('${f.work.path}/weekly.md').writeAsStringSync(bodies.last);
+      });
+      t.view.devicePixelRatio = 1;
+      t.view.physicalSize = const Size(320, 852);
+      addTearDown(t.view.reset);
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final copied = <String>[];
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied.add(call.arguments['text'] as String);
+        }
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+      await io(
+        t,
+        () => t.pumpWidget(
+          MaterialApp(
+            theme: const AideaThemeData(
+              density: AideaDensity.touch,
+              reducedMotion: true,
+            ).toMaterialTheme(),
+            home: Desktop(f.app),
+          ),
+        ),
+      );
+      await ui.flush(t, () => find.byType(AideaEmptyState).evaluate().isEmpty);
+      c.accept({
+        'type': 'runStarted',
+        'runId': 'one',
+        'message': '生成报告',
+      }, official: true);
+      for (final (i, body) in bodies.indexed) {
+        c.accept({
+          'type': 'toolFinished',
+          'runId': 'one',
+          'name': 'write_file',
+          'toolCallId': 'write$i',
+          'arguments': {'path': 'weekly.md', 'content': body},
+          'result': {
+            'status': 'ok',
+            'version': sha256.convert(utf8.encode(body)).toString(),
+          },
+        }, official: true);
+      }
+      c.accept({
+        'type': 'runFinished',
+        'runId': 'one',
+        'status': 'completed',
+        'answer': '报告完成',
+      }, official: true);
+      await t.pumpAndSettle();
+      await review.openCard(t);
+      final header = find.byType(AideaArtifactHeader);
+      expect(
+        t.widget<AideaAppShell>(find.byType(AideaAppShell)).inspectorOwnsHeader,
+        isTrue,
+      );
+      expect(find.byTooltip('关闭'), findsOneWidget);
+      expect(t.widget<AideaArtifactHeader>(header).versions, [
+        'v1',
+        'v2',
+        'v3',
+      ]);
+      expect(find.byType(AideaSplitPane), findsNothing);
+      await review.selectVersion(t, 'v1');
+      expect(find.byTooltip('关闭'), findsOneWidget);
+      expect(
+        t.widget<AideaArtifactHeader>(header).subtitle,
+        'v1 · 历史版本 · 与当前磁盘内容不同',
+      );
+      final title = find.descendant(
+        of: header,
+        matching: find.text('weekly.md'),
+      );
+      expect(t.getCenter(title).dx, closeTo(t.getCenter(header).dx, .1));
+      expect(
+        t.getCenter(title).dy,
+        closeTo(t.getCenter(find.byTooltip('关闭')).dy, .1),
+      );
+      expect(
+        t.getCenter(title).dy,
+        closeTo(t.getCenter(find.byTooltip('导出')).dy, .1),
+      );
+      await t.tap(find.byTooltip('复制为 Markdown'));
+      await t.pumpAndSettle();
+      expect(copied, [bodies.first]);
+      await t.tap(find.byTooltip('导出'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('复制内容'));
+      await t.pumpAndSettle();
+      expect(copied, [bodies.first, bodies.first]);
+      final hash = c.versions('weekly.md').first.hash;
+      final metadata = find.byTooltip('weekly.md\n记录版本 · $hash');
+      expect(
+        find.textContaining('记录版本 · ${hash.substring(0, 12)}…'),
+        findsOneWidget,
+      );
+      await t.ensureVisible(metadata);
+      await t.pumpAndSettle();
+      expect(metadata, findsOneWidget);
+      await t.tap(find.byTooltip('关闭'));
+      await t.pumpAndSettle();
+      expect(header, findsNothing);
+      expect(
+        t.state<AideaAppShellState>(find.byType(AideaAppShell)).inspectorOpen,
+        isFalse,
+      );
+      expect(t.takeException(), isNull);
+      await t.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
     'composer exposes tool switches and routes voice to the focused editor',
     (t) async {
       final f = Fixture();
@@ -210,18 +337,49 @@ void main() {
       );
       await t.tap(find.text('工具'));
       await t.pumpAndSettle();
-      final read = find.widgetWithText(AideaButtonListItem, '读取文件');
-      await io(
-        t,
-        () => t.tap(
-          find.descendant(of: read, matching: find.byType(AideaSwitch)),
+      final panel = find.byType(AideaToolsPanel);
+      expect(panel, findsOneWidget);
+      final read = find.ancestor(
+        of: find.descendant(of: panel, matching: find.text('读取文件')),
+        matching: find.byWidgetPredicate(
+          (w) => w is Semantics && w.properties.toggled != null,
         ),
       );
+      final readSwitch = find.descendant(
+        of: read,
+        matching: find.byType(AideaSwitch),
+      );
+      expect(
+        find.descendant(of: read, matching: find.text('只读查看工作区里的文件')),
+        findsOneWidget,
+      );
+      expect(t.widget<AideaSwitch>(readSwitch).value, isTrue);
+      // The complete label-and-description row owns the switch interaction.
+      await io(t, () => t.tap(read));
       await ui.flush(
         t,
         () => f.app.settings.disabledTools.contains('read_file'),
       );
+      expect(t.widget<AideaSwitch>(readSwitch).value, isFalse);
       expect(t.widget<AideaComposer>(find.byType(AideaComposer)).toolCount, 9);
+      final settingsLink = find.text('工具与审批设置');
+      await t.ensureVisible(settingsLink);
+      await t.pumpAndSettle();
+      await io(t, () => t.tap(settingsLink));
+      await ui.flush(
+        t,
+        () => find
+            .byKey(const ValueKey('preference-detail'))
+            .evaluate()
+            .isNotEmpty,
+      );
+      expect(panel, findsNothing);
+      expect(
+        t
+            .widget<AideaNavItem>(find.widgetWithText(AideaNavItem, '工具与审批'))
+            .selected,
+        isTrue,
+      );
       await t.pumpWidget(const SizedBox());
       await io(t, () async {
         await f.app.dispose();

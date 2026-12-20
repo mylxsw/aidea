@@ -1,4 +1,5 @@
 import 'package:aidea_design/aidea_design.dart';
+import 'package:aidea_design/src/foundation/action.dart' show AideaAction;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -357,7 +358,7 @@ void main() {
     await tester.tap(find.byIcon(LucideIcons.arrowUp));
     await tester.pumpAndSettle();
     expect(message, '你好');
-    await tester.tap(find.byIcon(LucideIcons.square));
+    await tester.tap(find.byWidgetPredicate((w) => w is AideaAction && w.label == '停止'));
     await tester.pumpAndSettle();
     expect(busy, isFalse);
   });

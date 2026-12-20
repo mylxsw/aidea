@@ -141,8 +141,9 @@ void main() {
         });
         final pending = Completer<Approval>();
         session.addListener(() {
-          if (session.approvals.isNotEmpty && !pending.isCompleted)
+          if (session.approvals.isNotEmpty && !pending.isCompleted) {
             pending.complete(session.approvals.single);
+          }
         });
         final send = f.app.agent.send(id, 'write once');
         session.decide(await pending.future, Decision.once);

@@ -368,9 +368,30 @@ void main() {
       await t.pumpAndSettle();
       await t.tap(find.text('游客模式'));
       await t.pumpAndSettle();
-      // Social login stays hidden until it is actually wired up.
-      expect(find.byIcon(LucideIcons.apple), findsNothing);
-      expect(find.byIcon(LucideIcons.messagesSquare), findsNothing);
+      // Preserve the design's social icons without enabling unwired login.
+      expect(find.byIcon(LucideIcons.apple), findsOneWidget);
+      expect(find.byIcon(LucideIcons.messagesSquare), findsOneWidget);
+      expect(find.text('第三方登录暂不可用，请使用手机号或邮箱'), findsOneWidget);
+      for (final label in ['通过 Apple 登录（暂不可用）', '微信登录（暂不可用）']) {
+        final social = find.byTooltip(label);
+        expect(social, findsOneWidget);
+        expect(
+          find.descendant(
+            of: social,
+            matching: find.byWidgetPredicate(
+              (w) => w is Semantics && w.properties.enabled == false,
+            ),
+          ),
+          findsOneWidget,
+        );
+        await t.tap(social);
+        await t.pumpAndSettle();
+        expect(f.app.account.signedIn, isFalse);
+        expect(
+          t.widget<AideaAuthCard>(find.byType(AideaAuthCard)).mode,
+          AideaAuthMode.account,
+        );
+      }
       await t.tap(find.text('创建账号'));
       await t.pumpAndSettle();
       expect(find.text('获取验证码'), findsOneWidget);

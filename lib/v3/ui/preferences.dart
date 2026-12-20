@@ -174,6 +174,11 @@ class _Models extends StatelessWidget {
   }
 }
 
+void _dismissPreferenceKeyboard() {
+  FocusManager.instance.primaryFocus?.unfocus();
+  unawaited(SystemChannels.textInput.invokeMethod<void>('TextInput.hide'));
+}
+
 /// Called by the touch shell after closing the drawer.
 Future<void> showTouchPreferences(
   BuildContext context,
@@ -181,9 +186,34 @@ Future<void> showTouchPreferences(
   int tab,
   String? workspace,
 ) {
+  _dismissPreferenceKeyboard();
   app.settings.refresh();
-  // A phone shows the panel full-bleed and keeps its content inside the safe
-  // area, so the surface does not stop short of the screen edges.
+  if (MediaQuery.sizeOf(context).width < 640) {
+    final navigator = Navigator.of(context, rootNavigator: true);
+    final themes = InheritedTheme.capture(from: context, to: navigator.context);
+    return navigator.push<void>(
+      MaterialPageRoute(
+        builder: (context) => themes.wrap(
+          Builder(
+            builder: (context) => AnnotatedRegion<SystemUiOverlayStyle>(
+              value:
+                  (context.colors.isDark
+                          ? SystemUiOverlayStyle.light
+                          : SystemUiOverlayStyle.dark)
+                      .copyWith(
+                        statusBarColor: Colors.transparent,
+                        systemNavigationBarColor: context.colors.bg,
+                      ),
+              child: Scaffold(
+                backgroundColor: context.colors.bg,
+                body: _Preferences(app, tab, workspace),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
   return showAideaGlassDialog<void>(
     context: context,
     useSafeArea: MediaQuery.sizeOf(context).width >= 640,
@@ -228,11 +258,15 @@ class _PreferencesState extends State<_Preferences> {
   final hud = AideaHudController();
   late int tab = widget.tab;
   late bool overview = widget.tab == 0;
+  final history = <int>[];
 
   void back() {
     if (saving) return;
+    _dismissPreferenceKeyboard();
     if (editor != null) {
       finishEditor();
+    } else if (history.isNotEmpty) {
+      setState(() => tab = history.removeLast());
     } else {
       setState(() => overview = true);
     }
@@ -306,9 +340,12 @@ class _PreferencesState extends State<_Preferences> {
     if (mounted && workspace == dir) setState(() => skills = list);
   });
   Widget? editor;
+  final editorKey = GlobalKey();
+  Widget get mountedEditor => KeyedSubtree(key: editorKey, child: editor!);
   bool saving = false;
   void finishEditor() {
     if (!mounted) return;
+    _dismissPreferenceKeyboard();
     setState(() {
       saving = false;
       editor = null;
@@ -321,6 +358,11 @@ class _PreferencesState extends State<_Preferences> {
     if (saving) return;
     if (i == 4 || i == 0 || i == 1) s.refresh();
     setState(() {
+      if (overview) {
+        history.clear();
+      } else if (tab != i) {
+        history.add(tab);
+      }
       overview = false;
       tab = i;
       editor = null;
@@ -364,40 +406,80 @@ class _PreferencesState extends State<_Preferences> {
     ]),
     builder: (context, _) {
       final content = showIndex || editor != null ? const <Widget>[] : pages;
+      if (compact) {
+        return AideaHudOverlay(
+          controller: hud,
+          child: phonePreferences(showIndex, content),
+        );
+      }
       return AideaHudOverlay(
         controller: hud,
         child: Column(
           children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
-              child: Stack(
-                alignment: Alignment.center,
-                children: [
-                  Text(
-                    compact && !showIndex && editor == null
-                        ? tabs[tab]!.$1
-                        : '设置',
-                    style: context.type.heading.copyWith(
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: compact && !showIndex
-                        ? AideaIconButton(
-                            LucideIcons.chevronLeft,
-                            tooltip: '返回',
-                            onPressed: back,
-                          )
-                        : AideaIconButton.close(
-                            onPressed: () {
-                              if (!saving) Navigator.pop(context);
-                            },
+            if (compact)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 2, 14, 8),
+                child: SizedBox(
+                  height: 48,
+                  child: Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 58),
+                        child: Text(
+                          !showIndex && editor == null ? tabs[tab]!.$1 : '设置',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          textAlign: TextAlign.center,
+                          style: context.type.heading.copyWith(
+                            fontSize: 17,
+                            fontWeight: FontWeight.w600,
                           ),
+                        ),
+                      ),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: AideaGlassSurface(
+                          oval: true,
+                          padding: const EdgeInsets.all(2),
+                          child: AideaIconButton(
+                            LucideIcons.chevronLeft,
+                            tooltip: showIndex ? '返回对话' : '返回',
+                            onPressed: saving
+                                ? null
+                                : showIndex
+                                ? () => Navigator.pop(context)
+                                : back,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                ],
+                ),
+              )
+            else
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    Text(
+                      '设置',
+                      style: context.type.heading.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: AideaIconButton.close(
+                        onPressed: () {
+                          if (!saving) Navigator.pop(context);
+                        },
+                      ),
+                    ),
+                  ],
+                ),
               ),
-            ),
             if (app.keychain?.blockedKeys.isNotEmpty == true)
               _KeychainNotice(app),
             Expanded(
@@ -418,26 +500,33 @@ class _PreferencesState extends State<_Preferences> {
                                   ),
                                 ),
                               ),
-                        child: ListView(
-                          padding: const EdgeInsets.fromLTRB(10, 4, 10, 12),
-                          children: [
-                            for (final t in tabs.entries)
-                              AideaNavItem(
-                                t.value.$1,
-                                icon: t.value.$2,
-                                iconColor: switch (t.key) {
-                                  0 || 5 => context.colors.labelSecondary,
-                                  3 || 9 => context.colors.purple,
-                                  1 => context.colors.blue,
-                                  4 || 8 => context.colors.positive,
-                                  7 => const Color(0xffc9962b),
-                                  _ => context.colors.accentFill,
-                                },
-                                selected: !compact && tab == t.key,
-                                onPressed: () => change(t.key),
+                        child: compact
+                            ? phoneOverview(top: 0, bottom: 26)
+                            : ListView(
+                                padding: const EdgeInsets.fromLTRB(
+                                  10,
+                                  4,
+                                  10,
+                                  12,
+                                ),
+                                children: [
+                                  for (final t in tabs.entries)
+                                    AideaNavItem(
+                                      t.value.$1,
+                                      icon: t.value.$2,
+                                      iconColor: switch (t.key) {
+                                        0 || 5 => context.colors.labelSecondary,
+                                        3 || 9 => context.colors.purple,
+                                        1 => context.colors.blue,
+                                        4 || 8 => context.colors.positive,
+                                        7 => const Color(0xffc9962b),
+                                        _ => context.colors.accentFill,
+                                      },
+                                      selected: tab == t.key,
+                                      onPressed: () => change(t.key),
+                                    ),
+                                ],
                               ),
-                          ],
-                        ),
                       ),
                     ),
                   if (!showIndex)
@@ -476,7 +565,7 @@ class _PreferencesState extends State<_Preferences> {
                               )
                             : Padding(
                                 padding: const EdgeInsets.only(bottom: 16),
-                                child: editor,
+                                child: mountedEditor,
                               ),
                       ),
                     ),
@@ -488,6 +577,339 @@ class _PreferencesState extends State<_Preferences> {
       );
     },
   );
+  String get editorTitle => switch (editor) {
+    _Editor e =>
+      e.mcp
+          ? e.server == null
+                ? '添加 MCP 服务器'
+                : e.server!.id
+          : e.provider == null
+          ? '添加服务商或模型'
+          : '服务商详情',
+    _SkillEditor e => e.source == null ? '新建 Skill' : e.source!.name,
+    _ => tabs[tab]!.$1,
+  };
+
+  Widget phonePreferences(bool showIndex, List<Widget> content) {
+    final safe = MediaQuery.viewPaddingOf(context);
+    final top = math.max(56.0, safe.top - 3);
+    final start = top + 56;
+    final bottom = math.max(60.0, safe.bottom + 26);
+    return Stack(
+      children: [
+        Positioned.fill(
+          child: showIndex
+              ? phoneOverview(top: start, bottom: bottom)
+              : editor == null
+              ? ListView.separated(
+                  key: const ValueKey('preference-detail'),
+                  padding: EdgeInsets.fromLTRB(16, start, 16, bottom),
+                  itemCount:
+                      content.length +
+                      (app.keychain?.blockedKeys.isNotEmpty == true ? 1 : 0),
+                  itemBuilder: (_, i) {
+                    if (app.keychain?.blockedKeys.isNotEmpty == true) {
+                      if (i == 0) return _KeychainNotice(app);
+                      i--;
+                    }
+                    return content[i];
+                  },
+                  separatorBuilder: (_, _) => const SizedBox(height: gap),
+                )
+              : Padding(
+                  key: const ValueKey('preference-detail'),
+                  padding: EdgeInsets.fromLTRB(
+                    16,
+                    start,
+                    16,
+                    math.max(16.0, MediaQuery.paddingOf(context).bottom),
+                  ),
+                  child: mountedEditor,
+                ),
+        ),
+        Positioned(
+          top: 0,
+          left: 0,
+          right: 0,
+          height: top + 70,
+          child: IgnorePointer(
+            child: DecoratedBox(
+              key: const ValueKey('phone-preferences-top-fade'),
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    context.colors.bg,
+                    context.colors.bg,
+                    context.colors.bg.withValues(alpha: .9),
+                    context.colors.bg.withValues(alpha: 0),
+                  ],
+                  stops: const [0, .52, .76, 1],
+                ),
+              ),
+            ),
+          ),
+        ),
+        Positioned(
+          top: top,
+          left: 14,
+          right: 14,
+          height: 48,
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              if (!showIndex)
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 58),
+                  child: Text(
+                    editor == null ? tabs[tab]!.$1 : editorTitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                    style: context.type.heading.copyWith(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: AideaGlassSurface(
+                  oval: true,
+                  padding: const EdgeInsets.all(2),
+                  child: AideaIconButton(
+                    LucideIcons.chevronLeft,
+                    tooltip: showIndex ? '返回对话' : '返回',
+                    onPressed: saving
+                        ? null
+                        : showIndex
+                        ? () => Navigator.pop(context)
+                        : back,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget phoneOverview({
+    required double top,
+    required double bottom,
+  }) => Builder(
+    builder: (context) {
+      final account = app.account;
+      final user = account.signedIn ? account.user?.user : null;
+      final name =
+          user?.displayName() ?? (account.signedIn ? '账户与安全' : '登录 AIdea');
+      final identity = user == null
+          ? account.signedIn
+                ? account.error ?? '账户信息未获取'
+                : '账户与安全'
+          : [
+              if (user.phone?.isNotEmpty == true)
+                user.phone!
+              else if (user.email?.isNotEmpty == true)
+                user.email!,
+              '账号 ID ${user.id}',
+            ].join(' · ');
+      // Use the same selectable catalog as the model picker, not demo totals.
+      final modelCount =
+          s.catalog.length +
+          s.customModels
+              .where((m) => s.providers.any((p) => p.id == m.provider))
+              .length;
+      final enabledSkills = skills == null
+          ? null
+          : {
+              travelSkill.name,
+              for (final skill in skills!) skill.name,
+            }.where((name) => !s.disabledSkills.contains(name)).length;
+      Widget row(int index, {String? label, String? value}) =>
+          AideaButtonListItem(
+            label ?? tabs[index]!.$1,
+            leading: AideaSettingIcon(
+              tabs[index]!.$2,
+              color: switch (index) {
+                0 || 5 => context.colors.labelSecondary,
+                1 => const Color(0xff4c7bb5),
+                3 || 9 => const Color(0xff8a64b0),
+                4 || 8 => const Color(0xff3e8e6e),
+                7 => const Color(0xffc9962b),
+                _ => context.colors.accent,
+              },
+            ),
+            value: value,
+            chevron: true,
+            onPressed: () => change(index),
+          );
+      Widget group(String title, List<Widget> rows) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(8, 22, 8, 7),
+            child: Text(
+              title,
+              style: context.type.caption.copyWith(
+                fontWeight: FontWeight.w600,
+                color: context.colors.labelTertiary,
+              ),
+            ),
+          ),
+          AideaGroupedSurface(children: rows),
+        ],
+      );
+      return ListView(
+        key: const ValueKey('phone-preferences-overview'),
+        padding: EdgeInsets.fromLTRB(16, top, 16, bottom),
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 0, 4, 14),
+            child: Text(
+              '设置',
+              style: context.type.display.copyWith(fontSize: 32),
+            ),
+          ),
+          if (app.keychain?.blockedKeys.isNotEmpty == true)
+            _KeychainNotice(app),
+          Tooltip(
+            message: tabs[5]!.$1,
+            child: AideaCard(
+              elevated: false,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              onPressed: () => change(5),
+              child: Row(
+                spacing: 12,
+                children: [
+                  Container(
+                    width: 46,
+                    height: 46,
+                    alignment: Alignment.center,
+                    decoration: const BoxDecoration(
+                      shape: BoxShape.circle,
+                      gradient: LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [Color(0xfff08a5d), Color(0xffc4512a)],
+                      ),
+                    ),
+                    child: user == null
+                        ? const Icon(
+                            LucideIcons.userRound,
+                            size: 21,
+                            color: Colors.white,
+                          )
+                        : Text(
+                            name.characters.first,
+                            style: context.type.body.copyWith(
+                              fontSize: 18,
+                              fontWeight: FontWeight.w700,
+                              color: Colors.white,
+                            ),
+                          ),
+                  ),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: context.type.heading.copyWith(
+                            fontSize: 17,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        Text(
+                          identity,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: context.type.caption.copyWith(
+                            color: context.colors.labelTertiary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Icon(
+                    LucideIcons.chevronRight,
+                    size: context.aidea.metrics.smallIcon,
+                    color: context.colors.labelTertiary,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          AideaGroupedSurface(
+            children: [
+              row(
+                6,
+                value: !account.signedIn
+                    ? '登录后查看'
+                    : account.quota == null
+                    ? '未获取'
+                    : NumberFormat.decimalPattern().format(
+                        account.quota!.total,
+                      ),
+              ),
+            ],
+          ),
+          group('模型', [row(1, value: '$modelCount 个可用')]),
+          group('Agent', [
+            row(
+              2,
+              value:
+                  '${toolLabels.keys.where((id) => toolMode(id) == ApprovalMode.ask).length} 个需确认',
+            ),
+            row(3, value: enabledSkills == null ? null : '$enabledSkills 个已启用'),
+            row(
+              4,
+              value:
+                  '${s.servers.where((server) => server.enabled).length} 个已启用',
+            ),
+          ]),
+          group('通用', [
+            ...appearanceRows(inline: true),
+            row(0, label: '对话与默认设置'),
+          ]),
+          group('开发者', [row(7)]),
+          group('系统', [row(8)]),
+          const SizedBox(height: 12),
+          AideaGroupedSurface(
+            children: [row(9, label: '关于 AIdea', value: account.api.version)],
+          ),
+          if (account.signedIn) ...[
+            const SizedBox(height: 24),
+            AideaCard(
+              elevated: false,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
+              onPressed: () => guard(context, () async {
+                final epoch = account.sessionEpoch;
+                if (await _confirmLogout(context) &&
+                    context.mounted &&
+                    epoch == account.sessionEpoch) {
+                  await account.logout();
+                }
+              }),
+              child: Text(
+                '退出登录',
+                textAlign: TextAlign.center,
+                style: context.type.control.copyWith(
+                  color: context.colors.critical,
+                ),
+              ),
+            ),
+          ],
+        ],
+      );
+    },
+  );
+
   List<Widget> get pages => switch (tab) {
     0 => general(s.selectionSnapshot),
     1 => models(s.selectionSnapshot, s.providerSnapshot),
@@ -558,55 +980,90 @@ class _PreferencesState extends State<_Preferences> {
     );
   }
 
+  List<Widget> appearanceRows({bool inline = false}) {
+    Widget choice(String label, IconData icon, Widget trailing) => inline
+        ? LayoutBuilder(
+            builder: (context, box) => AideaButtonListItem(
+              label,
+              leading: AideaSettingIcon(
+                icon,
+                color: context.colors.labelSecondary,
+              ),
+              trailing: SizedBox(
+                // Reserve a readable two-character label beside the icon.
+                width: math.max(100.0, box.maxWidth - 132),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerRight,
+                  child: trailing,
+                ),
+              ),
+            ),
+          )
+        : control(label, trailing: trailing);
+    return [
+      choice(
+        '外观',
+        LucideIcons.sun,
+        AideaSegmentedControl(
+          size: context.aidea.touch ? AideaSize.small : AideaSize.regular,
+          style: AideaSegmentStyle.flat,
+          items: const {
+            Appearance.system: '跟随系统',
+            Appearance.light: '浅色',
+            Appearance.dark: '深色',
+          },
+          value: s.appearance,
+          onChanged: (v) => guard(context, () => s.save(appearance: v)),
+        ),
+      ),
+      AideaButtonListItem(
+        '降低透明度',
+        leading: inline
+            ? AideaSettingIcon(
+                LucideIcons.layers,
+                color: context.colors.labelSecondary,
+              )
+            : null,
+        trailing: AideaSwitch(
+          value: s.reducedTransparency,
+          onChanged: (v) =>
+              guard(context, () => s.save(reducedTransparency: v)),
+        ),
+      ),
+      choice(
+        '语言',
+        LucideIcons.languages,
+        AideaSegmentedControl(
+          size: context.aidea.touch ? AideaSize.small : AideaSize.regular,
+          style: AideaSegmentStyle.flat,
+          items: const {
+            LanguagePreference.system: '跟随系统',
+            LanguagePreference.chinese: '简体中文',
+            LanguagePreference.english: '英语',
+          },
+          value: s.language,
+          onChanged: (v) => guard(context, () => s.save(language: v)),
+        ),
+      ),
+    ];
+  }
+
+  Widget note(String text) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 6),
+    child: Text(
+      text,
+      style: context.type.caption.copyWith(
+        color: context.colors.labelTertiary,
+        height: 1.6,
+      ),
+    ),
+  );
+
   List<Widget> general(String selection) => [
     AideaGroupedSurface(
       children: [
-        control(
-          '外观',
-          leading: AideaSettingIcon(
-            LucideIcons.sun,
-            color: context.colors.accentFill,
-          ),
-          trailing: AideaSegmentedControl(
-            size: context.aidea.touch ? AideaSize.small : AideaSize.regular,
-            style: AideaSegmentStyle.flat,
-            items: const {
-              Appearance.system: '跟随系统',
-              Appearance.light: '浅色',
-              Appearance.dark: '深色',
-            },
-            value: s.appearance,
-            onChanged: (v) => guard(context, () => s.save(appearance: v)),
-          ),
-        ),
-        AideaButtonListItem(
-          '降低透明度',
-          leading: AideaSettingIcon(
-            LucideIcons.layers,
-            color: context.colors.purple,
-          ),
-          trailing: AideaSwitch(
-            value: s.reducedTransparency,
-            onChanged: (v) =>
-                guard(context, () => s.save(reducedTransparency: v)),
-          ),
-        ),
-        control(
-          '语言',
-          subtitle: '当前界面仅提供简体中文',
-          trailing: AideaSegmentedControl(
-            size: context.aidea.touch ? AideaSize.small : AideaSize.regular,
-            style: AideaSegmentStyle.flat,
-            items: const {
-              LanguagePreference.system: '跟随系统',
-              LanguagePreference.chinese: '简体中文',
-              LanguagePreference.english: 'English',
-            },
-            value: s.language,
-            onChanged: (v) => guard(context, () => s.save(language: v)),
-          ),
-        ),
-
+        ...appearanceRows(),
         if (!context.aidea.touch)
           AideaButtonListItem(
             '发送键',
@@ -815,6 +1272,7 @@ class _PreferencesState extends State<_Preferences> {
       : app.capabilities.modeFor(name);
 
   List<Widget> tools() => [
+    note('Agent 完成任务时可以使用的能力。每个工具都能单独设为「自动」「需确认」或「停用」。'),
     AideaGroupedSurface(
       children: [
         directory(),
@@ -870,7 +1328,7 @@ class _PreferencesState extends State<_Preferences> {
         builtInTools.difference(readTools),
       ),
       ('对外操作', {'calendar', 'mail'}),
-    ])
+    ]) ...[
       AideaSection(
         title: group.$1,
         child: AideaGroupedSurface(
@@ -885,9 +1343,19 @@ class _PreferencesState extends State<_Preferences> {
                   message: name,
                   child: AideaSettingIcon(
                     _toolIcon(name),
-                    color: readTools.contains(name)
-                        ? context.colors.blue
-                        : context.colors.accentFill,
+                    color: toolMode(name) == ApprovalMode.deny
+                        ? context.colors.labelTertiary
+                        : switch (name) {
+                            'read_file' ||
+                            'glob_files' => AideaColors.starterReport,
+                            'list_dir' ||
+                            'calendar' => AideaColors.starterTravel,
+                            'search_text' ||
+                            'ask_user' => AideaColors.starterCompare,
+                            'delete_file' => context.colors.critical,
+                            'mail' => context.colors.blue,
+                            _ => context.colors.accent,
+                          },
                   ),
                 ),
                 trailing: _modeButton(
@@ -915,6 +1383,16 @@ class _PreferencesState extends State<_Preferences> {
           ],
         ),
       ),
+      note(
+        group.$2 == readTools
+            ? '读取类工具不会修改文件；访问范围仍受工作区权限限制。'
+            : group.$1 == '对外操作'
+            ? '写日历、发邮件等对外操作始终需要你确认。'
+            : context.aidea.touch
+            ? '仅可操作应用工作区内的文件，本地命令仅桌面端可用。'
+            : '写入、删除和执行命令默认需确认，仅对可信工作区开启自动执行。',
+      ),
+    ],
     AideaSection(
       title: '审批方式',
       child: AideaGroupedSurface(
@@ -990,11 +1468,8 @@ class _PreferencesState extends State<_Preferences> {
         );
       });
   List<Widget> skillPage() => [
-    Align(
-      alignment: Alignment.centerRight,
-      child: AideaButton('新建 Skill', onPressed: () => newSkill()),
-    ),
-    workspaceContext(),
+    note('Skill 是一套可复用的做事方法：说到触发说法时，Agent 会按写好的步骤、用指定的工具完成任务。'),
+    if (!context.aidea.touch) workspaceContext(),
     if (!context.aidea.touch)
       AideaSection(
         title: 'Skill 目录',
@@ -1032,13 +1507,25 @@ class _PreferencesState extends State<_Preferences> {
     AideaSection(
       title: '已发现',
       trailing: AideaButton('重新扫描', onPressed: scan),
-      child: Column(
-        spacing: gap,
+      child: AideaGroupedSurface(
         children: [
+          if (skills == null)
+            Padding(
+              padding: const EdgeInsets.all(24),
+              child: Text(
+                workspace == null ? '应用工作区未就绪，请稍后重试' : '正在扫描可用 Skill',
+                style: context.type.caption,
+              ),
+            ),
           if (skills != null &&
               !skills!.any((item) => item.name == travelSkill.name))
             AideaButtonListItem(
               '旅行规划',
+              leading: const AideaSettingIcon(
+                LucideIcons.map,
+                color: AideaColors.starterTravel,
+              ),
+              chevron: true,
               subtitle: '内置 · 只读 · 按同行人、预算与步行限制排行程，生成行程单',
               onPressed: () => newSkill((
                 name: travelSkill.name,
@@ -1055,30 +1542,37 @@ class _PreferencesState extends State<_Preferences> {
               ),
             ),
           for (final skill in skills ?? <SkillInfo>[])
-            Column(
-              children: [
-                AideaCapabilityCard(
-                  skill.name,
-                  enabled: !s.disabledSkills.contains(skill.name),
-                  tags: [
-                    p.isWithin(workspace ?? '', skill.path) ? '工作区' : '外部目录',
-                    skill.description,
-                  ],
-                  onChanged: (v) => guard(
-                    context,
-                    () => app.capabilities.enableSkill(skill.name, v),
-                  ),
+            AideaButtonListItem(
+              skill.name,
+              leading: AideaSettingIcon(
+                LucideIcons.bookOpen,
+                color: s.disabledSkills.contains(skill.name)
+                    ? context.colors.labelTertiary
+                    : AideaColors.starterCompare,
+              ),
+              subtitle: skill.description,
+              chevron: true,
+              onPressed: () => newSkill(skill),
+              trailing: AideaSwitch(
+                value: !s.disabledSkills.contains(skill.name),
+                onChanged: (v) => guard(
+                  context,
+                  () => app.capabilities.enableSkill(skill.name, v),
                 ),
-                AideaButtonListItem(
-                  '查看 Skill',
-                  chevron: true,
-                  onPressed: () => newSkill(skill),
-                ),
-              ],
+              ),
             ),
         ],
       ),
     ),
+    Align(
+      alignment: Alignment.centerLeft,
+      child: AideaButton(
+        '新建 Skill',
+        leading: const Icon(LucideIcons.plus),
+        onPressed: () => newSkill(),
+      ),
+    ),
+    note('内置 Skill 可以停用，不能直接修改；复制一份后可编辑。执行方式沿用「工具与审批」。'),
     AideaSection(
       title: '从模板新建',
       child: AideaGroupedSurface(
@@ -1134,22 +1628,46 @@ class _PreferencesState extends State<_Preferences> {
   );
 
   List<Widget> mcp() => [
+    note('MCP 服务器给 Agent 接入更多工具，比如 GitHub 和 Notion。接入的工具同样遵守「工具与审批」。'),
     if (s.cleanupPending) cleanupNotice(),
-    workspaceContext(),
-    if (context.aidea.touch) const Text(_remoteOnly),
-    Align(
-      alignment: Alignment.centerRight,
-      child: AideaButton('添加服务器', onPressed: editServer),
-    ),
+    if (!context.aidea.touch) workspaceContext(),
+    if (s.servers.isEmpty)
+      AideaCard(
+        elevated: false,
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            spacing: gap,
+            children: [
+              Icon(LucideIcons.server, color: context.colors.labelTertiary),
+              Text('还没有 MCP 服务器', style: context.type.control),
+              Text('添加远程服务后，连接并读取可用工具', style: context.type.caption),
+            ],
+          ),
+        ),
+      ),
     for (final server in s.servers)
       AideaCard(
+        elevated: false,
         child: Column(
           spacing: gap,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
               children: [
-                Expanded(child: Text(server.id, style: context.type.heading)),
+                const AideaSettingIcon(
+                  LucideIcons.server,
+                  color: AideaColors.starterTravel,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    server.id,
+                    style: context.type.heading,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
                 if (context.aidea.touch && server.type == McpType.stdio)
                   const Text('仅桌面端')
                 else
@@ -1216,6 +1734,19 @@ class _PreferencesState extends State<_Preferences> {
           ],
         ),
       ),
+    Align(
+      alignment: Alignment.centerLeft,
+      child: AideaButton(
+        '添加 MCP 服务器',
+        leading: const Icon(LucideIcons.plus),
+        onPressed: editServer,
+      ),
+    ),
+    note(
+      context.aidea.touch
+          ? _remoteOnly
+          : '本机服务器只能访问已授权的文件夹；远程服务器通过 HTTP 连接。凭据只保存在这台设备上。',
+    ),
   ];
 }
 
@@ -1244,69 +1775,94 @@ IconData _toolIcon(String name) => switch (name) {
   'mail' => LucideIcons.mail,
   _ => LucideIcons.terminal,
 };
-Widget toolRows(
+
+/// The composer's tool panel. Switches persist `disabledTools`; execution
+/// modes stay in Settings, so the panel only marks tools that ask first.
+Widget toolsPanel(
   BuildContext context,
-  V3SettingsStore s,
-  Iterable<String> tools,
-) => AideaGroupedSurface(
-  children: [
-    for (final name in tools)
-      AideaButtonListItem(
-        toolLabels[name]?.$1 ?? name,
-        leading: AideaSettingIcon(
-          _toolIcon(name),
-          color: readTools.contains(name)
-              ? context.colors.blue
-              : context.colors.accentFill,
-        ),
-        trailing: AideaSwitch(
-          value: !s.disabledTools.contains(name),
-          onChanged: (v) => guard(
-            context,
-            () => s.save(
-              disabledTools: v
-                  ? (s.disabledTools..remove(name))
-                  : (s.disabledTools..add(name)),
-            ),
+  V3AppServices app,
+  ModelDescriptor? model, {
+  VoidCallback? onSettings,
+}) {
+  final s = app.settings;
+  return ListenableBuilder(
+    listenable: s,
+    builder: (context, _) => AideaToolsPanel(
+      tools: [
+        for (final name
+            in s.approval == ApprovalMode.deny
+                ? readTools
+                : builtInTools.difference(app.capabilities.unsupportedTools))
+          AideaToolOption(
+            name,
+            toolLabels[name]?.$1 ?? name,
+            description: toolLabels[name]?.$2 ?? '',
+            icon: _toolIcon(name),
+            enabled: !s.disabledTools.contains(name),
+            confirms: app.capabilities.asksFirst(name),
           ),
+      ],
+      unavailable: s.profile(model).supportsTools
+          ? null
+          : '${model?.name ?? '当前模型'} 不支持工具调用，换个模型即可使用',
+      onChanged: (tool, on) => guard(
+        context,
+        () => s.save(
+          disabledTools: on
+              ? (s.disabledTools..remove(tool.id))
+              : (s.disabledTools..add(tool.id)),
         ),
       ),
-  ],
-);
+      onSettings: onSettings,
+    ),
+  );
+}
+
 Widget _modeButton(ApprovalMode mode, ValueChanged<ApprovalMode>? change) =>
     Builder(
-      builder: (anchor) => AideaButton(
-        mode.label,
-        size: AideaSize.small,
-        trailing: Icon(
-          change == null ? LucideIcons.lock : LucideIcons.chevronDown,
-          size: 13,
-          color: mode == ApprovalMode.ask ? anchor.colors.accent : null,
+      builder: (anchor) => DecoratedBox(
+        decoration: BoxDecoration(
+          color: mode == ApprovalMode.ask
+              ? anchor.colors.accentTint
+              : anchor.colors.fill,
+          borderRadius: anchor.aidea.radii.pill,
         ),
-        onPressed: change == null
-            ? null
-            : () async {
-                final picked = await showAideaMenu<ApprovalMode>(
-                  anchor,
-                  width: 158,
-                  alignRight: true,
-                  items: [
-                    for (final v in ApprovalMode.values)
-                      AideaMenuEntry(
-                        v.label,
-                        value: v,
-                        checked: mode == v,
-                        icon: switch (v) {
-                          ApprovalMode.ask => LucideIcons.shieldCheck,
-                          ApprovalMode.auto => LucideIcons.sparkles,
-                          ApprovalMode.deny => LucideIcons.circleMinus,
-                        },
-                      ),
-                  ],
-                );
-                if (anchor.mounted && picked != null && mode != picked) {
-                  change(picked);
-                }
-              },
+        child: AideaButton(
+          mode.label,
+          role: mode == ApprovalMode.ask
+              ? AideaButtonRole.text
+              : AideaButtonRole.secondary,
+          size: AideaSize.small,
+          trailing: Icon(
+            change == null ? LucideIcons.lock : LucideIcons.chevronDown,
+            size: 13,
+            color: mode == ApprovalMode.ask ? anchor.colors.accent : null,
+          ),
+          onPressed: change == null
+              ? null
+              : () async {
+                  final picked = await showAideaMenu<ApprovalMode>(
+                    anchor,
+                    width: 158,
+                    alignRight: true,
+                    items: [
+                      for (final v in ApprovalMode.values)
+                        AideaMenuEntry(
+                          v.label,
+                          value: v,
+                          checked: mode == v,
+                          icon: switch (v) {
+                            ApprovalMode.ask => LucideIcons.shieldCheck,
+                            ApprovalMode.auto => LucideIcons.sparkles,
+                            ApprovalMode.deny => LucideIcons.circleMinus,
+                          },
+                        ),
+                    ],
+                  );
+                  if (anchor.mounted && picked != null && mode != picked) {
+                    change(picked);
+                  }
+                },
+        ),
       ),
     );

@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -61,6 +63,7 @@ class _ToolbarPill extends StatelessWidget {
     return AideaAction(
       onPressed: onPressed,
       child: AideaFloatingToolbar(
+        padding: EdgeInsets.all(t.touch && MediaQuery.sizeOf(context).width < 640 ? 2 : 3),
         child: Container(
           height: t.metrics.control,
           constraints: const BoxConstraints(maxWidth: 280),
@@ -256,15 +259,18 @@ class _ComposerState extends State<AideaComposer> {
                   ? c.label
                   : c.accentFill,
             ),
-            child: Icon(
-              busy ? LucideIcons.square : LucideIcons.arrowUp,
-              size: 17,
-              color: !enabled
-                  ? c.labelTertiary
-                  : busy
-                  ? c.bg
-                  : c.onAccent,
-            ),
+            child: busy
+                ? Center(
+                    child: Container(
+                      width: 12,
+                      height: 12,
+                      decoration: BoxDecoration(
+                        color: enabled ? c.bg : c.labelTertiary,
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                  )
+                : Icon(LucideIcons.arrowUp, size: 17, color: enabled ? c.onAccent : c.labelTertiary),
           ),
         );
       },
@@ -418,9 +424,53 @@ class _ComposerState extends State<AideaComposer> {
               LayoutBuilder(
                 builder: (context, box) {
                   if (short) return const SizedBox.shrink();
+                  final phone = t.touch && MediaQuery.sizeOf(context).width < 640;
+                  final thinkingTitle = widget.fixedThinking
+                      ? '始终思考'
+                      : widget.thinking && widget.thinkingLevel != null
+                      ? '思考 · ${widget.thinkingLevel}'
+                      : '思考';
                   final labels =
                       box.maxWidth >= (t.touch ? 350 : 316) + (widget.onVoice == null ? 0 : 42) &&
                       MediaQuery.textScalerOf(context).scale(14) <= 16;
+                  final text = TextPainter(
+                    text: TextSpan(
+                      text: thinkingTitle,
+                      style: t.typography.control.copyWith(fontSize: 14, fontWeight: FontWeight.w500),
+                    ),
+                    textDirection: Directionality.of(context),
+                    textScaler: MediaQuery.textScalerOf(context),
+                  )..layout();
+                  final attach = widget.onAttach != null || widget.onAttachMenu != null;
+                  final tools = widget.onTools != null || widget.onToolsMenu != null;
+                  final thinking = widget.onThinking != null || widget.onThinkingMenu != null;
+                  final voice = widget.onVoice != null;
+                  final count = TextPainter(
+                    text: TextSpan(
+                      text: (widget.toolCount ?? 0) > 99 ? '99+' : '${widget.toolCount}',
+                      style: t.typography.caption.copyWith(fontSize: 10.5, fontWeight: FontWeight.w700),
+                    ),
+                    textDirection: Directionality.of(context),
+                    textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.1),
+                  )..layout();
+                  final toolsWidth =
+                      22 +
+                      t.metrics.smallIcon +
+                      ((widget.toolCount ?? 0) > 0 ? 5 + math.max(16, count.width + 8) : 0);
+                  // Budget the actual phone controls, including every Row gap
+                  // (the flexible spacer is also a child), not nominal hit sizes.
+                  final controlCount = [attach, tools, thinking, voice].where((v) => v).length;
+                  final reserved =
+                      (attach ? 40 : 0) +
+                      (tools ? toolsWidth : 0) +
+                      (voice ? 40 : 0) +
+                      38 +
+                      (controlCount + 1) * 2;
+                  final thinkingWidth =
+                      22 + t.metrics.smallIcon + 5 + text.width + (widget.fixedThinking ? 0 : 18);
+                  final thinkingLabels = phone ? reserved + thinkingWidth <= box.maxWidth : labels;
+                  text.dispose();
+                  count.dispose();
                   return Row(
                     spacing: 2,
                     children: [
@@ -444,8 +494,9 @@ class _ComposerState extends State<AideaComposer> {
                             icon: LucideIcons.wrench,
                             title: '工具',
                             count: widget.toolCount,
-                            showArrow: true,
-                            labels: labels,
+                            showArrow: false,
+                            labels: phone || labels,
+                            hideTitle: phone,
                             active: widget.tools,
                             onPressed: () {
                               if (widget.onToolsMenu case final show?) {
@@ -461,12 +512,8 @@ class _ComposerState extends State<AideaComposer> {
                           builder: (anchor) => _ComposerTool(
                             icon: LucideIcons.gauge,
                             showArrow: !widget.fixedThinking,
-                            title: widget.fixedThinking
-                                ? '始终思考'
-                                : widget.thinking && widget.thinkingLevel != null
-                                ? '思考 · ${widget.thinkingLevel}'
-                                : '思考',
-                            labels: labels,
+                            title: thinkingTitle,
+                            labels: thinkingLabels,
                             active: widget.thinking,
                             onPressed: () {
                               if (widget.onThinkingMenu case final show?) {
@@ -541,12 +588,13 @@ class _ComposerTool extends StatelessWidget {
     required this.active,
     required this.labels,
     this.showArrow = true,
+    this.hideTitle = false,
     this.count,
     required this.onPressed,
   });
   final String title;
   final IconData icon;
-  final bool active, labels, showArrow;
+  final bool active, labels, showArrow, hideTitle;
   final int? count;
   final VoidCallback onPressed;
   @override
@@ -580,6 +628,7 @@ class _ComposerTool extends StatelessWidget {
     }
     final color = active ? c.accent : c.labelSecondary;
     return AideaAction(
+      label: count == null ? title : '$title · $count',
       selected: active,
       onPressed: onPressed,
       child: Container(
@@ -590,15 +639,17 @@ class _ComposerTool extends StatelessWidget {
           spacing: 5,
           children: [
             Icon(icon, color: color, size: t.metrics.smallIcon),
-            Text(
-              title,
-              style: t.typography.control.copyWith(
-                color: color,
-                fontWeight: FontWeight.w500,
-                fontSize: t.touch ? 14 : 12.5,
+            if (!hideTitle)
+              Text(
+                title,
+                style: t.typography.control.copyWith(
+                  color: color,
+                  fontWeight: FontWeight.w500,
+                  fontSize: t.touch ? 14 : 12.5,
+                ),
               ),
-            ),
-            if (count case final n? when n > 0) _count(context, n),
+            if (count case final n? when n > 0)
+              MediaQuery.withClampedTextScaling(maxScaleFactor: 1.1, child: _count(context, n)),
             if (showArrow) Icon(LucideIcons.chevronDown, color: color, size: t.touch ? 13 : 12),
           ],
         ),
@@ -618,8 +669,8 @@ class _ComposerTool extends StatelessWidget {
         style: t.typography.caption.copyWith(
           color: labels ? c.accent : c.onAccent,
           fontSize: 10.5,
-          height: 1.5,
-          fontWeight: FontWeight.w600,
+          height: 1,
+          fontWeight: FontWeight.w700,
         ),
       ),
     );

@@ -118,6 +118,84 @@ void main() {
     });
   }
 
+  testWidgets('host-owned inspector header opts out of only the generic overlay close', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(393, 852);
+    addTearDown(tester.view.reset);
+    final shell = GlobalKey<AideaAppShellState>();
+    var closes = 0;
+    Widget inspector() => Padding(
+      padding: const EdgeInsets.all(20),
+      child: AideaArtifactHeader(
+        title: 'sample.py',
+        subtitle: 'v1 · 磁盘内容与记录版本一致',
+        onCopyMarkdown: () {},
+        onExport: () {},
+        onClose: () {
+          closes++;
+          shell.currentState!.showInspector(false);
+        },
+      ),
+    );
+    // Existing consumers still get the shell-owned dismissal by default.
+    await tester.pumpWidget(
+      host(
+        AideaAppShell(key: shell, inspector: inspector(), child: const Text('对话')),
+        density: AideaDensity.touch,
+      ),
+    );
+    shell.currentState!.showInspector(true);
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('关闭'), findsNWidgets(2));
+    await tester.pumpWidget(
+      host(
+        AideaAppShell(key: shell, inspector: inspector(), inspectorOwnsHeader: true, child: const Text('对话')),
+        density: AideaDensity.touch,
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('关闭'), findsOneWidget);
+    await tester.tap(find.byTooltip('关闭'));
+    await tester.pumpAndSettle();
+    expect(closes, 1);
+    expect(shell.currentState!.inspectorOpen, isFalse);
+    expect(find.byType(AideaArtifactHeader), findsNothing);
+  });
+
+  testWidgets('inspector header ownership leaves desktop split chrome unchanged', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1200, 820);
+    addTearDown(tester.view.reset);
+    final shell = GlobalKey<AideaAppShellState>();
+    for (final ownsHeader in [false, true]) {
+      await tester.pumpWidget(
+        host(
+          AideaAppShell(
+            key: shell,
+            inspectorOwnsHeader: ownsHeader,
+            inspector: AideaArtifactHeader(
+              title: '周报',
+              subtitle: 'v2',
+              onCopyMarkdown: () {},
+              onExport: () {},
+              onClose: () => shell.currentState!.showInspector(false),
+            ),
+            child: const Text('对话'),
+          ),
+        ),
+      );
+      shell.currentState!.showInspector(true);
+      await tester.pumpAndSettle();
+      expect(find.byType(AideaSplitPane), findsOneWidget);
+      expect(find.byTooltip('关闭'), findsOneWidget);
+      await tester.tap(find.byTooltip('关闭'));
+      await tester.pumpAndSettle();
+      expect(shell.currentState!.inspectorOpen, isFalse);
+      expect(find.byType(AideaSplitPane), findsNothing);
+      expect(tester.takeException(), isNull);
+    }
+  });
+
   testWidgets('mouse-opened drawer restores focus after barrier dismissal or desktop resize', (tester) async {
     final editor = FocusNode();
     addTearDown(editor.dispose);

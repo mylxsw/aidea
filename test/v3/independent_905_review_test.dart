@@ -85,7 +85,7 @@ void main() {
     final f = Fixture();
     await io(t, () => ui.start(f, signedIn: false));
     await open(t, f, 'MCP 服务器');
-    await tap(t, '添加服务器');
+    await tap(t, '添加 MCP 服务器');
     await tap(t, '自定义');
     await tap(t, 'JSON 配置');
     await t.enterText(

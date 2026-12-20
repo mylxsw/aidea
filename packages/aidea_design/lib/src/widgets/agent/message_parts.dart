@@ -155,26 +155,14 @@ class AideaMessageMeta extends StatelessWidget {
       if (thinking != null) '思考 $thinking',
       if (byok) '自有 Key' else if (cost != null) '$cost 智慧果',
     ].join(' · ');
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      spacing: 5,
-      children: [
-        AideaProviderMark(provider),
-        Flexible(
-          child: Tooltip(
-            message: label,
-            child: Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: t.typography.caption.copyWith(
-                fontSize: t.touch ? 12.5 : 11.5,
-                color: t.colors.labelTertiary,
-              ),
-            ),
-          ),
-        ),
-      ],
+    return Tooltip(
+      message: label,
+      child: Text(
+        label,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: t.typography.caption.copyWith(fontSize: t.touch ? 12.5 : 11.5, color: t.colors.labelTertiary),
+      ),
     );
   }
 }
@@ -332,11 +320,7 @@ Future<T?> showAideaTrailingMenu<T>(
 // Provider branding belongs to reply actions. The other menu entry points
 // keep the shared menu renderer.
 class _ProviderActionMenu<T> extends AideaMenu<T> {
-  const _ProviderActionMenu({
-    required super.items,
-    required super.onSelected,
-    required this.providers,
-  });
+  const _ProviderActionMenu({required super.items, required super.onSelected, required this.providers});
 
   final Map<T, AideaProvider> providers;
 

@@ -179,41 +179,120 @@ class _TasksState extends State<_Tasks> {
     builder: (context, _) {
       final compact = widget.onViewAll != null;
       final touch = context.aidea.touch;
-      // Keep the full text column available above touch actions.
+      final phone = touch && MediaQuery.sizeOf(context).width < 640;
+      Widget menuAction(BuildContext menu, Widget action) {
+        VoidCallback? closeThen(VoidCallback? callback) => callback == null
+            ? null
+            : () {
+                Navigator.pop(menu);
+                callback();
+              };
+        if (action is AideaButton) {
+          return AideaButton(
+            action.label,
+            onPressed: closeThen(action.onPressed),
+            role: action.role,
+            size: action.size,
+            leading: action.leading,
+            trailing: action.trailing,
+            loading: action.loading,
+            disabled: action.disabled,
+            expanded: action.expanded,
+          );
+        }
+        if (action is AideaIconButton) {
+          return AideaIconButton(
+            action.icon,
+            onPressed: closeThen(action.onPressed),
+            tooltip: action.tooltip,
+            style: action.style,
+            iconSize: action.iconSize,
+            color: action.color,
+            active: action.active,
+            size: action.size,
+          );
+        }
+        return action;
+      }
+
       Widget taskRow(
         String title, {
         required Widget leading,
         required String subtitle,
         required List<Widget> actions,
         required VoidCallback onPressed,
+        AideaTaskStatus status = AideaTaskStatus.queued,
+        Widget? source,
+        List<Widget> secondary = const [],
       }) {
-        final item = AideaButtonListItem(
-          title,
+        if (!phone) {
+          return AideaButtonListItem(
+            title,
+            leading: leading,
+            subtitle: subtitle,
+            trailing: Row(mainAxisSize: MainAxisSize.min, children: actions),
+            onPressed: onPressed,
+          );
+        }
+        return AideaTaskListItem(
+          title: title,
           leading: leading,
           subtitle: subtitle,
-          trailing: touch
-              ? null
-              : Row(mainAxisSize: MainAxisSize.min, children: actions),
+          status: status,
+          source: source,
+          action: actions.last,
           onPressed: onPressed,
-        );
-        if (!touch) return item;
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            item,
-            Padding(
-              padding: const EdgeInsets.only(right: gap, bottom: gap),
-              child: Wrap(
-                alignment: WrapAlignment.end,
-                spacing: gap,
-                runSpacing: gap,
-                children: actions,
-              ),
-            ),
-          ],
+          onMore: actions.length < 2 && secondary.isEmpty
+              ? null
+              : () => modal<void>(
+                  context,
+                  SingleChildScrollView(
+                    child: Builder(
+                      builder: (menu) => Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        spacing: gap,
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  '任务操作',
+                                  style: context.type.heading,
+                                ),
+                              ),
+                              AideaIconButton.close(
+                                onPressed: () => Navigator.pop(menu),
+                              ),
+                            ],
+                          ),
+                          Text(title, style: context.type.body),
+                          for (final action in actions.take(actions.length - 1))
+                            menuAction(menu, action),
+                          for (final action in secondary)
+                            menuAction(menu, action),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
         );
       }
 
+      Widget taskSource(ModelDescriptor model, String source) => Row(
+        spacing: 4,
+        children: [
+          AideaProviderMark(modelMark(model), size: 14),
+          Expanded(
+            child: Text(
+              '会话 · $source',
+              style: context.type.caption.copyWith(fontSize: 12),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ],
+      );
       final groups = <AideaTaskStatus, List<Widget>>{};
       final sessions = widget.agent.sessions.reversed.toList();
       final names = <String, int>{};
@@ -247,49 +326,90 @@ class _TasksState extends State<_Tasks> {
             () => widget.agent.setWeekly(info.id, weekly, next),
           );
           (groups[AideaTaskStatus.queued] ??= []).add(
-            Column(
-              children: [
-                AideaButtonListItem(
-                  info.title,
-                  leading: const Icon(LucideIcons.calendar),
-                  subtitle:
-                      '每周一 09:00 · ${weekly.paused
-                          ? "已暂停"
-                          : due
-                          ? "已到期"
-                          : "下次 ${DateFormat('MM-dd HH:mm').format(weekly.next)}"}',
-                  onPressed: () => widget.select(info.id),
-                ),
-                const Text('仅在任务列表提醒，不自动发消息'),
-                Wrap(
-                  spacing: gap,
-                  children: [
-                    AideaButton(
-                      weekly.paused ? '恢复周期' : '暂停周期',
-                      size: AideaSize.small,
-                      onPressed: () => update(
-                        weekly.paused
-                            ? WeeklyReview.following(DateTime.now())
-                            : WeeklyReview(weekly.next, paused: true),
-                      ),
-                    ),
-                    if (due && !weekly.paused)
+            phone
+                ? taskRow(
+                    info.title,
+                    leading: const Icon(LucideIcons.calendar),
+                    status: weekly.paused
+                        ? AideaTaskStatus.paused
+                        : AideaTaskStatus.queued,
+                    subtitle:
+                        '每周一 09:00 · ${weekly.paused
+                            ? '已暂停'
+                            : due
+                            ? '已到期'
+                            : '下次 ${DateFormat('M/d HH:mm').format(weekly.next)}'}',
+                    source: taskSource(info.model, info.title),
+                    onPressed: () => widget.select(info.id),
+                    secondary: const [Text('仅在任务列表提醒，不自动发消息')],
+                    actions: [
                       AideaButton(
-                        '完成本次',
+                        '移除周期',
                         size: AideaSize.small,
-                        onPressed: () =>
-                            update(WeeklyReview.following(DateTime.now())),
+                        onPressed: () => update(null),
                       ),
-                    AideaButton(
-                      '移除周期',
-                      size: AideaSize.small,
-                      onPressed: () => update(null),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: gap),
-              ],
-            ),
+                      if (due && !weekly.paused)
+                        AideaButton(
+                          '完成本次',
+                          size: AideaSize.small,
+                          onPressed: () =>
+                              update(WeeklyReview.following(DateTime.now())),
+                        ),
+                      AideaButton(
+                        weekly.paused ? '继续' : '暂停',
+                        size: AideaSize.small,
+                        onPressed: () => update(
+                          weekly.paused
+                              ? WeeklyReview.following(DateTime.now())
+                              : WeeklyReview(weekly.next, paused: true),
+                        ),
+                      ),
+                    ],
+                  )
+                : Column(
+                    children: [
+                      AideaButtonListItem(
+                        info.title,
+                        leading: const Icon(LucideIcons.calendar),
+                        subtitle:
+                            '每周一 09:00 · ${weekly.paused
+                                ? "已暂停"
+                                : due
+                                ? "已到期"
+                                : "下次 ${DateFormat('MM-dd HH:mm').format(weekly.next)}"}',
+                        onPressed: () => widget.select(info.id),
+                      ),
+                      const Text('仅在任务列表提醒，不自动发消息'),
+                      Wrap(
+                        spacing: gap,
+                        children: [
+                          AideaButton(
+                            weekly.paused ? '恢复周期' : '暂停周期',
+                            size: AideaSize.small,
+                            onPressed: () => update(
+                              weekly.paused
+                                  ? WeeklyReview.following(DateTime.now())
+                                  : WeeklyReview(weekly.next, paused: true),
+                            ),
+                          ),
+                          if (due && !weekly.paused)
+                            AideaButton(
+                              '完成本次',
+                              size: AideaSize.small,
+                              onPressed: () => update(
+                                WeeklyReview.following(DateTime.now()),
+                              ),
+                            ),
+                          AideaButton(
+                            '移除周期',
+                            size: AideaSize.small,
+                            onPressed: () => update(null),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: gap),
+                    ],
+                  ),
           );
         }
         final plan = info.plan;
@@ -315,6 +435,27 @@ class _TasksState extends State<_Tasks> {
                 taskRow(
                   info.title,
                   leading: const Icon(LucideIcons.clock),
+                  status: plan.paused
+                      ? AideaTaskStatus.paused
+                      : AideaTaskStatus.queued,
+                  source: taskSource(info.model, info.title),
+                  secondary: [
+                    if (touch && attached) const Text('后台可能暂停，退出后不自动重发'),
+                    if (steps.isNotEmpty)
+                      AideaTaskCard(
+                        title: '步骤明细',
+                        status: AideaTaskStatus.paused,
+                        steps: [
+                          ...steps,
+                          AideaTaskStep(
+                            attached ? '定时继续' : '已断连，不重发',
+                            AideaTaskStatus.paused,
+                          ),
+                        ],
+                        initiallyExpanded: true,
+                        progress: attached ? taskProgress(live) : 0,
+                      ),
+                  ],
                   subtitle: attached
                       ? '$when · 继续响应'
                       : '已断连，不重发 · ${expired
@@ -346,9 +487,9 @@ class _TasksState extends State<_Tasks> {
                   ],
                   onPressed: () => widget.select(info.id),
                 ),
-                if (touch && attached)
+                if (!phone && touch && attached)
                   Text('后台可能暂停，退出后不自动重发', style: context.type.caption),
-                if (steps.isNotEmpty)
+                if (!phone && steps.isNotEmpty)
                   AideaTaskCard(
                     title: '步骤明细',
                     status: AideaTaskStatus.paused,
@@ -455,6 +596,28 @@ class _TasksState extends State<_Tasks> {
             if (steps.isEmpty || steps.last.status == AideaTaskStatus.done)
               AideaTaskStep(detail == '等待回答' ? '等待回答' : '生成回复', status),
           ];
+          final stepDetails = AideaTaskCard(
+            title: '步骤明细',
+            status: status,
+            steps: details,
+            initiallyExpanded: phone,
+            progress: progress ?? AideaTaskStep.overallProgress(details),
+          );
+          final reminder = i == 0 && weekly == null
+              ? AideaButton(
+                  '每周一 09:00 提醒',
+                  role: AideaButtonRole.text,
+                  size: AideaSize.small,
+                  onPressed: () => guard(
+                    context,
+                    () => widget.agent.setWeekly(
+                      info.id,
+                      null,
+                      WeeklyReview.following(DateTime.now()),
+                    ),
+                  ),
+                )
+              : null;
           (groups[status] ??= []).add(
             Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -464,11 +627,42 @@ class _TasksState extends State<_Tasks> {
                           run.prompt.isEmpty
                       ? info.title
                       : taskIntentSummary(run.prompt),
-                  leading: AideaTaskStatusGlyph(status, progress: progress),
+                  leading: !phone
+                      ? AideaTaskStatusGlyph(status, progress: progress)
+                      : switch (status) {
+                          AideaTaskStatus.waitingConfirm => const Icon(
+                            LucideIcons.shield,
+                          ),
+                          AideaTaskStatus.done => const Icon(LucideIcons.check),
+                          AideaTaskStatus.paused => const Icon(
+                            LucideIcons.pause,
+                          ),
+                          AideaTaskStatus.running => AideaProgressRing(
+                            size: 22,
+                            value: progress == 0 ? null : progress,
+                          ),
+                          _ => AideaTaskStatusGlyph(status, progress: progress),
+                        },
+                  status: status,
+                  source: compact ? null : taskSource(model, source),
+                  secondary: [
+                    stepDetails,
+                    ?reminder,
+                    Text(
+                      '$brand · ${model.name ?? model.id} · 第 ${runs.length - i} 次 · $elapsed',
+                      style: context.type.caption,
+                    ),
+                    Text(
+                      '工作区 · ${displayPath(info.workspace)}',
+                      style: context.type.caption,
+                    ),
+                  ],
                   subtitle: status == AideaTaskStatus.done
                       ? '已完成 · ${details.length} 步 · $elapsed'
                       : status == AideaTaskStatus.running
                       ? '第 ${details.length} 步 · $detail'
+                      : phone
+                      ? '${status.label} · $detail'
                       : '$detail · ${p.basename(info.workspace)}',
                   actions: [
                     if (running || live?.held == true && i == 0)
@@ -564,49 +758,78 @@ class _TasksState extends State<_Tasks> {
                   ],
                   onPressed: openTask,
                 ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
-                  child: Row(
-                    spacing: gap,
-                    children: [
-                      AideaProviderMark(modelMark(model), size: 16),
-                      Expanded(
-                        child: Text(
-                          '$brand · $source · 第 ${runs.length - i} 次',
-                          style: context.type.caption,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
+                if (!phone)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+                    child: Row(
+                      spacing: gap,
+                      children: [
+                        AideaProviderMark(modelMark(model), size: 16),
+                        Expanded(
+                          child: Text(
+                            '$brand · $source · 第 ${runs.length - i} 次',
+                            style: context.type.caption,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
-                      ),
-                    ],
-                  ),
-                ),
-                AideaTaskCard(
-                  title: '步骤明细',
-                  status: status,
-                  steps: details,
-                  initiallyExpanded: false,
-                  progress: progress ?? AideaTaskStep.overallProgress(details),
-                ),
-                if (i == 0 && weekly == null)
-                  AideaButton(
-                    '每周一 09:00 提醒',
-                    role: AideaButtonRole.text,
-                    size: AideaSize.small,
-                    onPressed: () => guard(
-                      context,
-                      () => widget.agent.setWeekly(
-                        info.id,
-                        null,
-                        WeeklyReview.following(DateTime.now()),
-                      ),
+                      ],
                     ),
                   ),
+                if (!phone) stepDetails,
+                if (!phone && reminder != null) reminder,
               ],
             ),
           );
         }
       }
+      if (phone) {
+        final paused = groups.remove(AideaTaskStatus.paused);
+        if (paused != null) {
+          (groups[AideaTaskStatus.running] ??= []).addAll(paused);
+        }
+      }
+      var firstSection = true;
+      Widget section(String title, List<Widget> rows) {
+        final cards = Column(
+          spacing: gap,
+          children: [
+            for (final row in rows)
+              AideaCard(padding: EdgeInsets.zero, child: row),
+          ],
+        );
+        if (!phone) {
+          return AideaSection(
+            title: title,
+            trailing: Text('${rows.length}', style: context.type.caption),
+            child: cards,
+          );
+        }
+        final top = firstSection ? 4.0 : 22.0;
+        firstSection = false;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: EdgeInsets.fromLTRB(8, top, 8, 7),
+              child: Row(
+                spacing: 6,
+                children: [
+                  Text(
+                    title,
+                    style: context.type.caption.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  Text('${rows.length}', style: context.type.caption),
+                ],
+              ),
+            ),
+            cards,
+          ],
+        );
+      }
+
       final sections = [
         for (final status in [
           AideaTaskStatus.waitingConfirm,
@@ -620,20 +843,13 @@ class _TasksState extends State<_Tasks> {
           AideaTaskStatus.done,
         ])
           if (groups[status] case final rows?)
-            AideaSection(
-              title: status == AideaTaskStatus.waitingConfirm
+            section(
+              status == AideaTaskStatus.waitingConfirm
                   ? '需要你处理'
                   : status == AideaTaskStatus.queued
                   ? '定时'
                   : status.label,
-              trailing: Text('${rows.length}', style: context.type.caption),
-              child: Column(
-                spacing: gap,
-                children: [
-                  for (final row in rows)
-                    AideaCard(padding: EdgeInsets.zero, child: row),
-                ],
-              ),
+              rows,
             ),
         if (loading)
           const Padding(
@@ -673,31 +889,53 @@ class _TasksState extends State<_Tasks> {
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 732),
           child: ListView(
-            padding: inset,
+            padding: phone
+                ? EdgeInsets.fromLTRB(
+                    16,
+                    MediaQuery.paddingOf(context).top,
+                    16,
+                    MediaQuery.paddingOf(context).bottom + 24,
+                  )
+                : inset,
             children: [
-              Text('任务', style: context.type.title),
-              const SizedBox(height: gap),
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                // Glass blurs only a patch of the backdrop inside a scroller.
-                child: AideaSegmentedControl<String>(
-                  style: touch
-                      ? AideaSegmentStyle.flat
-                      : AideaSegmentStyle.glass,
-                  items: {
-                    for (final option in [
-                      '全部',
-                      '进行中',
-                      '需确认',
-                      '定时',
-                      '已完成',
-                      if (touch) '失败',
-                    ])
-                      option: option,
-                  },
-                  value: filter,
-                  onChanged: (v) => setState(() => filter = v),
-                ),
+              Text(
+                '任务',
+                style: phone
+                    ? context.type.title.copyWith(fontSize: 32)
+                    : context.type.title,
+              ),
+              const SizedBox(height: 14),
+              LayoutBuilder(
+                builder: (context, box) {
+                  final fit =
+                      phone && MediaQuery.textScalerOf(context).scale(13) <= 17;
+                  final control = AideaSegmentedControl<String>(
+                    style: touch
+                        ? AideaSegmentStyle.flat
+                        : AideaSegmentStyle.glass,
+                    size: phone ? AideaSize.small : AideaSize.regular,
+                    expanded: fit,
+                    items: {
+                      for (final option in [
+                        '全部',
+                        '进行中',
+                        '需确认',
+                        '定时',
+                        '已完成',
+                        if (touch) '失败',
+                      ])
+                        option: option,
+                    },
+                    value: filter,
+                    onChanged: (v) => setState(() => filter = v),
+                  );
+                  return fit
+                      ? control
+                      : SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: control,
+                        );
+                },
               ),
               ...sections,
             ],

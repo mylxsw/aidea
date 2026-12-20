@@ -111,6 +111,19 @@ class AideaColors {
       color: isDark ? const Color.fromRGBO(0, 0, 0, .28) : const Color.fromRGBO(40, 30, 20, .06),
     ),
   ];
+
+  /// The prototype's `drop-shadow` filter under the AIdea bulb.
+  List<BoxShadow> get appIconShadow => isDark
+      ? const [BoxShadow(offset: Offset(0, 4), blurRadius: 12, color: Color.fromRGBO(0, 0, 0, .4))]
+      : const [
+          BoxShadow(blurRadius: .5, color: Color.fromRGBO(0, 0, 0, .28)),
+          BoxShadow(offset: Offset(0, 3), blurRadius: 8, color: Color.fromRGBO(60, 40, 20, .10)),
+        ];
+
+  /// The phone sign-in hero floats the bulb on a warm glow in light mode.
+  List<BoxShadow> get heroIconShadow => isDark
+      ? appIconShadow
+      : const [BoxShadow(offset: Offset(0, 12), blurRadius: 24, color: Color.fromRGBO(200, 80, 40, .25))];
   List<BoxShadow> get glassShadow => [
     BoxShadow(
       offset: const Offset(0, 10),

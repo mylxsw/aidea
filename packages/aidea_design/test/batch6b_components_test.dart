@@ -78,7 +78,7 @@ void main() {
       t.widget<SelectableText>(find.byWidgetPredicate((w) => w is SelectableText && w.data == content)).data,
       content,
     );
-    await t.tap(find.text('收起内容'));
+    await t.tap(find.text('收起'));
     await t.pumpAndSettle();
     await t.tap(find.text('展开完整命令'));
     await t.pumpAndSettle();

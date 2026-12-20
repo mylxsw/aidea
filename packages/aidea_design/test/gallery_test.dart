@@ -100,7 +100,10 @@ void main() {
     expect(find.byType(AideaSplitPane), findsOneWidget);
     await tester.tap(find.text('批准'));
     await tester.pumpAndSettle();
-    expect(find.text('已批准'), findsOneWidget);
+    expect(
+      find.descendant(of: find.byType(AideaConfirmCard), matching: find.textContaining('已批准 ·')),
+      findsOneWidget,
+    );
     final task = tester.widget<AideaTaskCard>(find.byType(AideaTaskCard));
     expect(task.status, AideaTaskStatus.done);
     expect(task.progress, 1);
@@ -110,7 +113,10 @@ void main() {
     await gallery(tester, page: 'AideaAppShell');
     await tester.tap(find.text('拒绝'));
     await tester.pumpAndSettle();
-    expect(find.text('已拒绝'), findsOneWidget);
+    expect(
+      find.descendant(of: find.byType(AideaConfirmCard), matching: find.textContaining('已拒绝 ·')),
+      findsOneWidget,
+    );
     expect(find.text('已拒绝 · 写入日历'), findsOneWidget);
     final task = tester.widget<AideaTaskCard>(find.byType(AideaTaskCard));
     expect(task.status, AideaTaskStatus.denied);

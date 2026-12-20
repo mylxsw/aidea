@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:crypto/crypto.dart';
 import 'package:intl/intl.dart';
 import 'dart:io';
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter/services.dart';
@@ -37,11 +38,17 @@ Future<void> guard(BuildContext context, Future<void> Function() action) async {
     await action();
   } catch (e) {
     if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e is StateError ? e.message : '操作失败，请检查配置与权限')),
-      );
+      notify(context, e is StateError ? e.message : '操作失败，请检查配置与权限');
     }
   }
+}
+
+/// The prototype reports every notice in the glass HUD. Surfaces outside a
+/// HUD overlay, such as sheets above the shell, fall back to a SnackBar.
+void notify(BuildContext context, String message, {bool warning = true}) {
+  final hud = AideaHudOverlay.maybeOf(context);
+  if (hud != null) return hud.show(message, warning: warning);
+  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
 }
 
 Future<T?> modal<T>(
@@ -213,8 +220,14 @@ class _DesktopState extends State<Desktop> {
     editorFocus.requestFocus();
   }
 
-  Future<void> voice() => guard(context, () async {
+  Future<void> voice() => guard(hudContext, () async {
     editorFocus.requestFocus();
+    if (app.capabilities.mobile) {
+      // iOS dictation is user-controlled through the system keyboard. Never
+      // pretend a microphone session is running without native authorization.
+      hud.show('请点系统键盘上的麦克风进行语音输入');
+      return;
+    }
     await WidgetsBinding.instance.endOfFrame;
     if (!mounted || !editorFocus.hasFocus) return;
     if (await MacSecretStore.channel.invokeMethod<bool>('dictate') != true &&
@@ -230,11 +243,10 @@ class _DesktopState extends State<Desktop> {
         TargetPlatform.windows,
       }.contains(Theme.of(context).platform);
   bool switching = false;
-  void mobileNotice(String message) {
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(message)));
-  }
+  void mobileNotice(String message) => hud.show(message, warning: true);
+
+  /// Failures surface in the shell's HUD, which sits below this state.
+  BuildContext get hudContext => shell.currentContext ?? context;
 
   Future<void> workspaceMenu(BuildContext anchor, {bool right = false}) async {
     if (app.capabilities.mobile) {
@@ -300,7 +312,7 @@ class _DesktopState extends State<Desktop> {
         await Clipboard.setData(ClipboardData(text: path!));
         if (mounted) hud.show('已复制完整路径');
       case 'open':
-        await guard(context, () async {
+        await guard(hudContext, () async {
           if (await MacSecretStore.channel.invokeMethod<bool>(
                 'openDirectory',
                 path,
@@ -318,13 +330,31 @@ class _DesktopState extends State<Desktop> {
     final path = workspace;
     if (current == null || path == null) return directory();
     await guard(
-      context,
+      hudContext,
       () => MacSecretStore.channel.invokeMethod<void>('reveal', path),
     );
   }
 
   Future<void> attachmentMenu(BuildContext anchor) async {
     final ticket = selection;
+    if (app.capabilities.mobile) {
+      // The prototype's phone attach menu. Picks are copied into the
+      // workspace's Attachments folder, so the agent can read them later.
+      final method = await showAideaMenu<String>(
+        anchor,
+        width: 210,
+        alignRight: false,
+        items: const [
+          AideaMenuEntry('照片', icon: LucideIcons.image, value: 'importPhoto'),
+          AideaMenuEntry('文件', icon: LucideIcons.file, value: 'importFile'),
+          AideaMenuEntry('拍照', icon: LucideIcons.camera, value: 'capturePhoto'),
+        ],
+      );
+      if (method != null && mounted && ticket == selection) {
+        await importAttachment(method);
+      }
+      return;
+    }
     final result = await showAideaMenu<String>(
       anchor,
       width: 260,
@@ -409,9 +439,7 @@ class _DesktopState extends State<Desktop> {
     if (!_hasDraft) return true;
     _trackEditor();
     if (_editorRoot == null) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('无法暂存草稿，请先选择可用的工作区')));
+      hud.show('无法暂存草稿，请先选择可用的工作区', warning: true);
       return false;
     }
     return true;
@@ -515,7 +543,7 @@ class _DesktopState extends State<Desktop> {
   }
 
   Future<void> select(String id, {bool reveal = false}) =>
-      guard(context, () async {
+      guard(hudContext, () async {
         if (!_canLeaveEditor()) return;
         final ticket = ++selection;
         final previousRoot = workspace;
@@ -573,7 +601,7 @@ class _DesktopState extends State<Desktop> {
     }
   }
 
-  Future<void> directory([String? recent]) => guard(context, () async {
+  Future<void> directory([String? recent]) => guard(hudContext, () async {
     if (app.capabilities.mobile) return mobileNotice('当前仅可访问应用内的 Workspace');
     if (allTasks || switching) return;
     final ticket = selection;
@@ -602,7 +630,7 @@ class _DesktopState extends State<Desktop> {
       }
     }
   });
-  Future<void> reauthorize(String path) => guard(context, () async {
+  Future<void> reauthorize(String path) => guard(hudContext, () async {
     final picked = await choose();
     if (picked == null || !mounted) return;
     await app.syncDirectories();
@@ -616,7 +644,7 @@ class _DesktopState extends State<Desktop> {
       );
     }
   });
-  Future<void> attach() => guard(context, () async {
+  Future<void> attach() => guard(hudContext, () async {
     if (workspace == null) return directory();
     final root = _resolvedRoot;
     if (root == null) throw StateError('无法访问工作区，请重新选择目录');
@@ -640,7 +668,43 @@ class _DesktopState extends State<Desktop> {
       setState(() => attachments.add(relative));
     }
   });
-  Future<void> send(String text) => guard(context, () async {
+
+  /// Copy a system-picker selection into the app workspace and attach it.
+  Future<void> importAttachment(String method) => guard(hudContext, () async {
+    final root = _resolvedRoot;
+    if (root == null) throw StateError('无法访问工作区');
+    final ticket = selection;
+    final revision = _editorRevision;
+    String? picked;
+    try {
+      picked = await MacSecretStore.channel.invokeMethod<String>(method, {
+        'root': root,
+      });
+    } on PlatformException catch (e) {
+      throw StateError(switch (e.code) {
+        'camera_unavailable' => '此设备没有可用的相机',
+        'picker_busy' => '请先完成当前的选择',
+        _ => '无法导入所选文件',
+      });
+    }
+    if (picked == null ||
+        !mounted ||
+        ticket != selection ||
+        revision != _editorRevision ||
+        root != _resolvedRoot) {
+      return;
+    }
+    // Native paths may drop the /private prefix that Dart's root keeps.
+    final path = File(picked).resolveSymbolicLinksSync();
+    if (!p.isWithin(root, path)) throw StateError('无法导入所选文件');
+    final relative = p.relative(path, from: root);
+    syncWorkspace();
+    if (!attachments.contains(relative)) {
+      _editorRoot = root;
+      setState(() => attachments.add(relative));
+    }
+  });
+  Future<void> send(String text) => guard(hudContext, () async {
     if (creating || switching || session?.busy == true) return;
     if (session?.acceptsText == false) {
       input.text = text;
@@ -706,6 +770,7 @@ class _DesktopState extends State<Desktop> {
       text,
       if (files.isNotEmpty) '工作区附件：${jsonEncode(files)}',
     ].join('\n').trim();
+    if (app.capabilities.mobile) FocusScope.of(context).unfocus();
     setState(() => _load(null));
     var id = current;
     _DraftScope recovery = (id, root);
@@ -762,7 +827,7 @@ class _DesktopState extends State<Desktop> {
     }
   });
   Future<void> menu(SessionInfo s, [BuildContext? row]) =>
-      guard(context, () async {
+      guard(hudContext, () async {
         final anchor = row ?? moreKey.currentContext!;
         final action = await showAideaMenu<String>(
           anchor,
@@ -775,19 +840,18 @@ class _DesktopState extends State<Desktop> {
               value: '置顶',
               icon: s.pinned ? LucideIcons.pinOff : LucideIcons.pin,
             ),
-            if (!app.capabilities.mobile)
-              AideaMenuEntry(
-                row == null ? '导出对话为 Markdown' : '导出为 Markdown',
-                value: 'export',
-                icon: LucideIcons.download,
-              ),
+            AideaMenuEntry(
+              row == null ? '导出对话为 Markdown' : '导出为 Markdown',
+              value: 'export',
+              icon: LucideIcons.download,
+            ),
             if (s.id == current && !allTasks)
               const AideaMenuEntry(
                 '任务详情',
                 value: '任务详情',
                 icon: LucideIcons.listChecks,
               ),
-            if (!desktopPlatform && !app.capabilities.mobile && row == null)
+            if (!desktopPlatform && (row == null || s.id == current))
               AideaMenuEntry(
                 '工作区 · ${p.basename(s.workspace)}',
                 subtitle: displayPath(s.workspace),
@@ -959,6 +1023,16 @@ class _DesktopState extends State<Desktop> {
     }
   }
 
+  Future<void> searchSheet() async {
+    shell.currentState?.showSidebar(false);
+    FocusScope.of(context).unfocus();
+    final id = await showAideaSheetBuilder<String>(
+      hudContext,
+      (_) => _PhoneSearch(agent),
+    );
+    if (mounted && id != null) await select(id);
+  }
+
   AideaSidebar sidebar() {
     final user = app.account.user?.user;
     final rows = agent.sessions.reversed.where(
@@ -1029,15 +1103,7 @@ class _DesktopState extends State<Desktop> {
             padding: const EdgeInsets.fromLTRB(8, 6, 8, 12),
             child: Row(
               children: [
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(7),
-                  child: Image.asset(
-                    'assets/aidea.webp',
-                    package: 'aidea_design',
-                    width: AideaSpacing.sidebarIcon,
-                    height: AideaSpacing.sidebarIcon,
-                  ),
-                ),
+                const AideaAppIcon(size: AideaSpacing.sidebarIcon),
                 const SizedBox(width: 9),
                 Flexible(
                   child: Text(
@@ -1054,15 +1120,33 @@ class _DesktopState extends State<Desktop> {
           ),
           Padding(
             padding: const EdgeInsets.fromLTRB(4, 0, 4, 6),
-            child: AideaTextField(
-              controller: search,
-              focusNode: focus,
-              leading: const Icon(LucideIcons.search),
-              trailing: context.aidea.touch ? null : const AideaKeycap('⌘K'),
-              clearable: true,
-              placeholder: '搜索对话',
-              onChanged: _search,
-            ),
+            child: phone
+                ? Semantics(
+                    button: true,
+                    label: '搜索对话',
+                    child: GestureDetector(
+                      onTap: searchSheet,
+                      child: const AbsorbPointer(
+                        child: AideaTextField(
+                          leading: Icon(LucideIcons.search),
+                          translucent: true,
+                          placeholder: '搜索对话',
+                        ),
+                      ),
+                    ),
+                  )
+                : AideaTextField(
+                    controller: search,
+                    focusNode: focus,
+                    leading: const Icon(LucideIcons.search),
+                    translucent: true,
+                    trailing: context.aidea.touch
+                        ? null
+                        : const AideaKeycap('⌘K'),
+                    clearable: true,
+                    placeholder: '搜索对话',
+                    onChanged: _search,
+                  ),
           ),
           AideaNavItem(
             '新对话',
@@ -1218,6 +1302,8 @@ class _DesktopState extends State<Desktop> {
           ? 0
           : tools.difference(app.capabilities.disabledTools).length;
       final saved = _drafts.isEmpty ? null : _drafts[_scope]?.firstOrNull;
+      final phone =
+          context.aidea.touch && MediaQuery.sizeOf(context).width < 640;
       return CallbackShortcuts(
         bindings: {
           const SingleActivator(LogicalKeyboardKey.keyN, meta: true): start,
@@ -1269,6 +1355,10 @@ class _DesktopState extends State<Desktop> {
             sidebarHasToggle: true,
             onNewConversation: start,
             inspectorFraction: s == null ? .26 : .46,
+            inspectorOwnsHeader:
+                context.aidea.touch &&
+                MediaQuery.sizeOf(context).shortestSide < 600 &&
+                preview != null,
             wrapToolbar: false,
             onWindowDrag: Theme.of(context).platform == TargetPlatform.macOS
                 ? (point) => MacSecretStore.channel.invokeMethod<void>(
@@ -1276,7 +1366,10 @@ class _DesktopState extends State<Desktop> {
                     [point.dx, point.dy],
                   )
                 : null,
-            extendBody: !allTasks && (s == null || meta == null),
+            extendBody:
+                AideaAppShell.edgeToEdge(context) ||
+                (!allTasks && (s == null || meta == null)),
+            dockFade: s != null && meta != null,
             toolbar: allTasks
                 ? null
                 : LayoutBuilder(
@@ -1385,14 +1478,10 @@ class _DesktopState extends State<Desktop> {
                         quote: quote,
                         onClearQuote: () => setQuote(null),
                         focusNode: editorFocus,
-                        onAttachMenu:
-                            app.capabilities.mobile || s?.acceptsText == false
+                        onAttachMenu: s?.acceptsText == false
                             ? null
                             : attachmentMenu,
-                        onVoice:
-                            app.capabilities.mobile || s?.acceptsText == false
-                            ? null
-                            : voice,
+                        onVoice: s?.acceptsText == false ? null : voice,
                         clearOnSend: false,
                         onSend: send,
                         enabled: s?.acceptsText ?? true,
@@ -1400,11 +1489,12 @@ class _DesktopState extends State<Desktop> {
                         placeholder: busy ? '任务进行中，可以先写下一条' : '给 AIdea 发消息',
                         onStop: s == null
                             ? null
-                            : () => guard(context, s.cancelAsync),
+                            : () => guard(hudContext, s.cancelAsync),
                         attachments: attachments.toList(),
-                        onAttach:
-                            app.capabilities.mobile || s?.acceptsText == false
+                        onAttach: s?.acceptsText == false
                             ? null
+                            : app.capabilities.mobile
+                            ? () => importAttachment('importFile')
                             : attach,
                         onRemove: (f) => setState(() {
                           attachments.remove(f);
@@ -1412,38 +1502,8 @@ class _DesktopState extends State<Desktop> {
                         }),
                         tools: count > 0,
                         toolCount: count,
-                        onToolsMenu: (anchor) async {
-                          final manage = await showAideaPopover<bool>(
-                            anchor,
-                            builder: (c) => ListenableBuilder(
-                              listenable: settings,
-                              builder: (c, _) => Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  AideaButtonListItem(
-                                    '本地工具',
-                                    value: '管理',
-                                    chevron: true,
-                                    onPressed: () => Navigator.of(c).pop(true),
-                                  ),
-                                  if (!profile.supportsTools)
-                                    const Text('当前模型不支持工具')
-                                  else
-                                    toolRows(
-                                      c,
-                                      settings,
-                                      settings.approval == ApprovalMode.deny
-                                          ? readTools
-                                          : builtInTools.difference(
-                                              app.capabilities.unsupportedTools,
-                                            ),
-                                    ),
-                                ],
-                              ),
-                            ),
-                          );
-                          if (mounted && manage == true) preferences(2);
-                        },
+                        onToolsMenu: (anchor) =>
+                            toolsMenu(anchor, meta?.model ?? settings.model),
                         thinking: thinking != AideaReasoning.off,
                         thinkingLevel: thinking.label,
                         fixedThinking: profile.fixedOn,
@@ -1451,18 +1511,20 @@ class _DesktopState extends State<Desktop> {
                             ? (anchor) => level(anchor, meta)
                             : null,
                       ),
-                      _DockExtra(
-                        child: Padding(
-                          padding: const EdgeInsets.only(top: 2),
-                          child: Text(
-                            'AIdea 也会出错，重要信息请核对',
-                            style: context.type.caption.copyWith(
-                              fontSize: 11,
-                              color: context.colors.labelTertiary,
+                      // The prototype drops the disclaimer on phones.
+                      if (!phone)
+                        _DockExtra(
+                          child: Padding(
+                            padding: const EdgeInsets.only(top: 2),
+                            child: Text(
+                              'AIdea 也会出错，重要信息请核对',
+                              style: context.type.caption.copyWith(
+                                fontSize: 11,
+                                color: context.colors.labelTertiary,
+                              ),
                             ),
                           ),
                         ),
-                      ),
                     ],
                   ),
             child: allTasks
@@ -1502,6 +1564,36 @@ class _DesktopState extends State<Desktop> {
       );
     },
   );
+  // The prototype's `openPop('tools')` becomes a sheet on phones.
+  Future<void> toolsMenu(BuildContext anchor, ModelDescriptor? model) async {
+    var manage = false;
+    Widget panel(BuildContext c) => toolsPanel(
+      c,
+      app,
+      model,
+      onSettings: () {
+        manage = true;
+        Navigator.of(c).pop();
+      },
+    );
+    if (context.aidea.touch && MediaQuery.sizeOf(context).width < 640) {
+      await showAideaSheet<void>(
+        context,
+        title: '工具',
+        padding: const EdgeInsets.fromLTRB(10, 0, 10, 20),
+        builder: panel,
+      );
+    } else {
+      await showAideaPopover<void>(
+        anchor,
+        width: 340,
+        padding: const EdgeInsets.all(6),
+        builder: panel,
+      );
+    }
+    if (mounted && manage) preferences(2);
+  }
+
   Future<void> level(BuildContext anchor, SessionInfo? meta) async {
     final model = meta?.model ?? settings.model;
     final selection = settings.selectionSnapshot;
@@ -1523,7 +1615,7 @@ class _DesktopState extends State<Desktop> {
     );
     if (!mounted || value == null) return;
     await guard(
-      context,
+      hudContext,
       () => meta == null
           ? settings.save(thinking: value, expectedSelection: selection)
           : agent.edit(meta.id, thinking: value),
@@ -1532,6 +1624,9 @@ class _DesktopState extends State<Desktop> {
 
   Widget welcome(BuildContext context) {
     final chrome = MediaQuery.paddingOf(context);
+    final phone = context.aidea.touch && MediaQuery.sizeOf(context).width < 640;
+    // The phone shell is edge to edge; these offsets are measured from the
+    // screen rather than from a SafeArea-shrunken body.
     final hour = DateTime.now().hour;
     final greeting = hour < 12
         ? '早上好'
@@ -1540,13 +1635,22 @@ class _DesktopState extends State<Desktop> {
         : '晚上好';
     // The prototype centers the greeting above a 120 pt bottom reserve.
     // Respect taller docks as well, e.g. when a draft has attachments.
+    // Phones pad 112 / 20 / 128 from the screen edges instead, which clears
+    // the toolbar by 8 and the 100 pt composer by 4 points.
     return Padding(
-      padding: EdgeInsets.only(
-        top: chrome.top,
-        left: context.aidea.touch ? AideaSpacing.s4 : 0,
-        right: context.aidea.touch ? AideaSpacing.s4 : AideaSpacing.s6,
-        bottom: chrome.bottom.clamp(chrome.top + 120, double.infinity),
-      ),
+      padding: phone
+          ? EdgeInsets.fromLTRB(
+              AideaSpacing.s5,
+              math.max(chrome.top, 112),
+              AideaSpacing.s5,
+              math.max(chrome.bottom - 4, 128),
+            )
+          : EdgeInsets.only(
+              top: chrome.top,
+              left: context.aidea.touch ? AideaSpacing.s4 : 0,
+              right: context.aidea.touch ? AideaSpacing.s4 : AideaSpacing.s6,
+              bottom: chrome.bottom.clamp(chrome.top + 120, double.infinity),
+            ),
       child: Center(
         child: SingleChildScrollView(
           padding: const EdgeInsets.symmetric(vertical: AideaSpacing.s4),
@@ -1589,6 +1693,249 @@ class _DesktopState extends State<Desktop> {
       ),
     );
   }
+}
+
+class _PhoneSearch extends StatefulWidget {
+  const _PhoneSearch(this.agent);
+  final AgentService agent;
+  @override
+  State<_PhoneSearch> createState() => _PhoneSearchState();
+}
+
+class _PhoneSearchState extends State<_PhoneSearch> {
+  final query = ValueNotifier('');
+  final controller = TextEditingController();
+  @override
+  void dispose() {
+    query.dispose();
+    controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AideaSheet(
+    title: '搜索',
+    fullScreen: true,
+    header: AideaTextField(
+      controller: controller,
+      translucent: true,
+      clearable: true,
+      leading: const Icon(LucideIcons.search),
+      placeholder: '搜索对话、任务和成果物',
+      onChanged: (v) => query.value = v,
+    ),
+    child: _SearchResults(agent: widget.agent, query: query),
+  );
+}
+
+class _SearchResults extends StatefulWidget {
+  const _SearchResults({required this.agent, required this.query});
+  final AgentService agent;
+  final ValueListenable<String> query;
+  @override
+  State<_SearchResults> createState() => _SearchResultsState();
+}
+
+class _SearchResultsState extends State<_SearchResults> {
+  String filter = '全部';
+  bool loading = true;
+  final summaries =
+      <String, ({List<String> messages, bool task, bool artifact})>{};
+
+  @override
+  void initState() {
+    super.initState();
+    load();
+  }
+
+  Future<void> load() async {
+    // Read journals without opening old sessions (locks, timers and tools).
+    for (final s in widget.agent.sessions.toList()) {
+      if (!mounted) return;
+      try {
+        final messages = await widget.agent.searchMessages(s.id);
+        final events = await widget.agent.taskEvents(s.id);
+        summaries[s.id] = (
+          messages: messages,
+          task: s.plan != null || events.isNotEmpty,
+          artifact: events.any(
+            (e) =>
+                e['type'] == 'toolFinished' &&
+                const {
+                  'read_file',
+                  'write_file',
+                  'edit_file',
+                }.contains(e['name']) &&
+                e['arguments']?['path'] is String &&
+                e['result'] is Map &&
+                (e['result']['status'] == null ||
+                    e['result']['status'] == 'ok'),
+          ),
+        );
+      } catch (e) {
+        debugPrint('Could not search conversation ${s.id}: $e');
+      }
+    }
+    if (mounted) setState(() => loading = false);
+  }
+
+  InlineSpan highlight(BuildContext context, String text, String query) {
+    if (query.isEmpty) return TextSpan(text: text);
+    final lower = text.toLowerCase();
+    final spans = <InlineSpan>[];
+    var start = 0;
+    while (start < text.length) {
+      final hit = lower.indexOf(query, start);
+      if (hit < 0) {
+        spans.add(TextSpan(text: text.substring(start)));
+        break;
+      }
+      if (hit > start) spans.add(TextSpan(text: text.substring(start, hit)));
+      spans.add(
+        TextSpan(
+          text: text.substring(hit, hit + query.length),
+          style: TextStyle(
+            color: context.colors.accentInk,
+            backgroundColor: context.colors.accentTint,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      );
+      start = hit + query.length;
+    }
+    return TextSpan(children: spans);
+  }
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder(
+    valueListenable: widget.query,
+    builder: (context, value, _) {
+      final query = value.trim().toLowerCase();
+      final results = <({SessionInfo info, String snippet})>[];
+      for (final s in widget.agent.sessions.toList().reversed) {
+        final summary = summaries[s.id];
+        if (filter == '置顶' && !s.pinned ||
+            filter == '任务' && summary?.task != true ||
+            filter == '成果物' && summary?.artifact != true) {
+          continue;
+        }
+        final message = query.isEmpty
+            ? null
+            : summary?.messages
+                  .where((m) => m.toLowerCase().contains(query))
+                  .firstOrNull;
+        if (query.isNotEmpty &&
+            !s.title.toLowerCase().contains(query) &&
+            message == null) {
+          continue;
+        }
+        final raw = (message ?? summary?.messages.lastOrNull ?? '').replaceAll(
+          RegExp(r'\s+'),
+          ' ',
+        );
+        final start = math.max(0, raw.toLowerCase().indexOf(query) - 16);
+        final end = math.min(raw.length, start + 60);
+        results.add((
+          info: s,
+          snippet:
+              '${start > 0 ? '…' : ''}${raw.substring(start, end)}${end < raw.length ? '…' : ''}',
+        ));
+      }
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
+            child: Row(
+              spacing: 6,
+              children: [
+                for (final f in ['全部', '任务', '成果物', '置顶'])
+                  AideaChip(
+                    f,
+                    size: AideaSize.small,
+                    selected: filter == f,
+                    inkSelected: true,
+                    onPressed: () => setState(() => filter = f),
+                  ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(8, 0, 8, 24),
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(10, 6, 10, 4),
+                  child: Text(
+                    loading
+                        ? '正在搜索…'
+                        : query.isEmpty
+                        ? '最近'
+                        : '${results.length} 个对话',
+                    style: context.type.caption.copyWith(
+                      fontSize: 11,
+                      color: context.colors.labelTertiary,
+                    ),
+                  ),
+                ),
+                if (!loading && results.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.all(32),
+                    child: Column(
+                      spacing: 12,
+                      children: [
+                        Icon(
+                          LucideIcons.search,
+                          color: context.colors.labelTertiary,
+                        ),
+                        Text(
+                          '没有找到“${value.trim()}”',
+                          style: context.type.caption,
+                        ),
+                      ],
+                    ),
+                  ),
+                for (final r in results)
+                  AideaButtonListItem(
+                    r.info.title,
+                    subtitle: r.snippet.isEmpty ? null : r.snippet,
+                    titleSpan: highlight(context, r.info.title, query),
+                    subtitleSpan: highlight(context, r.snippet, query),
+                    trailing: r.info.createdAt == null
+                        ? null
+                        : Text(
+                            DateFormat(
+                              r.info.createdAt!.year == DateTime.now().year &&
+                                      r.info.createdAt!.month ==
+                                          DateTime.now().month &&
+                                      r.info.createdAt!.day ==
+                                          DateTime.now().day
+                                  ? 'HH:mm'
+                                  : 'M/d',
+                            ).format(r.info.createdAt!),
+                            style: context.type.caption.copyWith(
+                              fontSize: 11,
+                              color: context.colors.labelTertiary,
+                            ),
+                          ),
+                    leading: Icon(
+                      summaries[r.info.id]?.artifact == true
+                          ? LucideIcons.fileText
+                          : summaries[r.info.id]?.task == true
+                          ? LucideIcons.listChecks
+                          : LucideIcons.sparkles,
+                      color: context.colors.labelSecondary,
+                    ),
+                    onPressed: () => Navigator.pop(context, r.info.id),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      );
+    },
+  );
 }
 
 class _SessionRow extends StatefulWidget {
@@ -1634,7 +1981,11 @@ class _SessionRowState extends State<_SessionRow> {
         onMore: () async {
           setState(() => menuOpen = true);
           try {
-            await widget.onMenu(moreKey.currentContext!);
+            await widget.onMenu(
+              AideaAppShell.edgeToEdge(context)
+                  ? context
+                  : moreKey.currentContext!,
+            );
           } finally {
             if (mounted) setState(() => menuOpen = false);
           }

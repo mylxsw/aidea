@@ -94,6 +94,10 @@ Future<T?> _present<T>(BuildContext context, WidgetBuilder builder, {bool sheet 
         child: DefaultTextStyle(
           style: theme.typography.body,
           child: SafeArea(
+            // Phone sheets float at the prototype's screen insets; their body
+            // supplies the home-indicator clearance instead of lifting the rim.
+            top: !(sheet && theme.touch && MediaQuery.sizeOf(context).width < 640),
+            bottom: !(sheet && theme.touch && MediaQuery.sizeOf(context).width < 640),
             child: Padding(
               padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
               child: Builder(builder: page),
@@ -133,18 +137,28 @@ Future<T?> _present<T>(BuildContext context, WidgetBuilder builder, {bool sheet 
   );
 }
 
+/// Present a state-owned sheet when its header and body share controllers.
+Future<T?> showAideaSheetBuilder<T>(BuildContext context, WidgetBuilder builder) =>
+    _present<T>(context, builder, sheet: true);
+
 Future<T?> showAideaSheet<T>(
   BuildContext context, {
   required String title,
   required WidgetBuilder builder,
   Widget? trailing,
+  Widget? header,
   double width = 480,
+  bool fullScreen = false,
+  EdgeInsets? padding,
 }) => _present<T>(
   context,
   (context) => AideaSheet(
     title: title,
     width: width,
     trailing: trailing,
+    header: header,
+    fullScreen: fullScreen,
+    padding: padding,
     child: Builder(builder: builder),
   ),
   sheet: true,
@@ -196,11 +210,25 @@ class AideaSheet extends StatefulWidget {
     required this.title,
     required this.child,
     this.trailing,
+    this.header,
     this.width = 480,
     this.onClose,
+    this.fullScreen = false,
+    this.padding,
   });
+
+  /// Fill the phone sheet's content area (models, search, artifacts).
+  /// The child owns scrolling in this mode.
+  final bool fullScreen;
+
+  /// Body padding. Defaults to the prototype's `.sb`: 8 20 20, 28 below on
+  /// phones. List panels such as models and tools use 0 10 20.
+  final EdgeInsets? padding;
   final Widget child;
   final Widget? trailing;
+
+  /// Replace the centered title with an interactive header, e.g. search.
+  final Widget? header;
   final String title;
   final double width;
   final VoidCallback? onClose;
@@ -248,6 +276,9 @@ class _SheetState extends State<AideaSheet> {
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, box) {
       final t = context.aidea, compact = box.maxWidth < 640;
+      final phone = compact && t.touch;
+      final top = math.max(54.0, MediaQuery.viewPaddingOf(context).top - 5);
+      final height = math.max(0.0, box.maxHeight - top - 8);
       final radius = compact && t.touch
           ? const BorderRadius.vertical(top: Radius.circular(38), bottom: Radius.circular(46))
           : BorderRadius.circular(t.radii.sheet);
@@ -258,13 +289,16 @@ class _SheetState extends State<AideaSheet> {
       return Align(
         alignment: compact ? Alignment.bottomCenter : Alignment.center,
         child: Padding(
-          padding: EdgeInsets.symmetric(horizontal: 8, vertical: compact ? 8 : 30),
+          padding: phone
+              ? EdgeInsets.fromLTRB(8, top, 8, 8)
+              : EdgeInsets.symmetric(horizontal: 8, vertical: compact ? 8 : 30),
           child: AnimatedContainer(
             duration: _tracking ? Duration.zero : t.motion.toggle,
             curve: Curves.easeOutCubic,
             transform: Matrix4.translationValues(0, drag <= 60 ? drag : 60 + (drag - 60) * .58, 0),
             child: SizedBox(
               width: compact ? double.infinity : widget.width,
+              height: phone && widget.fullScreen ? height : null,
               child: AideaOverlaySurface(
                 tier: AideaGlassTier.thick,
                 radius: radius,
@@ -295,25 +329,33 @@ class _SheetState extends State<AideaSheet> {
                         children: [
                           AideaIconButton.close(onPressed: close),
                           Expanded(
-                            child: t.touch
-                                ? _dragArea(
-                                    ConstrainedBox(
-                                      constraints: BoxConstraints(minHeight: t.metrics.control),
-                                      child: title,
-                                    ),
-                                  )
-                                : title,
+                            child:
+                                widget.header ??
+                                (t.touch
+                                    ? _dragArea(
+                                        ConstrainedBox(
+                                          constraints: BoxConstraints(minHeight: t.metrics.control),
+                                          child: title,
+                                        ),
+                                      )
+                                    : title),
                           ),
-                          widget.trailing ?? SizedBox(width: t.metrics.control),
+                          if (widget.header == null || widget.trailing != null)
+                            widget.trailing ?? SizedBox(width: t.metrics.control),
                         ],
                       ),
                     ),
-                    Flexible(
-                      child: SingleChildScrollView(
-                        padding: EdgeInsets.fromLTRB(20, 8, 20, compact ? 28 : 20),
-                        child: widget.child,
+                    if (phone && widget.fullScreen)
+                      Expanded(
+                        child: Padding(padding: widget.padding ?? EdgeInsets.zero, child: widget.child),
+                      )
+                    else
+                      Flexible(
+                        child: SingleChildScrollView(
+                          padding: widget.padding ?? EdgeInsets.fromLTRB(20, 8, 20, compact ? 28 : 20),
+                          child: widget.child,
+                        ),
                       ),
-                    ),
                   ],
                 ),
               ),
@@ -511,14 +553,15 @@ class AideaMenu<T> extends StatelessWidget {
 }
 
 class AideaPopover extends StatelessWidget {
-  const AideaPopover({super.key, required this.child});
+  const AideaPopover({super.key, required this.child, this.padding = const EdgeInsets.all(12)});
   final Widget child;
+  final EdgeInsets padding;
   @override
   Widget build(BuildContext context) => AideaOverlaySurface(
     tier: AideaGlassTier.thick,
     child: ConstrainedBox(
       constraints: const BoxConstraints(maxHeight: 500),
-      child: SingleChildScrollView(padding: const EdgeInsets.all(12), child: child),
+      child: SingleChildScrollView(padding: padding, child: child),
     ),
   );
 }
@@ -544,10 +587,14 @@ Future<T?> showAideaPopover<T>(
   required WidgetBuilder builder,
   double width = 360,
   bool? alignRight,
+  EdgeInsets padding = const EdgeInsets.all(12),
 }) => _anchored<T>(
   anchor,
   width,
-  (context) => AideaPopover(child: Builder(builder: builder)),
+  (context) => AideaPopover(
+    padding: padding,
+    child: Builder(builder: builder),
+  ),
   alignRight: alignRight,
 );
 

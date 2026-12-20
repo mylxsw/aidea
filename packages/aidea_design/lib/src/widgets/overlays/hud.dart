@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -79,15 +80,20 @@ class AideaHudOverlay extends StatelessWidget {
   }
 
   final Widget child;
-  static AideaHudController of(BuildContext context) =>
-      context.findAncestorWidgetOfExactType<AideaHudOverlay>()!.controller;
+  static AideaHudController of(BuildContext context) => maybeOf(context)!;
+  static AideaHudController? maybeOf(BuildContext context) =>
+      context.findAncestorWidgetOfExactType<AideaHudOverlay>()?.controller;
   @override
   Widget build(BuildContext context) => Stack(
     fit: StackFit.expand,
     children: [
       child,
       Positioned(
-        top: MediaQuery.sizeOf(context).width < 640 ? 96 : 64,
+        // The prototype measures from the screen edge: 110 below a phone's
+        // status bar area, 64 below a window's title bar.
+        top: MediaQuery.sizeOf(context).width < 640
+            ? math.max(0, 110 - MediaQuery.paddingOf(context).top)
+            : 64,
         left: 16,
         right: 16,
         child: SafeArea(

@@ -542,66 +542,168 @@ class _EditorState extends State<_Editor> {
     );
   }
 
+  Widget step(int number, String label) => Padding(
+    padding: const EdgeInsets.fromLTRB(6, 10, 6, 1),
+    child: Row(
+      spacing: 8,
+      children: [
+        Container(
+          key: ValueKey('editor-step-$number'),
+          width: 20,
+          height: 20,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: context.colors.accentTint,
+          ),
+          child: Text(
+            '$number',
+            style: context.type.caption.copyWith(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w800,
+              color: context.colors.accent,
+              fontFeatures: AideaTypography.tabularFigures,
+            ),
+          ),
+        ),
+        Expanded(child: Text(label, style: context.type.control)),
+      ],
+    ),
+  );
+
+  Widget selectionCard(
+    String label,
+    String subtitle,
+    Widget mark,
+    VoidCallback onPressed, {
+    bool custom = false,
+    bool added = false,
+  }) {
+    final text = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: context.type.control.copyWith(
+            fontSize: context.aidea.touch ? 14.5 : 13,
+          ),
+        ),
+        const SizedBox(height: 1),
+        Text(
+          subtitle,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: context.type.caption.copyWith(
+            fontSize: context.aidea.touch ? 12.5 : 11.5,
+            color: context.colors.labelTertiary,
+          ),
+        ),
+      ],
+    );
+    final child = ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 80),
+      child: custom
+          ? Row(
+              spacing: 10,
+              children: [
+                mark,
+                Expanded(child: text),
+              ],
+            )
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 9,
+              children: [
+                Row(
+                  children: [
+                    mark,
+                    const Spacer(),
+                    if (added)
+                      Icon(
+                        LucideIcons.circleCheck,
+                        size: 16,
+                        color: context.colors.positive,
+                      ),
+                  ],
+                ),
+                text,
+              ],
+            ),
+    );
+    if (!custom) {
+      return AideaCard(
+        radius: 14,
+        elevated: false,
+        padding: const EdgeInsets.fromLTRB(12, 12, 12, 11),
+        onPressed: onPressed,
+        child: child,
+      );
+    }
+    return CustomPaint(
+      foregroundPainter: _EditorDashedBorder(context.colors.separator),
+      child: Semantics(
+        button: true,
+        label: label,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: onPressed,
+          child: Padding(padding: const EdgeInsets.all(12), child: child),
+        ),
+      ),
+    );
+  }
+
+  Widget formCard(List<Widget> children) => AideaCard(
+    elevated: false,
+    padding: const EdgeInsets.all(14),
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: gap,
+      children: children,
+    ),
+  );
+
   List<Widget> providerForm(BuildContext context) {
     if (!editing && preset == null) {
       return [
-        const Text('选一个服务商，填好 API Key，就能把它的模型加进聊天。'),
-        Text('①  选择服务商', style: context.type.heading),
+        widget.host.note('选一个服务商，填好 API Key，就能把它的模型加进聊天。接口地址和推荐模型会自动填好。'),
+        step(1, '选择服务商'),
         LayoutBuilder(
-          builder: (context, box) => Wrap(
-            spacing: gap,
-            runSpacing: gap,
-            children: [
-              for (final p in ModelProviderConfig.presets.where(
-                (v) => v.id != 'openai-responses',
-              ))
-                SizedBox(
-                  width: p.id == 'custom'
-                      ? box.maxWidth
-                      : (box.maxWidth - gap) / 2,
-                  child: AideaCard(
-                    child: InkWell(
-                      onTap: () => pick(p),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              AideaProviderMark(provider(p.id), size: 30),
-                              const Spacer(),
-                              if (s.providers.any((v) => v.id == p.id))
-                                Icon(
-                                  LucideIcons.check,
-                                  color: context.colors.positive,
-                                  size: 16,
-                                ),
-                            ],
-                          ),
-                          const SizedBox(height: 6),
-                          Text(
-                            p.id == 'custom'
-                                ? '自定义兼容服务'
-                                : _vendor(provider(p.id)),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: context.type.control,
-                          ),
-                          Text(
-                            p.id == 'custom'
-                                ? 'OneAPI / Ollama'
-                                : Uri.parse(p.baseUrl).host,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: context.type.caption,
-                          ),
-                        ],
-                      ),
+          builder: (context, box) {
+            final columns = context.aidea.touch && box.maxWidth < 640 ? 3 : 4;
+            final cell = (box.maxWidth - 8 * (columns - 1)) / columns;
+            return Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final p in ModelProviderConfig.presets.where(
+                  (v) => v.id != 'openai-responses',
+                ))
+                  SizedBox(
+                    key: ValueKey('provider-choice-${p.id}'),
+                    width: p.id == 'custom' ? cell * 2 + 8 : cell,
+                    child: selectionCard(
+                      p.id == 'custom' ? '自定义兼容服务' : _vendor(provider(p.id)),
+                      p.id == 'custom'
+                          ? 'OneAPI / Ollama'
+                          : Uri.parse(p.baseUrl).host,
+                      p.id == 'custom'
+                          ? const Icon(LucideIcons.plus)
+                          : AideaProviderMark(provider(p.id), size: 36),
+                      () => pick(p),
+                      custom: p.id == 'custom',
+                      added: s.providers.any((v) => v.id == p.id),
                     ),
                   ),
-                ),
-            ],
-          ),
+              ],
+            );
+          },
         ),
+        widget.host.note('带 ✓ 的服务商已用你的 Key 接入，再次添加可补充模型。密钥只保存在这台设备上。'),
       ];
     }
     final custom = editing || preset == 'custom';
@@ -617,89 +719,103 @@ class _EditorState extends State<_Editor> {
         )
         .toList();
     return [
-      AideaButtonListItem(
-        old?.displayName ?? (custom ? read('ID') : _vendor(provider(preset!))),
-        leading: AideaProviderMark(provider(read('ID'))),
-        subtitle: official == null
-            ? '兼容 OpenAI 接口的服务，如 OneAPI、Ollama、LM Studio'
-            : editing
-            ? '已接入 · 可以更新 Key 或补充模型'
-            : '官方地址和推荐模型已自动填好',
-        trailing: editing
-            ? null
-            : AideaButton('更换', onPressed: () => setState(() => preset = null)),
+      step(1, '服务商'),
+      AideaGroupedSurface(
+        children: [
+          AideaButtonListItem(
+            old?.displayName ??
+                (custom ? read('ID') : _vendor(provider(preset!))),
+            leading: AideaProviderMark(provider(read('ID'))),
+            subtitle: official == null
+                ? '兼容 OpenAI 接口的服务，如 OneAPI、Ollama、LM Studio'
+                : editing
+                ? '已接入 · 可以更新 Key 或补充模型'
+                : '官方地址和推荐模型已自动填好',
+            trailing: editing
+                ? null
+                : AideaButton(
+                    '更换',
+                    onPressed: () => setState(() => preset = null),
+                  ),
+          ),
+        ],
       ),
-      Text('②  连接账户', style: context.type.heading),
-      if (custom) ...[
-        if (!editing)
-          Wrap(
-            spacing: gap,
+      step(2, '连接账户'),
+      formCard([
+        if (custom) ...[
+          if (!editing)
+            Wrap(
+              spacing: gap,
+              children: [
+                for (final entry in {
+                  'Ollama': 11434,
+                  'LM Studio': 1234,
+                }.entries)
+                  AideaButton(
+                    entry.key,
+                    size: AideaSize.small,
+                    onPressed: busy
+                        ? null
+                        : () => setState(() {
+                            invalidateConnection();
+                            assign('显示名称', entry.key);
+                            assign(
+                              'Base URL',
+                              'http://localhost:${entry.value}/v1',
+                            );
+                            assign('API Key', '');
+                            assign('Extra Headers', '');
+                            assign('Endpoint Path', '');
+                            protocol = Protocol.chat;
+                          }),
+                  ),
+              ],
+            ),
+          field('显示名称'),
+          field('Base URL', hint: 'https://api.example.com/v1'),
+        ],
+        if (official != null)
+          Row(
             children: [
-              for (final entry in {'Ollama': 11434, 'LM Studio': 1234}.entries)
-                AideaButton(
-                  entry.key,
-                  size: AideaSize.small,
-                  onPressed: busy
-                      ? null
-                      : () => setState(() {
-                          invalidateConnection();
-                          assign('显示名称', entry.key);
-                          assign(
-                            'Base URL',
-                            'http://localhost:${entry.value}/v1',
-                          );
-                          assign('API Key', '');
-                          assign('Extra Headers', '');
-                          assign('Endpoint Path', '');
-                          protocol = Protocol.chat;
-                        }),
+              Expanded(
+                child: Text(
+                  editing ? '已保存的 Key 不会显示' : read('Base URL'),
+                  style: context.type.caption,
                 ),
+              ),
+              AideaButton(
+                '在哪里获取？',
+                size: AideaSize.small,
+                onPressed: () => guard(context, () async {
+                  final id = official.id == 'openai-responses'
+                      ? 'openai'
+                      : official.id;
+                  if (await MacSecretStore.channel.invokeMethod<bool>(
+                        'providerKeyHelp',
+                        id,
+                      ) !=
+                      true) {
+                    throw StateError('无法打开官方 API Key 页面');
+                  }
+                }),
+              ),
             ],
           ),
-        field('显示名称'),
-        field('Base URL', hint: 'https://api.example.com/v1'),
-      ],
-      if (official != null)
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                editing ? '已保存的 Key 不会显示' : read('Base URL'),
-                style: context.type.caption,
-              ),
-            ),
-            AideaButton(
-              '在哪里获取？',
-              size: AideaSize.small,
-              onPressed: () => guard(context, () async {
-                final id = official.id == 'openai-responses'
-                    ? 'openai'
-                    : official.id;
-                if (await MacSecretStore.channel.invokeMethod<bool>(
-                      'providerKeyHelp',
-                      id,
-                    ) !=
-                    true) {
-                  throw StateError('无法打开官方 API Key 页面');
-                }
-              }),
-            ),
-          ],
+        field(
+          'API Key',
+          hint: editing
+              ? '留空保留原凭据'
+              : custom
+              ? '本机服务可不填'
+              : '只保存在这台设备上',
+          secret: true,
         ),
-      field(
-        'API Key',
-        hint: editing
-            ? '留空保留原凭据'
-            : custom
-            ? '本机服务可不填'
-            : '只保存在这台设备上',
-        secret: true,
-      ),
-      if (!editing) AideaButton('连接并获取模型', loading: busy, onPressed: connect),
-      if (modelResult case (:final ms, :final found, :final hidden))
-        connectionSummary(ms, found, hidden),
+        if (!editing) AideaButton('连接并获取模型', loading: busy, onPressed: connect),
+        if (modelResult case (:final ms, :final found, :final hidden))
+          connectionSummary(ms, found, hidden),
+      ]),
       if (editing || !needsCheck || manualIds.isNotEmpty) ...[
-        Text('③  选择模型 · 已选 ${enabled.length} 个', style: context.type.heading),
+        step(3, '选择模型 · 已选 ${enabled.length} 个'),
         if (chooseDefault && selected == null) const Text('原默认模型不可用，请指定新的默认模型'),
         if (ids.isNotEmpty) ...[
           AideaTextField(
@@ -1132,29 +1248,58 @@ class _EditorState extends State<_Editor> {
   List<Widget> serverForm() {
     if (!editing && preset == null) {
       return [
-        if (context.aidea.touch) const Text(_remoteOnly),
-        Text('①  选择服务', style: context.type.heading),
+        widget.host.note(
+          context.aidea.touch
+              ? '选一个常用远程服务，按提示填写连接信息；也可以添加 HTTP、SSE 地址或粘贴 JSON 配置。'
+              : '选一个常用服务，按提示填一两项就能接入；也可以添加本机命令或远程地址。',
+        ),
+        step(1, '选择服务'),
         LayoutBuilder(
-          builder: (context, box) => Wrap(
-            spacing: gap,
-            runSpacing: gap,
-            children: [
-              for (final e in services.entries)
-                if (!context.aidea.touch ||
-                    const {
-                      'github',
-                      'notion',
-                      'slack',
-                      'custom',
-                    }.contains(e.key))
-                  SizedBox(
-                    width: (box.maxWidth - gap) / 2,
-                    child: AideaCard(
-                      onPressed: () => chooseService(e.key),
-                      child: Row(
-                        spacing: gap,
-                        children: [
-                          Icon(
+          builder: (context, box) {
+            final columns = context.aidea.touch && box.maxWidth < 640 ? 3 : 4;
+            final cell = (box.maxWidth - 8 * (columns - 1)) / columns;
+            return Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final e in services.entries)
+                  if (!context.aidea.touch ||
+                      const {
+                        'github',
+                        'notion',
+                        'slack',
+                        'custom',
+                      }.contains(e.key))
+                    SizedBox(
+                      key: ValueKey('service-choice-${e.key}'),
+                      width: e.key == 'custom' ? cell * 2 + 8 : cell,
+                      child: selectionCard(
+                        e.value,
+                        switch (e.key) {
+                          'filesystem' => '读取与整理本地文件',
+                          'github' => '查看仓库与管理议题',
+                          'notion' => '搜索和整理笔记',
+                          'slack' => '查询频道与团队消息',
+                          'postgres' => '分析数据库中的记录',
+                          'browser' => '在浏览器中操作网页',
+                          'fetch' => '读取指定网页内容',
+                          _ =>
+                            context.aidea.touch
+                                ? 'HTTP、SSE 或 JSON 配置'
+                                : '命令、HTTP 或 JSON 配置',
+                        },
+                        Container(
+                          width: 36,
+                          height: 36,
+                          decoration: BoxDecoration(
+                            color: switch (e.key) {
+                              'github' || 'notion' => context.colors.label,
+                              'slack' => AideaColors.starterCompare,
+                              _ => AideaColors.starterTravel,
+                            },
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Icon(
                             switch (e.key) {
                               'github' => LucideIcons.code,
                               'notion' => LucideIcons.fileText,
@@ -1166,180 +1311,181 @@ class _EditorState extends State<_Editor> {
                               'custom' => LucideIcons.plus,
                               _ => LucideIcons.server,
                             },
-                            size: 18,
-                            color: context.colors.accent,
+                            size: 19,
+                            color: context.colors.onAccent,
                           ),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(e.value),
-                                Text(switch (e.key) {
-                                  'filesystem' => '读取与整理本地文件',
-                                  'github' => '查看仓库与管理议题',
-                                  'notion' => '搜索和整理笔记',
-                                  'slack' => '查询频道与团队消息',
-                                  'postgres' => '分析数据库中的记录',
-                                  'browser' => '在浏览器中操作网页',
-                                  'fetch' => '读取指定网页内容',
-                                  _ =>
-                                    context.aidea.touch
-                                        ? 'HTTP、SSE 或 JSON 配置'
-                                        : '命令、HTTP 或 JSON 配置',
-                                }, style: context.type.caption),
-                              ],
-                            ),
-                          ),
-                        ],
+                        ),
+                        () => chooseService(e.key),
+                        custom: e.key == 'custom',
+                        added: s.servers.any((v) => v.id == e.key),
                       ),
                     ),
-                  ),
-            ],
-          ),
+              ],
+            );
+          },
         ),
+        if (context.aidea.touch) widget.host.note(_remoteOnly),
       ];
     }
     return [
-      AideaButtonListItem(
-        services[preset] ?? read('ID'),
-        subtitle: type == McpType.stdio ? read('命令') : read('URL'),
-        trailing: editing
-            ? null
-            : AideaButton('更换', onPressed: () => setState(() => preset = null)),
-      ),
-      Text('②  连接', style: context.type.heading),
-      if (browserSupported) ...[
-        AideaButton(
-          editing ? '重新授权' : '浏览器登录',
-          loading: login != null,
-          onPressed:
-              read('URL') == BrowserLogin.slack && !BrowserLogin.slackConfigured
-              ? null
-              : authorize,
-        ),
-        if (read('URL') == BrowserLogin.slack && !BrowserLogin.slackConfigured)
-          const Text('浏览器登录不可用。请联系管理员配置 Slack 客户端与授权代理，或填写已授权的用户令牌。'),
-      ],
-      if (!advanced && variables.isNotEmpty)
-        Text(switch (preset) {
-          'github' => '在 GitHub 开发者设置中创建仅授权所需仓库的个人访问令牌。',
-          'notion' || 'slack' when context.aidea.touch => '请输入已授权的用户令牌。',
-          'notion' => '在浏览器选择 Notion 工作区并授权，返回后自动连接。',
-          'slack' when BrowserLogin.slackConfigured => '授权 Slack 工作区后自动获取可用工具。',
-          _ => '连接成功后点击保存，凭据将存入本机钥匙串。',
-        }, style: context.type.caption),
-      if (!advanced && preset == 'filesystem' && arguments.isNotEmpty)
-        AideaButtonListItem(
-          '文件夹',
-          subtitle: read('参数 ${arguments.last}'),
-          chevron: true,
-          onPressed: () async {
-            final dir = await choose();
-            if (mounted && dir != null) {
-              setState(() {
-                assign('参数 ${arguments.last}', dir);
-                discovery = null;
-                result = null;
-              });
-            }
-          },
-        ),
-      if (!advanced &&
-          (!browserSupported ||
-              read('URL') == BrowserLogin.slack &&
-                  !BrowserLogin.slackConfigured))
-        for (final i in variables)
-          field('值 $i', hint: read('变量 $i'), secret: true),
-      AideaButtonListItem(
-        '连接配置',
-        chevron: true,
-        onPressed: () => setState(() => advanced = !advanced),
-      ),
-      if (advanced) ...[
-        field('ID'),
-        AideaSegmentedControl(
-          items: {
-            if (!context.aidea.touch) McpType.stdio: '命令',
-            McpType.streamableHttp: 'HTTP',
-            McpType.sse: 'SSE',
-          },
-          value: type,
-          onChanged: (v) => setState(() {
-            type = v;
-            discovery = null;
-            result = null;
-          }),
-        ),
-        if (type == McpType.stdio) ...[
-          field('命令'),
-          field('工作目录'),
-          for (final i in arguments) rowFields(arguments, i, field('参数 $i')),
-          addField(arguments, '添加参数'),
-        ] else ...[
-          field('URL'),
-          for (final i in headers)
-            rowFields(
-              headers,
-              i,
-              field('名称 $i'),
-              field('引用 $i', hint: r'Bearer ${TOKEN}'),
-            ),
-          addField(headers, '添加请求头'),
+      step(1, '服务'),
+      AideaGroupedSurface(
+        children: [
+          AideaButtonListItem(
+            services[preset] ?? read('ID'),
+            subtitle: type == McpType.stdio ? read('命令') : read('URL'),
+            trailing: editing
+                ? null
+                : AideaButton(
+                    '更换',
+                    onPressed: () => setState(() => preset = null),
+                  ),
+          ),
         ],
-        for (final i in variables)
-          rowFields(variables, i, field('变量 $i'), field('值 $i', secret: true)),
-        addField(variables, '添加环境变量'),
-      ],
-      AideaButtonListItem(
-        'JSON 配置',
-        chevron: true,
-        onPressed: () => setState(() {
-          jsonOpen = !jsonOpen;
-          if (jsonOpen) {
-            try {
-              assign('JSON', jsonEncode(draft().toJson()));
-            } catch (_) {
-              assign('JSON', '');
-            }
-          }
-        }),
       ),
-      if (jsonOpen) ...[
-        field('JSON'),
-        AideaButton(
-          '按 JSON 填写上面的表单',
+      step(2, '连接'),
+      formCard([
+        if (browserSupported) ...[
+          AideaButton(
+            editing ? '重新授权' : '浏览器登录',
+            loading: login != null,
+            onPressed:
+                read('URL') == BrowserLogin.slack &&
+                    !BrowserLogin.slackConfigured
+                ? null
+                : authorize,
+          ),
+          if (read('URL') == BrowserLogin.slack &&
+              !BrowserLogin.slackConfigured)
+            const Text('浏览器登录不可用。请联系管理员配置 Slack 客户端与授权代理，或填写已授权的用户令牌。'),
+        ],
+        if (!advanced && variables.isNotEmpty)
+          Text(switch (preset) {
+            'github' => '在 GitHub 开发者设置中创建仅授权所需仓库的个人访问令牌。',
+            'notion' || 'slack' when context.aidea.touch => '请输入已授权的用户令牌。',
+            'notion' => '在浏览器选择 Notion 工作区并授权，返回后自动连接。',
+            'slack' when BrowserLogin.slackConfigured =>
+              '授权 Slack 工作区后自动获取可用工具。',
+            _ => '连接成功后点击保存，凭据将存入本机钥匙串。',
+          }, style: context.type.caption),
+        if (!advanced && preset == 'filesystem' && arguments.isNotEmpty)
+          AideaButtonListItem(
+            '文件夹',
+            subtitle: read('参数 ${arguments.last}'),
+            chevron: true,
+            onPressed: () async {
+              final dir = await choose();
+              if (mounted && dir != null) {
+                setState(() {
+                  assign('参数 ${arguments.last}', dir);
+                  discovery = null;
+                  result = null;
+                });
+              }
+            },
+          ),
+        if (!advanced &&
+            (!browserSupported ||
+                read('URL') == BrowserLogin.slack &&
+                    !BrowserLogin.slackConfigured))
+          for (final i in variables)
+            field('值 $i', hint: read('变量 $i'), secret: true),
+        AideaButtonListItem(
+          '连接配置',
+          chevron: true,
+          onPressed: () => setState(() => advanced = !advanced),
+        ),
+        if (advanced) ...[
+          field('ID'),
+          AideaSegmentedControl(
+            items: {
+              if (!context.aidea.touch) McpType.stdio: '命令',
+              McpType.streamableHttp: 'HTTP',
+              McpType.sse: 'SSE',
+            },
+            value: type,
+            onChanged: (v) => setState(() {
+              type = v;
+              discovery = null;
+              result = null;
+            }),
+          ),
+          if (type == McpType.stdio) ...[
+            field('命令'),
+            field('工作目录'),
+            for (final i in arguments) rowFields(arguments, i, field('参数 $i')),
+            addField(arguments, '添加参数'),
+          ] else ...[
+            field('URL'),
+            for (final i in headers)
+              rowFields(
+                headers,
+                i,
+                field('名称 $i'),
+                field('引用 $i', hint: r'Bearer ${TOKEN}'),
+              ),
+            addField(headers, '添加请求头'),
+          ],
+          for (final i in variables)
+            rowFields(
+              variables,
+              i,
+              field('变量 $i'),
+              field('值 $i', secret: true),
+            ),
+          addField(variables, '添加环境变量'),
+        ],
+        AideaButtonListItem(
+          'JSON 配置',
+          chevron: true,
           onPressed: () => setState(() {
-            try {
-              final values = <String, String>{};
-              final next = McpServer.importJson(
-                jsonDecode(read('JSON')),
-                values: values,
-              );
-              if (context.aidea.touch && next.type == McpType.stdio) {
-                error = _remoteOnly;
-                return;
+            jsonOpen = !jsonOpen;
+            if (jsonOpen) {
+              try {
+                assign('JSON', jsonEncode(draft().toJson()));
+              } catch (_) {
+                assign('JSON', '');
               }
-              error = null;
-              next.toJson();
-              fill(next);
-              for (final i in variables) {
-                assign('值 $i', values[read('变量 $i')] ?? '');
-              }
-              advanced = true;
-              jsonOpen = false;
-            } catch (_) {
-              error = 'JSON 配置无效';
             }
           }),
         ),
-      ],
-      AideaButton('连接', loading: busy, onPressed: discoverTools),
+        if (jsonOpen) ...[
+          field('JSON'),
+          AideaButton(
+            '按 JSON 填写上面的表单',
+            onPressed: () => setState(() {
+              try {
+                final values = <String, String>{};
+                final next = McpServer.importJson(
+                  jsonDecode(read('JSON')),
+                  values: values,
+                );
+                if (context.aidea.touch && next.type == McpType.stdio) {
+                  error = _remoteOnly;
+                  return;
+                }
+                error = null;
+                next.toJson();
+                fill(next);
+                for (final i in variables) {
+                  assign('值 $i', values[read('变量 $i')] ?? '');
+                }
+                advanced = true;
+                jsonOpen = false;
+              } catch (_) {
+                error = 'JSON 配置无效';
+              }
+            }),
+          ),
+        ],
+        AideaButton('连接', loading: busy, onPressed: discoverTools),
+      ]),
       if (discovery case final data?) ...[
         Text(
           result!,
           style: context.type.control.copyWith(color: context.colors.positive),
         ),
-        Text('③  工具执行方式', style: context.type.heading),
+        step(3, '工具执行方式'),
         for (final tool in data.tools)
           AideaButtonListItem(
             _mcpLabel(tool.name),
@@ -1378,22 +1524,30 @@ class _EditorState extends State<_Editor> {
     mainAxisSize: MainAxisSize.min,
     spacing: gap,
     children: [
-      Row(
-        children: [
-          Expanded(
-            child: Text(
-              widget.mcp
-                  ? 'MCP 服务器'
-                  : editing
-                  ? '服务商详情'
-                  : '添加服务商或模型',
-              style: context.type.heading,
+      if (!context.aidea.touch || MediaQuery.sizeOf(context).width >= 640)
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                widget.mcp
+                    ? editing
+                          ? server!.id
+                          : '添加 MCP 服务器'
+                    : editing
+                    ? '服务商详情'
+                    : '添加服务商或模型',
+                style: context.type.heading,
+              ),
             ),
-          ),
-          if (old != null)
-            AideaButton('同步模型列表', loading: busy, onPressed: connect),
-        ],
-      ),
+            if (old != null)
+              AideaButton('同步模型列表', loading: busy, onPressed: connect),
+          ],
+        )
+      else if (old != null)
+        Align(
+          alignment: Alignment.centerRight,
+          child: AideaButton('同步模型列表', loading: busy, onPressed: connect),
+        ),
       Flexible(
         child: SingleChildScrollView(
           child: AbsorbPointer(
@@ -1447,6 +1601,37 @@ class _EditorState extends State<_Editor> {
       ),
     ],
   );
+}
+
+class _EditorDashedBorder extends CustomPainter {
+  const _EditorDashedBorder(this.color);
+  final Color color;
+  @override
+  void paint(Canvas canvas, Size size) {
+    final path = Path()
+      ..addRRect(
+        RRect.fromRectAndRadius(
+          (Offset.zero & size).deflate(.5),
+          const Radius.circular(14),
+        ),
+      );
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1;
+    for (final metric in path.computeMetrics()) {
+      for (double start = 0; start < metric.length; start += 8) {
+        canvas.drawPath(
+          metric.extractPath(start, math.min(start + 4, metric.length)),
+          paint,
+        );
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(_EditorDashedBorder oldDelegate) =>
+      color != oldDelegate.color;
 }
 
 final _skillTemplates = {

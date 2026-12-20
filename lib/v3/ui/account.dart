@@ -251,9 +251,10 @@ class _AccountState extends State<_Account> {
   /// Later steps have their own back button; closing belongs to the first one.
   /// Back is locked while a request is pending, so closing returns as the way out.
   bool get firstStep => mode == AideaAuthMode.account;
-  bool get showClose => firstStep || busy;
+  bool get showClose => context.aidea.touch || firstStep || busy;
 
-  /// Phones keep the form at the top and the alternative at the screen edge.
+  /// Keep the auth group centred, with BYOK directly below the card.
+  /// Short viewports and the keyboard scroll the whole group together.
   Widget loginBody(Widget card) {
     final byok = widget.reauth
         ? null
@@ -273,20 +274,9 @@ class _AccountState extends State<_Account> {
         ),
       );
     }
-    return LayoutBuilder(
-      builder: (_, box) => SingleChildScrollView(
-        child: ConstrainedBox(
-          constraints: BoxConstraints(minHeight: box.maxHeight),
-          child: Padding(
-            // Without the close button the back row takes its place at the top.
-            padding: EdgeInsets.fromLTRB(24, firstStep ? 72 : gap, 24, 8),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [card, ?byok],
-            ),
-          ),
-        ),
-      ),
+    return SingleChildScrollView(
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      child: card,
     );
   }
 
@@ -294,10 +284,24 @@ class _AccountState extends State<_Account> {
     listenable: account,
     builder: (context, _) {
       if (!account.signedIn || widget.reauth) {
+        final phone =
+            context.aidea.touch && MediaQuery.sizeOf(context).width < 640;
         final card = AideaAuthCard(
+          phoneMinHeight: phone
+              ? MediaQuery.sizeOf(context).height -
+                    MediaQuery.viewInsetsOf(context).bottom
+              : 0,
+          alternative: phone && !widget.reauth
+              ? AideaAuthAlternative(
+                  '使用自配模型',
+                  onPressed: committing ? null : () => dismiss(byok: true),
+                )
+              : null,
           mode: mode,
           newAccount: newAccount,
           busy: busy,
+          // These providers have no production authorization integration yet.
+          socialUnavailable: true,
           error: error ?? account.error,
           onSubmit: submit,
           onSendCode: sendCode,
@@ -322,7 +326,7 @@ class _AccountState extends State<_Account> {
                   if (showClose)
                     Positioned(
                       top: gap,
-                      right: gap,
+                      left: gap,
                       child: AideaIconButton.close(
                         onPressed: committing ? null : dismiss,
                       ),
@@ -334,21 +338,28 @@ class _AccountState extends State<_Account> {
         }
         return Material(
           color: context.colors.bgSecondary,
-          child: Padding(
-            padding: MediaQuery.viewInsetsOf(context),
-            child: AideaAuthBackground(
+          child: AideaAuthBackground(
+            child: Padding(
+              padding: MediaQuery.viewInsetsOf(context),
               child: SafeArea(
+                top: !phone,
+                bottom: !phone,
                 child: Stack(
                   children: [
                     Positioned.fill(child: loginBody(card)),
                     if (showClose)
                       Positioned(
-                        top: gap,
-                        // Away from the back button on later steps.
-                        right: firstStep ? null : gap,
-                        left: !firstStep
-                            ? null
-                            : Theme.of(context).platform == TargetPlatform.macOS
+                        top: phone
+                            ? math.max(
+                                56.0,
+                                MediaQuery.viewPaddingOf(context).top,
+                              )
+                            : gap,
+                        left: phone
+                            ? 14
+                            : !context.aidea.touch &&
+                                  Theme.of(context).platform ==
+                                      TargetPlatform.macOS
                             ? AideaSpacing.macWindowControls
                             : gap,
                         child: AideaIconButton.close(
@@ -1007,9 +1018,9 @@ class _AccountSettingsState extends State<_AccountSettings> {
       AideaButtonListItem(
         '检查更新',
         subtitle:
-            '当前 ${account.api.version} · ${updateError ?? (release == null ? "GitHub Releases" : "最新发布 $release")}',
+            '当前 ${account.api.version} · ${updateError ?? (release == null ? "从官方发布页检查" : "最新发布 $release")}',
         trailing: AideaButton(
-          release == null ? '检查' : '查看发布页',
+          release == null ? '检查更新' : '查看发布页',
           loading: checking,
           onPressed: release == null
               ? checkRelease
@@ -1230,18 +1241,27 @@ class _AccountSettingsState extends State<_AccountSettings> {
         spacing: gap,
         children: [
           Padding(
-            padding: const EdgeInsets.symmetric(vertical: 16),
+            // The prototype's about header: 84 pt bulb, 20 pt title, 12 pt count.
+            padding: const EdgeInsets.only(top: 18, bottom: 14),
             child: Column(
-              spacing: AideaSpacing.s1,
               children: [
-                Image.asset(
-                  'assets/aidea.webp',
-                  package: 'aidea_design',
-                  width: 84,
-                  height: 84,
+                const AideaAppIcon(size: 84),
+                const SizedBox(height: 6),
+                Text(
+                  'AIdea',
+                  style: context.type.body.copyWith(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
-                Text('AIdea', style: context.type.heading),
-                Text('版本 ${account.api.version}', style: context.type.caption),
+                Text(
+                  '版本 ${account.api.version}',
+                  style: context.type.caption.copyWith(
+                    fontSize: 12,
+                    color: context.colors.labelTertiary,
+                    fontFeatures: AideaTypography.tabularFigures,
+                  ),
+                ),
               ],
             ),
           ),
@@ -1292,7 +1312,66 @@ class _AccountSettingsState extends State<_AccountSettings> {
         _SystemPage.diagnostics => diagnostics(),
       };
     }
-    if (!account.signedIn) return AideaButton('登录 AIdea', onPressed: profile);
+    if (!account.signedIn) {
+      final (description, title, icon) = switch (widget.tab) {
+        6 => (
+          '托管模型按用量扣除智慧果，自配模型不消耗。登录后可查看余额、使用明细与邀请码。',
+          '登录后查看智慧果',
+          LucideIcons.gift,
+        ),
+        7 => (
+          '供脚本和快捷指令调用你的 AIdea 账户。模型厂商的密钥请在「模型与服务商」中配置。',
+          '登录后管理 API Key',
+          LucideIcons.keyRound,
+        ),
+        _ => (
+          '登录 AIdea 后可管理账户资料、绑定方式与安全设置；也可以继续使用自配模型。',
+          '还未登录 AIdea',
+          LucideIcons.userRound,
+        ),
+      };
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: gap,
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            child: Text(
+              description,
+              style: context.type.caption.copyWith(
+                color: context.colors.labelTertiary,
+                height: 1.6,
+              ),
+            ),
+          ),
+          AideaCard(
+            elevated: false,
+            padding: const EdgeInsets.all(28),
+            child: Column(
+              spacing: gap,
+              children: [
+                Icon(icon, size: 32, color: context.colors.labelTertiary),
+                Text(
+                  title,
+                  style: context.type.heading,
+                  textAlign: TextAlign.center,
+                ),
+                Text(
+                  widget.tab == 7 ? '暂无可查看的 API Key' : '账户数据仅在登录后显示',
+                  style: context.type.caption,
+                  textAlign: TextAlign.center,
+                ),
+                AideaButton(
+                  '登录 AIdea',
+                  role: AideaButtonRole.primary,
+                  onPressed: profile,
+                ),
+              ],
+            ),
+          ),
+        ],
+      );
+    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: gap,

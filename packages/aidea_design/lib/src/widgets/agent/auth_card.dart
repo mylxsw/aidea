@@ -10,6 +10,7 @@ import '../controls/buttons.dart';
 import '../controls/selection.dart';
 import '../controls/text_field.dart';
 import '../overlays/presentation.dart';
+import '../surface/app_icon.dart';
 
 enum AideaAuthMode { account, verify, signup, reset }
 
@@ -31,6 +32,8 @@ class AideaAuthCard extends StatefulWidget {
     this.error,
     this.newAccount = false,
     this.busy = false,
+    this.phoneMinHeight = 0,
+    this.alternative,
   });
 
   /// When controlled, the host advances from account to verify only after
@@ -44,6 +47,10 @@ class AideaAuthCard extends StatefulWidget {
   final VoidCallback? onTerms, onPrivacy;
   final String? error;
   final bool newAccount, busy, socialUnavailable;
+
+  /// Available full-bleed phone height, excluding only the keyboard.
+  final double phoneMinHeight;
+  final Widget? alternative;
   @override
   State<AideaAuthCard> createState() => _AuthState();
 }
@@ -180,47 +187,62 @@ class _AuthState extends State<AideaAuthCard> {
       AideaAuthMode.signup => '创建账号',
       AideaAuthMode.reset => '重置密码',
     };
-    Widget link(String label, VoidCallback? action) =>
-        AideaButton(label, size: AideaSize.small, role: AideaButtonRole.text, onPressed: action);
-    Widget social(IconData icon, String label, VoidCallback action, Color background, Color ink) => Tooltip(
-      message: label,
-      child: AideaAction(
-        label: label,
-        disabled: widget.busy,
-        onPressed: () {
-          if (widget.socialUnavailable || consent()) {
-            setState(() => error = null);
-            action();
-          }
-        },
-        child: Container(
-          width: 46,
-          height: 46,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: background,
-            border: Border.all(width: .5, color: t.colors.hairline),
-            boxShadow: const [BoxShadow(color: Color(0x0f000000), offset: Offset(0, 2), blurRadius: 6)],
-          ),
-          child: Icon(icon, color: ink, size: 24),
-        ),
-      ),
+    Widget link(String label, VoidCallback? action) => AideaButton(
+      label,
+      size: AideaSize.small,
+      role: AideaButtonRole.text,
+      onPressed: widget.busy ? null : action,
     );
+    Widget social(IconData icon, String label, VoidCallback? action, Color background, Color ink) {
+      final unavailable = widget.socialUnavailable || action == null;
+      final description = unavailable ? '$label（暂不可用）' : label;
+      return Tooltip(
+        message: description,
+        child: AideaAction(
+          label: description,
+          disabled: widget.busy || unavailable,
+          onPressed: unavailable
+              ? null
+              : () {
+                  if (consent()) {
+                    setState(() => error = null);
+                    action();
+                  }
+                },
+          child: Container(
+            width: 46,
+            height: 46,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: background,
+              border: Border.all(width: .5, color: t.colors.hairline),
+              boxShadow: const [BoxShadow(color: Color(0x0f000000), offset: Offset(0, 2), blurRadius: 6)],
+            ),
+            child: Icon(icon, color: ink, size: 24),
+          ),
+        ),
+      );
+    }
+
+    final heroTitle = phone
+        ? switch (mode) {
+            AideaAuthMode.signup => '创建账号',
+            AideaAuthMode.reset => '找回密码',
+            _ => '登录 AIdea',
+          }
+        : title;
     final hero = Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        ClipRRect(
-          borderRadius: BorderRadius.circular(phone ? 17 : 14),
-          child: Image.asset(
-            'assets/aidea.webp',
-            package: 'aidea_design',
-            width: phone ? 72 : 60,
-            height: phone ? 72 : 60,
-          ),
+        AideaAppIcon(size: phone ? 92 : 60, hero: phone),
+        SizedBox(height: phone ? AideaSpacing.s3 : AideaSpacing.s2),
+        Text(
+          heroTitle,
+          style: phone
+              ? t.typography.display.copyWith(fontSize: 28)
+              : t.typography.title.copyWith(fontSize: 22),
         ),
-        SizedBox(height: phone ? 16 : 8),
-        Text(title, style: phone ? t.typography.display : t.typography.title.copyWith(fontSize: 22)),
-        SizedBox(height: phone ? 6 : 2),
+        const SizedBox(height: 2),
         Text('对话、做任务，都在这里', style: t.typography.body.copyWith(color: t.colors.labelSecondary)),
       ],
     );
@@ -233,23 +255,19 @@ class _AuthState extends State<AideaAuthCard> {
         if (!first)
           // The chevron, not its touch target, lines up with the fields.
           Transform.translate(
-            offset: Offset(phone ? -12 : 0, 0),
+            offset: Offset(phone ? -AideaSpacing.s2 : 0, 0),
             child: Row(
               children: [
                 AideaIconButton(
                   LucideIcons.chevronLeft,
                   tooltip: '返回',
-                  onPressed: () => go(AideaAuthMode.account),
+                  onPressed: widget.busy ? null : () => go(AideaAuthMode.account),
                 ),
                 Expanded(
                   child: Text(
                     title,
                     style: t.typography.heading.copyWith(
-                      fontSize: phone
-                          ? 24
-                          : t.touch
-                          ? 19
-                          : 17,
+                      fontSize: t.touch ? 19 : 17,
                       fontWeight: FontWeight.w700,
                     ),
                   ),
@@ -267,6 +285,7 @@ class _AuthState extends State<AideaAuthCard> {
             controller: account,
             enabled: !widget.busy,
             placeholder: '手机号或邮箱',
+            hint: first ? '未注册的账号验证后将自动注册' : null,
             leading: const Icon(LucideIcons.user),
             onSubmitted: first ? (_) => submit() : null,
             onChanged: (_) => setState(() {
@@ -300,32 +319,46 @@ class _AuthState extends State<AideaAuthCard> {
           if (widget.newAccount)
             Text('这个账号还没注册，验证后自动创建', style: t.typography.caption)
           else
-            AideaSegmentedControl(
-              items: const {false: '验证码登录', true: '密码登录'},
-              value: usePassword,
-              style: AideaSegmentStyle.flat,
-              expanded: true,
-              onChanged: (v) => setState(() {
-                if (widget.busy) return;
-                usePassword = v;
-                password.clear();
-                code.clear();
-                error = null;
-              }),
+            SizedBox(
+              height: t.metrics.control,
+              child: AideaSegmentedControl(
+                items: const {false: '验证码登录', true: '密码登录'},
+                value: usePassword,
+                style: AideaSegmentStyle.flat,
+                expanded: true,
+                onChanged: (v) => setState(() {
+                  if (widget.busy) return;
+                  usePassword = v;
+                  password.clear();
+                  code.clear();
+                  error = null;
+                }),
+              ),
             ),
         ],
         if (needsCode)
-          AideaTextField(
-            key: const ValueKey('code'),
-            controller: code,
-            enabled: !widget.busy,
-            leading: const Icon(LucideIcons.shieldCheck),
-            placeholder: '验证码',
-            onSubmitted: (_) => submit(),
-            trailing: link(
-              seconds == 0 ? '获取验证码' : '$seconds 秒后重发',
-              widget.busy || seconds > 0 ? null : sendCode,
-            ),
+          Row(
+            spacing: 8,
+            children: [
+              Expanded(
+                child: AideaTextField(
+                  key: const ValueKey('code'),
+                  controller: code,
+                  enabled: !widget.busy,
+                  leading: const Icon(LucideIcons.shieldCheck),
+                  placeholder: '6 位验证码',
+                  onSubmitted: (_) => submit(),
+                ),
+              ),
+              SizedBox(
+                width: t.touch ? 118 : 104,
+                child: AideaButton(
+                  seconds == 0 ? '获取验证码' : '$seconds 秒后重发',
+                  size: AideaSize.small,
+                  onPressed: widget.busy || seconds > 0 ? null : sendCode,
+                ),
+              ),
+            ],
           ),
         if (needsPassword)
           AideaTextField(
@@ -365,16 +398,7 @@ class _AuthState extends State<AideaAuthCard> {
           loading: widget.busy,
           onPressed: submit,
         ),
-        if (phone && first)
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              link('创建账号', () => go(AideaAuthMode.signup)),
-              SizedBox(height: 12, child: VerticalDivider(width: 1, color: t.colors.separator)),
-              link('忘记密码', () => go(AideaAuthMode.reset)),
-            ],
-          )
-        else if (first || verify && usePassword)
+        if (first || verify && usePassword)
           Wrap(
             alignment: WrapAlignment.spaceBetween,
             children: [
@@ -382,7 +406,7 @@ class _AuthState extends State<AideaAuthCard> {
               link('忘记密码', () => go(AideaAuthMode.reset)),
             ],
           ),
-        if (first && (widget.onApple != null || widget.onWechat != null)) ...[
+        if (first && (widget.socialUnavailable || widget.onApple != null || widget.onWechat != null)) ...[
           Row(
             children: [
               const Expanded(child: Divider()),
@@ -394,18 +418,21 @@ class _AuthState extends State<AideaAuthCard> {
             alignment: WrapAlignment.center,
             spacing: 14,
             children: [
-              if (widget.onApple != null)
-                social(LucideIcons.apple, '通过 Apple 登录', widget.onApple!, t.colors.label, t.colors.bg),
-              if (widget.onWechat != null)
+              if (widget.onApple != null ||
+                  widget.socialUnavailable && Theme.of(context).platform != TargetPlatform.windows)
+                social(LucideIcons.apple, '通过 Apple 登录', widget.onApple, Colors.black, Colors.white),
+              if (widget.onWechat != null || widget.socialUnavailable)
                 social(
                   LucideIcons.messagesSquare,
                   '微信登录',
-                  widget.onWechat!,
-                  t.colors.card,
+                  widget.onWechat,
+                  Colors.white,
                   const Color(0xff07c160),
                 ),
             ],
           ),
+          if (widget.socialUnavailable)
+            Text('第三方登录暂不可用，请使用手机号或邮箱', textAlign: TextAlign.center, style: t.typography.caption),
         ],
         if (first || signup)
           // The box sits inside a wider touch target; pad the other side to match
@@ -448,26 +475,54 @@ class _AuthState extends State<AideaAuthCard> {
         if (signup) Center(child: link('已有账号？直接登录', widget.busy ? null : () => go(AideaAuthMode.account))),
       ],
     );
+    if (phone) {
+      final safeBottom = MediaQuery.viewPaddingOf(context).bottom;
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: (widget.phoneMinHeight - 8).clamp(0, double.infinity)),
+          child: IntrinsicHeight(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 240),
+                    child: Padding(
+                      key: const ValueKey('phone-auth-hero'),
+                      padding: const EdgeInsets.only(top: 60, bottom: 14),
+                      child: Center(child: hero),
+                    ),
+                  ),
+                ),
+                AideaOverlaySurface(
+                  key: const ValueKey('phone-auth-glass-card'),
+                  tier: AideaGlassTier.thick,
+                  radius: const BorderRadius.vertical(top: Radius.circular(38), bottom: Radius.circular(46)),
+                  padding: EdgeInsets.fromLTRB(20, 22, 20, safeBottom > 18 ? safeBottom + 8 : 26),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    spacing: 8,
+                    children: [form, ?widget.alternative],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
     return Center(
       widthFactor: 1,
       heightFactor: 1,
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 392),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          spacing: phone ? 36 : 20,
-          children: [
-            if (phone && first) hero,
-            if (phone)
-              form
-            else
-              AideaOverlaySurface(
-                tier: AideaGlassTier.thick,
-                radius: BorderRadius.circular(28),
-                padding: const EdgeInsets.fromLTRB(26, 26, 26, 20),
-                child: form,
-              ),
-          ],
+        child: AideaOverlaySurface(
+          tier: AideaGlassTier.thick,
+          radius: BorderRadius.circular(28),
+          padding: const EdgeInsets.fromLTRB(26, 26, 26, 20),
+          child: form,
         ),
       ),
     );

@@ -4,6 +4,8 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_agent_harness/harness.dart' show newId;
 
 import '../models/config.dart';
@@ -27,6 +29,17 @@ const _artifacts = {
 sales = [("春季", 18), ("夏季", 24), ("春季", 6)]
 print(totals(sales))''',
   ),
+  '/sample-code-r2': (
+    'qa-code-20261220-r2.py',
+    '''def totals(rows):
+    result = {}
+    for name, amount in rows:
+        result[name] = result.get(name, 0) + amount
+    return result
+
+sales = [("春季", 18), ("夏季", 24), ("春季", 6)]
+print(totals(sales))''',
+  ),
   '/sample-table': (
     'sample.md',
     '''| 季度 | 销量 | 收入 |
@@ -35,6 +48,24 @@ print(totals(sales))''',
 | 二季度 | 24 | 336 |
 | 三季度 | 21 | 420 |''',
   ),
+  '/sample-acceptance-table': (
+    'qa-table-20261220.md',
+    '''| 季度 | 销量 | 收入 |
+| --- | ---: | ---: |
+| 一季度 | 18 | 360 |
+| 二季度 | 24 | 336 |
+| 三季度 | 21 | 420 |''',
+  ),
+  '/sample-acceptance-table-r2': (
+    'qa-table-20261220-r2-verified.md',
+    '''| 季度 | 销量 | 收入 |
+| --- | ---: | ---: |
+| 一季度 | 18 | 360 |
+| 二季度 | 24 | 336 |
+| 三季度 | 21 | 420 |''',
+  ),
+  '/sample-reject': ('qa-rejected-20261220.md', '这个文件仅用于拒绝审批验收。'),
+  '/sample-reject-r2': ('qa-rejected-20261220-r2.md', '这个文件仅用于拒绝审批验收。'),
 };
 
 var _inputRegistered = false;
@@ -45,6 +76,22 @@ var _inputRegistered = false;
 void _registerInput() {
   if (_inputRegistered) return;
   _inputRegistered = true;
+  final frames = <Map<String, int>>[];
+  WidgetsBinding.instance.addTimingsCallback((timings) {
+    for (final timing in timings) {
+      frames.add({
+        'buildMicros': timing.buildDuration.inMicroseconds,
+        'rasterMicros': timing.rasterDuration.inMicroseconds,
+        'totalMicros': timing.totalSpan.inMicroseconds,
+      });
+    }
+    if (frames.length > 1000) frames.removeRange(0, frames.length - 1000);
+  });
+  developer.registerExtension('ext.aidea.frames', (_, args) async {
+    final result = jsonEncode({'frames': List.of(frames)});
+    if (args['reset'] == 'true') frames.clear();
+    return developer.ServiceExtensionResponse.result(result);
+  });
   developer.registerExtension('ext.aidea.pointer', (_, args) async {
     final x = double.parse(args['x']!);
     final y = double.parse(args['y']!);
@@ -65,13 +112,96 @@ void _registerInput() {
     GestureBinding.instance.handlePointerEvent(event);
     return developer.ServiceExtensionResponse.result('{}');
   });
+  // Lists visible labels with global rects, so a script can find what to tap.
+  // `hit` is false when another layer covers the label's center.
+  developer.registerExtension('ext.aidea.find', (_, args) async {
+    final query = args['q'] ?? '';
+    final view = WidgetsBinding.instance.platformDispatcher.implicitView!;
+    final found = <Map<String, Object>>[];
+    void visit(Element element) {
+      final widget = element.widget;
+      final label = switch (widget) {
+        RichText(:final text) => text.toPlainText(),
+        Tooltip(:final message, :final richMessage) =>
+          message ?? richMessage?.toPlainText(),
+        EditableText(:final controller) => 'field:${controller.text}',
+        Semantics(:final properties) => properties.label,
+        _ => null,
+      };
+      final box = element.renderObject;
+      if (label != null &&
+          label.contains(query) &&
+          box is RenderBox &&
+          box.attached &&
+          box.hasSize) {
+        final rect = box.localToGlobal(Offset.zero) & box.size;
+        final result = HitTestResult();
+        WidgetsBinding.instance.hitTestInView(result, rect.center, view.viewId);
+        found.add({
+          'kind': widget.runtimeType.toString(),
+          'label': label,
+          'x': rect.left,
+          'y': rect.top,
+          'w': rect.width,
+          'h': rect.height,
+          'hit': result.path.any((entry) => entry.target == box),
+        });
+      }
+      element.visitChildren(visit);
+    }
+
+    WidgetsBinding.instance.rootElement?.visitChildren(visit);
+    return developer.ServiceExtensionResponse.result(
+      jsonEncode({'items': found}),
+    );
+  });
+  developer.registerExtension('ext.aidea.keyboard', (_, args) async {
+    final primary = FocusManager.instance.primaryFocus;
+    if (args['hide'] == 'true') {
+      primary?.unfocus();
+      await SystemChannels.textInput.invokeMethod<void>('TextInput.hide');
+    }
+    return developer.ServiceExtensionResponse.result(
+      jsonEncode({
+        'focus': primary?.debugLabel,
+        'widget': primary?.context?.widget.runtimeType.toString(),
+        'bottom': WidgetsBinding
+            .instance
+            .platformDispatcher
+            .implicitView
+            ?.viewInsets
+            .bottom,
+      }),
+    );
+  });
+  // Replaces the focused field's text as if typed. The simulator keyboard
+  // cannot be driven from `simctl`.
+  developer.registerExtension('ext.aidea.type', (_, args) async {
+    final state = FocusManager.instance.primaryFocus?.context
+        ?.findAncestorStateOfType<EditableTextState>();
+    if (state == null) {
+      return developer.ServiceExtensionResponse.error(
+        developer.ServiceExtensionResponse.extensionError,
+        'No focused field',
+      );
+    }
+    final text = args['text'] ?? '';
+    state.userUpdateTextEditingValue(
+      TextEditingValue(
+        text: text,
+        selection: TextSelection.collapsed(offset: text.length),
+      ),
+      SelectionChangedCause.keyboard,
+    );
+    return developer.ServiceExtensionResponse.result('{}');
+  });
 }
 
 Future<HttpServer> startSample(V3AppServices app) async {
   if (!kDebugMode || !app.capabilities.mobile) {
     throw StateError('仅限移动端调试样例');
   }
-  _registerInput();
+  if (mobileSample) _registerInput();
   final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
   try {
     final provider = ModelProviderConfig(

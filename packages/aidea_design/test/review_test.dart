@@ -38,7 +38,8 @@ void main() {
       (empty, '请先选择模型'),
       (plain, 'Kimi K2 · 该模型不支持思考'),
       (byok, 'Shared · 该模型始终思考'),
-      (hosted, 'Shared · 支持 4 档'),
+      // Adjustable levels point to the composer, the only place to change them.
+      (hosted, 'Shared · 支持 4 档 · 在输入栏调整思考级别'),
     ]) {
       await t.pumpWidget(
         _host(
@@ -119,7 +120,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(
         tester.getCenter(find.byIcon(LucideIcons.check)).dy,
-        greaterThan(tester.getCenter(find.text('自有 Key · BYOK')).dy),
+        greaterThan(tester.getCenter(find.text('自有 Key')).dy),
       );
       if (key == null) {
         await tester.testTextInput.receiveAction(TextInputAction.done);
@@ -196,8 +197,8 @@ void main() {
 
       await open();
       expect(
-        tester.getTopLeft(find.text('AIdea · 智慧果')).dy,
-        lessThan(tester.getTopLeft(find.text('自有 Key · BYOK')).dy),
+        tester.getTopLeft(find.text('智慧果')).dy,
+        lessThan(tester.getTopLeft(find.text('自有 Key')).dy),
       );
       expect(find.text('默认'), findsOneWidget);
       expect(find.text('均衡 · 200K · 看图 · 可调思考'), findsOneWidget);

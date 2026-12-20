@@ -139,7 +139,13 @@ void main() {
       final result = approve ? AideaTaskStatus.done : AideaTaskStatus.denied;
       expect(task().status, result);
       expect(task().steps.last.status, result);
-      expect(find.text(approve ? '已批准' : '已拒绝'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(AideaConfirmCard),
+          matching: find.textContaining(approve ? '已批准 ·' : '已拒绝 ·'),
+        ),
+        findsOneWidget,
+      );
       expect(find.textContaining('已暂停'), findsNothing);
       await _tap(t, find.text('京都五日行程'));
       expect(t.widget<AideaConfirmCard>(find.byType(AideaConfirmCard)).decision, AideaDecision.pending);

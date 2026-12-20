@@ -334,7 +334,7 @@ void main() {
       }
 
       await tap('MCP 服务器');
-      await tap('添加服务器');
+      await tap('添加 MCP 服务器');
       await tap('自定义');
       await tap('JSON 配置');
       await t.enterText(
@@ -369,12 +369,12 @@ void main() {
         ).existsSync(),
         isTrue,
       );
-      await ui.flush(t, () => find.text('查看 Skill').evaluate().isNotEmpty);
+      await ui.flush(t, () => find.text('weekly-report').evaluate().isNotEmpty);
       await io(
         t,
         () => f.app.capabilities.changeMode('read_file', ApprovalMode.deny),
       );
-      await tap('查看 Skill');
+      await tap('weekly-report');
       await ui.flush(t, () => find.text('编辑 Skill').evaluate().isNotEmpty);
       expect(find.text('编辑 Skill'), findsOneWidget);
       expect(find.text('读取文件 · 已停用'), findsOneWidget);

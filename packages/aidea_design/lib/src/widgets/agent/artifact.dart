@@ -56,6 +56,81 @@ class AideaArtifactHeader extends StatelessWidget {
         ),
       ],
     );
+    final export = Builder(
+      builder: (anchor) => AideaIconButton(
+        LucideIcons.download,
+        tooltip: '导出',
+        iconSize: 15,
+        onPressed: exportFormats.isEmpty
+            ? onExport
+            : () async {
+                final format = await showAideaTrailingMenu(
+                  anchor,
+                  items: [
+                    for (final name in exportFormats.keys)
+                      AideaMenuEntry('导出 $name', icon: LucideIcons.download, value: name),
+                  ],
+                );
+                if (anchor.mounted) exportFormats[format]?.call();
+              },
+      ),
+    );
+    if (t.touch && MediaQuery.sizeOf(context).shortestSide < 600) {
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: AideaSpacing.s2,
+        children: [
+          Row(
+            spacing: AideaSpacing.s2,
+            children: [
+              AideaIconButton.close(onPressed: onClose),
+              Expanded(
+                child: Text(
+                  title,
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: t.typography.heading,
+                ),
+              ),
+              export,
+            ],
+          ),
+          if (versions.length > 1)
+            Center(
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: AideaSegmentedControl<String>(
+                  items: {for (final v in versions) v: v},
+                  value: version ?? versions.last,
+                  onChanged: onVersionChanged,
+                  style: AideaSegmentStyle.flat,
+                ),
+              ),
+            ),
+          Row(
+            spacing: AideaSpacing.s2,
+            children: [
+              Expanded(
+                child: Text(
+                  subtitle,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: t.typography.caption.copyWith(fontSize: 11.5, color: t.colors.labelTertiary),
+                ),
+              ),
+              AideaIconButton(
+                LucideIcons.copy,
+                tooltip: copyTooltip,
+                iconSize: 15,
+                onPressed: onCopyMarkdown,
+              ),
+            ],
+          ),
+        ],
+      );
+    }
     final actions = Wrap(
       spacing: 8,
       runSpacing: 6,
@@ -69,25 +144,7 @@ class AideaArtifactHeader extends StatelessWidget {
             style: AideaSegmentStyle.flat,
           ),
         AideaIconButton(LucideIcons.copy, tooltip: copyTooltip, iconSize: 15, onPressed: onCopyMarkdown),
-        Builder(
-          builder: (anchor) => AideaIconButton(
-            LucideIcons.download,
-            tooltip: '导出',
-            iconSize: 15,
-            onPressed: exportFormats.isEmpty
-                ? onExport
-                : () async {
-                    final format = await showAideaTrailingMenu(
-                      anchor,
-                      items: [
-                        for (final name in exportFormats.keys)
-                          AideaMenuEntry('导出 $name', icon: LucideIcons.download, value: name),
-                      ],
-                    );
-                    if (anchor.mounted) exportFormats[format]?.call();
-                  },
-          ),
-        ),
+        export,
         AideaIconButton.close(onPressed: onClose),
       ],
     );

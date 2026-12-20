@@ -46,3 +46,6 @@ app.*.map.json
 /android/app/release
 
 Makefile.local
+
+# Mobile acceptance artifacts (screenshots, videos, zips)
+mobile-acceptance-*

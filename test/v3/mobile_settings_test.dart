@@ -47,8 +47,25 @@ Future<void> open(
 }
 
 Future<void> tap(WidgetTester t, String label) async {
-  final target = find.text(label).first;
-  await t.ensureVisible(target);
+  final overview = find.byKey(const ValueKey('phone-preferences-overview'));
+  final onOverview = overview.evaluate().isNotEmpty;
+  final target = onOverview
+      ? label == '账户与安全'
+            ? find.byTooltip(label)
+            : find.widgetWithText(AideaButtonListItem, label)
+      : find.text(label).first;
+  if (onOverview) {
+    await t.scrollUntilVisible(
+      target,
+      180,
+      scrollable: find.descendant(
+        of: overview,
+        matching: find.byType(Scrollable),
+      ),
+    );
+  } else {
+    await t.ensureVisible(target);
+  }
   await t.pumpAndSettle();
   await t.tap(target);
   await t.pumpAndSettle();
@@ -87,13 +104,32 @@ void main() {
         expect(shell.drawerOpen, isFalse);
         if (login) {
           expect(find.byType(AideaAuthCard), findsOneWidget);
-          // A quiet link at the foot of the page, not a second button.
           expect(find.widgetWithText(AideaButton, '使用自配模型'), findsNothing);
-          expect(t.getRect(find.text('使用自配模型')).bottom, greaterThan(812 - 40));
-          // Only the first step closes; later steps go back instead.
+          final card = t.getRect(
+            find.byKey(const ValueKey('phone-auth-glass-card')),
+          );
+          final alternative = t.getRect(find.byType(AideaAuthAlternative));
+          expect(card.left, 8);
+          expect(card.right, 367);
+          expect(card.bottom, closeTo(804, .1));
+          expect(alternative.bottom, lessThan(card.bottom));
+          expect(alternative.center.dx, closeTo(card.center.dx, .1));
+          expect(find.byKey(const ValueKey('phone-auth-hero')), findsOneWidget);
+          // Phone auth keeps closing available alongside later steps' back.
           expect(find.byTooltip('关闭'), findsOneWidget);
           await tap(t, '创建账号');
-          expect(find.byTooltip('关闭'), findsNothing);
+          expect(find.byTooltip('关闭'), findsOneWidget);
+          expect(
+            t
+                .widget<AideaIconButton>(
+                  find.ancestor(
+                    of: find.byTooltip('关闭'),
+                    matching: find.byType(AideaIconButton),
+                  ),
+                )
+                .onPressed,
+            isNotNull,
+          );
           await t.tap(find.byTooltip('返回'));
           await t.pumpAndSettle();
           expect(find.byTooltip('关闭'), findsOneWidget);
@@ -101,7 +137,11 @@ void main() {
           expect(find.text('添加服务商'), findsOneWidget);
           await back(t);
         }
-        expect(find.text('账户与安全'), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('phone-preferences-overview')),
+          findsOneWidget,
+        );
+        expect(find.byTooltip('账户与安全'), findsOneWidget);
         await back(t);
       }
       await t.pumpWidget(const SizedBox());
@@ -112,19 +152,25 @@ void main() {
     final f = Fixture(disposeTimeout: const Duration(seconds: 4));
     await io(t, () => ui.start(f));
     await open(t, f, const Size(360, 800));
-    for (final label in [
-      '账户与安全',
-      '智慧果与邀请',
-      '通用',
-      '工具与审批',
-      'Skills',
-      'MCP 服务器',
-      '模型与服务商',
+    for (final (label, title) in [
+      ('账户与安全', '账户与安全'),
+      ('智慧果与邀请', '智慧果与邀请'),
+      ('对话与默认设置', '通用'),
+      ('工具与审批', '工具与审批'),
+      ('Skills', 'Skills'),
+      ('MCP 服务器', 'MCP 服务器'),
+      ('模型与服务商', '模型与服务商'),
     ]) {
       await tap(t, label);
       expect(find.byTooltip('返回'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('phone-preferences-overview')),
+        findsNothing,
+      );
+      expect(find.byKey(const ValueKey('preference-detail')), findsOneWidget);
+      expect(find.text(title), findsOneWidget);
       if (label == 'MCP 服务器') {
-        await tap(t, '添加服务器');
+        await tap(t, '添加 MCP 服务器');
         expect(find.text('文件系统'), findsNothing);
         await tap(t, '自定义');
         expect(find.text('HTTP'), findsOneWidget);
@@ -346,7 +392,7 @@ void main() {
       });
     });
     await open(t, f, const Size(390, 844));
-    for (final label in ['MCP 服务器', '添加服务器', '自定义']) {
+    for (final label in ['MCP 服务器', '添加 MCP 服务器', '自定义']) {
       await tap(t, label);
     }
     await t.enterText(find.byKey(const ValueKey('ID')), 'notes');
