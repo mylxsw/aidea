@@ -373,3 +373,23 @@ body.dk #stage{background:radial-gradient(1200px 600px at 15% 10%,#4A3328 0%,tra
 @keyframes fadein{from{opacity:0;transform:translate(-50%,-6px)}}
 .fade{animation:fade .25s ease}
 @keyframes fade{from{opacity:0;transform:translateY(4px)}}
+
+/* Model and reasoning share one control and one anchor. */
+.picker{min-width:0;gap:6px}
+.picker b{font-weight:600;color:var(--label);overflow:hidden;text-overflow:ellipsis}
+.picker .depth{color:var(--label2)}
+.picker[aria-expanded=true]{background:var(--fill)}
+.chooseModel{width:100%;text-align:left}
+.depthBox{padding:4px 8px 6px}
+#depth{display:block;width:calc(100% - 28px);height:30px;margin:0 14px;cursor:pointer;accent-color:var(--accent)}
+.depthLabels{display:flex;align-items:center;justify-content:space-between}
+.depthLabels button{min-width:44px;min-height:28px;font-size:12px;color:var(--label2);border-radius:10px}
+.depthLabels button:hover{background:var(--hover)}
+.depthLabels [aria-pressed=true]{color:var(--accent);font-weight:650}
+.touch .depthLabels button{min-height:44px;font-size:14px}
+.touch .picker{font-size:13px;padding:0 5px;gap:4px}
+.touch .tools{flex-wrap:wrap;justify-content:flex-end}
+.touch .tools .chip:not(.picker){flex-shrink:0}
+.touch .tools .picker{max-width:170px;min-width:96px}
+.touch .tools .chip[data-v=perm]{padding:0 6px}
+.touch #depth{height:44px}

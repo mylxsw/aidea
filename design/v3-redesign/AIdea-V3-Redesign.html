@@ -378,6 +378,26 @@ body.dk #stage{background:radial-gradient(1200px 600px at 15% 10%,#4A3328 0%,tra
 .fade{animation:fade .25s ease}
 @keyframes fade{from{opacity:0;transform:translateY(4px)}}
 
+/* Model and reasoning share one control and one anchor. */
+.picker{min-width:0;gap:6px}
+.picker b{font-weight:600;color:var(--label);overflow:hidden;text-overflow:ellipsis}
+.picker .depth{color:var(--label2)}
+.picker[aria-expanded=true]{background:var(--fill)}
+.chooseModel{width:100%;text-align:left}
+.depthBox{padding:4px 8px 6px}
+#depth{display:block;width:calc(100% - 28px);height:30px;margin:0 14px;cursor:pointer;accent-color:var(--accent)}
+.depthLabels{display:flex;align-items:center;justify-content:space-between}
+.depthLabels button{min-width:44px;min-height:28px;font-size:12px;color:var(--label2);border-radius:10px}
+.depthLabels button:hover{background:var(--hover)}
+.depthLabels [aria-pressed=true]{color:var(--accent);font-weight:650}
+.touch .depthLabels button{min-height:44px;font-size:14px}
+.touch .picker{font-size:13px;padding:0 5px;gap:4px}
+.touch .tools{flex-wrap:wrap;justify-content:flex-end}
+.touch .tools .chip:not(.picker){flex-shrink:0}
+.touch .tools .picker{max-width:170px;min-width:96px}
+.touch .tools .chip[data-v=perm]{padding:0 6px}
+.touch #depth{height:44px}
+
 </style></head>
 <body>
 <div id="bar"><b>AIdea V3 重构原型</b>
@@ -654,16 +674,26 @@ function statusIcon(id){
   return '';
 }
 function modelPill(){
-  const m = model();
-  if (!m) return `<button class="pill glass" data-a="menu" data-v="model">选择模型 <span class="ch">${ic('down','xs')}</span></button>`;
-  return `<button class="pill glass" data-a="menu" data-v="model">${mark(m.p,'s')}${esc(m.name)}<span class="ch">${ic('down','xs')}</span></button>`;
+  const m=model(), level=thinkOpts().length>1 ? thinkNow() : null;
+  const name=m?.name||'选择模型';
+  return `<button class="chip picker" data-a="menu" data-v="${level?'think':'model'}" aria-haspopup="dialog" aria-expanded="${['model','think'].includes(S.menu)}" title="${name}">
+    <b>${esc(touch()?name.replace(/^Claude Sonnet /,'Sonnet '):name)}</b>
+    ${level?`<span class="depth">${THINK[level].l}</span>`:''}${ic('down','xs')}</button>`;
+}
+function depthMenu(){
+  const m=model(), opts=thinkOpts(), current=thinkNow();
+  return `<button class="mi chooseModel" data-a="menu" data-v="model">${mark(m.p,'s')}<span class="t">${esc(m.name)}</span>${ic('right','xs')}</button>
+    <div class="depthBox">
+      <input type="range" id="depth" min="0" max="${opts.length-1}" step="1" value="${opts.indexOf(current)}" aria-label="思考深度" aria-valuetext="${THINK[current].l}">
+      <div class="depthLabels">${opts.map(k=>`<button data-a="setthink" data-v="${k}" aria-pressed="${current===k}">${THINK[k].l}</button>`).join('')}</div>
+    </div>`;
 }
 function composer(opts={}){
   const running = opts.running, inConvo = !!opts.convo;
   const projId = inConvo ? null : S.proj;
   const work = inConvo ? convo(opts.convo)?.kind==='work' : !!S.proj;
   const ph = running ? '补充或调整' : (S.mode==='image' ? '描述图片' : S.mode==='video' ? '描述视频' : (work ? '描述要做的事' : '给 AIdea 发消息'));
-  const t = thinkOpts().length>1 ? thinkNow() : null;
+
   const p = PERM[S.perm];
   const canSend = S.draft.trim().length>0;
   const left = [
@@ -674,8 +704,8 @@ function composer(opts={}){
     S.mode ? `<span class="chip acc">${ic(S.mode==='image'?'image':'video','s')}${S.mode==='image'?'图片':'视频'}<span class="x" data-a="clearmode">${ic('x','xs')}</span></span>` : '',
   ].join('');
   const right = [
-    t ? `<button class="chip ${t!=='fast'?'on':''}" data-a="menu" data-v="think">${ic(THINK[t].i,'s')}${THINK[t].l}</button>` : '',
     work ? `<button class="chip ${S.perm==='full'?'warn':S.perm!=='ask'?'on':''}" data-a="menu" data-v="perm" title="⇧Tab 切换">${ic(p.i,'s')}${p.l}</button>` : '',
+    modelPill(),
     !canSend && !running ? `<button class="chip ico" title="语音">${ic('mic')}</button>` : '',
     running && !canSend ? `<button class="send" data-a="stop" title="停止">${ic('stop','s')}</button>`
       : `<button class="send ${canSend?'':'off'}" data-a="send">${ic('up','s')}</button>`,
@@ -820,7 +850,7 @@ function renderMac(){
     ? `<div class="crumb">${ic('folder','s')}<span>${proj(c.project).name}</span>${ic('right','xs')}<b>${esc(c.title)}</b></div>`
     : `<div class="crumb"><b>${esc(c.title)}</b></div>`) : '';
   const hasChanges = c && (c.id==='t_codex' || (S.runs[c.id]?.finished && !S.runs[c.id]?.stopped && S.runs[c.id]?.perm!=='plan'));
-  const tbar = `<div class="tbar">${modelPill()}${crumb}<span class="sp"></span>${hasChanges?`<button class="ib" data-a="panel" data-v="${c.id==='t_codex'?'test/date_test.dart':'lib/utils/date.dart'}" title="改动">${ic('diff')}</button>`:''}${c?`<button class="ib" data-a="menu" data-v="convmore">${ic('dots')}</button>`:''}</div>`;
+  const tbar = `<div class="tbar">${crumb}<span class="sp"></span>${hasChanges?`<button class="ib" data-a="panel" data-v="${c.id==='t_codex'?'test/date_test.dart':'lib/utils/date.dart'}" title="改动">${ic('diff')}</button>`:''}${c?`<button class="ib" data-a="menu" data-v="convmore">${ic('dots')}</button>`:''}</div>`;
   if (!c){
     const p = S.proj && proj(S.proj);
     const recent = p ? allConvos().filter(x=>x.kind==='work'&&x.project===p.id).slice(0,3) : [];
@@ -858,8 +888,8 @@ function menuItems(name){
   const T = touch();
   switch(name){
     case 'model': {
-      const cur = S.model; const row = m => `<div class="mi" data-a="setmodel" data-v="${m.id}">${mark(m.p,'s')}<span class="t">${m.name}</span>${m.local?'<span class="sub">本机</span>':''}${m.id===cur?`<span class="ck">${ic('check','s')}</span>`:''}</div>`;
-      let h = T ? '' : `<div class="msearch">${ic('search','s')}<input placeholder="搜索模型"></div>`;
+      const cur = S.model; const row = m => `<button class="mi chooseModel" data-a="setmodel" data-v="${m.id}">${mark(m.p,'s')}<span class="t">${m.name}</span>${m.local?'<span class="sub">本机</span>':''}${m.id===cur?`<span class="ck">${ic('check','s')}</span>`:''}</button>`;
+      let h = T ? '' : `<div class="msearch">${ic('search','s')}<input id="modelSearch" placeholder="搜索模型" aria-label="搜索模型"></div>`;
       h += `<div class="mh">AIdea</div>`;
       h += S.loggedIn ? MODELS.filter(m=>m.g==='cloud').map(row).join('') : `<div class="mi" data-a="modal" data-v="login">${mark('aidea','s')}<span class="t">登录后使用云端模型</span>${ic('right','xs')}</div>`;
       h += `<div class="mh">我的模型</div>`;
@@ -868,7 +898,7 @@ function menuItems(name){
       h += `<div class="msep"></div><div class="mi" data-a="settings" data-v="models">${ic('gear','s')}<span class="t">管理模型</span></div>`;
       return h;
     }
-    case 'think': return thinkOpts().map(k=>`<div class="mi" data-a="setthink" data-v="${k}">${ic(THINK[k].i,'s')}<span class="t">${THINK[k].l}</span>${thinkNow()===k?`<span class="ck">${ic('check','s')}</span>`:''}</div>`).join('');
+    case 'think': return depthMenu();
     case 'perm': return PERM_ORDER.map(k=>`<div class="mi two" data-a="setperm" data-v="${k}">${ic(PERM[k].i,'s')}<span class="t"><span>${PERM[k].l}</span><span class="sub">${PERM[k].d}</span></span>${S.perm===k?`<span class="ck">${ic('check','s')}</span>`:''}</div>`).join('');
     case 'plus': return `<div class="mi" data-a="attach">${ic('clip','s')}<span class="t">${T?'文件':'添加文件'}</span>${T?'':'<span class="kbd">⌘U</span>'}</div>${T?`<div class="mi" data-a="attach">${ic('image','s')}<span class="t">照片</span></div><div class="mi" data-a="attach">${ic('camera','s')}<span class="t">拍照</span></div>`:''}
       <div class="msep"></div><div class="mi" data-a="setmode" data-v="image">${ic('image','s')}<span class="t">生成图片</span></div><div class="mi" data-a="setmode" data-v="video">${ic('video','s')}<span class="t">生成视频</span></div>
@@ -900,12 +930,12 @@ function menuItems(name){
 function renderMenu(){
   if (!S.menu) return '';
   if (touch()){
-    const title = {model:'模型',think:'思考',perm:'权限',plus:'',project:'项目',at:'',allow:'',user:''}[S.menu]||'';
+    const title = {model:'模型',think:'',perm:'权限',plus:'',project:'项目',at:'',allow:'',user:''}[S.menu]||'';
     return `<div class="pscrim" data-a="close"></div><div class="psheet fade"><div class="grab"></div>${title?`<h2>${title}</h2>`:''}<div class="menu" style="position:static;padding:0">${menuItems(S.menu)}</div></div>`;
   }
   const p = S.mpos||{x:20,y:20};
   const pos = (p.right!=null?`right:${p.right}px;`:`left:${p.x}px;`) + (p.bottom!=null?`bottom:${p.bottom}px;`:`top:${p.y}px;`);
-  const w = {model:280, perm:250, project:270, plus:240}[S.menu]||220;
+  const w = {model:280, think:268, perm:250, project:270, plus:240}[S.menu]||220;
   return `<div class="scrimc" data-a="close"></div><div class="menu glass-thick fade" style="${pos};width:${w}px;max-height:520px;overflow:auto">${menuItems(S.menu)}</div>`;
 }
 
@@ -1025,9 +1055,9 @@ function renderPhone(){
     const running = c && runStatus(c.id)==='run';
     const top = c
       ? `<div class="ptop"><button class="ib" data-a="drawer">${ic('sidebar')}${pendingAny&&runStatus(c.id)!=='wait'?'<span class="dot" style="position:absolute;margin:-18px 0 0 18px"></span>':''}</button>
-          <button style="text-align:center;min-width:0;flex:1;padding:0 8px" data-a="menu" data-v="model"><div style="font-weight:650;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(c.title)}</div><div style="font-size:12px;color:var(--label3);display:flex;align-items:center;justify-content:center;gap:4px">${c.kind==='work'?`${proj(c.project).name} · Mac mini`:esc(model()?.name||'')}${ic('down','xs')}</div></button>
+          <div style="text-align:center;min-width:0;flex:1;padding:0 8px"><div style="font-weight:650;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(c.title)}</div>${c.kind==='work'?`<div style="font-size:12px;color:var(--label3)">${proj(c.project).name} · Mac mini</div>`:''}</div>
           <button class="ib" data-a="new">${ic('compose')}</button></div>`
-      : `<div class="ptop"><button class="ib" data-a="drawer">${ic('sidebar')}${pendingAny?'<span class="dot" style="position:absolute;margin:-18px 0 0 18px"></span>':''}</button>${modelPill()}<button class="ib" data-a="new">${ic('compose')}</button></div>`;
+      : `<div class="ptop"><button class="ib" data-a="drawer">${ic('sidebar')}${pendingAny?'<span class="dot" style="position:absolute;margin:-18px 0 0 18px"></span>':''}</button><button class="ib" data-a="new">${ic('compose')}</button></div>`;
     let main;
     if (!c){
       const p = S.proj && proj(S.proj);
@@ -1151,8 +1181,8 @@ function setScene(name){
     case 'codex': S.convo='t_codex'; S.open.cxr=true; break;
     case 'chatimg': S.convo='c_cover'; break;
     case 'chatmcp': S.convo='c_issue'; S.open.is1=true; break;
-    case 'menumodel': S.menu='model'; S.mpos={x:282, y:52}; break;
-    case 'menuthink': S.draft='把这份季度数据整理成三条结论'; S.menu='think'; S.mpos={right:190, bottom:470}; break;
+    case 'menumodel': S.menu='model'; break;
+    case 'menuthink': S.draft='把这份季度数据整理成三条结论'; S.menu='think'; break;
     case 'menuperm': S.proj='aidea'; S.draft='把 date.dart 的时区处理改成 UTC'; S.menu='perm'; S.mpos={right:150, bottom:470}; break;
     case 'onboard': S.loggedIn=false; S.hasMine=false; S.model=null; S.modal='onboard'; break;
     case 'addmodel': S.modal='addmodel'; break;
@@ -1163,7 +1193,7 @@ function setScene(name){
     case 'pdrawer': primeFix(2); S.drawer=true; break;
     case 'pproject': S.menu='project'; break;
     case 'pwork': S.convo='t_fix'; primeFix(2); break;
-    case 'pmodel': S.convo='c_kyoto'; S.menu='model'; break;
+    case 'pmodel': S.convo='c_kyoto'; S.menu='think'; break;
     case 'pother': S.view='other'; primeFix(2); break;
     case 'plock': S.view='lock'; primeFix(2); break;
     case 'pscan': S.view='scan'; S.paired=false; later(()=>{ S.scanned=true; render(); later(()=>{ S.view='app'; S.paired=true; S.drawer=true; S.scanned=false; render(); }, 1200); }, 1800); break;
@@ -1210,8 +1240,11 @@ document.addEventListener('click', e => {
   switch(a){
     case 'menu': S.menu = S.menu===v ? null : v; S.mpos = touch()?null:place(el); break;
     case 'close': S.menu=null; break;
-    case 'setmodel': S.model=v; S.menu=null; break;
-    case 'setthink': S.think=v; if (!touch()) S.menu=null; break;
+    case 'setmodel':
+      S.model=v;
+      S.menu=thinkOpts().length>1?'think':null;
+      break;
+    case 'setthink': S.think=v; S.menu=null; break;
     case 'setperm': S.perm=v; S.menu=null; break;
     case 'setproj': S.proj=v||null; S.menu=null; if (touch()) S.convo=null; break;
     case 'clearproj': S.proj=null; S.menu=null; break;
@@ -1266,6 +1299,23 @@ document.addEventListener('click', e => {
   render();
 });
 document.addEventListener('input', e => {
+  if (e.target.id==='modelSearch'){
+    const query=e.target.value.trim().toLowerCase();
+    document.querySelectorAll('[data-a="setmodel"]').forEach(row=>{
+      row.style.display=row.textContent.toLowerCase().includes(query)?'':'none';
+    });
+    document.querySelectorAll('.menu .mh').forEach(h=>h.style.display=query?'none':'');
+    return;
+  }
+  if (e.target.id==='depth'){
+    // Keep the range mounted during pointer capture and keyboard repeats.
+    S.think=thinkOpts()[Number(e.target.value)];
+    const label=THINK[S.think].l;
+    e.target.setAttribute('aria-valuetext',label);
+    document.querySelector('.picker .depth').textContent=label;
+    document.querySelectorAll('.depthLabels button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.v===S.think));
+    return;
+  }
   if (e.target.id==='ta'){
     const before = S.draft; S.draft = e.target.value;
     if (S.draft.endsWith('@') && !before.endsWith('@')){ S.menu='at'; S.mpos = touch()?null:place(e.target); render(); return; }
@@ -1275,6 +1325,7 @@ document.addEventListener('input', e => {
   if (e.target.id==='keyin'){ const k = e.target.dataset.k; S[k==='ob'?'ob':'add'].key = e.target.value; if (e.target.value.length===4 || e.target.value.length===3) render(); }
 });
 document.addEventListener('keydown', e => {
+  if (e.key==='Escape' && S.menu==='model' && thinkOpts().length>1){ S.menu='think'; render(); return; }
   if (e.key==='Escape'){ if (S.menu) S.menu=null; else if (S.modal) S.modal=null; else if (S.panel) S.panel=null; render(); return; }
   if (e.target.id==='ta' && e.key==='Enter' && !e.shiftKey && !e.isComposing){ e.preventDefault(); send(); return; }
   if (e.key==='Tab' && e.shiftKey){ const c = S.convo && convo(S.convo); if (S.proj || c?.kind==='work'){ e.preventDefault(); S.perm = PERM_ORDER[(PERM_ORDER.indexOf(S.perm)+1)%4]; render(); } }
@@ -1291,6 +1342,23 @@ function render(){
   const nta = document.getElementById('ta'); if (nta){ if (focused){ nta.focus(); nta.setSelectionRange(nta.value.length, nta.value.length); } }
   const nk = document.getElementById('keyin'); if (nk && kf){ nk.focus(); nk.setSelectionRange(nk.value.length, nk.value.length); }
   fit();
+  if (!touch() && ['model','think'].includes(S.menu)){
+    // Both layers stay anchored to the composer, even after a model change.
+    const anchor=document.querySelector('.picker'), menu=document.querySelector('#app .menu');
+    if(anchor && menu){
+      const pos=place(anchor);
+      menu.style.cssText='width:'+(S.menu==='model'?280:268)+'px;overflow:auto';
+      const app=document.getElementById('app');
+      const edge=pos.right??Math.max(8,app.offsetWidth-pos.x-anchor.offsetWidth);
+      menu.style.right=Math.min(edge,app.offsetWidth-menu.offsetWidth-8)+'px';
+      const bottom=!!S.convo;
+      const box=anchor.getBoundingClientRect(), bounds=app.getBoundingClientRect();
+      const scale=bounds.width/app.offsetWidth;
+      const offset=(bottom?bounds.bottom-box.top:box.bottom-bounds.top)/scale+6;
+      menu.style[bottom?'bottom':'top']=offset+'px';
+      menu.style.maxHeight=(app.offsetHeight-offset-10)+'px';
+    }
+  }
 }
 function fit(){
   const st = document.getElementById('stage'), f = document.getElementById('fit');

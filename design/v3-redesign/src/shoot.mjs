@@ -80,15 +80,21 @@ try {
 
     // 5) chat from home + thinking menu + model menu
     await go('home');
-    await click('[data-a="menu"][data-v="think"]'); await sleep(150);
-    await click('[data-a="setthink"][data-v="deep"]'); await sleep(150);
-    expect('think: chip shows 深度思考', (await text()).includes('深度思考'));
-    await click('[data-a="menu"][data-v="model"]'); await sleep(150);
-    await click('[data-a="setmodel"][data-v="qwen"]'); await sleep(150);
-    expect('think: chip hidden for model without thinking', !(await evaluate('!!document.querySelector(\'[data-v="think"]\')')));
-    await click('[data-a="menu"][data-v="model"]'); await sleep(150);
-    await click('[data-a="setmodel"][data-v="ds"]'); await sleep(150);
-    expect('think: DeepSeek falls back to supported level', (await text()).includes('思考') && !(await text()).includes('深度思考'));
+    await click('.picker');
+    expect('one composer picker', await evaluate(`document.querySelectorAll('.composer .picker').length===1 && !document.querySelector('.tbar [data-v="model"]')`));
+    await evaluate(`(()=>{const r=document.querySelector('#depth'); r.value=2; r.dispatchEvent(new Event('input',{bubbles:true}));return true})()`);
+    expect('slider updates composer', await evaluate(`document.querySelector('.depth').textContent==='深度思考'`));
+    await click('.chooseModel');
+    await click('[data-a="setmodel"][data-v="qwen"]');
+    await click('.picker');
+    expect('no slider for unsupported model', await evaluate(`!document.querySelector('#depth') && !!document.querySelector('[data-a="setmodel"]')`));
+    await click('[data-a="setmodel"][data-v="ds"]');
+    expect('DeepSeek fallback', await evaluate(`thinkNow()==='think' && document.querySelector('#depth').max==='1'`));
+    await click('.chooseModel');
+    await click('[data-a="setmodel"][data-v="gpt"]');
+    expect('restore previous preference', await evaluate(`thinkNow()==='deep'`));
+    await click('[data-a="setthink"][data-v="fast"]');
+    expect('tap selects fast', await evaluate(`thinkNow()==='fast' && !S.menu`));
     await evaluate('S.draft="解释一下 0-RTT"; render(); true');
     await click('[data-a="send"]'); await sleep(1900);
     expect('chat: reply rendered', (await text()).includes('示例回复'));
