@@ -75,11 +75,11 @@ const MARK = {
 };
 const mark = (k, s='') => { const m = MARK[k]||MARK.custom; return `<span class="mark ${s}" style="background:${m.c}">${m.l}</span>`; };
 
-// think: which intents the model supports. 3 intents map to Harness slots: 快速=off(low if off unsupported), 思考=medium, 深度思考=high
+// Illustrative capability sets for the offline picker.
 const MODELS = [
-  {id:'sonnet', g:'cloud', p:'anthropic', name:'Claude Sonnet 5.5', think:['fast','think','deep']},
-  {id:'gpt', g:'cloud', p:'openai', name:'GPT-5.2', think:['fast','think','deep']},
-  {id:'gemini', g:'cloud', p:'google', name:'Gemini 3 Pro', think:['think','deep']},
+  {id:'sonnet', g:'cloud', p:'anthropic', name:'Claude Sonnet 5.5', vision:true, think:['fast','think','deep','extra','max']},
+  {id:'gpt', g:'cloud', p:'openai', name:'GPT-5.2', vision:true, think:['fast','think','deep']},
+  {id:'gemini', g:'cloud', p:'google', name:'Gemini 3 Pro', vision:true, think:['fast','think','deep']},
   {id:'ds', g:'cloud', p:'deepseek', name:'DeepSeek V4', think:['fast','think']},
   {id:'my-gpt', g:'mine', p:'openai', name:'GPT-5.2 mini', think:['fast','think','deep']},
   {id:'qwen', g:'mine', p:'ollama', name:'Qwen3 32B', think:[] , local:true},
@@ -87,9 +87,11 @@ const MODELS = [
   {id:'claude', g:'agent', p:'claude', name:'Claude Code', think:['fast','think','deep']},
 ];
 const THINK = {
-  fast:{l:'快速', i:'fast'},
-  think:{l:'思考', i:'think'},
-  deep:{l:'深度思考', i:'deep'},
+  fast:{l:'轻度', hint:'最快，适合简单问题'},
+  think:{l:'中等', hint:'速度与深度均衡'},
+  deep:{l:'高', hint:'思考更充分，适合复杂问题'},
+  extra:{l:'超高', hint:'深入推理，更慢，消耗更多积分'},
+  max:{l:'极致', hint:'最大推理深度，最慢，消耗最多积分'},
 };
 // Harness permission modes: default / acceptEdits / plan / bypassPermissions
 const PERM = {

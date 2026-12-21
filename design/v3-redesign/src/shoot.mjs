@@ -82,8 +82,8 @@ try {
     await go('home');
     await click('.picker');
     expect('one composer picker', await evaluate(`document.querySelectorAll('.composer .picker').length===1 && !document.querySelector('.tbar [data-v="model"]')`));
-    await evaluate(`(()=>{const r=document.querySelector('#depth'); r.value=2; r.dispatchEvent(new Event('input',{bubbles:true}));return true})()`);
-    expect('slider updates composer', await evaluate(`document.querySelector('.depth').textContent==='深度思考'`));
+    await evaluate(`(()=>{const r=document.querySelector('#depth'); r.value=4; r.dispatchEvent(new Event('input',{bubbles:true}));return true})()`);
+    expect('slider updates composer', await evaluate(`document.querySelector('.depth').textContent==='极致'`));
     await click('.chooseModel');
     await click('[data-a="setmodel"][data-v="qwen"]');
     await click('.picker');
@@ -92,9 +92,14 @@ try {
     expect('DeepSeek fallback', await evaluate(`thinkNow()==='think' && document.querySelector('#depth').max==='1'`));
     await click('.chooseModel');
     await click('[data-a="setmodel"][data-v="gpt"]');
-    expect('restore previous preference', await evaluate(`thinkNow()==='deep'`));
-    await click('[data-a="setthink"][data-v="fast"]');
-    expect('tap selects fast', await evaluate(`thinkNow()==='fast' && !S.menu`));
+    expect('clamp to highest supported depth', await evaluate(`thinkNow()==='deep' && S.think==='max'`));
+    expect('maximum uses violet', await evaluate(`document.querySelector('.depthBox').dataset.end==='true'`));
+    await click('.resetDepth');
+    expect('reset stays open', await evaluate(`thinkNow()==='think' && S.menu==='think' && document.querySelector('.depth').textContent==='中等'`));
+    await click('.chooseModel');
+    await click('.modelHead button');
+    expect('back to depth', await evaluate(`S.menu==='think' && !!document.querySelector('#depth')`));
+    await click('.scrimc');
     await evaluate('S.draft="解释一下 0-RTT"; render(); true');
     await click('[data-a="send"]'); await sleep(1900);
     expect('chat: reply rendered', (await text()).includes('示例回复'));

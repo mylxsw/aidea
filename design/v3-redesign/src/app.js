@@ -27,7 +27,11 @@ const convo = id => S.extra.find(c=>c.id===id) || CONVOS.find(c=>c.id===id);
 const allConvos = () => [...S.extra, ...CONVOS];
 const touch = () => S.device==='phone';
 const thinkOpts = () => (model()?.think)||[];
-const thinkNow = () => { const o = thinkOpts(); return o.includes(S.think) ? S.think : (o.includes('think') ? 'think' : o[0]); };
+const thinkNow = () => {
+  const opts=thinkOpts(), order=Object.keys(THINK);
+  return opts.reduce((best,k)=>!best || Math.abs(order.indexOf(k)-order.indexOf(S.think)) <
+    Math.abs(order.indexOf(best)-order.indexOf(S.think)) ? k : best, null);
+};
 
 /* ================= work flow engine ================= */
 function buildEvents(perm, agent){
@@ -88,20 +92,41 @@ function statusIcon(id){
   if (st==='run') return `<span class="st"><span class="spin"></span></span>`;
   return '';
 }
+function providerIcon(m){
+  if(m.p==='anthropic')return `<svg width="16" height="16" viewBox="0 0 20 20" aria-hidden="true">${Array.from({length:14},(_,i)=>`<path transform="rotate(${i*360/14} 10 10)" d="M10 1v6" stroke="#db7958" stroke-width="2" stroke-linecap="round"/>`).join('')}</svg>`;
+  if(m.p==='google')return '<span class="gem">✦</span>';
+  return mark(m.p,'s');
+}
 function modelPill(){
   const m=model(), level=thinkOpts().length>1 ? thinkNow() : null;
   const name=m?.name||'选择模型';
   return `<button class="chip picker" data-a="menu" data-v="${level?'think':'model'}" aria-haspopup="dialog" aria-expanded="${['model','think'].includes(S.menu)}" title="${name}">
-    <b>${esc(touch()?name.replace(/^Claude Sonnet /,'Sonnet '):name)}</b>
-    ${level?`<span class="depth">${THINK[level].l}</span>`:''}${ic('down','xs')}</button>`;
+    ${m?providerIcon(m):''}<b>${esc(touch()?name.replace(/^Claude Sonnet /,'Sonnet '):name)}</b>
+    ${level?`<span class="depth" data-end="${level===thinkOpts().at(-1)}">${THINK[level].l}</span>`:''}</button>`;
 }
 function depthMenu(){
-  const m=model(), opts=thinkOpts(), current=thinkNow();
-  return `<button class="mi chooseModel" data-a="menu" data-v="model">${mark(m.p,'s')}<span class="t">${esc(m.name)}</span>${ic('right','xs')}</button>
-    <div class="depthBox">
-      <input type="range" id="depth" min="0" max="${opts.length-1}" step="1" value="${opts.indexOf(current)}" aria-label="思考深度" aria-valuetext="${THINK[current].l}">
-      <div class="depthLabels">${opts.map(k=>`<button data-a="setthink" data-v="${k}" aria-pressed="${current===k}">${THINK[k].l}</button>`).join('')}</div>
-    </div>`;
+  const m=model(), opts=thinkOpts(), current=thinkNow(), i=opts.indexOf(current);
+  const ticks=opts.map((_,n)=>`<i style="left:${100*n/(opts.length-1)}%"></i>`).join('');
+  return `<div class="depthBox" data-end="${i===opts.length-1}">
+    <output for="depth">${THINK[current].l}</output>
+    <button class="chooseModel" data-a="menu" data-v="model">${providerIcon(m)}${esc(m.name)}${ic('right','xs')}</button>
+    <button class="resetDepth" data-a="resetDepth" title="恢复默认深度" aria-label="恢复默认深度">${ic('retry','s')}</button>
+    <div class="rail" style="--progress:${i/(opts.length-1)}">
+      <div class="ticks">${ticks}</div><div class="trail"></div><div class="thumb"></div>
+      <input type="range" id="depth" min="0" max="${opts.length-1}" step="1" value="${i}" aria-label="思考深度" aria-valuetext="${THINK[current].l}">
+    </div>
+    <div class="explain">${THINK[current].hint}</div></div>`;
+}
+function updateDepth(index){
+  const opts=thinkOpts(), box=document.querySelector('.depthBox'), input=box.querySelector('input');
+  S.think=opts[index];
+  const {l,hint}=THINK[S.think], badge=document.querySelector('.picker .depth');
+  box.dataset.end=badge.dataset.end=String(index===opts.length-1);
+  box.querySelector('.rail').style.setProperty('--progress',index/(opts.length-1));
+  box.querySelector('output').textContent=badge.textContent=l;
+  box.querySelector('.explain').textContent=hint;
+  input.value=index;
+  input.setAttribute('aria-valuetext',l);
 }
 function composer(opts={}){
   const running = opts.running, inConvo = !!opts.convo;
@@ -303,14 +328,16 @@ function menuItems(name){
   const T = touch();
   switch(name){
     case 'model': {
-      const cur = S.model; const row = m => `<button class="mi chooseModel" data-a="setmodel" data-v="${m.id}">${mark(m.p,'s')}<span class="t">${m.name}</span>${m.local?'<span class="sub">本机</span>':''}${m.id===cur?`<span class="ck">${ic('check','s')}</span>`:''}</button>`;
-      let h = T ? '' : `<div class="msearch">${ic('search','s')}<input id="modelSearch" placeholder="搜索模型" aria-label="搜索模型"></div>`;
-      h += `<div class="mh">AIdea</div>`;
+      const row = m => `<button class="mi modelRow" data-a="setmodel" data-v="${m.id}" aria-pressed="${m.id===S.model}">
+        <span class="selected">${m.id===S.model?ic('check','xs'):''}</span>${providerIcon(m)}<span class="t">${m.name}</span>
+        ${m.vision?'<small>视觉</small>':m.local?'<small>本机</small>':''}</button>`;
+      let h = `<div class="modelHead">${thinkOpts().length>1?`<button data-a="menu" data-v="think">${ic('left','xs')} 选择模型</button>`:'选择模型'}
+        <input id="modelSearch" placeholder="搜索" aria-label="搜索模型"></div><div class="modelRows"><div class="mh">AIdea</div>`;
       h += S.loggedIn ? MODELS.filter(m=>m.g==='cloud').map(row).join('') : `<div class="mi" data-a="modal" data-v="login">${mark('aidea','s')}<span class="t">登录后使用云端模型</span>${ic('right','xs')}</div>`;
       h += `<div class="mh">我的模型</div>`;
       h += S.hasMine ? MODELS.filter(m=>m.g==='mine').map(row).join('') : `<div class="mi" data-a="modal" data-v="addmodel">${ic('plus','s')}<span class="t">添加模型</span></div>`;
       h += `<div class="mh">本机 Agent</div>` + MODELS.filter(m=>m.g==='agent').map(row).join('');
-      h += `<div class="msep"></div><div class="mi" data-a="settings" data-v="models">${ic('gear','s')}<span class="t">管理模型</span></div>`;
+      h += `</div><div class="msep"></div><div class="mi" data-a="settings" data-v="models">${ic('gear','s')}<span class="t">管理模型</span></div>`;
       return h;
     }
     case 'think': return depthMenu();
@@ -337,7 +364,7 @@ function menuItems(name){
     }
     case 'user': return (S.loggedIn?`<div class="mi" data-a="settings" data-v="account">${ic('user','s')}<span class="t">账户</span></div>`:`<div class="mi" data-a="modal" data-v="login">${ic('user','s')}<span class="t">登录</span></div>`) +
       `<div class="mi" data-a="settings" data-v="general">${ic('gear','s')}<span class="t">设置</span><span class="kbd">⌘,</span></div>` + (S.loggedIn?`<div class="msep"></div><div class="mi" data-a="logout">${ic('logout','s')}<span class="t">退出登录</span></div>`:'');
-    case 'msgmore': return `<div class="mi">${ic('copy','s')}<span class="t">复制</span></div><div class="mi" data-a="toast" data-v="Claude Sonnet 5.5 · 思考 · 1.2k tokens · 3 智慧果">${ic('list','s')}<span class="t">用量</span></div>`;
+    case 'msgmore': return `<div class="mi">${ic('copy','s')}<span class="t">复制</span></div><div class="mi" data-a="toast" data-v="${esc(model()?.name||'')} · ${THINK[thinkNow()]?.l||'默认'} · 1.2k tokens · 3 智慧果">${ic('list','s')}<span class="t">用量</span></div>`;
     case 'convmore': return `<div class="mi">${ic('pencil','s')}<span class="t">重命名</span></div>${convo(S.convo)?.kind==='work'?`<div class="mi">${ic('folder','s')}<span class="t">在访达中显示</span></div>`:''}<div class="msep"></div><div class="mi" style="color:var(--critical)">${ic('trash','s')}<span class="t">删除</span></div>`;
   }
   return '';
@@ -345,13 +372,13 @@ function menuItems(name){
 function renderMenu(){
   if (!S.menu) return '';
   if (touch()){
-    const title = {model:'模型',think:'',perm:'权限',plus:'',project:'项目',at:'',allow:'',user:''}[S.menu]||'';
+    const title = {model:'',think:'',perm:'权限',plus:'',project:'项目',at:'',allow:'',user:''}[S.menu]||'';
     return `<div class="pscrim" data-a="close"></div><div class="psheet fade"><div class="grab"></div>${title?`<h2>${title}</h2>`:''}<div class="menu" style="position:static;padding:0">${menuItems(S.menu)}</div></div>`;
   }
   const p = S.mpos||{x:20,y:20};
   const pos = (p.right!=null?`right:${p.right}px;`:`left:${p.x}px;`) + (p.bottom!=null?`bottom:${p.bottom}px;`:`top:${p.y}px;`);
   const w = {model:280, think:268, perm:250, project:270, plus:240}[S.menu]||220;
-  return `<div class="scrimc" data-a="close"></div><div class="menu glass-thick fade" style="${pos};width:${w}px;max-height:520px;overflow:auto">${menuItems(S.menu)}</div>`;
+  return `<div class="scrimc" data-a="close"></div><div class="menu glass-thick fade" data-panel="${S.menu}" style="${pos};width:${w}px;max-height:520px;overflow:auto">${menuItems(S.menu)}</div>`;
 }
 
 /* ================= modals ================= */
@@ -424,7 +451,7 @@ function settingsBody(){
       <div class="glabel">我的模型<button class="btn sm ghost" data-a="modal" data-v="addmodel">${ic('plus','xs')}添加</button></div>
       <div class="group">${S.hasMine?`<div class="gr">${mark('openai')}<span class="t">OpenAI<small>GPT-5.2 mini</small></span>${tog(true,'tog')}</div><div class="gr">${mark('ollama')}<span class="t">Ollama<small>本机 · Qwen3 32B</small></span>${tog(true,'tog')}</div>`:`<div class="gr"><span class="t" style="color:var(--label3)">无</span></div>`}</div>
       <div class="glabel">本机 Agent</div><div class="group"><div class="gr">${mark('codex')}<span class="t">Codex<small>0.9.2</small></span>${tog(true,'tog')}</div><div class="gr">${mark('claude')}<span class="t">Claude Code<small>2.3.1</small></span>${tog(true,'tog')}</div><div class="gr" style="color:var(--label3)">${mark('custom')}<span class="t">Gemini CLI<small>未安装</small></span></div></div>
-      <div class="glabel">默认</div><div class="group"><div class="gr"><span class="t">新对话</span><span class="v">Claude Sonnet 5.5</span>${ic('down','xs')}</div><div class="gr"><span class="t">思考</span><div class="seg2">${['fast','think','deep'].map(k=>`<button data-a="setthink" data-v="${k}" class="${S.think===k?'on':''}">${THINK[k].l}</button>`).join('')}</div></div></div>`;
+      <div class="glabel">默认</div><div class="group"><div class="gr"><span class="t">新对话</span><span class="v">Claude Sonnet 5.5</span>${ic('down','xs')}</div><div class="gr"><span class="t">思考</span><div class="seg2">${thinkOpts().map(k=>`<button data-a="setthink" data-v="${k}" class="${thinkNow()===k?'on':''}">${THINK[k].l}</button>`).join('')}</div></div></div>`;
     case 'perm': return `<h2>权限</h2>
       <div class="glabel">项目中默认</div><div class="group">${PERM_ORDER.map(k=>`<div class="gr" data-a="setperm" data-v="${k}" style="cursor:pointer">${ic(PERM[k].i,'s')}<span class="t">${PERM[k].l}<small>${PERM[k].d}</small></span>${S.perm===k?`<span style="color:var(--accent)">${ic('check','s')}</span>`:''}</div>`).join('')}</div>
       <div class="group"><div class="gr"><span class="t">沙盒<small>命令只能写入项目文件夹</small></span>${tog(S.sandbox,'flip','sandbox')}</div></div>
@@ -659,6 +686,7 @@ document.addEventListener('click', e => {
       S.model=v;
       S.menu=thinkOpts().length>1?'think':null;
       break;
+    case 'resetDepth': updateDepth(Math.max(0,thinkOpts().indexOf('think'))); return;
     case 'setthink': S.think=v; S.menu=null; break;
     case 'setperm': S.perm=v; S.menu=null; break;
     case 'setproj': S.proj=v||null; S.menu=null; if (touch()) S.convo=null; break;
@@ -723,12 +751,7 @@ document.addEventListener('input', e => {
     return;
   }
   if (e.target.id==='depth'){
-    // Keep the range mounted during pointer capture and keyboard repeats.
-    S.think=thinkOpts()[Number(e.target.value)];
-    const label=THINK[S.think].l;
-    e.target.setAttribute('aria-valuetext',label);
-    document.querySelector('.picker .depth').textContent=label;
-    document.querySelectorAll('.depthLabels button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.v===S.think));
+    updateDepth(Number(e.target.value));
     return;
   }
   if (e.target.id==='ta'){
@@ -765,12 +788,12 @@ function render(){
       menu.style.cssText='width:'+(S.menu==='model'?280:268)+'px;overflow:auto';
       const app=document.getElementById('app');
       const edge=pos.right??Math.max(8,app.offsetWidth-pos.x-anchor.offsetWidth);
-      menu.style.right=Math.min(edge,app.offsetWidth-menu.offsetWidth-8)+'px';
-      const bottom=!!S.convo;
+      const gap=S.menu==='think'?(menu.offsetWidth-anchor.offsetWidth)/2:0;
+      menu.style.right=Math.max(8,Math.min(edge-gap,app.offsetWidth-menu.offsetWidth-8))+'px';
       const box=anchor.getBoundingClientRect(), bounds=app.getBoundingClientRect();
       const scale=bounds.width/app.offsetWidth;
-      const offset=(bottom?bounds.bottom-box.top:box.bottom-bounds.top)/scale+6;
-      menu.style[bottom?'bottom':'top']=offset+'px';
+      const offset=(bounds.bottom-box.top)/scale+8;
+      menu.style.bottom=offset+'px';
       menu.style.maxHeight=(app.offsetHeight-offset-10)+'px';
     }
   }
