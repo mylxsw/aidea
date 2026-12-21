@@ -1231,6 +1231,112 @@ textarea.inp.ta{height:auto;min-height:60px;padding:8px 12px;border-radius:12px;
 #pairError{min-height:24px;color:var(--accent);font-size:13px}
 .app.touch :is(.effort button,.brainPanel .mrow,.context button,.pair button){min-height:44px}
 .app button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+
+
+/* 扫码配对 */
+.pairqr{display:flex;align-items:center;gap:14px;padding:12px 14px}
+.pairqr .qr{width:96px;height:96px;padding:6px;border-radius:12px;background:#fff;flex:none;margin:0}
+.pairqr .qr svg{width:100%;height:100%;display:block}
+.pairqr .k{display:flex;flex-direction:column;gap:3px}
+.pairqr .k span{font-size:12px;color:var(--label2)}
+.scanv{text-align:center;padding:8px 4px 4px}
+.scanv p{color:var(--label2);margin:12px 0 14px}
+.vf{position:relative;width:210px;height:210px;margin:0 auto;border-radius:22px;background:radial-gradient(circle at 50% 40%,#3a3a3c,#111);overflow:hidden}
+.vf i{position:absolute;width:34px;height:34px;border:3px solid #fff;opacity:.9}
+.vf i:nth-child(1){left:22px;top:22px;border-right:0;border-bottom:0;border-radius:10px 0 0 0}
+.vf i:nth-child(2){right:22px;top:22px;border-left:0;border-bottom:0;border-radius:0 10px 0 0}
+.vf i:nth-child(3){left:22px;bottom:22px;border-right:0;border-top:0;border-radius:0 0 0 10px}
+.vf i:nth-child(4){right:22px;bottom:22px;border-left:0;border-top:0;border-radius:0 0 10px 0}
+.vf .ln{position:absolute;left:30px;right:30px;height:2px;background:var(--accent);box-shadow:0 0 12px var(--accent);animation:scanln 2s ease-in-out infinite alternate}
+@keyframes scanln{from{top:34px}to{top:174px}}
+/* 锁屏实时活动 */
+.lockscr{position:absolute;inset:0;background:linear-gradient(160deg,#f3b58c 0%,#c98bb4 48%,#5b5fa8 100%);color:#fff;display:flex;flex-direction:column;align-items:center}
+.lockscr .statusbar{color:#fff}
+.lockscr .island.la{display:flex;align-items:center;justify-content:space-between;width:210px;margin-left:-105px;padding:0 12px 0 6px;color:#fff;font-size:12.5px;font-weight:600;transition:width .3s}
+.lockscr .island.la .appicon{width:24px;height:24px;border-radius:7px;overflow:hidden;background:#fff;display:flex}
+.lockscr .island.la .appicon img{width:100%;height:100%}
+.lockscr .island.la.ask .il{color:#ff9f5a}
+.lockscr .island.la.done .il{color:#5bd37b}
+.lk-d{margin-top:84px;font-size:19px;font-weight:600;opacity:.92}
+.lk-t{font-size:92px;font-weight:700;line-height:1;letter-spacing:-2px;margin-top:2px}
+.la-card{width:calc(100% - 28px);margin-top:auto;border-radius:24px;padding:14px 16px 14px;color:var(--label);background:color-mix(in srgb,var(--card) 78%,transparent)}
+.la-h{display:flex;align-items:center;gap:9px}
+.la-h .appicon{width:26px;height:26px;border-radius:7px;overflow:hidden;display:flex;flex:none}
+.la-h .appicon img{width:100%;height:100%}
+.la-h b{flex:1;min-width:0;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.la-m{font-size:12.5px;color:var(--label2);display:flex}
+.la-l{margin:8px 0 8px;font-size:14px;color:var(--label2);cursor:pointer}
+.la-l .warn{color:var(--accent);font-weight:600}
+.la-card .prog,.notif .prog{height:4px;border-radius:2px;background:var(--fill);overflow:hidden}
+.la-card .prog i,.notif .prog i{display:block;height:100%;background:var(--accent);border-radius:2px;transition:width .4s}
+.la-card .acts,.notif .acts{display:flex;gap:8px;margin-top:12px}
+.la-card .acts .btn,.notif .acts .btn{flex:1;min-height:44px}
+.lk-f{display:flex;align-items:center;gap:6px;margin:16px 0 22px;font-size:13px;opacity:.85}
+.lk-bar{position:absolute;bottom:8px;left:50%;width:134px;height:5px;margin-left:-67px;border-radius:3px;background:#fff;cursor:pointer}
+.notif{position:absolute;top:14px;right:14px;width:340px;border-radius:18px;padding:12px 14px;z-index:60;box-shadow:0 12px 40px #0003}
+.notif .acts .btn{min-height:32px}
+.desk .notif{top:64px}
+/* 权限 / 允许 ▾ / 补充说明 */
+.cpill.perm.full{color:var(--caution);background:color-mix(in srgb,var(--caution) 12%,transparent)}
+.menu .caution{color:var(--caution)}
+.menu code{font:11.5px ui-monospace,Menlo,monospace;background:var(--fill2);border-radius:5px;padding:0 4px}
+.split{display:inline-flex;gap:1px}
+.split .btn:first-child{border-radius:999px 4px 4px 999px;padding-right:12px}
+.split .btn.more{border-radius:4px 999px 999px 4px;padding:0 9px;min-width:0}
+.steer{display:flex;align-items:center;gap:8px;margin:2px 14px 10px 44px;padding:7px 10px;border-radius:10px;background:var(--fill2);font-size:13px}
+.steer svg{color:var(--label3);flex:none}
+.steer span{flex:1;min-width:0}
+.steer em{font-style:normal;font-size:11.5px;color:var(--label3);flex:none}
+.composer .crow .sendb+.sendb{margin-left:6px}
+/* 模型与思考（参照用户认可的参考稿）：深度滑杆 + 模型列表 */
+.brain[data-end=true] strong{color:var(--violet,#7741c6)}
+.dark .brain[data-end=true] strong{color:#cca3ff}
+.depthBox{text-align:center;position:relative;padding:12px 14px 13px;--tone:#2366cb}
+.dark .depthBox{--tone:#9ecaff}
+.depthBox[data-end=true]{--tone:#7741c6}
+.dark .depthBox[data-end=true]{--tone:#cca3ff}
+.depthBox output{display:block;color:var(--tone);font-size:15px;font-weight:650;line-height:20px}
+.chooseModel{display:inline-flex;align-items:center;gap:5px;height:24px;font-size:13px;color:var(--label2);border-radius:8px;padding:0 6px;max-width:220px}
+.chooseModel span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chooseModel:hover{background:var(--fill2);color:var(--label)}
+.chooseModel .bi{width:16px;height:16px}
+.resetDepth{position:absolute;right:8px;top:14px;transform:scaleX(-1)}
+.explain{font-size:12px;color:var(--label2);margin-top:9px}
+.rail{height:26px;border-radius:20px;background:var(--fill);position:relative;margin-top:10px;isolation:isolate}
+.dark .rail{background:#424245}
+.ticks{position:absolute;inset:0 13px}
+.ticks i{position:absolute;top:50%;transform:translate(-50%,-50%);width:4px;height:4px;border-radius:50%;background:var(--label3)}
+.trail{position:absolute;inset:0 auto 0 0;width:calc(26px + (100% - 26px)*var(--progress));border-radius:inherit;overflow:hidden;background:linear-gradient(175deg,#85aaff,#225de1 80%);box-shadow:inset 0 1px 2px #fff9}
+[data-end=true] .trail{background:linear-gradient(165deg,#94adff,#9255ff 75%,#7332dd)}
+.trail:after{content:'';position:absolute;inset:0;background:radial-gradient(circle,#fffd 1px,transparent 1.6px) 3px 3px/37px 15px,radial-gradient(circle,#fff8 .7px,transparent 1.4px) 0 0/23px 19px;animation:drift 8s linear infinite}
+@keyframes drift{to{background-position:40px 3px,23px 0}}
+.dthumb{position:absolute;left:calc(3px + (100% - 26px)*var(--progress));top:3px;width:20px;height:20px;border-radius:50%;background:linear-gradient(#fff,#e9e9ee);box-shadow:0 2px 6px #0004}
+@media(prefers-reduced-motion:no-preference){.dthumb,.trail{transition:width .13s,left .13s}}
+@media(prefers-reduced-motion:reduce){.trail:after{animation:none}}
+#depth{position:absolute;inset:-6px 0;width:100%;height:38px;margin:0;appearance:none;-webkit-appearance:none;opacity:0;cursor:pointer;touch-action:pan-y}
+#depth::-webkit-slider-thumb{-webkit-appearance:none;width:26px;height:26px}
+.rail:focus-within:has(:focus-visible){outline:2px solid var(--tone);outline-offset:2px}
+.brainPanel.list{padding:6px}
+.mhead{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 4px 6px 8px;font-size:12.5px;color:var(--label2)}
+.mhead b{color:var(--label);font-size:13px}
+.mback{display:inline-flex;align-items:center;gap:3px;color:var(--label2);height:26px;border-radius:8px;padding:0 6px 0 2px}
+.mback:hover{background:var(--fill2);color:var(--label)}
+.mhead .fld{height:28px;max-width:120px;border-radius:9px;padding:0 8px;font-size:12.5px}
+.brainPanel.list .mrow{min-height:34px;padding:5px 8px;gap:8px;border-radius:9px}
+.brainPanel.list .mrow .ck{width:14px;color:var(--accent);display:flex;opacity:1}
+.brainPanel.list .mrow .bi{width:20px;height:20px}
+.brainPanel.list .mrow small{font-size:10.5px;border:.5px solid var(--sep);color:var(--label2);border-radius:10px;padding:0 6px;flex:none}
+.brainPanel.list .mrow.on{background:transparent}
+.brainPanel.list .mrow:hover{background:var(--fill2)}
+.brainPanel.list .mg{padding:8px 8px 3px}
+.brainPanel.list hr{border:0;border-top:.5px solid var(--sep);margin:4px 6px}
+.mfoot{display:flex;flex-direction:column}
+.mfoot button{display:flex;align-items:center;gap:8px;min-height:32px;padding:0 8px;border-radius:9px;color:var(--label);font-size:13px}
+.mfoot button:hover{background:var(--fill2)}
+.mfoot .kbd{margin-left:auto}
+.app.touch :is(.chooseModel,.resetDepth,.mfoot button,.mback){min-height:44px}
+.app.touch #depth{height:48px;inset:-11px 0}
+
 @media(prefers-reduced-motion:reduce){.app *{transition:none!important;animation-duration:1ms!important}}
 </style>
 </head>
@@ -1624,6 +1730,7 @@ const LAPTOP_MD=`按出差场景，我挑了 5 款 8000 元内的轻薄本，按
 | 华硕灵耀 14 Air | 1.20 kg | 14 小时 | 2×USB-C + HDMI | ¥5,999 |
 
 **首选 MacBook Air**：续航最长、价格在预算内。常接投影就选 **ThinkPad X1**，自带 HDMI 不用转接头。完整对比表已生成，可以切换成图表看。`;
+const ruleCmd=s=>s.confirm==='shell'?'python rename_photos.py':s.confirm==='write'?'新建文件':s.confirm==='job'?(s.t.includes('测试')?'flutter test':s.t.replace(/\s.*/,'')):s.tool;
 const CONF={
  job:{ok:'已允许本次操作',no:'未执行更改',live:'正在执行',hud:'已批准',note:'仅本次'},
  cal:{ok:'已写入 5 个日程到「家庭」日历',no:'没有写入日历',live:'正在写入 5 个日程',hud:'已批准，正在写入日历',note:'可在日历中随时删除'},
@@ -1747,7 +1854,7 @@ const FREEQ=[['DeepSeek V3.2',18,20],['Qwen3 Max',9,10],['Claude Haiku 5.5',3,5]
 /* =====================================================================
    State
    ===================================================================== */
-const S={work:false,permission:'按需确认',agent:'AIdea',remote:false,linked:false,dev:'mac',dark:false,rt:false,ori:'l',scene:'task',focus:false,zoom:'fit',win:'normal',
+const S={work:false,permission:'询问',agent:'AIdea',remote:false,linked:false,dev:'mac',dark:false,rt:false,ori:'l',scene:'task',focus:false,zoom:'fit',win:'normal',
   route:'chat',conv:'kyoto',side:true,drawer:false,artOpen:true,artId:'trip',artVer:1,artDay:-1,tripMax:1,
   sheet:null,menu:null,pop:null,
   model:'claude-sonnet',think:'中',defModel:'claude-sonnet',tools:{web:1,files:1,map:1,cal:1,mail:0,code:1},att:[],quote:'',draft:'',listening:false,
@@ -1760,6 +1867,9 @@ const S={work:false,permission:'按需确认',agent:'AIdea',remote:false,linked:
   keys:null,expFmt:'PDF',expBudget:true,pkg:1,paym:'wechat'};
 const freshUser=()=>({name:'林夏',phone:'138****2046',email:'linxia@example.com',wechat:false,balance:1280,id:'U-20831',invite:'AIDEA-7Q2K',invited:3});
 const freshKeys=()=>[{n:'笔记本脚本',k:'aid-demo-4f0c…7K2Q',c:'10/02',u:'今天'},{n:'快捷指令',k:'aid-demo-b81e…M3XD',c:'08/16',u:'11/08'}];
+const PERM={'询问':['shield','修改文件、运行命令前问你'],'自动编辑':['edit','直接改文件，运行命令前问你'],'仅规划':['book','只读，先给出计划'],'完全访问':['warn','不再询问，仍在沙盒内']};
+const freshRules=()=>[{c:'flutter test',w:'aidea-mobile'},{c:'git status',w:'aidea-mobile'}];
+S.rules=freshRules();
 S.user=freshUser();S.keys=freshKeys();S.ws=0;S.apvRemember=true;S.apvFold=true;S.wsOutside=false;S.tView='table';S.tMetric=0;
 const DEV=[['phone','iPhone'],['tablet','iPad'],['mac','macOS'],['win','Windows']];
 const isTouch=()=>S.dev==='phone'||S.dev==='tablet';
@@ -1816,8 +1926,23 @@ function fit(){
    ===================================================================== */
 const sideShown=()=>!isPhone()&&S.side&&S.route!=='auth';
 const safeL=()=>{if(isPhone()||!S.side||portrait()) return 0;return S.dev==='tablet'?272:252};
+function liveCard(){
+  const st=S.lockSt||'ask',t=TASKS.bud;
+  const line=st==='ask'?'<span class="warn">等你确认</span> · 发送邮件给王敏':st==='run'?'正在发送…':st==='no'?'已拒绝 · 没有发送邮件':'已完成 · 已发送给王敏';
+  const acts=st==='ask'?`<div class="acts"><button class="btn" data-act="liveno">拒绝</button><button class="btn pri" data-act="liveok">允许</button></div>`:'';
+  return `<div class="la-h"><span class="appicon"><img src="${IMG.aidea}" alt=""></span><b>${esc(t.title)}</b><span class="la-m">${st==='ask'?'5/6':st==='run'?spinSvg(14):ic(st==='no'?'x':'check','s')}</span></div>
+    <div class="la-l" data-act="liveopen" role="button" tabindex="0">${line}</div><div class="prog"><i style="width:${st==='ask'?80:st==='run'?92:100}%"></i></div>${acts}`;
+}
+function lockView(){
+  const st=S.lockSt||'ask';
+  return `<div class="lockscr"><div class="statusbar"><span></span><div class="island la ${st}"><span class="appicon"><img src="${IMG.aidea}" alt=""></span><span class="il">${st==='ask'?'等你确认':st==='run'?'发送中':st==='no'?'已拒绝':'已完成'}</span></div><div class="r"><span class="sig"><i style="height:4px"></i><i style="height:6px"></i><i style="height:8px"></i><i style="height:11px"></i></span><div class="bat"></div></div></div>
+    <div class="lk-d">11月13日 星期五</div><div class="lk-t">9:41</div>
+    <div class="la-card glass">${liveCard()}</div>
+    <div class="lk-f">${ic('lock','s')}<span>上滑打开</span></div><div class="lk-bar" data-act="liveopen"></div></div>`;
+}
 function appInner(){
   const phone=isPhone();let h='';
+  if(S.lock&&phone) return lockView();
   if(S.route==='auth'){h+=authView()}
   else{
     h+=`<div class="content" id="content" style="--safeL:${safeL()}px">${routeContent()}</div>`;
@@ -1829,6 +1954,7 @@ function appInner(){
     }
   }
   if(S.dev==='win') h+=`<div class="wincap"><button data-shell="min" title="最小化">${ic('min','s')}</button><button data-shell="max" title="${S.win==='max'?'还原':'最大化'}">${ic('max','xs')}</button><button class="x" data-shell="close" title="关闭">${ic('x','s')}</button></div>`;
+  if(S.lock&&!phone) h+=`<div class="notif glass-thick">${liveCard()}</div>`;
   if(!isDesk()) h+=`<div class="statusbar"><span>9:41</span><div class="island"></div><div class="r"><span class="sig"><i style="height:4px"></i><i style="height:6px"></i><i style="height:8px"></i><i style="height:11px"></i></span><div class="bat"></div></div></div>`;
   h+=`<div class="selbar glass" id="selbar"></div><div class="scrim" id="scrim" data-act="scrimclose"></div><div class="sheet glass-thick" id="sheet"></div>
       <div class="menu glass-thick" id="menu"></div><div class="pop glass-thick" id="pop"></div><div class="hud glass" id="hud"></div>
@@ -1881,10 +2007,12 @@ function navList(){
 }
 
 /* ---------- Toolbar (iPad / Mac / PC) ---------- */
-const levelName=v=>({'关闭':'即时','最少':'极低','低':'轻量','中':'标准','高':'深入','开启':'思考'}[v]||v);
+const THINKL={'关闭':['不思考','直接回答，最快'],'最少':['极低','几乎不思考，最快'],'低':['轻度','略作思考，适合简单问题'],'自动':['自动','由模型判断是否需要思考'],'中':['中等','速度与深度均衡'],'开启':['思考','先思考再回答'],'高':['高','思考更充分，适合复杂问题'],'始终开启':['始终思考','这个模型总会先思考']};
+const levelName=v=>(THINKL[v]||[v])[0];
+const levelHint=v=>(THINKL[v]||['',''])[1];
 function modelBtn(){
   const m=curModel();
-  return `<button class="cpill brain" data-act="models" aria-label="模型与思考" aria-haspopup="dialog">
+  return `<button class="cpill brain" data-act="models" aria-label="模型与思考" aria-haspopup="dialog" data-end="${m.think.length>1&&S.think===m.think.at(-1)}">
     ${bi(m.prov.img)}<span>${esc(isPhone()?m.name.replace(/^Claude /,''):m.name)}</span>${m.think.length>1?'<strong>'+levelName(S.think)+'</strong>':''}${ic('chevD','xs')}</button>`;
 }
 function needsProject(){return remoteWork()&&(!S.linked||S.route==='new'&&!S.projectChosen)}
@@ -1893,7 +2021,7 @@ function workContext(){
   if(!S.work)return '';
   return `<div class="context">
     ${remoteWork()?`<button class="cpill" data-act="device">${ic('layers','s')}${S.linked?(needsProject()?'选择项目':'Mac mini · '+esc(curWs().n)):S.paired?'Mac mini · 重新连接':'选择电脑'}${ic('chevD','xs')}</button>`:''}
-    ${remoteWork()&&!S.linked?'':`<button class="cpill" data-act="execution">${ic('shield','s')}${S.agent==='AIdea'?'':S.agent+' · '}${S.permission}${ic('chevD','xs')}</button>`}
+    ${remoteWork()&&!S.linked?'':`<button class="cpill perm ${S.permission==='完全访问'?'full':''}" data-act="execution" aria-haspopup="menu" title="权限${isDesk()?' · ⇧⇥ 切换':''}">${ic((PERM[S.permission]||PERM['询问'])[0],'s')}${S.agent==='AIdea'?'':esc(S.agent)+' · '}${S.permission}${ic('chevD','xs')}</button>`}
   </div>`;
 }
 function choice(act,name,desc,on,icon='check'){
@@ -1901,22 +2029,28 @@ function choice(act,name,desc,on,icon='check'){
 }
 function executionPanel(){
   return '<div class="mg">权限</div>'+
-    [['仅规划','只查看，不修改'],['按需确认','写入前询问'],['自动执行','允许的操作直接执行']].map(([n,d])=>choice('permission',n,d,S.permission===n,'shield')).join('')+
+    Object.entries(PERM).map(([n,[i,d]])=>choice('permission',n,d,S.permission===n,i)).join('')+
     '<div class="mg">执行者</div>'+
     [['AIdea','使用当前模型'],['Codex','本机模型'],['Claude Code','本机模型']].map(([n,d])=>choice('delegate',n,d,S.agent===n,'code')).join('')+
     '';
 }
+function qrSvg(){let s='<svg viewBox="0 0 29 29" shape-rendering="crispEdges">';let seed=11;const r=()=>{seed=(seed*9301+49297)%233280;return seed/233280};
+  for(let y=0;y<29;y++)for(let x=0;x<29;x++){const f=(x<8&&y<8)||(x>20&&y<8)||(x<8&&y>20)||(x>10&&x<18&&y>10&&y<18);if(f)continue;if(r()>.52)s+=`<rect x="${x}" y="${y}" width="1" height="1" fill="#1d1d1f"/>`}
+  [[0,0],[21,0],[0,21]].forEach(([x,y])=>{s+=`<rect x="${x+.5}" y="${y+.5}" width="6" height="6" fill="none" stroke="#1d1d1f"/><rect x="${x+2}" y="${y+2}" width="3" height="3" fill="#1d1d1f"/>`});
+  return s+`<image href="${IMG.aidea}" x="11.2" y="11.2" width="6.6" height="6.6"/></svg>`}
+function relive(){if(isPhone()){const l=$('.lockscr',APP);if(l){const t=document.createElement('div');t.innerHTML=lockView();l.replaceWith(t.firstElementChild)}}else{const n=$('.notif',APP);if(n)n.innerHTML=liveCard()}}
 function remoteSettings(){
   return `<div class="secT">远程访问</div><div class="grp">
     ${isPhone()?srow(S.paired?'Mac mini':'添加电脑',S.paired?(S.linked?'在线':'未连接'):'','managePC'):
     `<div class="setrow"><div class="k"><b>允许手机连接</b></div>${sw(S.sharing,'sharePC')}</div>
-    ${S.sharing?srow('Tailscale','mac-mini')+srow('配对码','482 196')+srow('已配对',S.paired?'iPhone':'无'):''}`}
+    ${S.sharing?`<div class="pairqr"><div class="qr">${qrSvg()}</div><div class="k"><b>用手机扫码配对</b><span>iPhone · AIdea › 添加电脑</span></div></div>`+srow('Tailscale','mac-mini · 在线')+srow('配对码','482 196')+srow('已配对',S.paired?'iPhone':'无'):''}`}
     ${S.paired?srow('解除配对',null,'forgetPC'):''}</div>`;
 }
 function devicePanel(){
   const row=(a,n,d,i='folder',v='')=>`<button class="mrow" data-act="${a}" data-v="${v}">${ic(i,'s')}<span class="tx"><b>${esc(n)}</b>${d?'<span>'+esc(d)+'</span>':''}</span>${ic('chevR','s')}</button>`;
   if(!S.paired){
-    if(!S.pairing)return '<div class="mg">Tailscale</div>'+row('pairStart','Mac mini','可配对','layers')+'<div class="mrow" style="color:var(--label2)">'+ic('layers','s')+' MacBook Air · 离线</div>'+row('manualPC','输入设备地址','','plus');
+    if(S.scanning)return `<div class="scanv"><div class="vf"><i></i><i></i><i></i><i></i><div class="ln"></div></div><p>对准电脑上的二维码</p><button class="btn pri wide" data-act="scanDone">模拟扫码</button></div>`;
+    if(!S.pairing)return row('pairScan','扫码配对','','camera')+'<div class="mg">Tailscale</div>'+row('pairStart','Mac mini','可配对','layers')+'<div class="mrow" style="color:var(--label2)">'+ic('layers','s')+' MacBook Air · 离线</div>'+row('manualPC','输入设备地址','','plus');
     return `<div class="pair">${S.manual?'<input id="host" class="inp" placeholder="Tailscale 名称或 IP" aria-label="设备地址">':'<b>Mac mini</b>'}
       <p>电脑端 · 设置 → 远程访问</p>
       <input id="pairCode" autocomplete="off" class="inp" aria-label="配对码" placeholder="六位配对码" inputmode="numeric" maxlength="6">
@@ -2120,7 +2254,8 @@ function taskCard(t){
   return `<div class="task ${open?'open':''} ${t.status==='done'?'done':''}" data-task="${t.id}">${taskHead(t)}
    <div class="prog"><i style="width:${(taskProgress(t)*100).toFixed(1)}%"></i></div>
    <div class="steps">${t.steps.map((s,i)=>`<div class="step ${s.st} ${s.open?'open':''}"><div class="sr" data-act="steptoggle" data-task="${t.id}" data-i="${i}" role="button" tabindex="0"><span class="sg">${stepGlyph(s)}</span><span class="st"><b>${esc(s.t)}</b>${stepSub(t,s)}</span><span class="tool ${s.confirm?'c':''}">${esc(s.tool)}</span></div>
-     <div class="sd"><span class="tl">技术详情</span><code>${esc(s.io)}</code>${s.st==='done'?esc(s.r):s.st==='wait'?'等待前一步完成':s.st==='confirm'?'执行前需要你确认':s.st==='skip'?'未执行':'执行中…'}</div></div>`).join('')}</div></div>`;
+     <div class="sd"><span class="tl">技术详情</span><code>${esc(s.io)}</code>${s.st==='done'?esc(s.r):s.st==='wait'?'等待前一步完成':s.st==='confirm'?'执行前需要你确认':s.st==='skip'?'未执行':'执行中…'}</div></div>`).join('')}
+   ${(t.steer||[]).map(x=>`<div class="steer">${ic('quote','xs')}<span>${esc(x)}</span><em>${t.status==='done'?'已采纳':'下一步会参考'}</em></div>`).join('')}</div></div>`;
 }
 function confirmCard(t){
   return t.steps.map((s,i)=>s.confirm?confirmOne(t,s,i):'').join('');
@@ -2149,10 +2284,9 @@ function confirmOne(t,s,i){
   }else{
     body=`<h4>发送邮件给 王敏（财务）</h4><div class="evl"><div class="ev"><span class="d">主题</span><span>Q4 预算核对：3 处差异，合计超支 ¥4,820</span></div><div class="ev"><span class="d">附件</span><span style="display:flex;align-items:center;gap:6px">${ic('table','xs')}Q4 预算核对.xlsx</span></div></div>`;
   }
-  const local=s.confirm==='write'||s.confirm==='shell';
+  const local=s.confirm==='write'||s.confirm==='shell'||s.confirm==='job';
   return `<div class="confirm" data-confirm="${t.id}"><div class="ck">${ic('shield','xs')}确认操作 · ${esc(s.tool)}</div>${body}
-   ${local&&S.apvRemember?`<div class="rem" data-act="apvrem" role="checkbox" aria-checked="${!!t.remember}" tabindex="0"><span class="chk ${t.remember?'on':''}">${ic('check')}</span>这个对话里，同类操作不再询问</div>`:''}
-   <div class="acts"><span class="count">${C.note}</span><button class="btn" data-act="reject" data-task="${t.id}">拒绝</button><button class="btn pri" data-act="approve" data-task="${t.id}">批准</button></div></div>`;
+   <div class="acts"><span class="count">${C.note}</span><button class="btn" data-act="reject" data-task="${t.id}">拒绝</button>${local&&S.apvRemember?`<span class="split"><button class="btn pri" data-act="approve" data-task="${t.id}">允许</button><button class="btn pri more" data-act="allowmenu" data-task="${t.id}" aria-haspopup="menu" title="更多允许方式">${ic('chevD','xs')}</button></span>`:`<button class="btn pri" data-act="approve" data-task="${t.id}">允许</button>`}</div></div>`;
 }
 
 /* ---------- Artifacts ---------- */
@@ -2296,21 +2430,21 @@ function weekDoc(){
 function curModel(){return modelById(S.model)||enabledModels()[0]}
 function isBusy(c=conv()){return !!c&&(c.msgs.some(m=>m.gen)||taskOf(c).some(t=>t.status==='run'))}
 function composerHtml(){
-  const m=curModel(),busy=S.route==='chat'&&isBusy(),phone=isPhone();
+  const m=curModel(),busy=S.route==='chat'&&isBusy(),phone=isPhone(),steerable=busy&&taskOf(conv()).some(t=>t.status==='run'||t.status==='confirm');
   const toolsOn=m.tools?TOOLS.filter(t=>S.tools[t.id]).length:0;
   const imgWarn=S.att.some(a=>a.k==='img')&&!m.vision;
   return `<div class="composer" id="composer"><div style="width:min(700px,100%)">
     ${workContext()}<div class="cbox glass" id="cbox">
      ${S.quote?`<div class="qchip">${ic('quote','xs')}<span>${esc(S.quote)}</span><button class="ib" style="width:22px;height:22px" data-act="rmquote" title="移除引用">${ic('x','xs')}</button></div>`:''}
      ${S.att.length?`<div class="attrow">${S.att.map((a,i)=>attHtml(a,i,true)).join('')}</div>${imgWarn?`<div class="popnote warn" style="padding:0 0 4px">${esc(m.name)} 不能识别图片，只会读取文件名</div>`:''}`:''}
-     <textarea id="ta" rows="1" placeholder="${busy?'任务进行中，可以先写下一条':'给 AIdea 发消息'}" aria-label="消息">${esc(S.draft)}</textarea>
+     <textarea id="ta" rows="1" placeholder="${busy?(steerable?'补充说明，发给正在进行的任务':'正在回复…'):'给 AIdea 发消息'}" aria-label="消息">${esc(S.draft)}</textarea>
      <div class="crow">
       <button class="ib" data-act="attach" title="添加照片或文件">${ic('plus')}</button>
       <button class="cpill ${toolsOn?'on':''}" data-act="tools" title="工具">${ic('tools','s')}${phone?'':'工具'}</button>
       ${modelBtn()}
       <span class="sp"></span>
       <button class="ib ${S.listening?'on':''}" data-act="mic" title="语音输入">${ic('mic','s')}</button>
-      ${needsProject()?`<button disabled class="sendb" title="请先连接项目">${ic('send')}</button>`:busy?`<button class="sendb stop"  data-act="stop" title="停止">${ic('stop')}</button>`:`<button class="sendb" data-act="send" title="发送" ${S.draft.trim()||S.att.length?'':'disabled'}>${ic('send')}</button>`}
+      ${needsProject()?`<button disabled class="sendb" title="请先连接项目">${ic('send')}</button>`:busy?`<button class="sendb stop"  data-act="stop" title="停止">${ic('stop')}</button>${steerable?`<button class="sendb" data-act="send" title="发给当前任务" ${S.draft.trim()?'':'disabled'}>${ic('send')}</button>`:''}`:`<button class="sendb" data-act="send" title="发送" ${S.draft.trim()||S.att.length?'':'disabled'}>${ic('send')}</button>`}
      </div></div>
     </div></div>`;
 }
@@ -2607,8 +2741,9 @@ function toolsPage(){
   const all=ATOOLS.flatMap(g=>g.items),n=k=>all.filter(t=>t.m===k).length;
   return `${isPhone()?'':'<div class="secT">工具与审批</div>'}
    ${ATOOLS.map((g,gi)=>`<div class="secT">${g.g}</div><div class="grp">${g.items.map(t=>`<div class="setrow" title="技术名称：${t.api}">${sicon(t.i,t.m==='off'?'#AEAEB2':t.c)}<div class="k"><b>${t.n}</b></div>${apvBtn(t.m,`data-id="${t.id}"`,t.lock)}</div>`).join('')}</div><div class="foot-note">${g.d}</div>`).join('')}
+   <div class="secT">始终允许</div><div class="grp">${S.rules.length?S.rules.map((r,i)=>`<div class="setrow">${sicon('terminal','#636366')}<div class="k"><b class="mono">${esc(r.c)}</b><span>${esc(r.w)}</span></div><button class="tbtn sm" data-act="rmrule" data-i="${i}">撤销</button></div>`).join(''):'<div class="setrow"><div class="k"><span>批准时选「始终允许」，规则会出现在这里</span></div></div>'}</div>
    <div class="secT">审批方式</div><div class="grp">
-     <div class="setrow"><div class="k"><b>允许记住本次会话的批准</b></div>${sw(S.apvRemember,'apvremember')}</div>
+     <div class="setrow"><div class="k"><b>批准时可选「始终允许」</b></div>${sw(S.apvRemember,'apvremember')}</div>
      <div class="setrow"><div class="k"><b>长内容默认折叠</b></div>${sw(S.apvFold,'apvfold')}</div>
      <div class="setrow"><div class="k"><b>允许读写工作区以外的文件</b><span>${S.wsOutside?'每次访问工作区以外的文件都会先问你':'关闭时 Agent 只能读写当前工作区'}</span></div>${sw(S.wsOutside,'wsoutside')}</div></div>
    `;
@@ -2769,7 +2904,7 @@ function closeOverlays(){
 function closeMenus(){
   ['menu','pop'].forEach(id=>$('#'+id,APP)?.classList.remove('on'));
   const wasPop=S.pop;S.menu=null;S.pop=null;S._menuId=null;
-  $$('.row.menuon,.wspick.on,.apv.on',APP).forEach(r=>r.classList.remove('menuon','on'));
+  $$('.row.menuon,.wspick.on,.apv.on,.context .cpill.on,.split .more.on',APP).forEach(r=>r.classList.remove('menuon','on'));
   if(wasPop==='tasks') $('[data-act="taskspop"]',APP)?.classList.remove('on');
 }
 const xbtn=(act='close')=>`<button class="ib xbtn" data-act="${act}" title="关闭" aria-label="关闭">${ic('x','s')}</button>`;
@@ -2779,9 +2914,9 @@ function openSheet(kind,opt={}){
   closeOverlays();
   const sh=$('#sheet',APP),phone=isPhone();
   S.sheet=kind;let w=480,hgt='',html='',full=false;
-  if(kind==='execution'||kind==='device'){w=380;html=shead(kind==='device'?(S.paired?'Mac mini':S.pairing?'配对':'选择电脑'):'执行设置')+'<div class="sb" style="padding:0 14px 20px">'+(kind==='device'?devicePanel():executionPanel())+'</div>'}
+  if(kind==='execution'||kind==='device'){w=380;html=shead(kind==='device'?(S.paired?'Mac mini':S.scanning?'扫码配对':S.pairing?'配对':'选择电脑'):'执行设置')+'<div class="sb" style="padding:0 14px 20px">'+(kind==='device'?devicePanel():executionPanel())+'</div>'}
   else if(kind==='settings'){w=S.dev==='tablet'?820:800;hgt=setSheetH();html=shead('设置')+`<div style="flex:1;min-height:0" id="setwrap">${settingsWindow()}</div>`}
-  else if(kind==='models'){html=shead('模型')+`<div class="sb" style="padding:0 10px 20px" id="mpanel">${modelsPanel()}</div>`;full=true}
+  else if(kind==='models'){html=grab()+`<div class="sb" style="padding:6px 10px 24px" id="mpanel">${modelsPanel()}</div>`}
   else if(kind==='tools'){html=shead('工具')+`<div class="sb" style="padding:0 10px 20px" id="tpanel">${toolsPanel()}</div>`}
   else if(kind==='search'){html=`${grab()}<div class="sh" style="display:flex;gap:8px">${xbtn()}<label class="fld" style="flex:1">${ic('search','s')}<input id="sq" placeholder="搜索对话、任务和成果物" value="${esc(S.q)}"></label></div>${searchPanel(true)}`;full=true}
   else if(kind==='art'){html=shead(esc(artTitle(S.artId)),`<button class="ib" data-act="export" title="导出">${ic('download','s')}</button>`)+`<div class="sb" style="padding:0 0 30px" id="artsheet">${artSheetBody()}</div>`;full=true}
@@ -2800,13 +2935,14 @@ function openPop(kind,anchor,opt={}){
   if(isPhone()) return openSheet(kind);
   closeOverlays();
   const p=$('#pop',APP);S.pop=kind;let w=360,html='';
-  if(kind==='models'){w=380;html=`<div id="mpanel">${modelsPanel()}</div>`}
+  if(kind==='models'){w=S.mview==='list'||curModel().think.length<2?320:288;html=`<div id="mpanel">${modelsPanel()}</div>`;opt.center=true}
   else if(kind==='tools'){w=340;html=`<div id="tpanel" style="padding:6px">${toolsPanel()}</div>`}
   else if(kind==='search'){w=440;html=`<div style="padding:10px 10px 4px"><label class="fld">${ic('search','s')}<input id="sq" placeholder="搜索对话、任务和成果物" value="${esc(S.q)}"><span class="kbd">esc</span></label></div>${searchPanel(false)}`}
   else if(kind==='tasks'){w=380;html=`<div style="padding:12px 12px 2px 16px;font-weight:700;display:flex;align-items:center">任务<button class="tbtn sm link" style="margin-left:auto" data-act="gotasks">全部任务</button></div><div style="padding:0 10px 12px;max-height:420px;overflow:auto" id="tpop">${tasksList(true)}</div>`}
   p.innerHTML=html;p.style.width=w+'px';p.classList.remove('up');
   const r=anchor?appRect(anchor):{l:APP.offsetWidth/2-w/2,t:60,w:0,h:0};
-  let left=opt.right?r.l+r.w-w:r.l;left=Math.max(10,Math.min(left,APP.offsetWidth-w-10));
+  if(kind==='models'||kind==='tools'){const cb=anchor&&anchor.closest('#cbox');if(cb){const b=appRect(cb);r.h+=r.t-b.t;r.t=b.t}}
+  let left=opt.center?r.l+r.w/2-w/2:opt.right?r.l+r.w-w:r.l;left=Math.max(10,Math.min(left,APP.offsetWidth-w-10));
   p.style.left=left+'px';p.style.top='0px';p.style.maxHeight='';
   const ph=p.offsetHeight;
   if(opt.up||r.t+r.h+8+ph>APP.offsetHeight-10){p.classList.add('up');p.style.top=Math.max(10,r.t-ph-8)+'px'}else p.style.top=(r.t+r.h+8)+'px';
@@ -2832,6 +2968,9 @@ function openMenu(kind,x,y,data,opt={}){
   else if(kind==='apv'){const t=apvTarget(data);
     items=[`${esc(t.n)} · 执行方式`,...Object.entries(AM).map(([k,v])=>({i:v[2],l:v[0],sub:v[1],act:'apvpick',attrs:`data-v="${k}"`,on:t.m===k}))]}
   else if(kind==='convmore'){const c=conv();items=[{i:'edit',l:'重命名',act:'rename',attrs:`data-id="${c.id}"`},{i:'pinned',l:c.pin?'取消置顶':'置顶',act:'pin',attrs:`data-id="${c.id}"`},{i:'download',l:'导出对话为 Markdown',act:'exportconv',attrs:`data-id="${c.id}"`},...(!S.work||S.remote||isDesk()?[]:['-',{i:'folder',l:'工作区 · '+esc(curWs().n),sub:esc(wsShort(curWs())),act:'wsmenu'}]),'-',{i:'trash',l:'删除对话',act:'delconv',cls:'danger',attrs:`data-id="${c.id}"`}]}
+  else if(kind==='allow'){const t=TASKS[data],s=t.steps.find(x=>x.st==='confirm'),c=conv(t.conv),w=WS[c?.ws??S.ws]||WS[0];
+    items=[{i:'check',l:'仅这次',act:'approve',attrs:`data-task="${t.id}"`},{i:'shield',l:s.confirm==='write'?`在「${esc(w.n)}」中新建文件不再询问`:`在「${esc(w.n)}」中始终允许`,sub:s.confirm==='write'?'':`<code>${esc(ruleCmd(s))}</code>`,act:'approve',attrs:`data-task="${t.id}" data-scope="rule"`},{i:'tasks',l:'本任务不再询问',act:'approve',attrs:`data-task="${t.id}" data-scope="task"`}]}
+  else if(kind==='exec'){items=[isDesk()?'权限<span class="kbd" style="float:right">⇧⇥</span>':'权限',...Object.entries(PERM).map(([n,[i,d]])=>({i,l:n,sub:d,act:'permission',attrs:`data-v="${n}"`,on:S.permission===n,cls:n==='完全访问'?'caution':''})),'-','执行者',...[['AIdea','当前模型'],['Codex','本机 · ACP'],['Claude Code','本机 · ACP']].map(([n,d])=>({i:'code',l:n,sub:d,act:'delegate',attrs:`data-v="${n}"`,on:S.agent===n}))]}
   else if(kind==='defmodel'){items=['新对话默认使用',...enabledModels().map(x=>({html:bi(x.prov.img),l:x.name,act:'pickdef',attrs:`data-id="${x.id}"`,on:S.defModel===x.id}))]}
   m.innerHTML=head+menuItems(items);m.setAttribute('role','menu');
   const W=opt.w||236;m.style.minWidth=W+'px';m.style.maxWidth=Math.min(340,APP.offsetWidth-20)+'px';m.style.maxHeight=(APP.offsetHeight-20)+'px';m.style.overflow='auto';
@@ -2863,17 +3002,38 @@ function lenses(root=APP){
 }
 
 /* ---------- Panels ---------- */
+/* 模型与思考：先看思考深度（滑杆），点模型名进入模型列表；选完模型回到滑杆 */
+function depthPanel(){
+  const m=curModel(),opts=m.think,i=Math.max(0,opts.indexOf(S.think)),top=i===opts.length-1,n=opts.length-1;
+  return `<div class="depthBox" data-end="${top}">
+    <output>${levelName(opts[i])}</output>
+    <button class="chooseModel" data-act="mview" data-v="list">${bi(m.prov.img)}<span>${esc(m.name)}</span>${ic('chevR','xs')}</button>
+    <button class="resetDepth ib" data-act="thinkreset" title="恢复默认" aria-label="恢复默认">${ic('retry','s')}</button>
+    <div class="rail" style="--progress:${n?i/n:0}"><div class="ticks">${opts.map((_,k)=>`<i style="left:${n?100*k/n:0}%"></i>`).join('')}</div><div class="trail"></div><div class="dthumb"></div>
+      <input type="range" id="depth" min="0" max="${n}" step="1" value="${i}" aria-label="思考深度" aria-valuetext="${levelName(opts[i])}"></div>
+    <div class="explain">${levelHint(opts[i])}</div></div>`;
+}
+function setDepth(i){
+  const m=curModel(),opts=m.think;i=Math.max(0,Math.min(opts.length-1,i));S.think=opts[i];
+  const c=conv();if(c&&S.route==='chat')c.think=S.think;
+  const box=$('.depthBox',APP);if(box){const top=i===opts.length-1,n=opts.length-1;box.dataset.end=top;$('.rail',box).style.setProperty('--progress',n?i/n:0);$('output',box).textContent=levelName(S.think);$('.explain',box).textContent=levelHint(S.think);const r=$('#depth',box);r.value=i;r.setAttribute('aria-valuetext',levelName(S.think))}
+  const pill=$('[data-act="models"] strong',APP);if(pill){pill.textContent=levelName(S.think);pill.closest('button').dataset.end=i===opts.length-1}
+}
 function modelsPanel(){
+  if(S.mview!=='list'&&curModel().think.length>1) return depthPanel();
+  return modelList();
+}
+function modelList(){
   const q=(S.mq||'').toLowerCase();const cur=curModel();
   const list=enabledModels().filter(m=>S.loggedIn||m.prov.mode==='byok').filter(m=>!q||m.name.toLowerCase().includes(q)||m.prov.name.toLowerCase().includes(q));
   const groups=[];list.forEach(m=>{let g=groups.find(x=>x.p===m.prov);if(!g){g={p:m.prov,l:[]};groups.push(g)}g.l.push(m)});
-  const levels=cur.think.length>1?`<div class="effort" role="group" aria-label="思考强度">${cur.think.map(v=>`<button data-act="pickthink" data-v="${v}" aria-pressed="${S.think===v}">${levelName(v)}</button>`).join('')}</div>`:'';
-  return `<div class="brainPanel">${levels}
-    <label class="fld">${ic('search','s')}<input id="mq" placeholder="搜索模型" value="${esc(S.mq||'')}"></label>
-    <div class="mlist" id="mlist" style="max-height:${isPhone()?'48vh':'290px'};overflow:auto">
-    ${groups.map(g=>`<div class="mg">${esc(g.p.name)}<span class="src">${g.p.mode==='byok'?'自有':'云端'}</span></div>
-    ${g.l.map(m=>`<button class="mrow ${m.id===cur.id?'on':''}" data-act="pickmodel" data-id="${m.id}" aria-pressed="${m.id===cur.id}">${bi(m.prov.img,'m')}<span class="tx"><b>${esc(m.name)}</b></span>${m.tools?'':'仅文本'}<span class="ck">${ic('check','s')}</span></button>`).join('')}`).join('')||'<div class="mg">没有匹配的模型</div>'}</div>
-    <div style="display:flex;justify-content:space-between"><button class="tbtn sm" data-act="managemodels">管理模型</button><button class="tbtn sm link" data-act="directadd">＋ 添加模型</button></div></div>`;
+  const back=cur.think.length>1;
+  return `<div class="brainPanel list">
+    <div class="mhead">${back?`<button class="mback" data-act="mview" data-v="think">${ic('chevL','xs')}思考深度</button>`:'<b>选择模型</b>'}<label class="fld">${ic('search','xs')}<input id="mq" placeholder="搜索" aria-label="搜索模型" value="${esc(S.mq||'')}"></label></div>
+    <div class="mlist" id="mlist" style="max-height:${isPhone()?'52vh':'300px'};overflow:auto">
+    ${groups.map(g=>`<div class="mg">${esc(g.p.name)}<span class="src">${g.p.mode==='byok'?'自有':''}</span></div>
+    ${g.l.map(m=>`<button class="mrow ${m.id===cur.id?'on':''}" data-act="pickmodel" data-id="${m.id}" aria-pressed="${m.id===cur.id}"><span class="ck">${m.id===cur.id?ic('check','xs'):''}</span>${bi(m.prov.img)}<span class="tx"><b>${esc(m.name)}</b></span>${m.vision?'<small>视觉</small>':''}${m.tools?'':'<small>仅文本</small>'}</button>`).join('')}`).join('')||'<div class="mg">没有匹配的模型</div>'}</div>
+    <hr><div class="mfoot"><button data-act="managemodels">${ic('gear','s')}<span>管理模型…</span>${isDesk()?`<span class="kbd">${MOD()},</span>`:''}</button><button data-act="directadd">${ic('plus','s')}<span>添加模型</span></button></div></div>`;
 }
 const atool=id=>ATOOLS.flatMap(g=>g.items).find(x=>x.id===id);
 const toolAsk=t=>{const a=atool(t.id);return a?a.m==='ask':t.c};
@@ -3091,6 +3251,7 @@ function mkTask(title,steps,extra){
 }
 function workPlan(text){
   const root=wsShort(curWs()), executor=S.agent, permission=S.permission, plan=permission==='仅规划';
+  const needAsk=a=>permission==='询问'||permission==='自动编辑'&&/运行|打开|测试/.test(a);
   const [title,action,result]=/应用|预览|打开/.test(text)?
     ['打开应用','用预览打开 报告.pdf','已在电脑上打开 报告.pdf。']:/代码|测试|修复/.test(text)?
     ['修复测试','修改 date.dart 并运行测试','已修正跨月日期计算。12 项测试全部通过。']:
@@ -3102,7 +3263,7 @@ function workPlan(text){
   return {pre:[S.remote?'Mac mini':'本机',root,executor,S.permission].join(' · '),
     task:()=>{
       job=mkTask(title,steps,{executor,root});
-      if(!plan&&permission==='按需确认')job.steps.at(-1).confirm='job';
+      if(!plan&&needAsk(action))job.steps.at(-1).confirm='job';
       return job;
     },
     after:m=>streamAfter(m,plan?'建议下一步：'+action+'。未作更改。':job.steps.at(-1).res==='no'?'已取消，未作更改。':result)};
@@ -3167,13 +3328,16 @@ function runPlan(c,m,plan){
   if(S.route==='chat'&&S.conv===c.id) refreshThread(true);
   refreshChrome();
 }
+const c0=()=>conv();
 function sendMessage(text){
   text=(text==null?S.draft:text).trim();
   if(!text&&!S.att.length) return;
   if(needsProject()){ACT.device();return}
   if(!S.loggedIn&&curModel().prov.mode!=='byok'){ACT.models($('[data-act="models"]',APP));return}
   if(S.loggedIn&&curModel().prov.mode==='hosted'&&S.user.balance<=0){hud('智慧果不足，请换用自有模型');return}
-  if(S.route==='chat'&&isBusy()){hud('任务还在进行，可以先停止',null,true);return}
+  if(S.route==='chat'&&isBusy()){const rt=taskOf(c0()).find(t=>t.status==='run'||t.status==='confirm');
+    if(!rt||!text){hud('正在回复，可以先停止',null,true);return}
+    (rt.steer=rt.steer||[]).push(text);S.draft='';refreshComposer();refreshTaskFull(rt.id);hud('已发给当前任务');return}
   let c=conv();
   if(S.route!=='chat'||!c){
     const id='c'+Date.now().toString(36);
@@ -3231,7 +3395,7 @@ function addFiles(list){
 }
 function openConv(id){
   const c=conv(id);if(!c) return;
-  S.work=c.work??['photos','week','budget'].includes(id);S.agent=c.agent||'AIdea';S.permission=c.permission||'按需确认';S.remote=!!c.remote;
+  S.work=c.work??['photos','week','budget'].includes(id);S.agent=c.agent||'AIdea';S.permission=c.permission||'询问';S.remote=!!c.remote;
   S.conv=id;S.route='chat';S.drawer=false;S.renaming=null;
   const m=modelById(c.model);
   if(m&&(S.loggedIn||m.prov.mode==='byok')&&enabledModels().some(x=>x.id===m.id)){S.model=m.id;S.think=c.think!=null&&c.think!==''?nearestThink(m,c.think):nearestThink(m,'中')}
@@ -3289,7 +3453,7 @@ function login(isNew,name){
 }
 const freshAuth=()=>({step:'account',acc:'',isNew:false,mode:'code',agree:false,cd:0,err:{},wx:false});
 function logout(msg){S.loggedIn=false;S.route='auth';S.auth=freshAuth();closeOverlays();closeDlg();render();hud(msg||'已退出登录')}
-function resetData(){WS=freshWs();ATOOLS=freshAtools();SKILLS=freshSkills();MCPS=freshMcp();S.mcpAdd=null;S.skEdit=null;S.mcpId=null;S.ws=0;S.apvRemember=true;S.apvFold=true;S.wsOutside=false;S.tView='table';S.tMetric=0;PROV=freshProviders();TASKS=freshTasks();CONVS=freshConvs();STREAMS.clear();S.user=freshUser();S.keys=freshKeys();S.tripMax=1;S.tripCal=false;S.defModel='claude-sonnet';S.cache=86.4;S.ver='3.0.0-beta.4';S.upd=null;S.reported=null;S.newKey=null;S.editNick=false;S.provEdit=null;S.add=null;S.att=[];S.draft='';S.quote=''}
+function resetData(){WS=freshWs();ATOOLS=freshAtools();SKILLS=freshSkills();MCPS=freshMcp();S.mcpAdd=null;S.skEdit=null;S.mcpId=null;S.ws=0;S.apvRemember=true;S.apvFold=true;S.wsOutside=false;S.rules=freshRules();S.tView='table';S.tMetric=0;PROV=freshProviders();TASKS=freshTasks();CONVS=freshConvs();STREAMS.clear();S.user=freshUser();S.keys=freshKeys();S.tripMax=1;S.tripCal=false;S.defModel='claude-sonnet';S.cache=86.4;S.ver='3.0.0-beta.4';S.upd=null;S.reported=null;S.newKey=null;S.editNick=false;S.provEdit=null;S.add=null;S.att=[];S.draft='';S.quote=''}
 function resetConvData(){S.tView='table';S.tMetric=0;TASKS=freshTasks();CONVS=freshConvs();STREAMS.clear();S.tripMax=1;S.tripCal=false;S.att=[];S.draft='';S.quote=''}
 function ffKyoto(){const t=TASKS.k2;if(t&&t.steps[2].st==='run'){t.steps[2].p=1;completeStep(t,2);S.artFlash=0}}
 
@@ -3302,14 +3466,20 @@ function saveWork(){
 }
 const ACT={
   sunset(el){el.previousElementSibling.querySelector('i').animate([{transform:'translateY(0)'},{transform:'translateY(300%)'}],5000)},
-  intent(el){S.work=el.dataset.v==='Work';S.projectChosen=false;S.ws=1;S.remote=S.work&&isPhone();S.agent='AIdea';S.permission='按需确认';render();if(S.remote)ACT.device()},
-  execution(){openSheet('execution')},
-  device(){S.pairing=false;openSheet('device')},
+  intent(el){S.work=el.dataset.v==='Work';S.projectChosen=false;S.ws=1;S.remote=S.work&&isPhone();S.agent='AIdea';S.permission='询问';render();if(S.remote)ACT.device()},
+  execution(el){if(isPhone()||!el){openSheet('execution');return}const r=appRect(el);el.classList.add('on');openMenu('exec',r.l,r.t-6,null,{up:true,w:268})},
+  device(){S.pairing=false;S.scanning=false;openSheet('device')},
   managePC(){S.beforeSettings='new';S.route='new';S.work=true;S.remote=true;render();ACT.device()},
   manageRemote(){closeOverlays();openSettings(['remote'])},
   sharePC(){S.sharing=!S.sharing;if(!S.sharing)S.linked=false;refreshSettings()},
   forgetPC(){ask('解除配对？','手机将无法继续访问这台电脑。','解除',()=>{S.paired=S.linked=false;refreshSettings()},true)},
   pairStart(){S.pairing=true;S.manual=false;openSheet('device')},
+  liveok(){S.lockSt='run';relive();setTimeout(()=>{if(S.lock&&S.lockSt==='run'){S.lockSt='done';relive()}},1600)},
+  liveno(){S.lockSt='no';relive()},
+  liveopen(){const st=S.lockSt||'ask';S.lock=false;S.lockSt=null;openConv('budget');render();
+    setTimeout(()=>{if(st==='run'||st==='done')ACT.approve({dataset:{task:'bud'}});else if(st==='no')ACT.reject({dataset:{task:'bud'}});else openTaskConv('bud')},60)},
+  pairScan(){S.scanning=true;openSheet('device')},
+  scanDone(){S.scanning=false;S.sharing=S.paired=S.linked=true;S.pairing=false;openSheet('device');hud('已配对 Mac mini')},
   manualPC(){S.pairing=S.manual=true;openSheet('device')},
   sampleCode(){if(S.manual)$('#host',APP).value='mac-mini';$('#pairCode',APP).value='482196'},
   pairFinish(){
@@ -3365,12 +3535,15 @@ const ACT={
   exportconv(el){const c=conv(el.dataset.id);closeOverlays();download(c.title+'.md',convMd(c))?hud(`已下载「${c.title}.md」`):hud('浏览器阻止了下载',null,true)},
   delconv(el){const c=conv(el.dataset.id);closeOverlays();ask('删除这个对话？',`「${c.title}」和其中的任务、成果物会一起删除。`,'删除',()=>{const i=CONVS.indexOf(c);CONVS.splice(i,1);const dt=Object.entries(TASKS).filter(([k,t])=>t.conv===c.id);dt.forEach(([k])=>delete TASKS[k]);
     const cur=S.conv===c.id&&S.route==='chat';if(cur){S.route='new'}render();hud(`已删除「${c.title}」`,['撤销',()=>{CONVS.splice(i,0,c);dt.forEach(([k,t])=>TASKS[k]=t);if(cur){openConv(c.id)}render()}])},true)},
-  models(el){S.mq='';openPop('models',el,{up:true})},
+  models(el){S.mq='';S.mview=curModel().think.length>1?'think':'list';openPop('models',el,{up:true})},
+  mview(el){S.mview=el.dataset.v;S.mq='';if(isPhone()){const p=$('#mpanel',APP);if(p)p.innerHTML=modelsPanel();return}openPop('models',$('[data-act="models"]',APP),{up:true});if(S.mview==='list'&&!isTouch())setTimeout(()=>$('#mq',APP)?.focus(),30)},
+  thinkreset(){const m=curModel();setDepth(m.think.indexOf(nearestThink(m,'中')))},
   pickmodel(el){
     const m=modelById(el.dataset.id);const before=S.think;
     S.model=m.id;const nt=nearestThink(m,before&&before!==''?before:'中');S.think=nt;
     const c=conv();if(c&&S.route==='chat'){c.model=m.id;c.think=nt}
-    closeOverlays();refreshTop();refreshComposer();
+    refreshTop();refreshComposer();
+    if(m.think.length>1){S.mview='think';if(isPhone()){const p=$('#mpanel',APP);if(p)p.innerHTML=modelsPanel()}else openPop('models',$('[data-act="models"]',APP),{up:true})}else closeOverlays();
   },
   pickthink(el){S.think=el.dataset.v;const c=conv();if(c&&S.route==='chat')c.think=S.think;
     closeOverlays();
@@ -3395,9 +3568,12 @@ const ACT={
   steptoggle(el){const t=TASKS[el.dataset.task],s=t.steps[+el.dataset.i];s.open=!s.open;el.parentNode.classList.toggle('open',s.open)},
   pause(el){const t=TASKS[el.dataset.task];t.status='paused';refreshTaskFull(t.id);hud(t.sched?'定时任务已暂停':'已暂停，随时可以继续')},
   resume(el){const t=TASKS[el.dataset.task];t.status=t.sched?'sched':'run';refreshTaskFull(t.id);hud(t.sched?`已恢复 · 下次 ${t.next}`:'继续执行')},
-  approve(el){const t=TASKS[el.dataset.task],s=t.steps.find(x=>x.st==='confirm');if(!s)return;const C=CONF[s.confirm];s.res='ok';s.st='run';s.p=0;s.dur=1500;s.live=C.live;t.status='run';
+  approve(el){const t=TASKS[el.dataset.task||S._menuId],s=t&&t.steps.find(x=>x.st==='confirm');if(!s)return;const C=CONF[s.confirm];const sc=el.dataset.scope;closeMenus();
+    if(sc==='rule'){const c=conv(t.conv),w=WS[c?.ws??S.ws]||WS[0],cmd=ruleCmd(s);if(!S.rules.some(r=>r.c===cmd&&r.w===w.n))S.rules.push({c:cmd,w:w.n});t.remember=true}
+    if(sc==='task')t.remember=true;
+    s.res='ok';s.st='run';s.p=0;s.dur=1500;s.live=C.live;t.status='run';
     if(t.remember){const n=t.steps.find(x=>x.st==='wait'&&x.confirm&&x.dep);if(n){n.confirm&&(n.autoOk=1)}}
-    structural(t);hud(C.hud)},
+    structural(t);hud(sc==='rule'?`已允许 · 以后「${ruleCmd(s)}」不再询问`:sc==='task'?'已允许 · 本任务不再询问':C.hud)},
   reject(el){const t=TASKS[el.dataset.task],i=t.steps.findIndex(x=>x.st==='confirm');if(i<0)return;const s=t.steps[i];s.res='no';s.st='skip';t.status='run';
     let j=i;while(t.steps[j+1]&&t.steps[j+1].dep){const d=t.steps[j+1];d.st='skip';d.res='no';d.auto=1;j++}
     nextStep(t,j);structural(t);hud('已拒绝，这一步不会执行')},
@@ -3415,6 +3591,8 @@ const ACT={
   tview(el){S.tView=el.dataset.v;refreshArt()},
   tmetric(el){S.tMetric=+el.dataset.i;refreshArt()},
   argtoggle(el){const t=TASKS[el.dataset.task],s=t&&t.steps[+el.dataset.i];if(!s)return;const box=el.closest('.argbox'),open=!box.classList.contains('open');s.argOpen=open;box.classList.toggle('open',open);el.setAttribute('aria-expanded',open);$('span',el).textContent=open?'收起':s.confirm==='shell'?'展开完整命令':`展开全部 ${codeLines(GART.rename)} 行`},
+  allowmenu(el){const t=TASKS[el.dataset.task],s=t.steps.find(x=>x.st==='confirm');if(!s)return;const r=appRect(el);el.classList.add('on');openMenu('allow',r.l+r.w,r.t+r.h+6,t.id,{align:'right',w:280})},
+  rmrule(el){const i=+el.dataset.i,r=S.rules[i];S.rules.splice(i,1);S._keepScroll=true;refreshSettings();hud(`已撤销「${r.c}」`,['撤销',()=>{S.rules.splice(i,0,r);refreshSettings()}])},
   apvrem(el){const t=TASKS[el.closest('.confirm').dataset.confirm];t.remember=!t.remember;$('.chk',el).classList.toggle('on',t.remember);el.setAttribute('aria-checked',t.remember)},
   export(){openSheet('export')},
   fmt(el){S.expFmt=el.dataset.v;$('#expbody',APP).innerHTML=exportBody()},
@@ -3798,6 +3976,7 @@ document.addEventListener('input',e=>{
   const id=e.target.id;
   if(id==='ta'){S.draft=e.target.value;autosize(e.target);const b=$('.sendb:not(.stop)',APP);if(b)b.disabled=needsProject()||!(S.draft.trim()||S.att.length)}
   else if(id==='sq'){S.q=e.target.value;S.sidx=0;$('#sres',APP).innerHTML=searchResults()}
+  else if(id==='depth'){setDepth(+e.target.value)}
   else if(id==='mq'){S.mq=e.target.value;const l=$('#mlist',APP);if(l){const tmp=document.createElement('div');tmp.innerHTML=modelsPanel();l.innerHTML=$('#mlist',tmp).innerHTML}}
   else if(/^pv_(key|base|name)$/.test(id)){const p=provE();if(!p)return;syncProvInputs();p.dirty=true;p.test=null;p.okOnce=false;const sb=$('.savebar',APP);if(sb){$('.count',sb).textContent='有未保存的修改';const s=$('[data-act="provsave"]',sb);if(s)s.disabled=false}const tr=$('.testres',APP);if(tr)tr.remove()}
   else if(/^mc_/.test(id)&&S.mcpAdd){syncMcInputs();if(id!=='mc_json'&&S.mcpAdd.test&&S.mcpAdd.test.s!=='run'){S.mcpAdd.test=null;S.mcpAdd.tools=[];$('.addf .testres',APP)?.remove();const sv=$('[data-act="mcsave"]',APP);if(sv)sv.disabled=true}}
@@ -3810,6 +3989,7 @@ document.addEventListener('dragover',e=>{const c=e.target.closest&&e.target.clos
 document.addEventListener('dragleave',e=>{const c=e.target.closest&&e.target.closest('#cbox');if(c&&!c.contains(e.relatedTarget))c.classList.remove('drag')});
 document.addEventListener('drop',e=>{const c=e.target.closest&&e.target.closest('#cbox');if(!c)return;e.preventDefault();c.classList.remove('drag');if(e.dataTransfer.files.length)addFiles(e.dataTransfer.files)});
 document.addEventListener('keydown',e=>{
+  if(e.key==='Tab'&&e.shiftKey&&S.work&&APP&&e.target.id==='ta'&&!(remoteWork()&&!S.linked)){e.preventDefault();const k=Object.keys(PERM);S.permission=k[(k.indexOf(S.permission)+1)%k.length];if(S.route==='chat'&&conv())conv().permission=S.permission;const cx=$('.context',APP);if(cx){const t=document.createElement('div');t.innerHTML=workContext();cx.replaceWith(t.firstElementChild)}hud('权限 · '+S.permission);return}
   if(!APP) return;
   const mod=e.metaKey||e.ctrlKey,k=e.key;
   if(k==='Escape'){
@@ -3855,18 +4035,18 @@ document.addEventListener('keydown',e=>{
    Prototype shell — scenes, notes, device / appearance / material, focus
    ===================================================================== */
 const SCENES=[
- {g:'Harness',items:[['new','Chat'],['work','Work'],['acp','委派给本机 Agent'],['remote','配对与项目'],['offline','断线恢复'],['sharing','允许手机连接']]},
+ {g:'Harness',items:[['new','Chat'],['work','Work'],['acp','委派给本机 Agent'],['remote','配对与项目'],['live','锁屏实时活动 · 通知'],['offline','断线恢复'],['sharing','允许手机连接']]},
  {g:'对话与任务',items:[['task','进行中的任务'],['models','模型与思考级别'],['attach','附件与工具'],['stream','生成中 · 停止与重试'],['confirm','需要你确认'],['code','长参数确认 · 代码成果物'],['artifact','成果物预览与导出'],['table','表格与图表'],['workspace','工作区'],['followup','引用追问'],['history','历史搜索与管理'],['tasks','任务列表']]},
  {g:'账户',items:[['login','登录'],['signup','注册'],['reset','忘记密码'],['wechat','微信登录'],['account','账户与安全'],['quota','用量与余额']]},
  {g:'设置',items:[['settings','设置总览'],['providers','模型与服务商'],['addmodel','添加模型与服务商'],['agenttools','工具与审批'],['skills','Skills'],['mcp','MCP 服务器'],['addmcp','添加 MCP 服务器'],['keys','AIdea API Key'],['system','系统 · 缓存 / 更新 / 诊断']]},
  {g:'规范',items:[['ds','设计系统']]},
 ];
 const INFO={
- work:['Work','在项目里完成任务。',['切换顶栏目录','选择执行权限与执行者','点修复测试并发送，批准或拒绝修改'],['目录随会话保存，执行设置对下次发送生效'],['使用示例项目与模拟操作']],
+ work:['Work','在项目里完成任务。',['切换顶栏目录','点输入栏上方的权限：询问 / 自动编辑 / 仅规划 / 完全访问','在输入框里按 ⇧⇥ 轮换权限','点修复测试并发送，允许或拒绝'],['四种权限对应 Harness 的 default / acceptEdits / plan / bypassPermissions','完全访问仍在系统沙盒内，用警示色标出','目录随会话保存'],['使用示例项目与模拟操作']],
  acp:['委派给本机 Agent','AIdea 负责任务调度，本机代理负责执行。',['选 Codex 或 Claude Code','发送任务，在步骤里查看交接和结果'],['顶栏模型用于调度，代理使用本机默认模型'],['假设电脑已有可用的 ACP 适配器与授权']],
  offline:['断线恢复','保留会话和草稿。',['点重新连接，回到原会话'],['不重复发送，不在断线时批准操作'],['模拟上次同步内容']],
- sharing:['允许手机连接','电脑端配对入口。',['打开允许手机连接，查看设备名和配对码'],['只对已配对设备开放项目'],['配对码为固定演示值']],
- remote:['配对与项目','从已配对电脑选择项目，或继续已有任务。',['点 Mac mini → 填入演示码 → 配对','选择项目并发送，随后从任务列表返回'],['配对与项目选择分开，设备名不会断开连接'],['模拟同一 Tailscale 网络，不实际联网']],
+ sharing:['允许手机连接','电脑端配对入口。',['打开允许手机连接，出现配对二维码','手机扫码即可配对；手动输入地址时用配对码'],['只对已配对设备开放项目'],['二维码与配对码为固定演示值']],
+ remote:['配对与项目','从已配对电脑选择项目，或继续已有任务。',['iPhone：点扫码配对 → 模拟扫码','或点 Mac mini → 填入演示码 → 配对','选择项目并发送，随后从任务列表返回'],['任务始终在电脑上执行，手机只负责发起和确认','配对与项目选择分开，设备名不会断开连接'],['模拟同一 Tailscale 网络，不实际联网']],
  task:['进行中的任务','你追问“第 3 天换成锦市场，再写进日历”，Agent 正在执行第 3 步。',
    ['第 3 步跑完后，成果物自动更新为 v2，第 3 天高亮','随后出现「需要你确认」：批准写入日历，或拒绝','任务卡右上可暂停 / 继续；输入栏右侧可停止','点步骤看工具调用；点“已思考”展开思考','点地图下方日期，只看当天路线'],
    ['消息、任务卡、成果物属于内容层，不透明','侧栏、工具栏、输入栏、弹层是玻璃，三种厚度','暖橙只用于主要操作、进行中和需要确认','前因后果：机票单 → 规划 v1 → 追问 → v2 → 确认写入'],
@@ -3874,7 +4054,8 @@ const INFO={
  new:['新对话','每个 Chat 自动分配独立空间，切到 Work 才显示目录。',
    ['点任一起点卡片，内容会填进输入栏','“整理本周周报”会跑一个 4 步任务并生成周报','“读文件并总结”会附带一份演示合同'],
    ['新对话使用设置里的“默认模型”','起点卡片是内容层；输入栏为常规玻璃'],['回复为本地预置内容，不调用任何模型']],
- models:['模型与思考','输入栏只保留一个模型入口。',['点档位立即生效，或搜索并更换模型','消息的更多菜单可查看用量'],['只显示当前模型支持的档位，固定档隐藏控件'],['模型与用量均为示例']],
+ models:['模型与思考','模型和思考深度在同一个入口。',['拖动滑杆调整思考深度，右上角恢复默认','点模型名进入模型列表，选完回到滑杆','换成只有一档的模型时直接显示列表'],['滑杆刻度随模型支持的档位变化','最高档显示为紫色','iPhone 使用底部 Sheet，触控目标不小于 44pt'],['模型与用量均为示例']],
+ live:['锁屏实时活动 · 通知','任务在电脑上运行，手机锁屏也能处理确认。',['iPhone：在锁屏卡片上点允许或拒绝','点卡片打开对话，结果已同步','Mac / iPad：系统通知带同样的操作'],['灵动岛显示状态，需要确认时为橙色','对外操作只在卡片上给出允许 / 拒绝两个选项'],['模拟推送与实时活动，不实际联网']],
  attach:['附件与工具','输入栏把附件、工具、思考和发送收在一行。',
    ['点 + 选“文件”或“照片”可以选本机文件（只在本页预览，不上传）','把文件拖到输入栏也可以添加','工具开关会显示在按钮的数字上','换到 DeepSeek R1：工具不可用，图片会提示无法识别'],
    ['“需确认”的工具（日历、邮件）执行前一定弹确认','附件卡片：类型色块 + 名称 + 大小，可单独移除'],['不读取文件内容，不上传']],
@@ -3882,8 +4063,8 @@ const INFO={
    ['生成时发送键变成停止，点一下立即中断','停止后点重试重新生成','点 ⋯ 选“用其他模型重试”','点复制图标把回复复制到剪贴板'],
    ['思考中显示秒数，完成后折叠为“已思考 N 秒”','消息菜单可查看用量'],['回复为预置文本']],
  code:['长参数确认 · 代码成果物','Agent 要写入一个 52 行的脚本，再运行一条很长的命令。确认卡只显示摘要，代码不会把卡片撑开。',
-   ['确认卡显示位置、行数和前几行预览，点「展开全部 52 行」看全文','批准写入后，第二张卡请求运行命令：单行省略，点「展开完整命令」','勾选“这个对话里，同类操作不再询问”后批准，下一步自动执行','拒绝写入：依赖它的“运行脚本”会自动跳过','右侧代码成果物带行号与语法高亮，可复制、导出 .py'],
-   ['任务标题写意图（按拍摄日期重命名京都照片），不写函数名','步骤徽标用中文工具名：读取文件、代码执行、写入文件、终端命令','技术名（files.write、shell.run）只在展开步骤的「技术详情」里','确认卡固定结构：标题 → 关键参数 → 折叠的长内容 → 影响与撤销 → 拒绝 / 批准'],
+   ['确认卡显示位置、行数和前几行预览，点「展开全部 52 行」看全文','批准写入后，第二张卡请求运行命令：单行省略，点「展开完整命令」','点允许右侧 ▾：仅这次 / 在项目中始终允许 / 本任务不再询问','选「始终允许」后规则出现在设置 › 工具与审批，可撤销','拒绝写入：依赖它的“运行脚本”会自动跳过','右侧代码成果物带行号与语法高亮，可复制、导出 .py'],
+   ['任务标题写意图（按拍摄日期重命名京都照片），不写函数名','步骤徽标用中文工具名：读取文件、代码执行、写入文件、终端命令','技术名（files.write、shell.run）只在展开步骤的「技术详情」里','确认卡固定结构：标题 → 关键参数 → 折叠的长内容 → 影响与撤销 → 拒绝 / 允许 ▾'],
    ['不会写入或运行任何东西','照片数量与命令为演示数据']],
  table:['表格与图表','聊天里的 Markdown 表格与“数据表”成果物：表头有底色，数字右对齐，隔行浅色。',
    ['对话里的表格可以横向滚动，不会撑破气泡','右侧成果物点「表格 / 图表」切换；图表可切换续航 / 重量 / 参考价','最优一项用暖橙标出，表格里对应行带“推荐”','导出 CSV 或 Markdown 会真的下载文件','切换深色看表头与分隔线的对比度'],
@@ -3892,8 +4073,8 @@ const INFO={
    ['点顶栏的工作区胶囊：显示完整路径、最近使用、选择其他文件夹、在访达中打开、复制完整路径','切到「照片整理」：只改这个对话的工作区','窗口变窄时胶囊只留文件夹图标，完整路径仍在菜单和提示里','⌘O 直接选择其他文件夹','iPad 的工作区在 ⋯ 菜单里（右对齐）'],
    ['左侧胶囊的菜单左对齐；右侧 ⋯ 菜单右对齐、向左展开','菜单圆角 14，每项都有图标，危险操作单独一组、放最后','最近使用为两行：名称 + 缩写路径'],['演示中不会打开文件选择器或访达']],
  confirm:['需要你确认','对外操作（发邮件）在执行前停下来等你。',
-   ['点批准：任务继续，完成后给出结论','点拒绝：这一步跳过，任务照常结束','侧栏和任务按钮上的橙点会随之消失'],
-   ['确认卡写清楚要做什么、影响什么、能否撤回','批准是唯一主要按钮'],['不会真的发送邮件']],
+   ['点允许：任务继续，完成后给出结论','点拒绝：这一步跳过，任务照常结束','侧栏和任务按钮上的橙点会随之消失'],
+   ['确认卡写清楚要做什么、影响什么、能否撤回','对外操作只能单次允许，没有「始终允许」'],['不会真的发送邮件']],
  artifact:['成果物预览与导出','成果物在桌面与 iPad 横屏以右侧面板打开，iPhone 用全屏 Sheet。',
    ['切换 v1 / v2 对比第 3 天','点日期只看当天路线','导出 Markdown 或 .ics 会真的下载文件','PDF / 长图为演示，只提示完成'],
    ['成果物是内容层：纸面不透明，标签用透明玻璃','版本切换用分段控件'],['文件内容来自演示数据']],
@@ -3949,7 +4130,7 @@ const INFO={
  ds:['设计系统','三种玻璃、语义色、任务状态、尺寸、按钮角色、菜单与表格。',['切换设备看触屏与指针两档尺寸','切换深色与降低透明度看材质变化','对比左对齐与右对齐两种菜单'],['四端共用一套 token','顶栏胶囊统一 36pt：模型、工作区、工具按钮组'],['']],
 };
 function scene(id){
-  S.scene=id;S.projectChosen=false;S.work=false;S.remote=false;S.beforeSettings=null;S.draft='';S.att=[];
+  S.scene=id;S.lock=false;S.lockSt=null;S.scanning=false;S.projectChosen=false;S.work=false;S.remote=false;S.beforeSettings=null;S.draft='';S.att=[];
   if(APP){closeOverlays();closeDlg()}
   if(!CONVS.some(c=>c.id==='kyoto')||['task','confirm','artifact','followup','stream'].includes(id)) resetConvData();
   Object.assign(S,{drawer:false,side:!portrait(),route:'chat',loggedIn:true,artDay:-1,artFlash:0,q:'',sfilter:'全部',tfilter:'全部',renaming:null,win:'normal',editNick:false,mq:''});
@@ -3963,7 +4144,7 @@ function scene(id){
     case 'sharing': S.sharing=false;S.paired=false;S.route='new';after.push(()=>openSettings(['remote']));break;
     case 'offline': openConv('week');S.work=S.remote=S.paired=true;S.linked=false;S.artOpen=false;S.draft='把周报导出为 PDF';break;
     case 'work':case 'remote':case 'acp':
-      S.route='new';S.work=true;S.ws=1;S.agent=id==='acp'?'Codex':'AIdea';S.permission='按需确认';S.remote=id==='remote'||isPhone();S.linked=!!S.paired;S.model=S.defModel;
+      S.route='new';S.work=true;S.ws=1;S.agent=id==='acp'?'Codex':'AIdea';S.permission='询问';S.remote=id==='remote'||isPhone();S.linked=!!S.paired;S.model=S.defModel;
       if(id==='remote'){S.paired=false;S.linked=false;S.pairing=false;after.push(()=>ACT.device())}
       if(id==='work'&&S.remote)after.push(()=>ACT.device());
       if(id==='acp'){S.draft=JOBS[1].q;after.push(()=>ACT.execution())}
@@ -3972,6 +4153,7 @@ function scene(id){
     case 'models': S.route='new';S.model=S.defModel;S.think=nearestThink(curModel(),'中');after.push(()=>ACT.models($('[data-act="models"]',APP)));break;
     case 'attach': S.route='new';S.model=S.defModel;S.think=nearestThink(curModel(),'中');S.att=[{k:'img',n:'IMG_2041.HEIC',s:'2.4 MB · 演示'},{k:'xls',n:'Q4 部门预算.xlsx',s:'48 KB · 演示'}];S.draft='把照片里的菜单翻译一下，再核对表里的差旅预算';after.push(()=>ACT.tools($('[data-act="tools"]',APP)));break;
     case 'stream': openConv('h3');S.artOpen=false;after.push(()=>sendMessage('那 QUIC 的连接迁移呢？'));break;
+    case 'live': resetConvData();S.lock=true;S.lockSt='ask';S.route='new';break;
     case 'confirm': openConv('budget');after.push(()=>openTaskConv('bud'));break;
     case 'code': resetConvData();openConv('photos');S.artOpen=true;S.artId='rename';S.artVer=1;after.push(()=>openTaskConv('ren'));break;
     case 'table': openConv('laptop');S.artOpen=true;S.artId='laptops';S.artVer=1;S.tView='chart';S.tMetric=0;break;
