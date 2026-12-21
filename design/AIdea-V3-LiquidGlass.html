@@ -727,7 +727,6 @@ body.z1 #scaler{position:relative;left:auto;top:auto;margin:40px auto;transform:
 .toollist .trow .src{font-size:10px;font-weight:600;color:var(--label3);background:var(--fill);padding:1px 5px;border-radius:5px;margin-left:6px}
 .socbtn.goo{color:#4285F4}
 .pghead{display:flex;align-items:center;gap:12px}.pghead h1{flex:1}
-.pglead{margin:-8px 2px 14px;color:var(--label2);font-size:13px;line-height:1.5}
 .setrow.sched{align-items:flex-start}.setrow.sched .switch{margin-top:4px}.setrow.sched .si{margin-top:2px}
 .setrow.sched .k{cursor:pointer}.setrow.sched .k .q{color:var(--label2);margin-top:4px;line-height:1.45}
 .setrow.sched.off .k b{color:var(--label2)}
@@ -952,8 +951,6 @@ body.z1 #scaler{position:relative;left:auto;top:auto;margin:40px auto;transform:
 .phone .savebar.stick{bottom:-60px;margin:16px -16px -60px;padding:12px 16px 34px}
 
 /* add provider / models — progressive 3-step flow */
-.addlead{font-size:13px;color:var(--label2);line-height:1.55;padding:0 4px;margin:0}
-.touch .addlead{font-size:15px}
 .stepT{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:700;color:var(--label);padding:18px 4px 8px;min-height:24px}
 .touch .stepT{font-size:15px;padding:22px 6px 9px}
 .stepT .n{width:20px;height:20px;border-radius:50%;background:var(--accentTint);color:var(--accent);font-size:11.5px;font-weight:800;display:grid;place-items:center;flex:none;font-variant-numeric:tabular-nums}
@@ -1308,7 +1305,6 @@ textarea.inp.ta{height:auto;min-height:60px;padding:8px 12px;border-radius:12px;
 .chooseModel:hover{background:var(--fill2);color:var(--label)}
 .chooseModel .bi{width:16px;height:16px}
 .resetDepth{position:absolute;right:8px;top:14px;transform:scaleX(-1)}
-.explain{font-size:12px;color:var(--label2);margin-top:9px}
 .rail{height:26px;border-radius:20px;background:var(--fill);position:relative;margin-top:10px;isolation:isolate}
 .dark .rail{background:#424245}
 .ticks{position:absolute;inset:0 13px}
@@ -1379,6 +1375,15 @@ textarea.inp.ta{height:auto;min-height:60px;padding:8px 12px;border-radius:12px;
 .touch .errcard span{font-size:14px}
 .errcard .acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
 .cpill .spin{width:13px;height:13px}
+.spec summary{cursor:pointer;font-weight:500;list-style-position:inside;overflow-wrap:anywhere}
+.spec summary::marker{font-size:10px;color:var(--label3)}
+.spec[open] summary{margin-bottom:5px}
+.spec summary:focus-visible,.openSched:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.openSched{display:flex;align-items:center;gap:5px;font-weight:600;text-align:left}
+.openSched svg{color:var(--label3)}
+.sched .spec summary{font-size:13px;font-weight:400;color:var(--label2);margin-top:4px}
+.skillActions{display:flex;gap:10px;margin-top:16px}
+.touch .spec summary,.touch .openSched{padding:6px 0}
 </style>
 </head>
 <body>
@@ -1544,7 +1549,6 @@ const mImg=m=>m&&(m.img||m.prov.img);
 const hosted=m=>!!m&&m.prov.mode==='hosted';
 const isAcp=m=>!!m&&m.prov.auth==='acp';
 const agentName=()=>{const m=curModel();return isAcp(m)?m.name:'AIdea'};
-const provSub=p=>!p.on?'未启用':p.auth==='account'?(S.loggedIn?'AIdea 账户 · 智慧果':'登录后可用'):p.auth==='key'?'API Key':p.auth==='oauth'?(p.authed?'已授权':'未授权'):p.auth==='local'?'本机服务':'本机 Agent · ACP';
 let PROV=freshProviders();
 /* 添加服务商：预设（品牌图标 + 友好名称 + 官方地址 + 默认协议）与可拉取的模型目录（演示数据） */
 const ADDP=[
@@ -2056,9 +2060,7 @@ function navList(){
 }
 
 /* ---------- Toolbar (iPad / Mac / PC) ---------- */
-const THINKL={'关闭':['关闭','直接回答'],'最少':['最低','响应最快'],'低':['低','适合简单问题'],'自动':['自动','由模型决定是否推理'],'中':['中','速度与质量均衡'],'开启':['开启','先推理再回答'],'高':['高','复杂任务，耗时更长'],'始终开启':['始终开启','该模型总会推理']};
-const levelName=v=>(THINKL[v]||[v])[0];
-const levelHint=v=>(THINKL[v]||['',''])[1];
+const levelName=v=>v==='最少'?'最低':v;
 function modelBtn(){
   const m=curModel();
   return `<button class="cpill brain" data-act="models" aria-label="模型与推理强度" aria-haspopup="dialog" data-end="${m.think.length>1&&S.think===m.think.at(-1)}">
@@ -2089,27 +2091,27 @@ function relive(){if(isPhone()){const l=$('.lockscr',APP);if(l){const t=document
 /* 手机访问：AIdea 桌面端就是服务器。手机扫码拿到「设备 ID + 公钥 + 地址」后按顺序尝试：局域网直连 → Tailscale 直连 → AIdea 中继（端到端加密，只转发密文）。一部手机可以配对多台电脑 */
 const PCS=[{id:'mini',n:'Mac mini',get paired(){return S.paired},get online(){return S.linked},get via(){return '局域网'}},{id:'imac',n:'办公室 iMac',paired:true,online:false,seen:'昨天 18:40',via:'AIdea 中继'}];
 function remoteSettings(){
-  if(isPhone()) return `<div class="grp">${PCS.filter(p=>p.paired).map(p=>`<div class="setrow">${sicon('desktop',p.online?'#4C7BB5':'#AEAEB2')}<div class="k"><b>${p.n}</b><span>${p.online?'在线 · '+p.via:'离线 · 上次在线 '+(p.seen||'刚刚')}</span></div><button class="btn sm" data-act="${p.id==='mini'?'forgetPC':'forgetPC2'}">移除</button></div>`).join('')}
+  if(isPhone()) return `<div class="grp">${PCS.filter(p=>p.paired).map(p=>`<div class="setrow">${sicon('desktop',p.online?'#4C7BB5':'#AEAEB2')}<div class="k"><b>${p.n}</b><span>${p.online?'在线 · '+p.via:'离线 · '+(p.seen||'刚刚')}</span></div><button class="btn sm" data-act="${p.id==='mini'?'forgetPC':'forgetPC2'}">移除</button></div>`).join('')}
     <div class="setrow lnk" data-act="managePC" role="button" tabindex="0"><span class="pl" style="color:var(--accent)">${ic('plus','s')}</span><div class="k"><b style="color:var(--accent)">添加电脑</b></div></div></div>
-    <div class="foot-note">在电脑上打开 AIdea › 设置 › 手机访问，扫二维码即可添加。任务在电脑上执行，文件不离开电脑。</div>`;
+    `;
   const path=(i,n,d,st)=>`<div class="setrow">${sicon(i,'#636366')}<div class="k"><b>${n}</b><span>${d}</span></div>${st}</div>`;
   const ok=t=>`<span class="status ok"><span class="dot"></span>${t}</span>`;
   return `<div class="secT">手机访问</div><div class="grp">
-    <div class="setrow"><div class="k"><b>允许手机访问这台电脑</b><span>手机上的项目任务会在这台电脑上执行</span></div>${sw(S.sharing,'sharePC')}</div>
-    ${S.sharing?`<div class="pairqr"><div class="qr">${qrSvg()}</div><div class="k"><b>用手机扫码配对</b><span>iPhone / iPad · AIdea › 设置 › 电脑 › 添加电脑</span><span>二维码 5 分钟内有效</span></div></div>`:''}</div>
-    ${S.sharing?`<div class="secT">连接方式<span class="count" style="margin-left:auto">按顺序自动选择</span></div><div class="grp">
-      ${path('wifi','局域网直连','同一 Wi-Fi 下自动发现 · 192.168.1.20',ok('可用'))}
-      ${path('link','Tailscale 直连','检测到 Tailscale · mac-mini.tail3f2.ts.net',ok('可用'))}
-      <div class="setrow">${sicon('server','#636366')}<div class="k"><b>AIdea 中继</b><span>${S.loggedIn?'不在同一网络时使用 · 端到端加密，服务器只转发密文':'登录 AIdea 账户后可用'}</span></div>${sw(S.relay&&S.loggedIn,'relay','',!S.loggedIn)}</div></div>
-    <div class="foot-note">外出时手机装了 Tailscale 就直连；没有的话走中继。</div>
+    <div class="setrow"><div class="k"><b>允许手机访问</b></div>${sw(S.sharing,'sharePC')}</div>
+    ${S.sharing?`<div class="pairqr"><div class="qr">${qrSvg()}</div><div class="k"><b>扫码配对</b><span>手机端 · 设置 › 电脑 › 添加电脑</span><span>二维码 5 分钟内有效</span></div></div>`:''}</div>
+    ${S.sharing?`<div class="secT">连接方式<span class="count" style="margin-left:auto">自动选择</span></div><div class="grp">
+      ${path('wifi','局域网直连','192.168.1.20',ok('可用'))}
+      ${path('link','Tailscale 直连','mac-mini.tail3f2.ts.net',ok('可用'))}
+      <div class="setrow">${sicon('server','#636366')}<div class="k"><b>AIdea 中继</b><span>${S.loggedIn?'直连失败时使用':'登录后可用'}</span></div>${sw(S.relay&&S.loggedIn,'relay','',!S.loggedIn)}</div></div>
+
     <div class="secT">已配对的手机</div><div class="grp">${S.paired?`<div class="setrow">${sicon('phone','#4C7BB5')}<div class="k"><b>林夏的 iPhone</b><span>${S.linked?'已连接 · 局域网':'最近连接 今天 14:32'}</span></div><button class="btn sm" data-act="forgetPC">移除</button></div>`:'<div class="setrow"><div class="k"><span>还没有配对的手机</span></div></div>'}</div>
-    <div class="secT">电源</div><div class="grp"><div class="setrow"><div class="k"><b>任务运行时保持唤醒</b><span>合上盖子或锁屏也不中断手机发来的任务</span></div>${sw(S.awake,'awake')}</div></div>`:''}`;
+    <div class="grp" style="margin-top:16px"><div class="setrow"><div class="k"><b>任务运行时保持唤醒</b></div>${sw(S.awake,'awake')}</div></div>`:''}`;
 }
 function devicePanel(){
   const row=(a,n,d,i='folder',v='')=>`<button class="mrow" data-act="${a}" data-v="${v}">${ic(i,'s')}<span class="tx"><b>${esc(n)}</b>${d?'<span>'+esc(d)+'</span>':''}</span>${ic('chevR','s')}</button>`;
   if(!S.paired){
     if(S.scanning)return `<div class="scanv"><div class="vf"><i></i><i></i><i></i><i></i><div class="ln"></div></div><p>对准电脑上的二维码</p><button class="btn pri wide" data-act="scanDone">模拟扫码</button></div>`;
-    if(!S.pairing)return row('pairScan','扫码添加电脑','在电脑上打开 设置 › 手机访问','camera')+'<div class="mg">附近的电脑</div>'+row('pairStart','Mac mini','同一 Wi-Fi · 可配对','desktop')+'<div class="mg">已配对</div><div class="mrow" style="color:var(--label2)">'+ic('desktop','s')+'<span class="tx"><b>办公室 iMac</b><span>离线 · 上次在线 昨天 18:40</span></span></div>'+row('manualPC','输入地址','局域网 IP 或 Tailscale 名称','plus');
+    if(!S.pairing)return row('pairScan','扫码添加电脑','在电脑上打开 设置 › 手机访问','camera')+'<div class="mg">附近的电脑</div>'+row('pairStart','Mac mini','可配对','desktop')+'<div class="mg">已配对</div><div class="mrow" style="color:var(--label2)">'+ic('desktop','s')+'<span class="tx"><b>办公室 iMac</b><span>离线 · 昨天 18:40</span></span></div>'+row('manualPC','输入地址','局域网 IP 或 Tailscale 名称','plus');
     return `<div class="pair">${S.manual?'<input id="host" class="inp" placeholder="Tailscale 名称或 IP" aria-label="设备地址">':'<b>Mac mini</b>'}
       <p>电脑端 · 设置 › 手机访问</p>
       <input id="pairCode" autocomplete="off" class="inp" aria-label="配对码" placeholder="六位配对码" inputmode="numeric" maxlength="6">
@@ -2117,7 +2119,7 @@ function devicePanel(){
       <button class="btn pri wide" data-act="pairFinish">配对</button>
       <button class="tbtn link" data-act="sampleCode">填入演示码</button></div>`;
   }
-  if(!S.linked)return row('reconnect','Mac mini',S.reconnecting?'正在重新连接…':'未连接 · 点按立即重试','desktop');
+  if(!S.linked)return row('reconnect','Mac mini',S.reconnecting?'正在重新连接…':'重试连接','desktop');
   const jobs=CONVS.filter(c=>c.remote);
   return `<div class="mg">最近项目</div>${[1,2,3].map(i=>row('remoteProject',WS[i].n,wsShort(WS[i]),'folder',i)).join('')}
     ${jobs.length?'<div class="mg">继续任务</div>'+jobs.map(c=>row('resumePC',c.title,taskOf(c).map(t=>taskLine(t)).join(' '),'tasks',c.id)).join(''):''}
@@ -2498,7 +2500,7 @@ function composerHtml(){
     ${workContext()}<div class="cbox glass" id="cbox">
      ${S.quote?`<div class="qchip">${ic('quote','xs')}<span>${esc(S.quote)}</span><button class="ib" style="width:22px;height:22px" data-act="rmquote" title="移除引用">${ic('x','xs')}</button></div>`:''}
      ${S.att.length?`<div class="attrow">${S.att.map((a,i)=>attHtml(a,i,true)).join('')}</div>${imgWarn?`<div class="popnote warn" style="padding:0 0 4px">${esc(m.name)} 不能识别图片，只会读取文件名</div>`:''}`:''}
-     <textarea id="ta" rows="1" placeholder="${busy?(steerable?'补充说明，发给正在进行的任务':'正在回复…'):'给 AIdea 发消息'}" aria-label="消息">${esc(S.draft)}</textarea>
+     <textarea id="ta" rows="1" placeholder="${busy?(steerable?'补充要求':'正在回复…'):'给 AIdea 发消息'}" aria-label="消息">${esc(S.draft)}</textarea>
      <div class="crow">
       <button class="ib" data-act="attach" title="添加照片或文件">${ic('plus')}</button>
       <button class="cpill ${toolsOn?'on':''}" data-act="tools" title="工具">${ic('tools','s')}${phone?'':'工具'}</button>
@@ -2548,9 +2550,17 @@ const schedList=()=>Object.values(TASKS).filter(t=>t.sched);
 function tasksPage(){
   const l=schedList();
   return `<div class="pg" id="taskpg"><div class="inner"><div class="pghead"><h1>定时任务</h1><button class="btn pri sm" data-act="schednew">${ic('plus','s')}新建</button></div>
-   <p class="pglead">到点自动运行一句话，结果追加到对应对话并通知你。在任何对话里说「每天 / 每周…」也能创建。</p>
-   <div id="tasklist" class="grp">${l.length?l.map(t=>{const m=modelById(t.model||'ds-v3'),on=t.status==='sched';return `<div class="setrow sched ${on?'':'off'}" data-tcard="${t.id}">${sicon('clock',on?'#3E8E6E':'#AEAEB2')}<div class="k lnk" role="button" tabindex="0" data-act="schedopen" data-task="${t.id}"><b>${esc(t.title)}</b><span>${esc(t.sched)} · ${on?'下次 '+esc(t.next):'已暂停'}${m?' · '+esc(m.name):''}</span>${t.q?`<span class="q">“${esc(t.q)}”</span>`:''}</div>${sw(on,'schedtoggle',`data-task="${t.id}"`)}</div>`}).join(''):`<div class="empty">${ic('clock')}<div>还没有定时任务</div></div>`}</div>
-   <div class="foot-note">在这台电脑上运行，需要保持开机；登录后，不访问本机文件的任务也可以交给 AIdea Cloud 运行。</div></div></div>`;
+
+   <div id="tasklist" class="grp">${l.length?l.map(t=>{
+     const m=modelById(t.model||'ds-v3'),on=t.status==='sched';
+     return `<div class="setrow sched ${on?'':'off'}" data-tcard="${t.id}">
+       ${sicon('clock',on?'#3E8E6E':'#AEAEB2')}
+       <div class="k"><button class="openSched" data-act="schedopen" data-task="${t.id}">${esc(t.title)} ${ic('chevR','xs')}</button>
+       <details class="spec"><summary>${esc(t.sched)} · ${on?'下次 '+esc(t.next):'已暂停'}</summary>
+         ${m?`<span>${esc(m.name)}</span>`:''}${t.q?`<span class="q">${esc(t.q)}</span>`:''}</details></div>
+       ${sw(on,'schedtoggle',`data-task="${t.id}" aria-label="${esc(t.title)}"`)}</div>`;
+   }).join(''):`<div class="empty">${ic('clock')}<div>还没有定时任务</div></div>`}</div>
+   <div class="foot-note">本机任务需保持电脑开机。</div></div></div>`;
 }
 
 /* =====================================================================
@@ -2571,10 +2581,10 @@ function authBody(){
   const a=S.auth;
   if(a.step==='account') return `${isPhone()?'':`<div class="authtop"><img src="${IMG.aidea}" alt=""><h2>登录 AIdea</h2></div>`}
     ${warnLine()}
-    ${authField('acc','mail','邮箱',{hint:'未注册的邮箱验证后自动创建账户',val:a.acc,type:'email'})}
-    <button class="btn pri wide" data-act="authnext">继续</button><button class="tbtn link" style="width:100%" data-act="guest">暂不登录，只用自己的服务商</button>
+    ${authField('acc','mail','邮箱',{hint:'新邮箱验证后自动注册',val:a.acc,type:'email'})}
+    <button class="btn pri wide" data-act="authnext">继续</button><button class="tbtn link" style="width:100%" data-act="guest">使用自有模型</button>
     <div class="authlinks"><button class="tbtn sm link" data-act="authgo" data-v="signup">创建账号</button><button class="tbtn sm" data-act="authgo" data-v="reset">忘记密码</button></div>
-    <div class="orline">其它登录方式</div><div class="socials"><button class="socbtn" data-act="apple" style="background:var(--label);color:var(--bg)" aria-label="通过 Apple 登录" title="通过 Apple 登录">${ic('apple')}</button><button class="socbtn goo" data-act="google" aria-label="通过 Google 登录" title="通过 Google 登录">${ic('google')}</button><button class="socbtn" aria-label="微信登录" data-act="wechat" title="微信登录">${ic('wechat')}</button></div>${agreeRow()}`;
+    <div class="socials" style="margin-top:16px"><button class="socbtn" data-act="apple" style="background:var(--label);color:var(--bg)" aria-label="通过 Apple 登录" title="通过 Apple 登录">${ic('apple')}</button><button class="socbtn goo" data-act="google" aria-label="通过 Google 登录" title="通过 Google 登录">${ic('google')}</button><button class="socbtn" aria-label="微信登录" data-act="wechat" title="微信登录">${ic('wechat')}</button></div>${agreeRow()}`;
   if(a.step==='verify') return `<div class="ah"><button class="ib" data-act="authback" title="返回">${ic('chevL')}</button><b>${a.isNew?'验证并注册':'验证账号'}</b></div>
     <div class="acctline">${ic('mail','s')}<b>${esc(a.acc)}</b><button class="tbtn sm link" data-act="authback">更换</button></div>
     ${a.isNew?`<div class="hint" style="font-size:12px;color:var(--label3);margin:0 2px 8px">这个邮箱还没注册，验证后自动创建</div>`:`<div class="seg flat full" data-seg="am" style="margin:6px 0 2px"><button class="${a.mode==='code'?'on':''}" data-act="amode" data-v="code">验证码登录</button><button class="${a.mode==='pwd'?'on':''}" data-act="amode" data-v="pwd">密码登录</button><i class="lens"></i></div>`}
@@ -2637,7 +2647,7 @@ function setBody(p){
       <div class="setrow">${sicon('apple','#1d1d1f')}<div class="k"><b>Apple</b><span>${u.apple?'已关联':'未关联'}</span></div><button class="btn sm" data-act="bindsso" data-v="apple">${u.apple?'解除':'关联'}</button></div>
       <div class="setrow">${sicon('google','#4285F4')}<div class="k"><b>Google</b><span>${u.google?'已关联':'未关联'}</span></div><button class="btn sm" data-act="bindsso" data-v="google">${u.google?'解除':'关联'}</button></div>
       <div class="setrow">${sicon('wechat','#07C160')}<div class="k"><b>微信</b><span>${u.wechat?'已关联 · 微信用户 Lin':'未关联'}</span></div><button class="btn sm" data-act="${u.wechat?'unbindwx':'bindwx'}">${u.wechat?'解除':'关联'}</button></div></div>
-    <div class="foot-note">关联后可以用任意一种方式登录同一个账户；至少保留一种。</div>
+    <div class="foot-note">至少保留一种登录方式。</div>
     <div class="secT">安全</div><div class="grp">${srow('修改密码',null,'setgo','data-v="password"','通过邮箱验证码重设')}</div>
     <div class="grp" style="margin-top:20px"><div class="setrow lnk dng" data-act="logout" role="button" tabindex="0">退出登录</div></div>
     <div class="grp" style="margin-top:12px"><div class="setrow lnk" data-act="setgo" data-v="destroy" role="button" tabindex="0"><div class="k"><b style="color:var(--critical)">注销账号</b><span>删除账户与全部数据，不可恢复</span></div><span class="chevr">${ic('chevR','s')}</span></div></div>`;
@@ -2662,7 +2672,7 @@ function setBody(p){
     return `${isPhone()?'':'<div class="secT">模型服务</div>'}
     <div class="grp"><div class="setrow">${sicon('star','#D4572C')}<div class="k"><b>默认模型</b></div><button class="mpick" data-act="defmodel" style="font-weight:500">${bi(mImg(d))}<span class="nm">${esc(d.name)}</span>${ic('chevD','xs')}</button></div></div>
     ${[['服务商',p=>!['local','acp'].includes(p.auth)],['本机',p=>['local','acp'].includes(p.auth)]].map(([g,f],gi)=>`<div class="secT">${g}</div>
-    <div class="grp">${PROV.filter(f).map(p=>`<div class="setrow lnk" data-act="provopen" data-id="${p.id}" role="button" tabindex="0">${bi(p.img,'m')}<div class="k"><b>${esc(p.name)}</b><span>${provSub(p)}${p.on?` · ${p.models.filter(m=>m.on).length} 个模型`:''}</span></div>${p.on?(!p.verified||p.auth==='oauth'&&!p.authed||p.auth==='account'&&!S.loggedIn?`<span class="status mid"><span class="dot"></span>${p.auth==='account'?'未登录':p.auth==='oauth'?'未授权':'未验证'}</span>`:`<span class="status ok"><span class="dot"></span>可用</span>`):`<span class="status idle"><span class="dot"></span>关闭</span>`}<span class="chevr">${ic('chevR','s')}</span></div>`).join('')}</div>`).join('')}
+    <div class="grp">${PROV.filter(f).map(p=>`<div class="setrow lnk" data-act="provopen" data-id="${p.id}" role="button" tabindex="0">${bi(p.img,'m')}<div class="k"><b>${esc(p.name)}</b>${p.on?`<span>${p.models.filter(m=>m.on).length} 个模型</span>`:''}</div>${p.on?(!p.verified||p.auth==='oauth'&&!p.authed||p.auth==='account'&&!S.loggedIn?`<span class="status mid"><span class="dot"></span>${p.auth==='account'?'未登录':p.auth==='oauth'?'未授权':'未验证'}</span>`:`<span class="status ok"><span class="dot"></span>可用</span>`):`<span class="status idle"><span class="dot"></span>关闭</span>`}<span class="chevr">${ic('chevR','s')}</span></div>`).join('')}</div>`).join('')}
     <div style="margin-top:10px"><button class="btn" data-act="addprov">${ic('plus','s')}添加服务商</button></div>
     `;}
   case 'prov': return provDetail();
@@ -2679,7 +2689,7 @@ function setBody(p){
       <div class="setrow"><div class="k"><b>显示思考过程</b></div>${sw(S.showThink,'sthink')}</div>
       <div class="setrow"><div class="k"><b>任务完成时通知</b></div>${sw(S.notify,'snotify')}</div>
       </div>
-    <div class="secT">存储</div><div class="grp">${cacheRow(false)}</div>`;
+    <div class="grp" style="margin-top:16px">${cacheRow(false)}</div>`;
   case 'status': return `${subHead('服务状态')}<div class="grp">${statusRows()}</div><div class="savebar"><span class="count">上次检查：${S.statusAt}</span><button class="btn" data-act="refreshstatus">${ic('refresh','s')}重新检查</button></div>`;
   case 'diag': return `${subHead('故障诊断')}<div class="secT" style="padding-top:4px">最近错误日志</div><div class="logbox">${LOGS.map(l=>`<span class="${l[0]}">${esc(l[1])}</span>`).join('\n')}</div>
     <div class="savebar"><span class="count">${S.reported?`已上报 · 编号 ${S.reported}`:'上报只包含日志，不含对话内容'}</span><button class="btn" data-act="report" ${S.reported?'disabled':''}>${S.reported?'已上报':'上报日志'}</button></div>
@@ -2697,12 +2707,12 @@ function generalRows(compact){
    <div class="setrow">${compact?sicon('layers','#636366'):''}<div class="k"><b>降低透明度</b>${compact?'':''}</div>${sw(S.rt,'srt')}</div>
    <div class="setrow">${compact?sicon('translate','#636366'):''}<div class="k"><b>语言</b></div><div class="seg flat" data-seg="slang"><button class="${S.lang==='sys'?'on':''}" data-act="slang" data-v="sys">跟随系统</button><button class="${S.lang==='zh'?'on':''}" data-act="slang" data-v="zh">简体中文</button><button class="${S.lang==='en'?'on':''}" data-act="slang" data-v="en">English</button><i class="lens"></i></div></div>`;
 }
-const cacheRow=compact=>`<div class="setrow">${compact?sicon('broom','#636366'):''}<div class="k"><b>清除缓存</b><span>图片、附件预览与离线数据</span></div><span class="v">${S.cache?S.cache.toFixed(1)+' MB':'0 B'}</span><button class="btn sm" data-act="clearcache" ${S.cache?'':'disabled'}>清除</button></div>`;
+const cacheRow=compact=>`<div class="setrow">${compact?sicon('broom','#636366'):''}<div class="k"><b>缓存</b></div><span class="v">${S.cache?S.cache.toFixed(1)+' MB':'0 B'}</span><button class="btn sm" data-act="clearcache" ${S.cache?'':'disabled'}>清除</button></div>`;
 function systemRows(compact){
   const u=S.upd;
   const updV=u==='check'?`<span class="v">${spinSvg(14)}检查中</span>`:u==='avail'?`<button class="btn pri sm" data-act="doupdate">更新到 3.0.0-beta.5</button>`:typeof u==='number'?`<span class="v" style="width:120px"><span style="flex:1;height:4px;border-radius:2px;background:var(--fill);overflow:hidden;display:block"><i style="display:block;height:100%;width:${u}%;background:var(--accent)"></i></span>${u}%</span>`:u==='ready'?`<button class="btn pri sm" data-act="restart">重启以完成更新</button>`:`<button class="btn sm" data-act="checkupdate">检查更新</button>`;
   return `<div class="setrow lnk" data-act="setgo" data-v="status" role="button" tabindex="0">${compact?sicon('pulse','#3E8E6E'):''}<div class="k"><b>服务状态</b></div><span class="status ${STATUS.some(s=>s[1]==='bad')?'bad':STATUS.some(s=>s[1]==='mid')?'mid':'ok'}"><span class="dot"></span>${STATUS.some(s=>s[1]!=='ok')?'部分延迟':'全部正常'}</span><span class="chevr">${ic('chevR','s')}</span></div>
-   <div class="setrow">${compact?sicon('download','#3E8E6E'):''}<div class="k"><b>检查更新</b><span>当前 ${S.ver}</span></div>${updV}</div>
+   <div class="setrow">${compact?sicon('download','#3E8E6E'):''}<div class="k"><b>软件更新</b></div>${updV}</div>
    <div class="setrow lnk" data-act="setgo" data-v="diag" role="button" tabindex="0">${compact?sicon('bug','#3E8E6E'):''}<div class="k"><b>故障诊断</b></div><span class="chevr">${ic('chevR','s')}</span></div>`;
 }
 let STATUS=[['账户与同步','ok',112],['AIdea Cloud 模型','ok',238],['文件解析','mid',890],['手机访问中继','ok',164],['支付与充值','ok',96]];
@@ -2711,13 +2721,20 @@ const LOGS=[['','11/13 14:31:08  task k2 step 3 start  artifact.update'],['w','1
 function provDetail(){
   const p=provE();if(!p) return '';
   const t=p.test;
-  const head=isPhone()?'':subHead(p.name);
+  const head=subHead('模型服务');
   return `${head}<div class="grp"><div class="provhead">${bi(p.img,'l')}<div class="tx"><b>${esc(p.name)}</b><span>${AUTHN[p.auth]}${p.compat?' · OpenAI 兼容':''}</span></div>${sw(p.on,'provon')}</div></div>
    ${p.compat&&p.custom?`<div class="field"><label>名称</label><input class="inp" id="pv_name" value="${esc(p.name)}" placeholder="例如：公司内网模型"></div>`:''}
    ${authBlock(p)}
    <div class="secT">模型<span class="count">${p.models.filter(m=>m.on).length} / ${p.models.length} 已开启</span>${['acp','account'].includes(p.auth)?'':`<button class="tbtn link" data-act="provsync" ${p.sync?'disabled':''} title="从接口读取这个服务商当前可用的模型">${p.sync?spinSvg(12)+'正在同步…':ic('refresh','xs')+'同步模型列表'}</button>`}</div>
-   <div class="grp">${p.models.length?p.models.map(m=>`<div class="setrow"><div class="k"><b style="display:flex;align-items:center;gap:6px">${esc(m.name)}${(p.defPick||S.defModel)===m.id?'<span class="def" style="font-size:10px;font-weight:700;color:var(--accent);background:var(--accentTint);padding:1px 6px;border-radius:5px">默认</span>':''}${m.fresh?'<span class="mtag n">新</span>':''}</b><div class="capchips">${m.think.length?`<i class="th">推理 · ${m.think.length===1?levelName(m.think[0]):m.think.map(levelName).join('/')}</i>`:'<i>无推理</i>'}${m.vision?'<i>看图</i>':''}${m.tools?'<i>工具</i>':''}<i>${m.ctx}</i></div></div>
-      <button class="tbtn sm ${(p.defPick||S.defModel)===m.id?'link':''}" data-act="mdefault" data-id="${m.id}" ${m.on&&p.on?'':'disabled'} title="设为默认">${ic('star','xs')}${(p.defPick||S.defModel)===m.id?'默认':'设为默认'}</button>${sw(m.on,'mtoggle',`data-id="${m.id}"`)}</div>`).join(''):`<div class="empty" style="padding:22px">${ic('layers')}<div>还没有模型，点右上角「同步模型列表」自动获取</div></div>`}
+   <div class="grp">${p.models.length?p.models.map(m=>{
+     const active=(p.defPick||S.defModel)===m.id;
+     return `<div class="setrow"><div class="k"><details class="spec">
+       <summary>${esc(m.name)}${m.fresh?'<span class="mtag n">新</span>':''}</summary>
+       <div class="capchips">${m.think.length?`<i class="th">推理 · ${m.think.map(levelName).join('/')}</i>`:'<i>无推理</i>'}${m.vision?'<i>看图</i>':''}${m.tools?'<i>工具</i>':''}<i>${m.ctx}</i></div>
+       </details></div>
+       <button class="tbtn sm ${active?'link':''}" data-act="mdefault" data-id="${m.id}" ${m.on&&p.on?'':'disabled'} aria-pressed="${active}" aria-label="设为默认 · ${esc(m.name)}" title="设为默认">${ic('star','xs')}${active?'默认':''}</button>
+       ${sw(m.on,'mtoggle',`data-id="${m.id}" aria-label="${esc(m.name)}"`)}</div>`;
+   }).join(''):`<div class="empty" style="padding:22px">${ic('layers')}<div>暂无模型</div></div>`}</div>
    ${!['account','acp'].includes(p.auth)?`<div class="setrow lnk manrow" data-act="pvmanual" role="button" tabindex="0" aria-expanded="${!!p.manualOpen}"><span class="pl">${ic('plus','s')}</span><div class="k"><b>手动添加模型 ID</b></div><span class="chevr ${p.manualOpen?'open':''}">${ic('chevR','s')}</span></div>
    ${p.manualOpen?`<div class="manual"><div style="display:flex;gap:8px"><input class="inp mono" id="pv_mid" placeholder="例如 gpt-5-pro，回车添加" spellcheck="false"><button class="btn" data-act="addmodel">添加</button></div><label class="agree" data-act="addthink"><span class="chk ${S.addThink?'on':''}">${ic('check')}</span><span>支持推理（Reasoning）</span></label></div>`:''}`:''}</div>
 
@@ -2731,25 +2748,25 @@ const baseFld=(p,hint)=>`<div class="field"><label>接口地址</label><label cl
 function authBlock(p){
   if(p.auth==='account') return `<div class="secT">授权</div><div class="grp">${S.loggedIn
     ?`<div class="setrow"><div class="k"><b>${esc(S.user.email||'AIdea 账户')}</b><span>已登录</span></div><span class="count">${S.user.balance} 智慧果</span><button class="btn sm" data-act="recharge">充值</button></div>`
-    :`<div class="setrow"><div class="k"><b>未登录</b><span>登录 AIdea 账户后即可使用，无需任何密钥</span></div><button class="btn sm pri" data-act="provlogin">登录</button></div>`}</div>`;
-  if(p.auth==='key') return `<div class="secT">授权</div><div class="grp addf">${keyFld(p,'API Key')}${baseFld(p,'使用中转或代理时修改，需以 https:// 开头')}</div>`;
+    :`<div class="setrow"><div class="k"><b>未登录</b></div><button class="btn sm pri" data-act="provlogin">登录</button></div>`}</div>`;
+  if(p.auth==='key') return `<div class="secT">授权</div><div class="grp addf">${keyFld(p,'API Key')}${baseFld(p,'使用 HTTPS 地址')}</div>`;
   if(p.auth==='oauth') return `<div class="secT">授权</div><div class="grp">${p.authed
-    ?`<div class="setrow"><div class="k"><b>已授权</b><span>在 ${esc(p.name)} 账户里随时可以撤销</span></div><button class="btn sm" data-act="provoauth" data-v="off">取消授权</button></div>`
-    :`<div class="setrow"><div class="k"><b>用 ${esc(p.name)} 账户授权</b><span>跳转到 ${esc(p.name)} 登录并同意，不需要复制密钥</span></div><button class="btn sm pri" data-act="provoauth">授权</button></div>`}</div>`;
+    ?`<div class="setrow"><div class="k"><b>已授权</b></div><button class="btn sm" data-act="provoauth" data-v="off">取消授权</button></div>`
+    :`<div class="setrow"><div class="k"><b>用 ${esc(p.name)} 账户授权</b></div><button class="btn sm pri" data-act="provoauth">授权</button></div>`}</div>`;
   if(p.auth==='local') return `<div class="secT">连接</div><div class="grp addf">${baseFld(p,'本机或局域网的 OpenAI 兼容服务，例如 Ollama、LM Studio')}</div>`;
   return `<div class="secT">本机 Agent</div><div class="grp">
     <div class="setrow"><div class="k"><b>命令</b><span class="mono">${esc(p.cmd)}</span></div><span class="status ${p.verified?'ok':'bad'}"><span class="dot"></span>${p.verified?'已检测到 · v'+esc(p.ver):'未找到'}</span></div>
-    <div class="setrow"><div class="k"><b>账户与计费</b><span>沿用 ${esc(p.name)} 自己的登录，不消耗智慧果</span></div></div>
-    <div class="setrow"><div class="k"><b>使用范围</b><span>只在项目中可选 · 读写由权限模式和审批控制</span></div></div></div>`;
+    <div class="setrow"><div class="k"><b>账户与计费</b><span>使用 ${esc(p.name)} 账户</span></div></div>
+    <div class="setrow"><div class="k"><b>使用范围</b><span>仅限项目</span></div></div></div>`;
 }
 /* 添加模型：① 选服务商 → ② 填 Key 并连接 → ③ 点选模型；工程参数收进「高级选项」 */
 const stepT=(n,t,done,r='')=>`<div class="stepT"><span class="n ${done?'done':''}">${done?ic('check'):n}</span><span>${t}</span>${r?`<span class="r">${r}</span>`:''}</div>`;
 function addProvPage(){
   const a=S.add||(S.add=freshAdd()),P=addP();
   const head=isPhone()?'':subHead('添加模型');
-  if(!P) return `${head}<p class="addlead">选一个服务商，填好 API Key，就能把它的模型加进聊天。接口地址和推荐模型会自动填好。</p>
+  if(!P) return `${head}
     ${stepT(1,'选择服务商')}
-    <div class="pgrid">${ADDP.map(x=>{const have=!x.custom&&PROV.some(p=>p.id===x.k&&p.key&&p.on);return `<button class="pcard ${x.custom?'custom':''}" data-act="addpick" data-k="${x.k}" aria-label="${esc(x.name)}">${bi(x.img,'l')}<span class="tx"><b>${esc(x.name)}</b><span class="s">${esc(x.sub)}</span></span>${have?`<i class="have" title="已接入">${ic('check')}</i>`:''}</button>`}).join('')}</div>
+    <div class="pgrid">${ADDP.map(x=>{const have=!x.custom&&PROV.some(p=>p.id===x.k&&p.key&&p.on);return `<button class="pcard ${x.custom?'custom':''}" data-act="addpick" data-k="${x.k}" aria-label="${esc(x.name)}">${bi(x.img,'l')}<span class="tx"><b>${esc(x.name)}</b>${x.custom?`<span class="s">${esc(x.sub)}</span>`:''}</span>${have?`<i class="have" title="已接入">${ic('check')}</i>`:''}</button>`}).join('')}</div>
     `;
   const ex=!P.custom&&PROV.find(p=>p.id===a.pid&&p.on&&p.key),f=a.fetch,run=f&&f.s==='run',ok=f&&f.s==='ok';
   const on=a.models.filter(m=>m.on).length;
@@ -2809,32 +2826,33 @@ function apvTarget(d){if(!d)return {};if(d.mcp){const m=MCPS.find(x=>x.id===d.mc
 const apvBtn=(m,attrs,lock)=>lock?`<span class="apv ask lock" title="始终需要你确认">${ic('lock')}${AM.ask[0]}</span>`:`<button class="apv ${m}" data-act="apvmenu" ${attrs} aria-haspopup="menu" title="执行方式">${AM[m][0]}${ic('chevD')}</button>`;
 function toolsPage(){
   const mc=MCPS.filter(m=>m.on&&m.st==='ok');
-  return `<div class="secT">新项目的默认权限</div><div class="grp">${Object.entries(PERM).map(([n,[i,d]])=>`<div class="setrow lnk" data-act="defperm" data-v="${n}" role="radio" aria-checked="${S.defPerm===n}" tabindex="0">${sicon(i,n==='完全访问'?'#D4572C':'#636366')}<div class="k"><b>${n}</b><span>${d}</span></div>${S.defPerm===n?`<span class="ck" style="color:var(--accent)">${ic('check','s')}</span>`:''}</div>`).join('')}</div>
-   <div class="foot-note">每个项目可以在输入栏上方单独切换，Claude Code、Codex 也遵循同一套模式。</div>
-   ${ATOOLS.map(g=>`<div class="secT">${g.g}</div><div class="grp">${g.items.map(t=>`<div class="setrow" title="技术名称：${t.api}">${sicon(t.i,t.m==='off'?'#AEAEB2':t.c)}<div class="k"><b>${t.n}</b><span>${t.d}</span></div>${apvBtn(t.m,`data-id="${t.id}"`)}</div>`).join('')}</div><div class="foot-note">${g.d}</div>`).join('')}
-   <div class="secT">MCP 工具</div><div class="grp">${mc.length?mc.map(m=>`<div class="setrow lnk" data-act="mcpgo" data-id="${m.id}" role="button" tabindex="0">${sicon(m.i,m.c)}<div class="k"><b>${esc(m.n)}</b><span>${m.tools.length} 个工具 · ${m.tools.filter(t=>t[3]==='ask').length} 个需确认</span></div><span class="chevr">${ic('chevR','s')}</span></div>`).join(''):'<div class="setrow"><div class="k"><span>没有已连接的 MCP 服务器</span></div></div>'}</div>
-   <div class="foot-note">发送、创建、提交这类对外操作默认需确认，可在各服务器里逐个调整。</div>
-   <div class="secT">始终允许</div><div class="grp">${S.rules.length?S.rules.map((r,i)=>`<div class="setrow">${sicon('terminal','#636366')}<div class="k"><b class="mono">${esc(r.c)}</b><span>${esc(r.w)}</span></div><button class="tbtn sm" data-act="rmrule" data-i="${i}">撤销</button></div>`).join(''):'<div class="setrow"><div class="k"><span>批准时选「始终允许」，规则会出现在这里</span></div></div>'}</div>
+  return `<div class="secT">新项目权限</div><div class="grp">${Object.entries(PERM).map(([n,[i,d]])=>`<div class="setrow lnk" data-act="defperm" data-v="${n}" role="radio" aria-checked="${S.defPerm===n}" tabindex="0">${sicon(i,n==='完全访问'?'#D4572C':'#636366')}<div class="k"><b>${n}</b><span>${d}</span></div>${S.defPerm===n?`<span class="ck" style="color:var(--accent)">${ic('check','s')}</span>`:''}</div>`).join('')}</div>
+
+   ${ATOOLS.map(g=>`<div class="secT">${g.g}</div><div class="grp">${g.items.map(t=>`<div class="setrow" title="技术名称：${t.api}">${sicon(t.i,t.m==='off'?'#AEAEB2':t.c)}<div class="k"><b>${t.n}</b></div>${apvBtn(t.m,`data-id="${t.id}"`)}</div>`).join('')}</div>`).join('')}
+   <div class="secT">MCP 工具</div><div class="grp">${mc.length?mc.map(m=>`<div class="setrow lnk" data-act="mcpgo" data-id="${m.id}" role="button" tabindex="0">${sicon(m.i,m.c)}<div class="k"><b>${esc(m.n)}</b>${m.tools.some(t=>t[3]==='ask')?`<span>${m.tools.filter(t=>t[3]==='ask').length} 项需确认</span>`:''}</div><span class="chevr">${ic('chevR','s')}</span></div>`).join(''):'<div class="setrow"><div class="k"><span>没有已连接的 MCP 服务器</span></div></div>'}</div>
+
+   <div class="secT">始终允许</div><div class="grp">${S.rules.length?S.rules.map((r,i)=>`<div class="setrow">${sicon('terminal','#636366')}<div class="k"><b class="mono">${esc(r.c)}</b><span>${esc(r.w)}</span></div><button class="tbtn sm" data-act="rmrule" data-i="${i}">撤销</button></div>`).join(''):'<div class="setrow"><div class="k"><span>暂无规则</span></div></div>'}</div>
    <div class="secT">沙盒</div><div class="grp">
-     <div class="setrow"><div class="k"><b>命令可以联网</b><span>${S.netOn?'终端命令和代码执行可以访问网络':'关闭时只能访问本机，安装依赖会先问你'}</span></div>${sw(S.netOn,'neton')}</div>
-     <div class="setrow"><div class="k"><b>访问项目以外的文件</b><span>${S.wsOutside?'每次访问前先问你':'只能读写当前项目文件夹'}</span></div>${sw(S.wsOutside,'wsoutside')}</div>
-     <div class="setrow"><div class="k"><b>批准时提供「始终允许」</b></div>${sw(S.apvRemember,'apvremember')}</div></div>
+     <div class="setrow"><div class="k"><b>允许命令联网</b></div>${sw(S.netOn,'neton')}</div>
+     <div class="setrow"><div class="k"><b>允许请求访问项目外文件</b></div>${sw(S.wsOutside,'wsoutside')}</div>
+     <div class="setrow"><div class="k"><b>显示「始终允许」选项</b></div>${sw(S.apvRemember,'apvremember')}</div></div>
    `;
 }
 function skillsPage(){
-  return `${isPhone()?'':'<div class="secT">Skills</div>'}
-   <div class="grp">${SKILLS.map(k=>`<div class="setrow lnk" data-act="skillopen" data-id="${k.id}" role="button" tabindex="0">${sicon(k.i,k.on?k.c:'#AEAEB2')}<div class="k"><b>${esc(k.n)}</b><span>${esc(k.d)}</span></div>${isPhone()?'':`<span class="v">${k.src}</span>`}${sw(k.on,'skilltoggle',`data-id="${k.id}"`)}<span class="chevr">${ic('chevR','s')}</span></div>`).join('')}</div>
-   <div class="secT">新建</div>
-   <div class="pgrid">${SKTPL.map((t,i)=>`<button class="pcard custom" data-act="${t.imp?'skillimport':'skillnew'}" data-i="${i}"><span class="si" style="background:${t.c}">${ic(t.i)}</span><span class="tx"><b>${t.n}</b><span class="s">${t.s}</span></span></button>`).join('')}</div>
-   `;
+  return ['内置','我的'].map((label,i)=>{
+    const items=SKILLS.filter(k=>(k.src==='内置')===(i===0));
+    return items.length?`<div class="secT">${label}</div><div class="grp">${items.map(k=>`<div class="setrow lnk" data-act="skillopen" data-id="${k.id}" role="button" tabindex="0">
+      ${sicon(k.i,k.on?k.c:'#AEAEB2')}<div class="k"><b>${esc(k.n)}</b></div>
+      ${sw(k.on,'skilltoggle',`data-id="${k.id}" aria-label="${esc(k.n)}"`)}<span class="chevr">${ic('chevR','s')}</span></div>`).join('')}</div>`:'';
+  }).join('')+`<div class="skillActions">${SKTPL.map((t,i)=>`<button class="btn" data-act="${t.imp?'skillimport':'skillnew'}" data-i="${i}" title="${t.s}">${ic(t.i,'s')}${t.imp?'导入':'新建 Skill'}</button>`).join('')}</div>`;
 }
 function skillMd(k){return `---\nname: ${k.n}\ndescription: ${k.d}\ntools: [${k.tools.join(', ')}]\n---\n\n## 何时使用\n\n${k.when.map(w=>`- “${w}”`).join('\n')}\n\n## 做法\n\n${k.steps.filter(Boolean).map((s,i)=>`${i+1}. ${s}`).join('\n')}\n`}
 function skillPage(){
   const k=S.skEdit;if(!k) return '';
   const ro=k.src!=='我创建'&&!k.isNew,tools=ATOOLS.flatMap(g=>g.items);
-  const head=isPhone()?'':subHead(k.isNew?'新建 Skill':esc(k.n));
-  return `${head}<div class="grp"><div class="provhead"><span class="si" style="background:${k.c}">${ic(k.i)}</span><div class="tx"><b>${esc(k.n||'未命名 Skill')}</b><span>${k.isNew?'新建 · 保存后在对话中可用':`${k.src} · ${k.uses?`已使用 ${k.uses} 次`:'还没有用过'}`}</span></div>${k.isNew?'':sw(k.on,'skon')}</div></div>
-   ${ro?`<div class="baserow">${ic('lock','xs')}<span>内置 Skill 随版本更新，只能查看；复制一份后可以修改</span><button class="lnkbtn" data-act="skillcopy">复制并修改</button></div>`:''}
+  const head=subHead('Skills');
+  return `${head}<div class="grp"><div class="provhead"><span class="si" style="background:${k.c}">${ic(k.i)}</span><div class="tx"><b>${esc(k.n||'未命名 Skill')}</b><span>${k.isNew?'新建':`${k.src} · ${k.uses?`已使用 ${k.uses} 次`:'还没有用过'}`}</span></div>${k.isNew?'':sw(k.on,'skon')}</div></div>
+   ${ro?`<div class="baserow">${ic('lock','xs')}<span>内置 · 只读</span><button class="lnkbtn" data-act="skillcopy">复制并修改</button></div>`:''}
    <div class="grp addf">
      <div class="f2"><div class="field"><label>名称</label><input class="inp" id="sk_n" value="${esc(k.n)}" placeholder="例如：读论文" maxlength="16" ${ro?'disabled':''}></div>
        <div class="field"><label>一句话说明</label><input class="inp" id="sk_d" value="${esc(k.d)}" placeholder="它帮你做什么" maxlength="40" ${ro?'disabled':''}></div></div>
@@ -2849,7 +2867,7 @@ function skillPage(){
 }
 const mcpE=()=>MCPS.find(x=>x.id===S.mcpId);
 const mcpStatus=m=>!m.on?'<span class="status idle"><span class="dot"></span>已停用</span>':m.st==='auth'?'<span class="status mid"><span class="dot"></span>需要登录</span>':'<span class="status ok"><span class="dot"></span>已连接</span>';
-const mcpSub=m=>!m.on?'已停用':m.st==='auth'?'需要登录授权后才能使用':`${m.type==='http'?'远程':'本机'} · ${m.tools.length} 个工具 · ${m.tools.filter(t=>t[3]==='ask').length} 个需确认`;
+const mcpSub=m=>!m.on?'已停用':m.st==='auth'?'待授权':`${m.type==='http'?'远程':'本机'} · ${m.tools.length} 个工具`;
 function mcpPage(){
   return `${isPhone()?'':'<div class="secT">MCP 服务器</div>'}
    <div class="grp">${MCPS.map(m=>`<div class="setrow lnk" data-act="mcpopen" data-id="${m.id}" role="button" tabindex="0">${sicon(m.i,m.on?m.c:'#AEAEB2')}<div class="k"><b>${esc(m.n)}</b><span>${mcpSub(m)}</span></div>${m.on&&m.st==='auth'?`<button class="btn sm tint" data-act="mcpauth" data-id="${m.id}">登录</button>`:''}${sw(m.on,'mcptoggle',`data-id="${m.id}"`)}<span class="chevr">${ic('chevR','s')}</span></div>`).join('')}</div>
@@ -2864,7 +2882,7 @@ function mcpJson(m){
 }
 function mcpDetail(){
   const m=mcpE();if(!m) return '';
-  const head=isPhone()?'':subHead(esc(m.n));
+  const head=subHead('MCP');
   const kv=(k,v,mono)=>`<div class="setrow kv"><div class="k"><b>${k}</b></div><span class="v ${mono?'mono':''}" title="${esc(v)}">${esc(v)}</span></div>`;
   const conn=m.type==='http'?kv('地址',m.url,1):kv('命令',m.cmd,1)+(m.args||[]).map((a,i)=>kv(m.id==='fs'?'允许访问':i?'':'参数',a,1)).join('')+(m.env||[]).map(e=>kv(e[2]||e[0],e[0]+' = ••••'+String(e[1]).slice(-4),1)).join('');
   const tools=!m.on?`<div class="empty" style="padding:22px">${ic('plug')}<div>已停用，打开开关后读取工具</div></div>`:m.st==='auth'?`<div class="setrow"><div class="k"><b>还没有登录 ${esc(m.n)}</b><span>登录授权后会读取可用工具，不需要复制密钥</span></div><button class="btn pri sm" data-act="mcpauth" data-id="${m.id}">登录授权</button></div>`
@@ -2881,8 +2899,8 @@ function freshMcpAdd(){return {k:null,name:'',type:'stdio',cmd:'',args:[''],env:
 function addMcpPage(){
   const a=S.mcpAdd||(S.mcpAdd=freshMcpAdd()),P=MCPP.find(x=>x.k===a.k);
   const head=isPhone()?'':subHead('添加 MCP 服务器');
-  if(!P) return `${head}<p class="addlead">选一个常用服务，按提示填一两项就能接入；也可以添加任意本机命令或远程地址。</p>${stepT(1,'选择服务')}
-    <div class="pgrid">${MCPP.map(x=>{const have=MCPS.some(m=>m.id===x.k);return `<button class="pcard ${x.custom?'custom':''}" data-act="mcppick" data-k="${x.k}" aria-label="${x.n}"><span class="si" style="background:${x.c}">${ic(x.i)}</span><span class="tx"><b>${x.n}</b><span class="s">${x.s}</span></span>${have?`<i class="have" title="已添加">${ic('check')}</i>`:''}</button>`}).join('')}</div>
+  if(!P) return `${head}${stepT(1,'选择服务')}
+    <div class="pgrid">${MCPP.map(x=>{const have=MCPS.some(m=>m.id===x.k);return `<button class="pcard ${x.custom?'custom':''}" data-act="mcppick" data-k="${x.k}" aria-label="${x.n}"><span class="si" style="background:${x.c}">${ic(x.i)}</span><span class="tx"><b>${x.n}</b>${x.custom?`<span class="s">${x.s}</span>`:''}</span>${have?`<i class="have" title="已添加">${ic('check')}</i>`:''}</button>`}).join('')}</div>
     `;
   const run=a.test&&a.test.s==='run',ok=a.test&&a.test.s==='ok';
   const title=P.custom?(a.name||'自定义服务器'):P.n;
@@ -3090,12 +3108,12 @@ function depthPanel(){
     <button class="resetDepth ib" data-act="thinkreset" title="恢复默认" aria-label="恢复默认">${ic('retry','s')}</button>
     <div class="rail" style="--progress:${n?i/n:0}"><div class="ticks">${opts.map((_,k)=>`<i style="left:${n?100*k/n:0}%"></i>`).join('')}</div><div class="trail"></div><div class="dthumb"></div>
       <input type="range" id="depth" min="0" max="${n}" step="1" value="${i}" aria-label="推理强度" aria-valuetext="${levelName(opts[i])}"></div>
-    <div class="explain">${levelHint(opts[i])}</div></div>`;
+    </div>`;
 }
 function setDepth(i){
   const m=curModel(),opts=m.think;i=Math.max(0,Math.min(opts.length-1,i));S.think=opts[i];
   const c=conv();if(c&&S.route==='chat')c.think=S.think;
-  const box=$('.depthBox',APP);if(box){const top=i===opts.length-1,n=opts.length-1;box.dataset.end=top;$('.rail',box).style.setProperty('--progress',n?i/n:0);$('output',box).textContent=levelName(S.think);$('.explain',box).textContent=levelHint(S.think);const r=$('#depth',box);r.value=i;r.setAttribute('aria-valuetext',levelName(S.think))}
+  const box=$('.depthBox',APP);if(box){const top=i===opts.length-1,n=opts.length-1;box.dataset.end=top;$('.rail',box).style.setProperty('--progress',n?i/n:0);$('output',box).textContent=levelName(S.think);const r=$('#depth',box);r.value=i;r.setAttribute('aria-valuetext',levelName(S.think))}
   const pill=$('[data-act="models"] strong',APP);if(pill){pill.textContent=levelName(S.think);pill.closest('button').dataset.end=i===opts.length-1}
 }
 function modelsPanel(){
@@ -4186,7 +4204,7 @@ const INFO={
  work:['Work','在项目里完成任务。',['切换顶栏目录','点输入栏上方的权限：询问 / 自动编辑 / 仅规划 / 完全访问','在输入框里按 ⇧⇥ 轮换权限','点修复测试并发送，允许或拒绝'],['四种权限对应 Harness 的 default / acceptEdits / plan / bypassPermissions','完全访问仍在系统沙盒内，用警示色标出','目录随会话保存'],['使用示例项目与模拟操作']],
  acp:['Claude Code / Codex','本机的 Claude Code、Codex 通过 ACP 接入，作为「本机」服务商出现在模型列表里。',['顶栏模型已选 Codex，推理强度可调','发送「查看失败的测试，修复后复测」，步骤里能看到启动 codex-acp','在 Chat 里选它们会自动切到 Work：它们需要项目文件夹'],['不是新概念：选模型 = 选谁来干活，权限模式与审批同样适用','计费走它们自己的登录，不消耗智慧果'],['假设电脑已安装 ACP 适配器并已登录']],
  offline:['断线恢复','电脑暂时连不上时，自动重连，不让你做决定。',['观察输入栏上方：正在重新连接 → 已连接，无需点击','断线时直接发送：消息排队，连上后自动发出'],['草稿和会话保留；同一条消息只发一次','断线期间不能批准操作，避免状态不一致'],['模拟 3 秒后恢复']],
- sharing:['手机访问（电脑端）','AIdea 桌面端就是手机的服务器。',['「允许手机访问这台电脑」打开时显示配对二维码','连接方式按顺序自动选择：局域网 → Tailscale → AIdea 中继','中继需要登录；可移除已配对的手机','「任务运行时保持唤醒」防止合盖中断'],['二维码里是设备 ID、公钥和地址，配对后双方互信','中继端到端加密，只转发密文；Tailscale 用系统里已装的客户端，不内置'],['二维码与地址为演示值']],
+ sharing:['手机访问（电脑端）','AIdea 桌面端就是手机的服务器。',['「允许手机访问这台电脑」打开时显示配对二维码','连接方式自动选择：局域网 → Tailscale → AIdea 中继','中继需要登录；可移除已配对的手机','「任务运行时保持唤醒」防止合盖中断'],['二维码里是设备 ID、公钥和地址，配对后双方互信','中继端到端加密，只转发密文；Tailscale 用系统里已装的客户端，不内置'],['二维码与地址为演示值']],
  remote:['手机连接电脑','一部手机可以配对多台电脑，从任意一台选项目。',['iPhone：点「扫码添加电脑」→ 模拟扫码','或在「附近的电脑」点 Mac mini → 填入演示码','选择项目并发送；设置 › 电脑 里管理多台电脑'],['任务始终在电脑上执行，手机只负责发起和确认','离线的电脑显示上次在线时间'],['模拟局域网，不实际联网']],
  task:['进行中的任务','你追问“第 3 天换成锦市场，再写进日历”，Agent 正在执行第 3 步。',
    ['第 3 步跑完后，成果物自动更新为 v2，第 3 天高亮','随后出现「需要你确认」：批准写入日历，或拒绝','任务卡右上可暂停 / 继续；输入栏右侧可停止','点步骤看工具调用；点“已思考”展开思考','点地图下方日期，只看当天路线'],
@@ -4229,7 +4247,7 @@ const INFO={
  tasks:['定时任务','一句话 + 时间。到点在它自己的对话里重新运行，结果追加到该对话并通知你。',
    ['开关暂停 / 开启','点标题打开它的对话，看历次结果','点「新建」会带着「每个工作日 9:00 」进入新对话，说完要做什么即可创建','也可以在任何对话里说「每天 08:00 …」，AI 直接创建'],
    ['对话里的任务卡是一次回答的执行过程；定时任务是会重复运行的请求，两者不混在一个列表','工具栏的任务按钮只显示进行中和待确认'],['不会真的运行']],
- login:['登录','只支持邮箱、Apple、Google、微信。未注册的邮箱验证后自动创建账户。',
+ login:['登录','只支持邮箱、Apple、Google、微信。新邮箱验证后自动注册。',
    ['演示账号：demo@example.com','其它格式正确的邮箱会进入注册流程','演示验证码：246810','Apple / Google / 微信需要先勾选协议'],
    ['不登录也能用：只能使用自己的服务商（API Key、本机服务、Claude Code / Codex）','AIdea Cloud 的模型需要登录'],['不发送验证码，演示内容仅保留在本页']],
  signup:['注册','邮箱 + 验证码 + 密码 + 邀请码（选填）+ 协议。',
@@ -4255,7 +4273,7 @@ const INFO={
    ['默认只有 API Key 一个必填项；接口地址折叠为一行','工程参数收进默认折叠的「高级选项」'],
    ['Key 包含 fail / bad / wrong 会返回 401','模型目录为演示数据，不发出真实请求']],
  agenttools:['权限','新项目默认权限、内置工具、MCP 工具、始终允许规则与沙盒，集中在一页。',
-   ['改「新项目的默认权限」，新建 Work 时生效','改内置工具的执行方式：自动 / 需确认 / 停用','点 MCP 工具里的服务器跳到它的工具列表','撤销一条「始终允许」','打开「命令可以联网」'],
+   ['改「新项目权限」，新建 Work 时生效','改内置工具的执行方式：自动 / 需确认 / 停用','点 MCP 工具里的服务器跳到它的工具列表','撤销一条「始终允许」','打开「命令可以联网」'],
    ['只有六个内置工具：网页搜索、读取网页、读取文件、编辑文件、终端命令、代码执行','地图、日历、邮件不是内置工具，来自 MCP'],['设置只在本页内存中']],
  skills:['Skills','内置的只有四个文件类 Skill：Word、Excel、PPT、PDF——模型单靠自己做不好、人人都用得到。其余由你创建或导入。',
    ['点「周报撰写」：改说法、步骤或勾选工具，保存','点内置的「Excel 表格」：只读，可“复制并修改”','新建空白 Skill，或导入 SKILL.md 文件夹','展开「以 SKILL.md 查看」看通用格式'],
