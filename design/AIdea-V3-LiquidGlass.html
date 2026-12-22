@@ -203,7 +203,7 @@ body.z1 #scaler{position:relative;left:auto;top:auto;margin:40px auto;transform:
 :is(.btn,.tbtn,.ib):disabled,.btn.dis{opacity:.38;pointer-events:none}
 :is(.btn,.tbtn).sm{height:var(--ctl-s);padding:0 var(--s3);font-size:12px}
 .touch :is(.btn,.tbtn).sm{font-size:13px}
-:is(.btn,.tbtn,.ib,.inp,.chip,.row):focus-visible,.fld:focus-within{outline:2px solid var(--accent);outline-offset:2px}
+:is(.btn,.tbtn,.ib,.chip,.row):focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .badge{min-width:18px;height:18px;padding:0 6px;border-radius:9px;background:var(--accentFill);color:#fff;font-size:11px;font-weight:600;display:inline-grid;place-items:center;font-variant-numeric:tabular-nums}
 .count{color:var(--label3);font-variant-numeric:tabular-nums;font-size:12px}
 .touch .count{font-size:14px}
@@ -1518,8 +1518,14 @@ function bi(k,size=''){
 /* =====================================================================
    Demo data — 全部为本地假数据；演示“今天”= 11 月 13 日 周五
    ===================================================================== */
-const TL={'关闭':0,'最少':.5,'低':1,'自动':1.5,'中':2,'开启':2,'高':3,'始终开启':2};
+const TL={'关闭':0,'最少':.5,'低':1,'自动':1.5,'中':2,'开启':2,'高':3,'极高':3.5,'始终开启':2};
 /* 服务商 = 一种授权方式：account（AIdea 账户，智慧果计费）/ key（API Key）/ oauth（服务商账户授权）/ local（本机服务）/ acp（本机 Agent） */
+/* 本机 Agent 不是模型：模型与推理档位由 Agent 按登录账户返回（ACP configOptions 的 model / thought_level），AIdea 不写死。以下为演示数据 */
+const AGENT_MODELS={
+ 'claude-code':[['opus','Claude Opus 5.5',['低','中','高','极高']],['sonnet','Claude Sonnet 5.5',['低','中','高']],['haiku','Claude Haiku 5.5',[]]],
+ codex:[['gpt-6.3-astra','GPT-6.3 Astra',['低','中','高','极高']],['gpt-6.2-sol','GPT-6.2 Sol',['低','中','高','极高']],['gpt-6.1-terra','GPT-6.1 Terra',['低','中','高']],['gpt-6-luna','GPT-6 Luna',['低','中','高']]],
+};
+const agentModels=id=>(AGENT_MODELS[id]||[]).map(([mid,name,think])=>({id:id+'/'+mid,mid,name,vision:1,tools:1,think:think.slice(),on:true,cost:0,acp:1}));
 function freshProviders(){return [
  {id:'aidea',name:'AIdea Cloud',img:'aidea',mode:'hosted',auth:'account',on:true,base:'',key:'',verified:true,models:[
    {id:'claude-opus',name:'Claude Opus 5.5',img:'claude',ctx:'200K',vision:1,tools:1,think:['关闭','低','中','高'],on:true,cost:4},
@@ -1540,15 +1546,15 @@ function freshProviders(){return [
    {id:'or-llama',name:'Llama 4 Maverick',ctx:'1M',vision:1,tools:1,think:[],on:true,cost:1}]},
  {id:'ollama',name:'Ollama',img:null,mode:'local',auth:'local',compat:true,on:false,base:'http://localhost:11434/v1',key:'',verified:false,models:[
    {id:'ol-qwen',name:'qwen2.5:14b',ctx:'32K',vision:0,tools:1,think:[],on:true,cost:0}]},
- {id:'claude-code',name:'Claude Code',img:'claude',mode:'acp',auth:'acp',on:true,cmd:'claude-code-acp',ver:'2.1.4',verified:true,models:[
-   {id:'cc',name:'Claude Code',img:'claude',ctx:'200K',vision:1,tools:1,think:[],on:true,cost:0,acp:1}]},
- {id:'codex',name:'Codex',img:'openai',mode:'acp',auth:'acp',on:true,cmd:'codex-acp',ver:'0.64.0',verified:true,models:[
-   {id:'codex',name:'Codex',img:'openai',ctx:'400K',vision:1,tools:1,think:['低','中','高'],on:true,cost:0,acp:1}]},
+ {id:'claude-code',name:'Claude Code',img:'claude',mode:'acp',auth:'acp',on:true,cmd:'claude-agent-acp',ver:'0.119.0',verified:true,authed:true,account:'Claude Max',login:'Claude',models:agentModels('claude-code')},
+ {id:'codex',name:'Codex',img:'openai',mode:'acp',auth:'acp',on:true,cmd:'codex-acp',ver:'2.16.2',verified:true,authed:true,account:'ChatGPT Plus',login:'ChatGPT',models:agentModels('codex')},
 ];}
 const mImg=m=>m&&(m.img||m.prov.img);
 const hosted=m=>!!m&&m.prov.mode==='hosted';
 const isAcp=m=>!!m&&m.prov.auth==='acp';
-const agentName=()=>{const m=curModel();return isAcp(m)?m.name:'AIdea'};
+const agentName=()=>{const m=curModel();return isAcp(m)?m.prov.name:'AIdea'};
+/* 离开服务商分组单独出现时，Agent 的模型带上 Agent 名：Codex · GPT-6.2 Sol */
+const mName=m=>isAcp(m)?`${m.prov.name} · ${m.name}`:m.name;
 let PROV=freshProviders();
 /* 添加服务商：预设（品牌图标 + 友好名称 + 官方地址 + 默认协议）与可拉取的模型目录（演示数据） */
 const ADDP=[
@@ -2064,7 +2070,7 @@ const levelName=v=>v==='最少'?'最低':v;
 function modelBtn(){
   const m=curModel();
   return `<button class="cpill brain" data-act="models" aria-label="模型与推理强度" aria-haspopup="dialog" data-end="${m.think.length>1&&S.think===m.think.at(-1)}">
-    ${bi(mImg(m))}<span>${esc(isPhone()?m.name.replace(/^Claude /,''):m.name)}</span>${m.think.length>1?'<strong>'+levelName(S.think)+'</strong>':''}${ic('chevD','xs')}</button>`;
+    ${bi(mImg(m))}<span>${esc(isPhone()?(isAcp(m)?m.prov.name+' · '+m.name.replace(/^(Claude|GPT-[\d.]+) /,''):m.name.replace(/^Claude /,'')):mName(m))}</span>${m.think.length>1?'<strong>'+levelName(S.think)+'</strong>':''}${ic('chevD','xs')}</button>`;
 }
 function needsProject(){return remoteWork()&&(!S.linked||S.route==='new'&&!S.projectChosen)}
 function remoteWork(){return S.work&&S.remote}
@@ -2672,7 +2678,7 @@ function setBody(p){
     return `${isPhone()?'':'<div class="secT">模型服务</div>'}
     <div class="grp"><div class="setrow">${sicon('star','#D4572C')}<div class="k"><b>默认模型</b></div><button class="mpick" data-act="defmodel" style="font-weight:500">${bi(mImg(d))}<span class="nm">${esc(d.name)}</span>${ic('chevD','xs')}</button></div></div>
     ${[['服务商',p=>!['local','acp'].includes(p.auth)],['本机',p=>['local','acp'].includes(p.auth)]].map(([g,f],gi)=>`<div class="secT">${g}</div>
-    <div class="grp">${PROV.filter(f).map(p=>`<div class="setrow lnk" data-act="provopen" data-id="${p.id}" role="button" tabindex="0">${bi(p.img,'m')}<div class="k"><b>${esc(p.name)}</b>${p.on?`<span>${p.models.filter(m=>m.on).length} 个模型</span>`:''}</div>${p.on?(!p.verified||p.auth==='oauth'&&!p.authed||p.auth==='account'&&!S.loggedIn?`<span class="status mid"><span class="dot"></span>${p.auth==='account'?'未登录':p.auth==='oauth'?'未授权':'未验证'}</span>`:`<span class="status ok"><span class="dot"></span>可用</span>`):`<span class="status idle"><span class="dot"></span>关闭</span>`}<span class="chevr">${ic('chevR','s')}</span></div>`).join('')}</div>`).join('')}
+    <div class="grp">${PROV.filter(f).map(p=>`<div class="setrow lnk" data-act="provopen" data-id="${p.id}" role="button" tabindex="0">${bi(p.img,'m')}<div class="k"><b>${esc(p.name)}</b>${p.on&&p.models.length?`<span>${p.models.filter(m=>m.on).length} 个模型</span>`:''}</div>${p.on?(!p.verified||['oauth','acp'].includes(p.auth)&&!p.authed||p.auth==='account'&&!S.loggedIn?`<span class="status mid"><span class="dot"></span>${p.auth==='acp'&&!p.verified?'未找到':['account','acp'].includes(p.auth)?'未登录':p.auth==='oauth'?'未授权':'未验证'}</span>`:`<span class="status ok"><span class="dot"></span>可用</span>`):`<span class="status idle"><span class="dot"></span>关闭</span>`}<span class="chevr">${ic('chevR','s')}</span></div>`).join('')}</div>`).join('')}
     <div style="margin-top:10px"><button class="btn" data-act="addprov">${ic('plus','s')}添加服务商</button></div>
     `;}
   case 'prov': return provDetail();
@@ -2725,16 +2731,16 @@ function provDetail(){
   return `${head}<div class="grp"><div class="provhead">${bi(p.img,'l')}<div class="tx"><b>${esc(p.name)}</b><span>${AUTHN[p.auth]}${p.compat?' · OpenAI 兼容':''}</span></div>${sw(p.on,'provon')}</div></div>
    ${p.compat&&p.custom?`<div class="field"><label>名称</label><input class="inp" id="pv_name" value="${esc(p.name)}" placeholder="例如：公司内网模型"></div>`:''}
    ${authBlock(p)}
-   <div class="secT">模型<span class="count">${p.models.filter(m=>m.on).length} / ${p.models.length} 已开启</span>${['acp','account'].includes(p.auth)?'':`<button class="tbtn link" data-act="provsync" ${p.sync?'disabled':''} title="从接口读取这个服务商当前可用的模型">${p.sync?spinSvg(12)+'正在同步…':ic('refresh','xs')+'同步模型列表'}</button>`}</div>
+   <div class="secT">模型<span class="count">${p.models.filter(m=>m.on).length} / ${p.models.length} 已开启</span>${p.auth==='account'||p.auth==='acp'&&!p.authed?'':`<button class="tbtn link" data-act="provsync" ${p.sync?'disabled':''} title="${p.auth==='acp'?'从 '+esc(p.name)+' 读取当前账户可用的模型':'从接口读取这个服务商当前可用的模型'}">${p.sync?spinSvg(12)+'正在同步…':ic('refresh','xs')+'同步模型列表'}</button>`}</div>
    <div class="grp">${p.models.length?p.models.map(m=>{
      const active=(p.defPick||S.defModel)===m.id;
      return `<div class="setrow"><div class="k"><details class="spec">
        <summary>${esc(m.name)}${m.fresh?'<span class="mtag n">新</span>':''}</summary>
-       <div class="capchips">${m.think.length?`<i class="th">推理 · ${m.think.map(levelName).join('/')}</i>`:'<i>无推理</i>'}${m.vision?'<i>看图</i>':''}${m.tools?'<i>工具</i>':''}<i>${m.ctx}</i></div>
+       <div class="capchips">${m.think.length?`<i class="th">推理 · ${m.think.map(levelName).join('/')}</i>`:'<i>无推理</i>'}${m.vision?'<i>看图</i>':''}${m.tools?'<i>工具</i>':''}${m.ctx?`<i>${m.ctx}</i>`:''}</div>
        </details></div>
-       <button class="tbtn sm ${active?'link':''}" data-act="mdefault" data-id="${m.id}" ${m.on&&p.on?'':'disabled'} aria-pressed="${active}" aria-label="设为默认 · ${esc(m.name)}" title="设为默认">${ic('star','xs')}${active?'默认':''}</button>
+       ${m.acp?'':`<button class="tbtn sm ${active?'link':''}" data-act="mdefault" data-id="${m.id}" ${m.on&&p.on?'':'disabled'} aria-pressed="${active}" aria-label="设为默认 · ${esc(m.name)}" title="设为默认">${ic('star','xs')}${active?'默认':''}</button>`}
        ${sw(m.on,'mtoggle',`data-id="${m.id}" aria-label="${esc(m.name)}"`)}</div>`;
-   }).join(''):`<div class="empty" style="padding:22px">${ic('layers')}<div>暂无模型</div></div>`}</div>
+   }).join(''):`<div class="empty" style="padding:22px">${p.sync?spinSvg(16):ic('layers')}<div>${p.sync?'正在读取…':p.auth==='acp'&&!p.authed?`登录后显示 ${esc(p.name)} 的模型`:'暂无模型'}</div></div>`}
    ${!['account','acp'].includes(p.auth)?`<div class="setrow lnk manrow" data-act="pvmanual" role="button" tabindex="0" aria-expanded="${!!p.manualOpen}"><span class="pl">${ic('plus','s')}</span><div class="k"><b>手动添加模型 ID</b></div><span class="chevr ${p.manualOpen?'open':''}">${ic('chevR','s')}</span></div>
    ${p.manualOpen?`<div class="manual"><div style="display:flex;gap:8px"><input class="inp mono" id="pv_mid" placeholder="例如 gpt-5-pro，回车添加" spellcheck="false"><button class="btn" data-act="addmodel">添加</button></div><label class="agree" data-act="addthink"><span class="chk ${S.addThink?'on':''}">${ic('check')}</span><span>支持推理（Reasoning）</span></label></div>`:''}`:''}</div>
 
@@ -2742,7 +2748,7 @@ function provDetail(){
    <div class="savebar stick"><span class="count">${p.dirty?'有未保存的修改':'已保存'}</span>${p.custom?`<button class="btn danger" data-act="delprov">删除</button>`:''}${p.auth==='account'?'':`<button class="btn" data-act="provtest" ${t&&t.s==='run'?'disabled':''}>${p.auth==='acp'?'重新检测':'测试连接'}</button>`}<button class="btn pri" data-act="provsave" ${p.dirty?'':'disabled'}>保存</button></div>`;
 }
 const maskKey=k=>k?k.slice(0,7)+'…'+k.slice(-4):'';
-const AUTHN={account:'AIdea 账户 · 按智慧果计费',key:'API Key',oauth:'服务商账户授权',local:'本机服务 · 无需密钥',acp:'本机 Agent · 通过 ACP 连接'};
+const AUTHN={account:'AIdea 账户 · 按智慧果计费',key:'API Key',oauth:'服务商账户授权',local:'本机服务 · 无需密钥',acp:'本机 Agent · ACP'};
 const keyFld=(p,label)=>`<div class="field"><label>${label}</label><label class="fld">${ic('key','s')}<input id="pv_key" type="password" autocomplete="off" placeholder="${p.key?'已保存 · '+maskKey(p.key)+'，留空不修改':'sk-…'}" value="${esc(p.keyDraft||'')}"><button class="ib" data-act="eye" data-for="pv_key" title="显示">${ic('eye','s')}</button></label><div class="hint">只保存在这台设备的钥匙串 · 演示环境请勿填写真实 Key</div></div>`;
 const baseFld=(p,hint)=>`<div class="field"><label>接口地址</label><label class="fld">${ic('link','s')}<input id="pv_base" value="${esc(p.base||'')}" placeholder="https://…/v1" spellcheck="false"></label><div class="hint">${hint}</div></div>`;
 function authBlock(p){
@@ -2756,8 +2762,8 @@ function authBlock(p){
   if(p.auth==='local') return `<div class="secT">连接</div><div class="grp addf">${baseFld(p,'本机或局域网的 OpenAI 兼容服务，例如 Ollama、LM Studio')}</div>`;
   return `<div class="secT">本机 Agent</div><div class="grp">
     <div class="setrow"><div class="k"><b>命令</b><span class="mono">${esc(p.cmd)}</span></div><span class="status ${p.verified?'ok':'bad'}"><span class="dot"></span>${p.verified?'已检测到 · v'+esc(p.ver):'未找到'}</span></div>
-    <div class="setrow"><div class="k"><b>账户与计费</b><span>使用 ${esc(p.name)} 账户</span></div></div>
-    <div class="setrow"><div class="k"><b>使用范围</b><span>仅限项目</span></div></div></div>`;
+${p.verified?`<div class="setrow"><div class="k"><b>${p.authed?esc(p.account):'未登录'}</b></div>${p.authed?`<button class="btn sm" data-act="agentlogout">退出登录</button>`:`<button class="btn sm pri" data-act="agentlogin">用 ${esc(p.login)} 登录</button>`}</div>`:''}
+    <div class="setrow"><div class="k"><b>使用范围</b></div><span class="v">仅限项目</span></div></div>`;
 }
 /* 添加模型：① 选服务商 → ② 填 Key 并连接 → ③ 点选模型；工程参数收进「高级选项」 */
 const stepT=(n,t,done,r='')=>`<div class="stepT"><span class="n ${done?'done':''}">${done?ic('check'):n}</span><span>${t}</span>${r?`<span class="r">${r}</span>`:''}</div>`;
@@ -2804,7 +2810,7 @@ function addListHtml(){
   const a=S.add;if(!a) return '';
   const q=(a.q||'').trim().toLowerCase();
   const list=a.models.filter(m=>(!a.recOnly||m.rec||m.manual)&&(!q||m.name.toLowerCase().includes(q)||m.mid.toLowerCase().includes(q)));
-  const rows=list.map(m=>{const d=a.def===m.mid,id=esc(m.mid);return `<div class="setrow"><div class="k"><b class="mname" title="${id}"><span class="nm">${esc(m.name)}</span>${m.rec?'<span class="mtag">推荐</span>':''}${m.manual?'<span class="mtag g">手动</span>':''}${m.have?'<span class="mtag g">已在用</span>':''}</b><div class="capchips">${m.think.length?'<i class="th">推理</i>':''}${m.vision?'<i>看图</i>':''}${m.tools?'<i>工具</i>':''}<i>${m.ctx}</i></div></div>
+  const rows=list.map(m=>{const d=a.def===m.mid,id=esc(m.mid);return `<div class="setrow"><div class="k"><b class="mname" title="${id}"><span class="nm">${esc(m.name)}</span>${m.rec?'<span class="mtag">推荐</span>':''}${m.manual?'<span class="mtag g">手动</span>':''}${m.have?'<span class="mtag g">已在用</span>':''}</b><div class="capchips">${m.think.length?'<i class="th">推理</i>':''}${m.vision?'<i>看图</i>':''}${m.tools?'<i>工具</i>':''}${m.ctx?`<i>${m.ctx}</i>`:''}</div></div>
      <button class="tbtn sm mdef ${d?'link':''}" data-act="adddef" data-id="${id}" title="设为新对话的默认模型">${ic('star','xs')}<span class="lbl">${d?'默认':'设为默认'}</span></button>${sw(m.on,'addtoggle',`data-id="${id}" aria-label="${esc(m.name)}"`)}</div>`}).join('');
   const empty=!a.models.length?`<div class="empty" style="padding:24px 20px">${ic('layers')}<div>${a.pick==='custom'?'填好接口地址后点「连接并获取模型」<br>这里会自动列出可用的模型':'点「连接并获取模型」获取可用模型'}</div></div>`
     :!list.length?`<div class="empty" style="padding:22px">${ic('search')}<div>没有匹配“${esc(a.q.trim())}”的模型</div></div>`:'';
@@ -3053,7 +3059,7 @@ function openMenu(kind,x,y,data,opt={}){
   if(kind==='conv'){const c=conv(data);items=[{i:'edit',l:'重命名',act:'rename',attrs:`data-id="${data}"`},{i:'pinned',l:c.pin?'取消置顶':'置顶',act:'pin',attrs:`data-id="${data}"`},{i:'download',l:'导出为 Markdown',act:'exportconv',attrs:`data-id="${data}"`},'-',{i:'trash',l:'删除',act:'delconv',cls:'danger',attrs:`data-id="${data}"`,k:S.dev==='win'?'Del':'⌘⌫'}];$(`.row[data-id="${data}"]`,APP)?.classList.add('menuon')}
   else if(kind==='attach'){items=[{i:'image',l:'照片',act:'attpick',attrs:'data-v="img"'},{i:'file',l:'文件',act:'attpick',attrs:'data-v="file"'},isPhone()?{i:'camera',l:'拍照',act:'attpick',attrs:'data-v="cam"'}:{i:'screen',l:'截取屏幕',act:'attpick',attrs:'data-v="shot"'},'-',{i:'info',l:'也可以把文件拖到输入框',act:'close',dis:isPhone()}].filter(x=>!(x.dis&&isPhone()))}
   else if(kind==='msg'){const mm=findMsg(data),c=conv();const textOnly=!(mm.parts||[]).some(p=>p.k==='task'||p.k==='confirm');
-    items=[{i:'info',l:'用量详情',act:'usage',attrs:`data-mid="${mm.id}"`}];if(textOnly){items.push('用其他模型重试');enabledModels().filter(x=>x.id!==mm.model).slice(0,4).forEach(x=>items.push({html:bi(mImg(x)),l:x.name,act:'retrywith',attrs:`data-mid="${data}" data-model="${x.id}"`}));items.push('-')}
+    items=[{i:'info',l:'用量详情',act:'usage',attrs:`data-mid="${mm.id}"`}];if(textOnly){items.push('用其他模型重试');enabledModels().filter(x=>x.id!==mm.model&&(S.work||!isAcp(x))).slice(0,4).forEach(x=>items.push({html:bi(mImg(x)),l:mName(x),act:'retrywith',attrs:`data-mid="${data}" data-model="${x.id}"`}));items.push('-')}
     items.push({i:'copy',l:'复制为 Markdown',act:'copymsg',attrs:`data-mid="${data}"`},{i:'trash',l:'删除这条回复',act:'delmsg',cls:'danger',attrs:`data-mid="${data}"`});}
   else if(kind==='ws'){const w=curWs(),cur=WS.indexOf(w),fin=S.dev==='win'?'在资源管理器中打开':'在访达中打开';
     head=`<div class="wshead"><span class="fi">${ic('folder','s')}</span><div style="min-width:0"><b>${esc(w.n)}</b><code>${esc(wsFull(w))}</code></div></div>`;
@@ -3068,7 +3074,7 @@ function openMenu(kind,x,y,data,opt={}){
   else if(kind==='allow'){const t=TASKS[data],s=t.steps.find(x=>x.st==='confirm'),c=conv(t.conv),w=WS[c?.ws??S.ws]||WS[0];
     items=[{i:'check',l:'仅这次',act:'approve',attrs:`data-task="${t.id}"`},{i:'shield',l:s.confirm==='write'?`在「${esc(w.n)}」中新建文件不再询问`:`在「${esc(w.n)}」中始终允许`,sub:s.confirm==='write'?'':`<code>${esc(ruleCmd(s))}</code>`,act:'approve',attrs:`data-task="${t.id}" data-scope="rule"`},{i:'tasks',l:'本任务不再询问',act:'approve',attrs:`data-task="${t.id}" data-scope="task"`}]}
   else if(kind==='exec'){items=[isDesk()?'权限<span class="kbd" style="float:right">⇧⇥</span>':'权限',...Object.entries(PERM).map(([n,[i,d]])=>({i,l:n,sub:d,act:'permission',attrs:`data-v="${n}"`,on:S.permission===n,cls:n==='完全访问'?'caution':''}))]}
-  else if(kind==='defmodel'){items=['新对话默认使用',...enabledModels().map(x=>({html:bi(mImg(x)),l:x.name,act:'pickdef',attrs:`data-id="${x.id}"`,on:S.defModel===x.id}))]}
+  else if(kind==='defmodel'){items=['新对话默认使用',...enabledModels().filter(x=>!isAcp(x)).map(x=>({html:bi(mImg(x)),l:x.name,act:'pickdef',attrs:`data-id="${x.id}"`,on:S.defModel===x.id}))]}
   m.innerHTML=head+menuItems(items);m.setAttribute('role','menu');
   const W=opt.w||236;m.style.minWidth=W+'px';m.style.maxWidth=Math.min(340,APP.offsetWidth-20)+'px';m.style.maxHeight=(APP.offsetHeight-20)+'px';m.style.overflow='auto';
   m.style.left='0px';m.style.top='0px';
@@ -3104,7 +3110,7 @@ function depthPanel(){
   const m=curModel(),opts=m.think,i=Math.max(0,opts.indexOf(S.think)),top=i===opts.length-1,n=opts.length-1;
   return `<div class="depthBox" data-end="${top}">
     <output>${levelName(opts[i])}</output>
-    <button class="chooseModel" data-act="mview" data-v="list">${bi(mImg(m))}<span>${esc(m.name)}</span>${ic('chevR','xs')}</button>
+    <button class="chooseModel" data-act="mview" data-v="list">${bi(mImg(m))}<span>${esc(mName(m))}</span>${ic('chevR','xs')}</button>
     <button class="resetDepth ib" data-act="thinkreset" title="恢复默认" aria-label="恢复默认">${ic('retry','s')}</button>
     <div class="rail" style="--progress:${n?i/n:0}"><div class="ticks">${opts.map((_,k)=>`<i style="left:${n?100*k/n:0}%"></i>`).join('')}</div><div class="trail"></div><div class="dthumb"></div>
       <input type="range" id="depth" min="0" max="${n}" step="1" value="${i}" aria-label="推理强度" aria-valuetext="${levelName(opts[i])}"></div>
@@ -3120,16 +3126,20 @@ function modelsPanel(){
   if(S.mview!=='list'&&curModel().think.length>1) return depthPanel();
   return modelList();
 }
+/* 列表打开时停在当前模型 */
+function showCurModel(){const l=$('#mlist',APP),r=l&&$('.mrow.on',l);if(r)l.scrollTop+=(r.getBoundingClientRect().top-l.getBoundingClientRect().top)/SCALE-l.clientHeight/2+r.offsetHeight/2}
 function modelList(){
   const q=(S.mq||'').toLowerCase();const cur=curModel();
   const list=enabledModels().filter(m=>S.loggedIn||!hosted(m)).filter(m=>!q||m.name.toLowerCase().includes(q)||m.prov.name.toLowerCase().includes(q));
   const groups=[];list.forEach(m=>{let g=groups.find(x=>x.p===m.prov);if(!g){g={p:m.prov,l:[]};groups.push(g)}g.l.push(m)});
+  const out=PROV.filter(p=>p.on&&p.auth==='acp'&&!(p.verified&&p.authed)&&(!q||p.name.toLowerCase().includes(q)));
   const back=cur.think.length>1;
   return `<div class="brainPanel list">
     <div class="mhead">${back?`<button class="mback" data-act="mview" data-v="think">${ic('chevL','xs')}推理强度</button>`:'<b>选择模型</b>'}<label class="fld">${ic('search','xs')}<input id="mq" placeholder="搜索" aria-label="搜索模型" value="${esc(S.mq||'')}"></label></div>
     <div class="mlist" id="mlist" style="max-height:${isPhone()?'52vh':'300px'};overflow:auto">
-    ${groups.map(g=>`<div class="mg">${esc(g.p.name)}<span class="src">${g.p.auth==='acp'?'本机 · ACP':''}</span></div>
-    ${g.l.map(m=>`<button class="mrow ${m.id===cur.id?'on':''}" data-act="pickmodel" data-id="${m.id}" aria-pressed="${m.id===cur.id}"><span class="ck">${m.id===cur.id?ic('check','xs'):''}</span>${bi(mImg(m))}<span class="tx"><b>${esc(m.name)}</b></span>${m.acp?(S.work?'':'<small>仅项目</small>'):`${m.vision?'<small>视觉</small>':''}${m.tools?'':'<small>仅文本</small>'}`}</button>`).join('')}`).join('')||'<div class="mg">没有匹配的模型</div>'}</div>
+    ${groups.map(g=>`<div class="mg">${esc(g.p.name)}<span class="src">${g.p.auth==='acp'?(S.work?'本机':'本机 · 仅项目'):''}</span></div>
+    ${g.l.map(m=>`<button class="mrow ${m.id===cur.id?'on':''}" data-act="pickmodel" data-id="${m.id}" aria-pressed="${m.id===cur.id}"><span class="ck">${m.id===cur.id?ic('check','xs'):''}</span>${bi(mImg(m))}<span class="tx"><b>${esc(m.name)}</b></span>${m.acp?'':`${m.vision?'<small>视觉</small>':''}${m.tools?'':'<small>仅文本</small>'}`}</button>`).join('')}`).join('')||(out.length?'':'<div class="mg">没有匹配的模型</div>')}
+    ${out.map(p=>`<div class="mg">${esc(p.name)}<span class="src">本机</span></div><button class="mrow" data-act="errprov" data-id="${p.id}"><span class="ck"></span>${bi(p.img)}<span class="tx"><b>${p.verified?'登录 '+esc(p.login):'未找到 '+esc(p.cmd)}</b></span>${ic('chevR','xs')}</button>`).join('')}</div>
     <hr><div class="mfoot"><button data-act="managemodels">${ic('gear','s')}<span>管理模型…</span>${isDesk()?`<span class="kbd">${MOD()},</span>`:''}</button><button data-act="directadd">${ic('plus','s')}<span>添加模型</span></button></div></div>`;
 }
 const atool=id=>ATOOLS.flatMap(g=>g.items).find(x=>x.id===id);
@@ -3353,10 +3363,10 @@ function workPlan(text){
     ['修复测试','修改 date.dart 并运行测试','已修正跨月日期计算。12 项测试全部通过。']:
     ['整理文件','按月份复制 24 份文件','已归档到 3 个月份文件夹，24 份原件均保留。'];
   const steps=[['查看目录',root,'文件系统']];
-  if(acp)steps.push(['启动 '+cm.name,`${cm.prov.cmd} · ACP`,'ACP']);
+  if(acp)steps.push(['启动 '+cm.prov.name,[cm.name,S.think&&levelName(S.think)].filter(Boolean).join(' · '),'ACP']);
   steps.push(plan?['制定计划',action,executor]:[action,result,executor]);
   let job;
-  return {pre:[S.remote?'Mac mini':'本机',root,acp?cm.name:'',S.permission].filter(Boolean).join(' · '),
+  return {pre:[S.remote?'Mac mini':'本机',root,acp?mName(cm):'',S.permission].filter(Boolean).join(' · '),
     task:()=>{
       job=mkTask(title,steps,{executor,root});
       if(!plan&&!readOnly&&needAsk(action))job.steps.at(-1).confirm='job';
@@ -3420,7 +3430,7 @@ function startReply(c,m,plan){
   const lv=mm&&mm.think.length?(mm.think.length===1?mm.think[0]:(S.think||'关闭')):'';
   m.plan=plan;
   if(lv&&lv!=='关闭'){
-    const dur=lv==='高'||lv==='始终开启'?2600:(lv==='中'||lv==='开启'||lv==='自动')?1800:1100;
+    const dur=lv==='高'||lv==='极高'||lv==='始终开启'?2600:(lv==='中'||lv==='开启'||lv==='自动')?1800:1100;
     m.think={lv,sec:0,t:plan.think||'先弄清目标和限制条件，再决定要不要用工具。',live:1};
     m._iv=setInterval(()=>{if(!m.think||!m.think.live){clearInterval(m._iv);return}m.think.sec++;const el=$(`.m-ai[data-mid="${m.id}"] .think.live .shimmer`,APP);if(el)el.textContent=`思考中 · ${m.think.sec} 秒`},1000);
     m._t=setTimeout(()=>{clearInterval(m._iv);if(m.stopped)return;m.think.live=0;m.think.sec=Math.max(1,Math.round(dur/1000));runPlan(c,m,plan)},dur);
@@ -3499,7 +3509,7 @@ function tripIcs(v){
   const days=tripDays(v);
   return 'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//AIdea Prototype//Demo//ZH\r\n'+days.map((d,i)=>{const dd=String(20+i).padStart(2,'0');return `BEGIN:VEVENT\r\nDTSTAMP:${new Date().toISOString().replace(/[-:]/g,"").slice(0,15)}Z\r\nUID:aidea-demo-kyoto-${i}@example.com\r\nDTSTART;VALUE=DATE:202611${dd}\r\nDTEND;VALUE=DATE:202611${String(21+i).padStart(2,'0')}\r\nSUMMARY:京都 · ${d.t}\r\nDESCRIPTION:${d.items.map(x=>x[0]+' '+x[2]).join('\\n')}\r\nEND:VEVENT\r\n`}).join('')+'END:VCALENDAR\r\n';
 }
-function convMd(c){return `# ${c.title}\n\n`+c.msgs.map(m=>m.r==='u'?`**我**：${m.t}${m.att&&m.att.length?`\n\n附件：${m.att.map(a=>a.n).join('、')}`:''}`:`**AIdea**（${modelById(m.model)?.name||''}）：\n\n${(m.parts||[]).map(p=>p.k==='p'?plain(p.h):p.k==='s'||p.k==='md'?p.t:p.k==='task'&&TASKS[p.id]?`[任务] ${TASKS[p.id].title}：`+TASKS[p.id].steps.map(s=>s.t).join(' → '):p.k==='art'?`[成果物] ${p.id==='trip'?'京都 5 日行程 v'+p.v:artTitle(p.id)}`:'').filter(Boolean).join('\n\n')}`).join('\n\n---\n\n')+'\n'}
+function convMd(c){return `# ${c.title}\n\n`+c.msgs.map(m=>m.r==='u'?`**我**：${m.t}${m.att&&m.att.length?`\n\n附件：${m.att.map(a=>a.n).join('、')}`:''}`:`**AIdea**（${modelById(m.model)?mName(modelById(m.model)):''}）：\n\n${(m.parts||[]).map(p=>p.k==='p'?plain(p.h):p.k==='s'||p.k==='md'?p.t:p.k==='task'&&TASKS[p.id]?`[任务] ${TASKS[p.id].title}：`+TASKS[p.id].steps.map(s=>s.t).join(' → '):p.k==='art'?`[成果物] ${p.id==='trip'?'京都 5 日行程 v'+p.v:artTitle(p.id)}`:'').filter(Boolean).join('\n\n')}`).join('\n\n---\n\n')+'\n'}
 function autosize(t){t.style.height='auto';t.style.height=Math.min(168,Math.max(isTouch()?46:42,t.scrollHeight))+'px'}
 function fileKind(f){const n=f.name.toLowerCase();if(f.type.startsWith('image/'))return 'img';if(n.endsWith('.pdf'))return 'pdf';if(/\.(xlsx?|csv|numbers)$/.test(n))return 'xls';if(/\.(docx?|pages|md|txt)$/.test(n))return 'doc';return 'any'}
 const human=b=>b<1024?b+' B':b<1048576?(b/1024).toFixed(0)+' KB':(b/1048576).toFixed(1)+' MB';
@@ -3523,8 +3533,8 @@ function openTaskConv(tid){
 function ensureModel(){
   const en=enabledModels();
   if(!en.length){PROV[0].on=true;PROV[0].models[1].on=true}
-  if(!enabledModels().some(m=>m.id===S.defModel)) S.defModel=enabledModels()[0].id;
-  if(!enabledModels().some(m=>m.id===S.model)){const old=modelById(S.model);S.model=S.defModel;S.think=nearestThink(curModel(),S.think||'中');const c=conv();if(c)c.model=S.model;return old?`「${old.name}」已停用，当前对话改用 ${curModel().name}`:null}
+  if(!enabledModels().some(m=>m.id===S.defModel)) S.defModel=(enabledModels().find(m=>!isAcp(m))||enabledModels()[0]).id;
+  if(!enabledModels().some(m=>m.id===S.model)){const old=modelById(S.model);S.model=S.defModel;S.think=nearestThink(curModel(),S.think||'中');const c=conv();if(c)c.model=S.model;return old?`「${mName(old)}」已停用，当前对话改用 ${mName(curModel())}`:null}
   return null;
 }
 function openSettings(path){
@@ -3580,7 +3590,7 @@ function saveWork(){
 }
 const ACT={
   sunset(el){el.previousElementSibling.querySelector('i').animate([{transform:'translateY(0)'},{transform:'translateY(300%)'}],5000)},
-  intent(el){S.work=el.dataset.v==='Work';S.ws=S.lastWs||1;S.remote=S.work&&isPhone();S.projectChosen=!!(S.remote&&S.lastWs&&S.linked);S.agent='AIdea';S.permission=S.defPerm||'询问';if(!S.work&&isAcp(curModel()))S.model=S.defModel;render();if(S.remote&&!S.projectChosen)ACT.device()},
+  intent(el){S.work=el.dataset.v==='Work';S.ws=S.lastWs||1;S.remote=S.work&&isPhone();S.projectChosen=!!(S.remote&&S.lastWs&&S.linked);S.agent='AIdea';S.permission=S.defPerm||'询问';if(!S.work&&isAcp(curModel()))S.model=S.defModel;if(S.work&&enabledModels().some(m=>m.id===S.workModel&&(S.loggedIn||!hosted(m))))S.model=S.workModel;S.think=nearestThink(curModel(),S.think||'中');render();if(S.remote&&!S.projectChosen)ACT.device()},
   execution(el){if(isPhone()||!el){openSheet('execution');return}const r=appRect(el);el.classList.add('on');openMenu('exec',r.l,r.t-6,null,{up:true,w:268})},
   device(){S.pairing=false;S.scanning=false;openSheet('device')},
   managePC(){S.beforeSettings='new';S.route='new';S.work=true;S.remote=true;render();ACT.device()},
@@ -3615,7 +3625,7 @@ const ACT={
   usage(el){
     const m=findMsg(el.dataset.mid),model=modelById(m.model);
     closeOverlays();if(!model)return;
-    hud([model.name,m.think?levelName(m.think.lv):'',!hosted(model)||m.byok?model.prov.name:m.cost?m.cost+' 智慧果':'暂无用量'].filter(Boolean).join(' · '))
+    hud([mName(model),m.think?levelName(m.think.lv):'',!hosted(model)||m.byok?model.prov.name:m.cost?m.cost+' 智慧果':'暂无用量'].filter(Boolean).join(' · '))
   },
   permission(el){S.permission=el.dataset.v;saveWork()},
   delegate(el){S.agent=el.dataset.v;saveWork()},
@@ -3657,12 +3667,12 @@ const ACT={
   delconv(el){const c=conv(el.dataset.id);closeOverlays();ask('删除这个对话？',`「${c.title}」和其中的任务、成果物会一起删除。`,'删除',()=>{const i=CONVS.indexOf(c);CONVS.splice(i,1);const dt=Object.entries(TASKS).filter(([k,t])=>t.conv===c.id);dt.forEach(([k])=>delete TASKS[k]);
     const cur=S.conv===c.id&&S.route==='chat';if(cur){S.route='new'}render();hud(`已删除「${c.title}」`,['撤销',()=>{CONVS.splice(i,0,c);dt.forEach(([k,t])=>TASKS[k]=t);if(cur){openConv(c.id)}render()}])},true)},
   models(el){S.mq='';S.mview=curModel().think.length>1?'think':'list';openPop('models',el,{up:true})},
-  mview(el){S.mview=el.dataset.v;S.mq='';if(isPhone()){const p=$('#mpanel',APP);if(p)p.innerHTML=modelsPanel();return}openPop('models',$('[data-act="models"]',APP),{up:true});if(S.mview==='list'&&!isTouch())setTimeout(()=>$('#mq',APP)?.focus(),30)},
+  mview(el){S.mview=el.dataset.v;S.mq='';if(isPhone()){const p=$('#mpanel',APP);if(p)p.innerHTML=modelsPanel();showCurModel();return}openPop('models',$('[data-act="models"]',APP),{up:true});showCurModel();if(S.mview==='list'&&!isTouch())setTimeout(()=>$('#mq',APP)?.focus(),30)},
   thinkreset(){const m=curModel();setDepth(m.think.indexOf(nearestThink(m,'中')))},
   pickmodel(el){
     const m=modelById(el.dataset.id);const before=S.think;
-    if(isAcp(m)&&!S.work){if(S.route==='chat'&&conv()&&conv().msgs.length){hud(`${m.name} 需要项目文件夹，请在 Work 中使用`,null,true);return}S.work=true;S.ws=S.ws||1;S.permission=S.defPerm||'询问';render();hud(`${m.name} 在项目里运行，已切换到 Work`)}
-    S.model=m.id;const nt=nearestThink(m,before&&before!==''?before:'中');S.think=nt;
+    if(isAcp(m)&&!S.work){if(S.route==='chat'&&conv()&&conv().msgs.length){hud(`${m.prov.name} 需要项目文件夹，请在 Work 中使用`,null,true);return}S.work=true;S.ws=S.ws||1;S.permission=S.defPerm||'询问';render();hud(`${m.prov.name} 在项目里运行，已切换到 Work`)}
+    S.model=m.id;const nt=nearestThink(m,before&&before!==''?before:'中');S.think=nt;if(S.work)S.workModel=m.id;
     const c=conv();if(c&&S.route==='chat'){c.model=m.id;c.think=nt}
     refreshTop();refreshComposer();
     if(m.think.length>1){S.mview='think';if(isPhone()){const p=$('#mpanel',APP);if(p)p.innerHTML=modelsPanel()}else openPop('models',$('[data-act="models"]',APP),{up:true})}else closeOverlays();
@@ -3798,6 +3808,17 @@ const ACT={
   provoauth(el){const p=provE();syncProvInputs();if(el.dataset.v==='off'){p.authed=false;p.dirty=true;p.test=null;S._keepScroll=true;refreshSettings();return}
     openDlg({t:`前往 ${p.name} 授权`,m:`将在浏览器中打开 ${p.name} 的授权页，登录并允许后自动返回 AIdea。演示中直接模拟成功。`,btns:[{l:'取消'},{l:'模拟授权',cls:'pri',fn:()=>ACT.provoauthok()}]})},
   provoauthok(){const p=provE();p.authed=true;p.on=true;p.dirty=true;p.test={s:'ok',h:'授权成功',d:'保存后即可在聊天中使用它的模型'};p.okOnce=true;S._keepScroll=true;refreshSettings()},
+  /* 登录发生在 Agent 自己那边，立即生效，不等「保存」；模型列表随账户重新读取 */
+  agentlogin(){const p=provE();openDlg({t:`登录 ${p.name}`,m:`将在浏览器中打开 ${p.login} 登录页。演示中直接模拟成功。`,btns:[{l:'取消'},{l:'模拟登录',cls:'pri',fn:()=>ACT.agentauth(p.id,true)}]})},
+  agentlogout(){const p=provE();ask(`退出 ${p.name}？`,'它的模型会从聊天中移除。','退出登录',()=>ACT.agentauth(p.id,false),true)},
+  agentauth(id,on){
+    const t=PROV.find(x=>x.id===id),d=()=>S.provEdit&&S.provEdit.id===id?S.provEdit:null,both=f=>[t,d()].filter(Boolean).forEach(f);
+    const cur=S.model;
+    both(p=>{p.authed=on;p.test=null;p.models=[];p.sync=on;if(on)p.on=true});
+    if(!on){ensureModel();S._keepScroll=true;refreshSettings();refreshTop();refreshComposer();hud(S.model!==cur?`已退出 ${t.name}，当前对话改用 ${mName(curModel())}`:`已退出 ${t.name}`);return}
+    S._keepScroll=true;refreshSettings();
+    setTimeout(()=>{if(!t.authed)return;both(p=>{p.sync=false;p.models=agentModels(id)});S._keepScroll=true;refreshSettings();refreshComposer();hud(`已登录 · ${t.models.length} 个模型`)},900);
+  },
   provlogin(){closeOverlays();S.route='auth';S.auth=freshAuth();render()},
   mtoggle(el){const p=provE(),m=p.models.find(x=>x.id===el.dataset.id);m.on=!m.on;p.dirty=true;S._keepScroll=true;refreshSettings()},
   mdefault(el){const p=provE();S.defPending=el.dataset.id;p.defPick=el.dataset.id;p.dirty=true;S._keepScroll=true;refreshSettings()},
@@ -3957,6 +3978,7 @@ const ACT={
     if(p.auth==='key'&&!(p.keyDraft||p.key)){hud('先填写 API Key，再同步模型列表',null,true);$('#pv_key',APP)?.focus();return}
     p.sync=true;S._keepScroll=true;refreshSettings();
     setTimeout(()=>{if(p!==provE())return;p.sync=false;
+      if(p.auth==='acp'){const old=p.models;p.models=agentModels(p.id).map(m=>{const o=old.find(x=>x.id===m.id);return o?Object.assign(m,{on:o.on}):Object.assign(m,{fresh:true})});const n=p.models.filter(m=>m.fresh).length;if(n||p.models.length!==old.length)p.dirty=true;S._keepScroll=true;refreshSettings();hud(n?`发现 ${n} 个新模型`:'模型列表已是最新');return}
       const cat=CAT[p.id]||(p.custom?CAT.custom:[]);const fresh=cat.filter(r=>!p.models.some(m=>m.name===r[1]));
       fresh.forEach(([mid,name,think,vision,tools,ctx])=>p.models.push({id:p.id+'-'+mid.toLowerCase().replace(/[^a-z0-9.]+/g,'-'),mid,name,tag:modelTag({think,vision}),ctx,vision,tools,think:think.slice(),on:false,cost:1,fresh:true}));
       if(fresh.length)p.dirty=true;S._keepScroll=true;refreshSettings();
@@ -3967,7 +3989,7 @@ const ACT={
     setTimeout(()=>{
       const key=p.keyDraft||p.key;let r;
       if(p.compat&&!p.models.length) r={s:'bad',h:'至少添加一个模型',d:'添加后再测试'};
-      else if(p.auth==='acp') r=p.verified?{s:'ok',h:`${p.cmd} v${p.ver} 可用`,d:'已通过 ACP 握手'}:{s:'bad',h:`没有找到 ${p.cmd}`,d:'安装后重新检测'};
+      else if(p.auth==='acp') r=p.verified?(p.authed?{s:'ok',h:`${p.name} 可用 · ${p.models.length} 个模型`,d:''}:{s:'bad',h:`${p.name} 未登录`,d:''}):{s:'bad',h:`没有找到 ${p.cmd}`,d:'安装后重新检测'};
       else if(p.auth==='oauth'&&!p.authed) r={s:'bad',h:'还没有授权',d:'点「授权」登录服务商账户'};
       else if(p.auth==='local'&&!/^https?:\/\/\S+/.test(p.base||'')) r={s:'bad',h:'接口地址不正确',d:'例如 http://localhost:11434/v1'};
       else if(p.auth==='key'&&!key) r={s:'bad',h:'请先填写 API Key',d:''};
@@ -3990,7 +4012,7 @@ const ACT={
     if(p.on&&p.auth==='key'&&!(p.keyDraft||p.key)){hud('请先填写 API Key',null,true);p.test={s:'bad',h:'请先填写 API Key',d:''};S._keepScroll=true;refreshSettings();return}
     let t=PROV.find(x=>x.id===p.id);if(!t){t={};PROV.push(t)}
     const def=p.defPick;
-    Object.assign(t,{id:p.id,name:p.name,img:p.img,mode:p.mode,auth:p.auth,authed:p.authed,cmd:p.cmd,ver:p.ver,compat:p.compat,custom:p.custom,on:p.on,base:p.base,key:p.keyDraft||p.key,verified:p.auth==='account'||p.auth==='acp'&&p.verified||!!p.okOnce||(!p.test&&t.verified&&t.base===p.base&&!p.keyDraft),models:p.models.map(({fresh,...m})=>Object.assign({},m))});
+    Object.assign(t,{id:p.id,name:p.name,img:p.img,mode:p.mode,auth:p.auth,authed:p.authed,account:p.account,login:p.login,cmd:p.cmd,ver:p.ver,compat:p.compat,custom:p.custom,on:p.on,base:p.base,key:p.keyDraft||p.key,verified:p.auth==='account'||p.auth==='acp'&&p.verified||!!p.okOnce||(!p.test&&t.verified&&t.base===p.base&&!p.keyDraft),models:p.models.map(({fresh,...m})=>Object.assign({},m))});
     if(def&&t.on&&t.models.some(m=>m.id===def&&m.on)) S.defModel=def;
     const msg=ensureModel();
     S.provEdit=JSON.parse(JSON.stringify(t));Object.assign(S.provEdit,{dirty:false,test:p.test,keyDraft:'',defPick:null,okOnce:p.okOnce,manualOpen:p.manualOpen});
@@ -4197,12 +4219,13 @@ const SCENES=[
  {g:'Harness',items:[['new','Chat'],['work','Work'],['acp','Claude Code / Codex'],['remote','手机连接电脑'],['live','锁屏实时活动 · 通知'],['offline','断线恢复'],['sharing','手机访问（电脑端）']]},
  {g:'对话与任务',items:[['task','进行中的任务'],['models','模型与推理强度'],['attach','附件与工具'],['stream','生成中 · 停止与重试'],['confirm','需要你确认'],['code','长参数确认 · 代码成果物'],['artifact','成果物预览与导出'],['table','表格与图表'],['workspace','工作区'],['followup','引用追问'],['history','历史搜索与管理'],['error','出错时'],['tasks','定时任务']]},
  {g:'账户',items:[['login','登录'],['signup','注册'],['reset','忘记密码'],['wechat','微信登录'],['account','账户'],['quota','智慧果']]},
- {g:'设置',items:[['settings','设置总览'],['cloud','AIdea Cloud'],['providers','服务商与授权'],['addmodel','添加服务商'],['agenttools','权限'],['skills','Skills'],['mcp','MCP'],['addmcp','添加 MCP 服务器'],['system','关于 · 更新与诊断']]},
+ {g:'设置',items:[['settings','设置总览'],['cloud','AIdea Cloud'],['agent','Codex'],['providers','服务商与授权'],['addmodel','添加服务商'],['agenttools','权限'],['skills','Skills'],['mcp','MCP'],['addmcp','添加 MCP 服务器'],['system','关于 · 更新与诊断']]},
  {g:'规范',items:[['ds','设计系统']]},
 ];
 const INFO={
  work:['Work','在项目里完成任务。',['切换顶栏目录','点输入栏上方的权限：询问 / 自动编辑 / 仅规划 / 完全访问','在输入框里按 ⇧⇥ 轮换权限','点修复测试并发送，允许或拒绝'],['四种权限对应 Harness 的 default / acceptEdits / plan / bypassPermissions','完全访问仍在系统沙盒内，用警示色标出','目录随会话保存'],['使用示例项目与模拟操作']],
- acp:['Claude Code / Codex','本机的 Claude Code、Codex 通过 ACP 接入，作为「本机」服务商出现在模型列表里。',['顶栏模型已选 Codex，推理强度可调','发送「查看失败的测试，修复后复测」，步骤里能看到启动 codex-acp','在 Chat 里选它们会自动切到 Work：它们需要项目文件夹'],['不是新概念：选模型 = 选谁来干活，权限模式与审批同样适用','计费走它们自己的登录，不消耗智慧果'],['假设电脑已安装 ACP 适配器并已登录']],
+ acp:['Claude Code / Codex','Codex 是本机 Agent，不是模型。它登录 ChatGPT 账户后返回可用的模型，在模型列表里归在「Codex」下。',['在「Codex」下换一个模型，回到推理强度：档位随模型变化','选「Claude Code」下的模型，看同一套操作','发送「查看失败的测试，修复后复测」，步骤里写明 Agent、模型和推理强度','新建 Work 会沿用上次选的模型'],['模型和档位来自 ACP 的 configOptions（model / thought_level），AIdea 不写死','计费走 Agent 自己的登录，不消耗智慧果'],['模型名为演示数据；实际以 Agent 返回为准']],
+ agent:['Codex 设置','检测本机程序、登录账户、读取模型，都在一页。',['点「退出登录」：模型清空，聊天里也随之移除','再点「用 ChatGPT 登录」：重新读取模型','关掉一个模型，保存后聊天里不再出现'],['没有 API Key，也没有手动添加模型：列表以 Agent 返回为准','不能设为默认模型：新对话是 Chat，而 Agent 需要项目'],['登录为模拟']],
  offline:['断线恢复','电脑暂时连不上时，自动重连，不让你做决定。',['观察输入栏上方：正在重新连接 → 已连接，无需点击','断线时直接发送：消息排队，连上后自动发出'],['草稿和会话保留；同一条消息只发一次','断线期间不能批准操作，避免状态不一致'],['模拟 3 秒后恢复']],
  sharing:['手机访问（电脑端）','AIdea 桌面端就是手机的服务器。',['「允许手机访问这台电脑」打开时显示配对二维码','连接方式自动选择：局域网 → Tailscale → AIdea 中继','中继需要登录；可移除已配对的手机','「任务运行时保持唤醒」防止合盖中断'],['二维码里是设备 ID、公钥和地址，配对后双方互信','中继端到端加密，只转发密文；Tailscale 用系统里已装的客户端，不内置'],['二维码与地址为演示值']],
  remote:['手机连接电脑','一部手机可以配对多台电脑，从任意一台选项目。',['iPhone：点「扫码添加电脑」→ 模拟扫码','或在「附近的电脑」点 Mac mini → 填入演示码','选择项目并发送；设置 › 电脑 里管理多台电脑'],['任务始终在电脑上执行，手机只负责发起和确认','离线的电脑显示上次在线时间'],['模拟局域网，不实际联网']],
@@ -4266,7 +4289,7 @@ const INFO={
    ['外观、降低透明度会立即作用于整个原型','iPhone 是推入页，「手机访问」在手机上叫「电脑」','清除缓存在通用里；更新、服务状态、诊断在关于里'],
    ['分组列表：开关、分段控件、跳转三种行'],['语言仅演示选择，界面只有中文']],
  providers:['服务商与授权','每个服务商用它自己的方式授权：AIdea Cloud 用 AIdea 账户；OpenAI 等用 API Key；OpenRouter 用账户授权（OAuth）；Ollama 填本机地址；Claude Code / Codex 用它们自己的登录。',
-   ['当前是 OpenAI：改 Key、测试连接、开关模型、设默认','Key 包含 fail 会测试失败','点「同步模型列表」，新模型带“新”标记','回到列表打开 OpenRouter，点「授权」','打开 Claude Code，看命令与检测状态'],
+   ['当前是 OpenAI：改 Key、测试连接、开关模型、设默认','Key 包含 fail 会测试失败','点「同步模型列表」，新模型带“新”标记','回到列表打开 OpenRouter，点「授权」','打开 Codex，看登录账户和它返回的模型'],
    ['没有「接入方式」切换：托管不是一种接入方式，AIdea Cloud 本身就是一个服务商','列表按「服务商 / 本机」分组'],['请勿填写真实 Key：只在内存中，不发送不存储']],
  addmodel:['添加服务商','三步完成：选服务商 → 填 API Key 并连接 → 点选模型。',
    ['点「OpenAI」：名称、官方地址和推荐模型自动填好','填任意 8 位以上的 Key，点「连接并获取模型」','搜索模型、打开开关或设为默认','选「自定义兼容服务」，可一键填入 Ollama / LM Studio'],
@@ -4292,7 +4315,7 @@ const INFO={
 };
 function scene(id){
   {const op=PROV.find(x=>x.id==='openai');if(op&&/bad/.test(op.key||''))op.key=freshProviders().find(x=>x.id==='openai').key}
-  S.reconnecting=false;S.queued=null;S.lastWs=0;S.sideW=0;S.artW=0;
+  S.reconnecting=false;S.queued=null;S.lastWs=0;S.workModel=null;{const a=PROV.find(x=>x.id==='codex');if(a&&(id==='acp'||id==='agent')&&!a.authed)Object.assign(a,freshProviders().find(x=>x.id==='codex'))}S.sideW=0;S.artW=0;
   S.scene=id;S.lock=false;S.lockSt=null;S.scanning=false;S.projectChosen=false;S.work=false;S.remote=false;S.beforeSettings=null;S.draft='';S.att=[];
   if(APP){closeOverlays();closeDlg()}
   if(!CONVS.some(c=>c.id==='kyoto')||['task','confirm','artifact','followup','stream'].includes(id)) resetConvData();
@@ -4307,10 +4330,10 @@ function scene(id){
     case 'sharing': S.sharing=true;S.paired=true;S.linked=false;S.route='new';after.push(()=>openSettings(['remote']));break;
     case 'offline': openConv('week');S.work=S.remote=S.paired=true;S.linked=false;S.reconnecting=false;S.artOpen=false;S.draft='把周报导出为 PDF';after.push(()=>autoReconnect(3200));break;
     case 'work':case 'remote':case 'acp':
-      S.route='new';S.work=true;S.ws=1;S.agent='AIdea';S.permission='询问';S.remote=id==='remote'||isPhone();S.linked=!!S.paired;S.model=id==='acp'?'codex':S.defModel;S.think=id==='acp'?'中':S.think;
+      S.route='new';S.work=true;S.ws=1;S.agent='AIdea';S.permission='询问';S.remote=id==='remote'||isPhone();S.linked=!!S.paired;S.model=id==='acp'?'codex/gpt-6.2-sol':S.defModel;S.think=id==='acp'?'中':S.think;
       if(id==='remote'){S.paired=false;S.linked=false;S.pairing=false;after.push(()=>ACT.device())}
       if(id==='work'&&S.remote)after.push(()=>ACT.device());
-      if(id==='acp'){S.draft=JOBS[1].q;S.mview='think';after.push(()=>ACT.models($('[data-act="models"]',APP)))}
+      if(id==='acp'){S.draft=JOBS[1].q;after.push(()=>{ACT.models($('[data-act="models"]',APP));ACT.mview({dataset:{v:'list'}})})}
       break;
     case 'new': S.route='new';S.model=S.defModel;S.think=nearestThink(curModel(),'中');break;
     case 'models': S.route='new';S.model=S.defModel;S.think=nearestThink(curModel(),'中');after.push(()=>ACT.models($('[data-act="models"]',APP)));break;
@@ -4337,6 +4360,8 @@ function scene(id){
     case 'addmcp': openConv('kyoto');S.mcpAdd=freshMcpAdd();if(isPhone()){S.route='settings';S.setPath=['mcp','addmcp']}else after.push(()=>{S.setPath=['mcp','addmcp'];openSheet('settings')});break;
     case 'error': {openConv('h3');S.artOpen=false;const p=PROV.find(x=>x.id==='openai');p.key='sk-bad-demo-0000';S.model='gpt-5';S.think='中';conv().model='gpt-5';after.push(()=>sendMessage('那 QUIC 的连接迁移呢？'));break;}
     case 'system': openConv('kyoto');if(isPhone()){S.route='settings';S.setPath=['about']}else after.push(()=>openSettings(['about']));break;
+    case 'agent': {openConv('kyoto');const p=PROV.find(x=>x.id==='codex');S.provEdit=JSON.parse(JSON.stringify(p));Object.assign(S.provEdit,{dirty:false,test:null,keyDraft:'',defPick:null});
+      if(isPhone()){S.route='settings';S.setPath=['models','prov']}else after.push(()=>{S.setPath=['models','prov'];openSheet('settings')});break;}
     case 'cloud': {openConv('kyoto');const p=PROV.find(x=>x.id==='aidea');S.provEdit=JSON.parse(JSON.stringify(p));Object.assign(S.provEdit,{dirty:false,test:null,keyDraft:'',defPick:null});
       if(isPhone()){S.route='settings';S.setPath=['models','prov']}else after.push(()=>{S.setPath=['models','prov'];openSheet('settings')});break;}
     case 'ds': S.route='ds';break;

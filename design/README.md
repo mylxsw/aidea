@@ -20,6 +20,27 @@ AIdea V3 的定位为 **Personal AI Agent**，采用 Liquid Glass 设计语言�
   - [iPhone 工具与审批 · 深色](./screenshots/12-iphone-agent-tools-dark.png)
   - [iPhone 聊天内 Markdown 表格](./screenshots/13-iphone-table.png)
 
+## 第七轮 · Agent 与模型分开
+
+此前把 Codex、Claude Code 做成了一个「模型」，用户选不到里面真正的模型。现在 **Codex 是本机 Agent（服务商），GPT-6.2 Sol 才是模型**。
+
+- **选择**：模型列表里「Codex」「Claude Code」是分组，组内是各自的模型。单独出现时写作「Codex · GPT-6.2 Sol」，推理档位随模型变化。
+- **设置**：Agent 页只有本机程序、登录账户和模型。退出登录后模型随之移除，登录后重新读取；不能手动添加模型 ID。
+- **使用**：新建 Work 沿用上次选的模型。Agent 需要项目，因此不能设为新对话的默认模型。
+
+实现约定（ACP）：
+
+| 用途 | 接口 |
+| --- | --- |
+| 登录状态与账户名 | `auth/status`；登录用 `authenticate`（v2 为 `auth/login`） |
+| 模型与推理档位 | `configOptions` 中 `category` 为 `model`、`thought_level` 的选项，来自 `session/new`；Agent 声明支持时可先用 `session/options` 预读 |
+| 切换模型 | `session/set_config_option`，再用返回的完整 `configOptions` 刷新档位 |
+| Agent 没有返回模型选项 | 不显示模型选择，使用 Agent 自己的配置 |
+
+模型目录取决于账户和 Agent 版本，客户端不写死；原型里的模型名是演示数据。换到另一个 Agent 需要新建 ACP 会话，同一 Agent 内换模型不需要。
+
+依据：[ACP Session Config Options](https://agentclientprotocol.com/protocol/v1/session-config-options)、[codex-acp](https://github.com/agentclientprotocol/codex-acp)。
+
 ## 第六轮 · 精简界面文案
 
 - 模型和推理强度共用一个入口。拖动滑杆调整档位，点模型名切换模型。在设置里展开模型名查看能力。
@@ -58,7 +79,7 @@ AIdea V3 的定位为 **Personal AI Agent**，采用 Liquid Glass 设计语言�
 | 服务商里有「接入方式：AIdea 托管 / 自有密钥」 | 删除这个切换。**AIdea Cloud 是一个服务商**，与 OpenAI、OpenRouter 并列；每个服务商只显示它自己的授权方式：AIdea 账户（智慧果）/ API Key / 账户授权（OAuth）/ 本机地址 / 本机 Agent | 托管不是一种接入方式，而是 AIdea 自己提供模型。实现上 `Provider { auth: account \| key \| oauth \| local \| acp }`，模型列表、计费、登录校验都只看 `auth`。智慧果只对 AIdea Cloud 生效；模型图标按厂商显示 |
 | AIdea API Key | 整页删除，设置总览、场景、协议文案同步移除 | 已不支持 |
 | 设置菜单顺序（「通用」在中间） | 通用 → 账户 → 智慧果 → 模型服务 → 权限 → Skills → MCP → 手机访问 → 关于；「系统与诊断」并入关于（更新 / 服务状态 / 诊断），清除缓存并入通用 | 按使用频率和 macOS / Windows 设置惯例；名称用名词短语、去掉「与」：「模型与服务商」→「模型服务」，「工具与审批」→「权限」，「用量与余额」→「智慧果」，「远程访问」→ 电脑端「手机访问」/ 手机端「电脑」 |
-| ACP 是一个「执行者」 | **Claude Code、Codex 是「本机」组里的服务商**，在模型列表里和其他模型一起选；去掉执行者菜单和权限胶囊上的执行者前缀 | 选模型 = 选谁来干活，不需要再学一个概念。实现：AIdea 作为 ACP client 启动 `claude-code-acp` / `codex-acp`，把对话转发过去；权限模式（询问 / 自动编辑 / 仅规划 / 完全访问）与 ACP 的 session mode 一一对应，审批卡沿用。它们需要工作目录，所以只在 Work 可用：在 Chat 里选会自动切到 Work；计费走它们自己的登录，不扣智慧果 |
+| ACP 是一个「执行者」 | **Claude Code、Codex 是「本机」组里的服务商**，它们返回的模型在模型列表里和其他模型一起选（见第七轮）；去掉执行者菜单和权限胶囊上的执行者前缀 | 选模型时一并确定由谁执行，不需要单独的执行者菜单。实现：AIdea 作为 ACP client 启动 `claude-agent-acp` / `codex-acp`，把对话转发过去；权限模式（询问 / 自动编辑 / 仅规划 / 完全访问）与 ACP 的 session mode 一一对应，审批卡沿用。它们需要工作目录，所以只在 Work 可用：在 Chat 里选会自动切到 Work；计费走它们自己的登录，不扣智慧果 |
 | 「任务」页面与聊天关系不清 | 删除独立的「任务」页。对话里的任务卡就是一次回答的执行过程，留在对话里；工具栏按钮只显示「进行中 / 待确认」。新增 **定时任务**（Scheduler） | 定时任务 = 一句话 + 时间，到点在它自己的对话里重新发送，结果追加到该对话并通知。可在定时任务页「新建」（带着「每个工作日 9:00 」进入新对话），也可在任何对话里说「每天 08:00 …」由 AI 调用 `schedule.create` 创建。默认在电脑上运行（需要开机）；不访问本机文件的任务可由 AIdea Cloud 运行 |
 | 工具与审批里的地图、邮件、日历从哪来 | **内置工具只有 6 个**：网页搜索、读取网页、读取文件、编辑文件、终端命令、代码执行。地图、日历、邮件改为 **MCP 服务器**，在输入栏工具面板里标 `MCP`，停用服务器后自动消失 | 内置的是 Agent 运行时本身的能力（Harness 提供）；连接外部账户的都走 MCP，来源清楚、可删除。日历与邮件由 AIdea 自带的连接器提供（`aidea-mcp calendar` 读系统日历，`aidea-mcp mail` 用 IMAP/SMTP 授权码），高德地图用官方 `@amap/amap-maps-mcp-server` |
 | 权限页 | 新项目默认权限 → 内置工具执行方式 → MCP 工具（跳到各服务器）→ 始终允许规则 → 沙盒（命令联网默认关、项目外文件、始终允许开关） | 把「谁能做什么」集中在一处，与 Harness 的权限模式、审批范围、OS 沙盒一一对应 |
@@ -149,7 +170,7 @@ AIdea V3 的定位为 **Personal AI Agent**，采用 Liquid Glass 设计语言�
 
 ### 输入栏与工作区
 
-- 输入栏的模型按钮合并推理强度：弹层先显示推理强度滑杆，点模型名进入模型列表。用量在消息更多菜单中查看。Claude Code、Codex 也在这个列表里（「本机」组），只在 Work 可选。
+- 输入栏的模型按钮合并推理强度：弹层先显示推理强度滑杆，点模型名进入模型列表。用量在消息更多菜单中查看。Claude Code、Codex 各是列表里的一个分组，组内是它们返回的模型，只在 Work 可选。
 - Work 输入栏上方的权限胶囊对应 Harness 四种模式，⇧⇥ 轮换。
 - Work 桌面顶栏显示目录，手机输入栏上方显示电脑和项目。
 
