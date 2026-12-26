@@ -13,8 +13,9 @@ void main() {
     testWidgets('$width pt touch sheet dismisses from title and handle, leaving header buttons independent', (
       tester,
     ) async {
-      await tester.binding.setSurfaceSize(Size(width, 860));
-      addTearDown(() => tester.binding.setSurfaceSize(null));
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = Size(width, 860);
+      addTearDown(tester.view.reset);
       var saves = 0;
       await tester.pumpWidget(
         host(
