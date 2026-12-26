@@ -654,15 +654,26 @@ class AideaMenu<T> extends StatelessWidget {
 }
 
 class AideaPopover extends StatelessWidget {
-  const AideaPopover({super.key, required this.child, this.padding = const EdgeInsets.all(12)});
+  const AideaPopover({
+    super.key,
+    required this.child,
+    this.padding = const EdgeInsets.all(12),
+    this.scrollable = true,
+  });
   final Widget child;
   final EdgeInsets padding;
+
+  /// Set to false when the content owns scrolling, for example a fixed search
+  /// header above a scrolling result list.
+  final bool scrollable;
   @override
   Widget build(BuildContext context) => AideaOverlaySurface(
     tier: AideaGlassTier.thick,
     child: ConstrainedBox(
       constraints: const BoxConstraints(maxHeight: 500),
-      child: SingleChildScrollView(padding: padding, child: child),
+      child: scrollable
+          ? SingleChildScrollView(padding: padding, child: child)
+          : Padding(padding: padding, child: child),
     ),
   );
 }
@@ -703,11 +714,13 @@ Future<T?> showAideaPopover<T>(
   bool? alignRight,
   EdgeInsets padding = const EdgeInsets.all(12),
   BuildContext? avoid,
+  bool scrollable = true,
 }) => _anchored<T>(
   anchor,
   width,
   (context) => AideaPopover(
     padding: padding,
+    scrollable: scrollable,
     child: Builder(builder: builder),
   ),
   transition: _OverlayTransition.popover,

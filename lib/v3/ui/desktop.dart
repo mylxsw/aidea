@@ -4,7 +4,6 @@ import 'dart:math' as math;
 import 'package:crypto/crypto.dart';
 import 'package:intl/intl.dart';
 import 'dart:io';
-import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter/services.dart';
@@ -25,6 +24,7 @@ import '../security/secret_store.dart';
 import '../settings/store.dart';
 part 'thread.dart';
 part 'tasks.dart';
+part 'history_search.dart';
 part 'artifacts.dart';
 part 'preferences.dart';
 part 'account.dart';
@@ -143,12 +143,14 @@ class _DesktopState extends State<Desktop> {
   V3AppServices get app => widget.app;
   AgentService get agent => app.agent;
   V3SettingsStore get settings => app.settings;
-  final input = TextEditingController(), search = TextEditingController();
+  final input = TextEditingController();
   final hud = AideaHudController();
   late final StreamSubscription<(AgentSession, String)> completions;
-  final focus = FocusNode(), editorFocus = FocusNode();
+  final editorFocus = FocusNode();
   final shell = GlobalKey<AideaAppShellState>();
   final composerKey = GlobalKey();
+  final historySearchAnchor = GlobalKey();
+  bool historySearchOpen = false;
   final tasksKey = GlobalKey(),
       moreKey = GlobalKey(),
       workspaceKey = GlobalKey();
@@ -523,10 +525,8 @@ class _DesktopState extends State<Desktop> {
     settings.removeListener(syncWorkspace);
     app.showSession(null);
     input.dispose();
-    search.dispose();
     unawaited(completions.cancel());
     hud.dispose();
-    focus.dispose();
     editorFocus.dispose();
     super.dispose();
   }
@@ -541,7 +541,6 @@ class _DesktopState extends State<Desktop> {
       app.showSession(null);
       _load(null);
       archived = false;
-      search.clear();
     });
   }
 
@@ -567,11 +566,7 @@ class _DesktopState extends State<Desktop> {
               allTasks = false;
               current = id;
               app.showSession(next);
-              if (reveal) {
-                final target = agent.info(id);
-                archived = target.archived;
-                if (!_matchesSearch(target)) search.clear();
-              }
+              if (reveal) archived = agent.info(id).archived;
               final queue = _drafts[_scope];
               _load(queue == null || queue.isEmpty ? null : queue.removeAt(0));
             }),
@@ -966,81 +961,61 @@ class _DesktopState extends State<Desktop> {
     await select(id, reveal: true);
   }
 
-  final _matches = <String, String>{};
-  int _searchVersion = 0;
-  bool _searching = false;
-  bool _matchesSearch(SessionInfo s) =>
-      s.title.toLowerCase().contains(search.text.trim().toLowerCase()) ||
-      _matches.containsKey(s.id);
-
-  Future<void> _search(String value) async {
-    final version = ++_searchVersion;
-    final query = value.toLowerCase().trim();
-    setState(() {
-      _matches.clear();
-      _searching = query.isNotEmpty;
-    });
-    if (query.isEmpty) return;
-    await Future<void>.delayed(const Duration(milliseconds: 160));
-    bool stale() =>
-        !mounted ||
-        version != _searchVersion ||
-        search.text.trim().toLowerCase() != query;
-    if (stale()) return;
-    final hits = <String, String>{};
-    for (final info in agent.sessions) {
-      if (stale()) return;
-      try {
-        final live = agent.loaded(info.id);
-        final messages = live == null
-            ? await agent.searchMessages(info.id)
-            : live.conversation.messages.map((m) => m.text);
-        for (final raw in messages) {
-          final text = (_attachmentMessage(raw)?.text ?? raw).replaceAll(
-            RegExp(r'\s+'),
-            ' ',
-          );
-          final start = text.toLowerCase().indexOf(query);
-          if (start < 0 &&
-              !taskIntentSummary(text).toLowerCase().contains(query)) {
-            continue;
-          }
-          final left = math.max(0, start - 10);
-          final right = math.min(
-            text.length,
-            math.max(start, 0) + query.length + 32,
-          );
-          hits[info.id] =
-              '${left > 0 ? "…" : ""}${text.substring(left, right)}${right < text.length ? "…" : ""}';
-          break;
+  Future<void> openHistorySearch({bool keyboard = false}) async {
+    if (historySearchOpen) return;
+    historySearchOpen = true;
+    String? id;
+    final shellState = shell.currentState;
+    final phone = context.aidea.touch && MediaQuery.sizeOf(context).width < 640;
+    final wasOpen = shellState?.sidebarOpen == true;
+    try {
+      if (phone) {
+        shellState?.closeDrawer();
+        FocusScope.of(context).unfocus();
+        id = await showAideaSheetBuilder<String>(
+          hudContext,
+          (_) => _HistorySearch(agent, sheet: true, autofocus: false),
+        );
+      } else {
+        if (!wasOpen) {
+          shellState?.showSidebar(true);
+          // Let the drawer claim focus before the search route takes it.
+          await WidgetsBinding.instance.endOfFrame;
         }
-      } catch (_) {
-        continue;
+        // A collapsed wide sidebar mounts its anchor as it slides in.
+        while (mounted &&
+            shellState?.sidebarOpen == true &&
+            historySearchAnchor.currentContext == null) {
+          await WidgetsBinding.instance.endOfFrame;
+        }
+        final anchor = historySearchAnchor.currentContext;
+        if (!mounted || anchor == null || !anchor.mounted) return;
+        id = await showAideaPopover<String>(
+          anchor,
+          width: 440,
+          alignRight: false,
+          padding: EdgeInsets.zero,
+          scrollable: false,
+          builder: (_) => _HistorySearch(
+            agent,
+            sheet: false,
+            autofocus: keyboard || !anchor.aidea.touch,
+          ),
+        );
       }
+    } finally {
+      historySearchOpen = false;
+      if (mounted && !phone && !wasOpen) shellState?.showSidebar(false);
     }
-    if (!stale()) {
-      setState(() {
-        _matches.addAll(hits);
-        _searching = false;
-      });
+    if (mounted && id != null) {
+      shellState?.closeDrawer();
+      await select(id, reveal: true);
     }
-  }
-
-  Future<void> searchSheet() async {
-    shell.currentState?.showSidebar(false);
-    FocusScope.of(context).unfocus();
-    final id = await showAideaSheetBuilder<String>(
-      hudContext,
-      (_) => _PhoneSearch(agent),
-    );
-    if (mounted && id != null) await select(id);
   }
 
   AideaSidebar sidebar() {
     final user = app.account.user?.user;
-    final rows = agent.sessions.reversed.where(
-      (s) => s.archived == archived && _matchesSearch(s),
-    );
+    final rows = agent.sessions.reversed.where((s) => s.archived == archived);
     final pending = opened.values.fold<int>(
       0,
       (n, s) => n + s.approvals.length,
@@ -1123,33 +1098,36 @@ class _DesktopState extends State<Desktop> {
           ),
           Padding(
             padding: const EdgeInsets.fromLTRB(4, 0, 4, 6),
-            child: phone
-                ? Semantics(
-                    button: true,
-                    label: '搜索对话',
-                    child: GestureDetector(
-                      onTap: searchSheet,
-                      child: const AbsorbPointer(
-                        child: AideaTextField(
-                          leading: Icon(LucideIcons.search),
-                          translucent: true,
-                          placeholder: '搜索对话',
-                        ),
+            child: Semantics(
+              key: historySearchAnchor,
+              button: true,
+              label: '搜索对话',
+              excludeSemantics: true,
+              onTap: openHistorySearch,
+              child: GestureDetector(
+                onTap: openHistorySearch,
+                child: MouseRegion(
+                  cursor: SystemMouseCursors.click,
+                  child: AbsorbPointer(
+                    child: ExcludeFocus(
+                      child: AideaTextField(
+                        leading: const Icon(LucideIcons.search),
+                        translucent: true,
+                        trailing: context.aidea.touch
+                            ? null
+                            : AideaKeycap(
+                                Theme.of(context).platform ==
+                                        TargetPlatform.windows
+                                    ? 'Ctrl K'
+                                    : '⌘K',
+                              ),
+                        placeholder: '搜索对话',
                       ),
                     ),
-                  )
-                : AideaTextField(
-                    controller: search,
-                    focusNode: focus,
-                    leading: const Icon(LucideIcons.search),
-                    translucent: true,
-                    trailing: context.aidea.touch
-                        ? null
-                        : const AideaKeycap('⌘K'),
-                    clearable: true,
-                    placeholder: '搜索对话',
-                    onChanged: _search,
                   ),
+                ),
+              ),
+            ),
           ),
           AideaNavItem(
             '新对话',
@@ -1219,14 +1197,6 @@ class _DesktopState extends State<Desktop> {
       ),
       child: Column(
         children: [
-          if (groups.isEmpty && search.text.trim().isNotEmpty)
-            Padding(
-              padding: inset,
-              child: Text(
-                _searching ? '正在搜索…' : '没有匹配的对话',
-                style: context.type.caption,
-              ),
-            ),
           for (final title in ['置顶', '今天', '昨天', '前 7 天', '更早'])
             if (groups[title] case final items?)
               AideaSection(
@@ -1237,7 +1207,6 @@ class _DesktopState extends State<Desktop> {
                       _SessionRow(
                         key: ValueKey(s.id),
                         info: s,
-                        snippet: search.text.isEmpty ? null : _matches[s.id],
                         session: opened[s.id],
                         selected: !allTasks && s.id == current,
                         onSelect: () => select(s.id),
@@ -1310,24 +1279,12 @@ class _DesktopState extends State<Desktop> {
       return CallbackShortcuts(
         bindings: {
           const SingleActivator(LogicalKeyboardKey.keyN, meta: true): start,
-          const SingleActivator(LogicalKeyboardKey.keyK, meta: true): () {
-            shell.currentState?.showSidebar(true);
-            void focusSearch(Duration _) {
-              if (!mounted || shell.currentState?.sidebarOpen != true) return;
-              // The first animation frame can still have zero sidebar width.
-              if (focus.context == null || !focus.canRequestFocus) {
-                WidgetsBinding.instance.addPostFrameCallback(focusSearch);
-                return;
-              }
-              focus.requestFocus();
-              search.selection = TextSelection(
-                baseOffset: 0,
-                extentOffset: search.text.length,
-              );
-            }
-
-            WidgetsBinding.instance.addPostFrameCallback(focusSearch);
-          },
+          SingleActivator(
+            LogicalKeyboardKey.keyK,
+            control: Theme.of(context).platform == TargetPlatform.windows,
+            meta: Theme.of(context).platform != TargetPlatform.windows,
+          ): () =>
+              openHistorySearch(keyboard: true),
           if (!allTasks && desktopPlatform)
             const SingleActivator(LogicalKeyboardKey.keyO, meta: true):
                 directory,
@@ -1700,261 +1657,16 @@ class _DesktopState extends State<Desktop> {
   }
 }
 
-class _PhoneSearch extends StatefulWidget {
-  const _PhoneSearch(this.agent);
-  final AgentService agent;
-  @override
-  State<_PhoneSearch> createState() => _PhoneSearchState();
-}
-
-class _PhoneSearchState extends State<_PhoneSearch> {
-  final query = ValueNotifier('');
-  final controller = TextEditingController();
-  @override
-  void dispose() {
-    query.dispose();
-    controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => AideaSheet(
-    title: '搜索',
-    fullScreen: true,
-    header: AideaTextField(
-      controller: controller,
-      translucent: true,
-      clearable: true,
-      leading: const Icon(LucideIcons.search),
-      placeholder: '搜索对话、任务和成果物',
-      onChanged: (v) => query.value = v,
-    ),
-    child: _SearchResults(agent: widget.agent, query: query),
-  );
-}
-
-class _SearchResults extends StatefulWidget {
-  const _SearchResults({required this.agent, required this.query});
-  final AgentService agent;
-  final ValueListenable<String> query;
-  @override
-  State<_SearchResults> createState() => _SearchResultsState();
-}
-
-class _SearchResultsState extends State<_SearchResults> {
-  String filter = '全部';
-  bool loading = true;
-  final summaries =
-      <String, ({List<String> messages, bool task, bool artifact})>{};
-
-  @override
-  void initState() {
-    super.initState();
-    load();
-  }
-
-  Future<void> load() async {
-    // Read journals without opening old sessions (locks, timers and tools).
-    for (final s in widget.agent.sessions.toList()) {
-      if (!mounted) return;
-      try {
-        final messages = await widget.agent.searchMessages(s.id);
-        final events = await widget.agent.taskEvents(s.id);
-        summaries[s.id] = (
-          messages: messages,
-          task: s.plan != null || events.isNotEmpty,
-          artifact: events.any(
-            (e) =>
-                e['type'] == 'toolFinished' &&
-                const {
-                  'read_file',
-                  'write_file',
-                  'edit_file',
-                }.contains(e['name']) &&
-                e['arguments']?['path'] is String &&
-                e['result'] is Map &&
-                (e['result']['status'] == null ||
-                    e['result']['status'] == 'ok'),
-          ),
-        );
-      } catch (e) {
-        debugPrint('Could not search conversation ${s.id}: $e');
-      }
-    }
-    if (mounted) setState(() => loading = false);
-  }
-
-  InlineSpan highlight(BuildContext context, String text, String query) {
-    if (query.isEmpty) return TextSpan(text: text);
-    final lower = text.toLowerCase();
-    final spans = <InlineSpan>[];
-    var start = 0;
-    while (start < text.length) {
-      final hit = lower.indexOf(query, start);
-      if (hit < 0) {
-        spans.add(TextSpan(text: text.substring(start)));
-        break;
-      }
-      if (hit > start) spans.add(TextSpan(text: text.substring(start, hit)));
-      spans.add(
-        TextSpan(
-          text: text.substring(hit, hit + query.length),
-          style: TextStyle(
-            color: context.colors.accentInk,
-            backgroundColor: context.colors.accentTint,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-      );
-      start = hit + query.length;
-    }
-    return TextSpan(children: spans);
-  }
-
-  @override
-  Widget build(BuildContext context) => ValueListenableBuilder(
-    valueListenable: widget.query,
-    builder: (context, value, _) {
-      final query = value.trim().toLowerCase();
-      final results = <({SessionInfo info, String snippet})>[];
-      for (final s in widget.agent.sessions.toList().reversed) {
-        final summary = summaries[s.id];
-        if (filter == '置顶' && !s.pinned ||
-            filter == '任务' && summary?.task != true ||
-            filter == '成果物' && summary?.artifact != true) {
-          continue;
-        }
-        final message = query.isEmpty
-            ? null
-            : summary?.messages
-                  .where((m) => m.toLowerCase().contains(query))
-                  .firstOrNull;
-        if (query.isNotEmpty &&
-            !s.title.toLowerCase().contains(query) &&
-            message == null) {
-          continue;
-        }
-        final raw = (message ?? summary?.messages.lastOrNull ?? '').replaceAll(
-          RegExp(r'\s+'),
-          ' ',
-        );
-        final start = math.max(0, raw.toLowerCase().indexOf(query) - 16);
-        final end = math.min(raw.length, start + 60);
-        results.add((
-          info: s,
-          snippet:
-              '${start > 0 ? '…' : ''}${raw.substring(start, end)}${end < raw.length ? '…' : ''}',
-        ));
-      }
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
-            child: Row(
-              spacing: 6,
-              children: [
-                for (final f in ['全部', '任务', '成果物', '置顶'])
-                  AideaChip(
-                    f,
-                    size: AideaSize.small,
-                    selected: filter == f,
-                    inkSelected: true,
-                    onPressed: () => setState(() => filter = f),
-                  ),
-              ],
-            ),
-          ),
-          Expanded(
-            child: ListView(
-              padding: const EdgeInsets.fromLTRB(8, 0, 8, 24),
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(10, 6, 10, 4),
-                  child: Text(
-                    loading
-                        ? '正在搜索…'
-                        : query.isEmpty
-                        ? '最近'
-                        : '${results.length} 个对话',
-                    style: context.type.caption.copyWith(
-                      fontSize: 11,
-                      color: context.colors.labelTertiary,
-                    ),
-                  ),
-                ),
-                if (!loading && results.isEmpty)
-                  Padding(
-                    padding: const EdgeInsets.all(32),
-                    child: Column(
-                      spacing: 12,
-                      children: [
-                        Icon(
-                          LucideIcons.search,
-                          color: context.colors.labelTertiary,
-                        ),
-                        Text(
-                          '没有找到“${value.trim()}”',
-                          style: context.type.caption,
-                        ),
-                      ],
-                    ),
-                  ),
-                for (final r in results)
-                  AideaButtonListItem(
-                    r.info.title,
-                    subtitle: r.snippet.isEmpty ? null : r.snippet,
-                    titleSpan: highlight(context, r.info.title, query),
-                    subtitleSpan: highlight(context, r.snippet, query),
-                    trailing: r.info.createdAt == null
-                        ? null
-                        : Text(
-                            DateFormat(
-                              r.info.createdAt!.year == DateTime.now().year &&
-                                      r.info.createdAt!.month ==
-                                          DateTime.now().month &&
-                                      r.info.createdAt!.day ==
-                                          DateTime.now().day
-                                  ? 'HH:mm'
-                                  : 'M/d',
-                            ).format(r.info.createdAt!),
-                            style: context.type.caption.copyWith(
-                              fontSize: 11,
-                              color: context.colors.labelTertiary,
-                            ),
-                          ),
-                    leading: Icon(
-                      summaries[r.info.id]?.artifact == true
-                          ? LucideIcons.fileText
-                          : summaries[r.info.id]?.task == true
-                          ? LucideIcons.listChecks
-                          : LucideIcons.sparkles,
-                      color: context.colors.labelSecondary,
-                    ),
-                    onPressed: () => Navigator.pop(context, r.info.id),
-                  ),
-              ],
-            ),
-          ),
-        ],
-      );
-    },
-  );
-}
-
 class _SessionRow extends StatefulWidget {
   const _SessionRow({
     super.key,
     required this.info,
-    required this.snippet,
     required this.session,
     required this.selected,
     required this.onSelect,
     required this.onMenu,
   });
   final SessionInfo info;
-  final String? snippet;
   final AgentSession? session;
   final bool selected;
   final VoidCallback onSelect;
@@ -1973,7 +1685,6 @@ class _SessionRowState extends State<_SessionRow> {
       message: '${s.title}\n${displayPath(s.workspace)}',
       child: AideaConversationRow(
         s.title,
-        subtitle: widget.snippet,
         status: taskStatus(widget.session),
         progress: widget.session?.busy == true
             ? taskProgress(widget.session!)

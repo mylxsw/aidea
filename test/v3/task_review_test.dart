@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:aidea_design/aidea_design.dart';
 import 'package:askaide/v3/ui/desktop.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'fixture.dart';
@@ -136,14 +137,32 @@ void main() {
         await ui.flush(t, () => find.text('正在读取任务…').evaluate().isEmpty);
       }
 
-      final search = find.byWidgetPredicate(
-        (w) => w is AideaTextField && w.placeholder == '搜索对话',
+      final searchTrigger = find.byWidgetPredicate(
+        (w) => w is Semantics && w.properties.label == '搜索对话',
+      );
+      await t.tap(searchTrigger);
+      await t.pumpAndSettle();
+      final search = find.descendant(
+        of: find.byType(AideaPopover),
+        matching: find.byType(EditableText),
       );
       await t.enterText(search, 'Second');
-      await t.pump(const Duration(milliseconds: 200));
       await ui.flush(t, () => find.text('Second task').evaluate().isNotEmpty);
+      final result = t.widget<AideaButtonListItem>(
+        find.descendant(
+          of: find.byType(AideaPopover),
+          matching: find.widgetWithText(AideaButtonListItem, 'Earlier'),
+        ),
+      );
+      expect(
+        (result.subtitleSpan! as TextSpan).children!.whereType<TextSpan>().any(
+          (span) =>
+              span.text == 'Second' && span.style?.backgroundColor != null,
+        ),
+        isTrue,
+      );
       expect(f.app.agent.loaded(old), isNull);
-      await t.enterText(search, '');
+      await t.sendKeyEvent(LogicalKeyboardKey.escape);
       await t.pumpAndSettle();
       await navigate(find.byTooltip('任务'));
       expect(find.text('Second task'), findsOneWidget);
@@ -218,15 +237,10 @@ void main() {
       await t.pumpAndSettle();
       await t.tap(find.text('已归档'));
       await t.pumpAndSettle();
-      final search = find.byWidgetPredicate(
-        (w) => w is AideaTextField && w.placeholder == '搜索对话',
-      );
-      await t.enterText(search, 'unrelated');
-      await t.pumpAndSettle();
       expect(find.text('Pending'), findsNothing);
       final other = find.widgetWithText(AideaButtonListItem, 'Unrelated');
       // Intercept the task selection at the temporary write. Both failure and
-      // a newer click on the archived row must leave the filters intact.
+      // a newer click on the archived row must preserve the archive filter.
       for (final supersede in [false, true]) {
         final chooseOther = t.widget<AideaButtonListItem>(other).onPressed!;
         await io(t, () async {
@@ -252,7 +266,6 @@ void main() {
               ? f.app.agent.selected == archivedId
               : find.text('操作失败，请检查配置与权限').evaluate().isNotEmpty,
         );
-        expect(t.widget<AideaTextField>(search).controller!.text, 'unrelated');
         expect(
           t
               .widget<AideaNavItem>(find.widgetWithText(AideaNavItem, '已归档'))
@@ -269,7 +282,6 @@ void main() {
       await io(t, () => t.tap(find.text('Pending')));
       await ui.flush(t, () => find.text('Select one').evaluate().isNotEmpty);
       expect(f.app.agent.selected, id);
-      expect(t.widget<AideaTextField>(search).controller!.text, isEmpty);
       final row = find.widgetWithText(AideaButtonListItem, 'Pending');
       expect(t.widget<AideaButtonListItem>(row).selected, isTrue);
       expect(find.text('Unrelated'), findsNothing);
