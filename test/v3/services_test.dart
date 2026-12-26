@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:askaide/v3/account/api.dart';
@@ -197,7 +198,23 @@ while read -r line; do :; done
         expect((await f.app.models.refreshCatalog()).single.id, 'chat');
         await f.app.dispose();
         await f.boot();
-        expect(f.app.account.quota?.total, 42);
+        final restored = f.app.account;
+        expect(restored.authenticatedUserId, 7);
+        final quotaReady = Completer<void>();
+        void observeQuota() {
+          if (restored.quota != null && !quotaReady.isCompleted) {
+            quotaReady.complete();
+          }
+        }
+
+        restored.addListener(observeQuota);
+        try {
+          observeQuota();
+          await quotaReady.future.timeout(const Duration(seconds: 2));
+          expect(restored.quota?.total, 42);
+        } finally {
+          restored.removeListener(observeQuota);
+        }
         f.offline = true;
         final cached = (await f.app.models.refreshCatalog()).single;
         expect(cached.name, 'Chat');

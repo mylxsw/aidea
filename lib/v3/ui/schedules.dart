@@ -145,6 +145,7 @@ class _SchedulePage extends StatelessWidget {
     required this.state,
     required this.systemTop,
     required this.onNew,
+    required this.onLogin,
     required this.onOpen,
     required this.onToggle,
   });
@@ -152,6 +153,7 @@ class _SchedulePage extends StatelessWidget {
   final _Schedules state;
   final double systemTop;
   final VoidCallback onNew;
+  final VoidCallback onLogin;
   final ValueChanged<SchedulePlan> onOpen;
   final void Function(SchedulePlan, bool) onToggle;
 
@@ -212,14 +214,28 @@ class _SchedulePage extends StatelessWidget {
           if (source == null)
             const _ScheduleNotice('定时服务尚未连接')
           else if (!state.canRead)
-            _ScheduleNotice(
-              state.account.signedIn ? '账户身份尚未确认' : '登录后查看定时任务',
-              retry: state.account.signedIn ? state.account.refresh : null,
-            )
+            switch (state.account.identityStatus) {
+              AccountIdentityStatus.signedOut => _ScheduleNotice(
+                '登录后查看定时任务',
+                action: ('登录', onLogin),
+              ),
+              AccountIdentityStatus.expired => _ScheduleNotice(
+                '登录已失效，请重新登录',
+                action: ('登录', onLogin),
+              ),
+              AccountIdentityStatus.unconfirmed => _ScheduleNotice(
+                '账户身份尚未确认',
+                action: ('重试', state.account.retryIdentity),
+              ),
+              AccountIdentityStatus.checking ||
+              AccountIdentityStatus.confirmed => const _ScheduleNotice(
+                '正在确认账户身份…',
+              ),
+            }
           else if (state.listFailed)
             _ScheduleNotice(
               state.refreshing ? '正在读取定时任务…' : '无法读取定时任务',
-              retry: state.refreshing ? null : state.refresh,
+              action: state.refreshing ? null : ('重试', state.refresh),
             )
           else if (plans == null)
             const _ScheduleNotice('正在读取定时任务…')
@@ -259,10 +275,10 @@ class _SchedulePage extends StatelessWidget {
 }
 
 class _ScheduleNotice extends StatelessWidget {
-  const _ScheduleNotice(this.message, {this.retry, this.empty = false});
+  const _ScheduleNotice(this.message, {this.action, this.empty = false});
 
   final String message;
-  final VoidCallback? retry;
+  final (String, VoidCallback)? action;
   final bool empty;
 
   @override
@@ -288,8 +304,8 @@ class _ScheduleNotice extends StatelessWidget {
                 )
               : context.type.caption,
         ),
-        if (retry != null)
-          AideaButton('重试', size: AideaSize.small, onPressed: retry),
+        if (action case (final label, final onPressed))
+          AideaButton(label, size: AideaSize.small, onPressed: onPressed),
       ],
     ),
   );
