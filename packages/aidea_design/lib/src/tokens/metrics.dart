@@ -43,7 +43,10 @@ class AideaRadii {
   final bool touch;
   double get control => 999;
   double get card => touch ? 22 : 16;
-  double get sheet => touch ? 38 : 26;
+  double get sheet => 26;
+  BorderRadius sheetBorder(double viewportWidth) => touch && viewportWidth < 640
+      ? const BorderRadius.vertical(top: Radius.circular(38), bottom: Radius.circular(46))
+      : BorderRadius.circular(sheet);
   double get composer => touch ? 28 : 24;
   double get menu => 14;
   double get multi => 20;

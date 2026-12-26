@@ -9,7 +9,7 @@ import '../../tokens/metrics.dart';
 import '../controls/buttons.dart';
 import '../controls/selection.dart';
 import '../controls/text_field.dart';
-import '../overlays/presentation.dart';
+import '../surface/materials.dart';
 import '../surface/app_icon.dart';
 
 enum AideaAuthMode { account, verify, signup, reset }
@@ -495,7 +495,7 @@ class _AuthState extends State<AideaAuthCard> {
                     ),
                   ),
                 ),
-                AideaOverlaySurface(
+                AideaGlassSurface(
                   key: const ValueKey('phone-auth-glass-card'),
                   tier: AideaGlassTier.thick,
                   radius: const BorderRadius.vertical(top: Radius.circular(38), bottom: Radius.circular(46)),
@@ -518,7 +518,7 @@ class _AuthState extends State<AideaAuthCard> {
       heightFactor: 1,
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 392),
-        child: AideaOverlaySurface(
+        child: AideaGlassSurface(
           tier: AideaGlassTier.thick,
           radius: BorderRadius.circular(28),
           padding: const EdgeInsets.fromLTRB(26, 26, 26, 20),

@@ -27,7 +27,7 @@ void main() {
         t.radii.card,
         t.radii.sheet,
         t.radii.composer,
-      ], t.touch ? [44, 34, 15, 22, 38, 28] : [30, 24, 13, 16, 26, 24]);
+      ], t.touch ? [44, 34, 15, 22, 26, 28] : [30, 24, 13, 16, 26, 24]);
     }
     expect([639.99, 640.0, 1023.99, 1024.0].map(AideaViewportClass.fromWidth), [
       AideaViewportClass.compact,

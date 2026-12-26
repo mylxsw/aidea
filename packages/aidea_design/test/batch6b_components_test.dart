@@ -135,6 +135,8 @@ void main() {
     await t.pumpAndSettle();
     final menu = find.byType(AideaMenu<String>);
     expect(t.getTopRight(menu).dx, closeTo(triggerRight, .001));
+    expect(t.getSize(menu).width, 220);
+    expect(t.getTopLeft(menu).dy - t.getBottomLeft(trigger).dy, 8);
     await t.tap(find.text('预览回复'));
     await t.pumpAndSettle();
     expect(selected, 'preview');

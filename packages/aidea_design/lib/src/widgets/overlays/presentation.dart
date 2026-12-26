@@ -291,13 +291,12 @@ class _SheetState extends State<AideaSheet> {
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, box) {
-      final t = context.aidea, compact = box.maxWidth < 640;
-      final phone = compact && t.touch;
+      final t = context.aidea;
+      final viewportWidth = MediaQuery.sizeOf(context).width;
+      final phone = viewportWidth < 640 && t.touch;
       final top = math.max(54.0, MediaQuery.viewPaddingOf(context).top - 5);
       final height = math.max(0.0, box.maxHeight - top - 8);
-      final radius = compact && t.touch
-          ? const BorderRadius.vertical(top: Radius.circular(38), bottom: Radius.circular(46))
-          : BorderRadius.circular(t.radii.sheet);
+      final radius = t.radii.sheetBorder(viewportWidth);
       final title = Center(
         heightFactor: 1,
         child: Text(
@@ -537,9 +536,10 @@ class AideaMenuEntry<T> {
 }
 
 class AideaMenu<T> extends StatelessWidget {
-  const AideaMenu({super.key, required this.items, required this.onSelected});
+  const AideaMenu({super.key, required this.items, required this.onSelected, this.leadingBuilder});
   final List<AideaMenuEntry<T>> items;
   final ValueChanged<T> onSelected;
+  final Widget? Function(T value)? leadingBuilder;
   @override
   Widget build(BuildContext context) => AideaOverlaySurface(
     tier: AideaGlassTier.thick,
@@ -552,7 +552,13 @@ class AideaMenu<T> extends StatelessWidget {
         children: [
           for (final e in items)
             if (e.divider)
-              Divider(indent: 8, endIndent: 8, thickness: .5, height: 10.5, color: context.colors.separator)
+              Divider(
+                indent: 8,
+                endIndent: 8,
+                thickness: .5,
+                height: 10.5,
+                color: context.colors.menuSeparator,
+              )
             else if (e.value == null)
               Padding(
                 padding: e.subtitle == null
@@ -573,7 +579,7 @@ class AideaMenu<T> extends StatelessWidget {
                               ),
                               child: Icon(
                                 e.icon,
-                                color: AideaColors.starterReport,
+                                color: context.colors.workspaceMenuIcon,
                                 size: context.aidea.metrics.smallIcon,
                               ),
                             ),
@@ -587,13 +593,24 @@ class AideaMenu<T> extends StatelessWidget {
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                 ),
-                                SelectableText(
-                                  e.subtitle!,
-                                  style: context.type.caption.copyWith(
-                                    fontFamily: 'Menlo',
-                                    fontSize: 11,
-                                    height: 1.45,
-                                    color: context.colors.labelSecondary,
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 2),
+                                  child: DecoratedBox(
+                                    decoration: BoxDecoration(
+                                      color: context.colors.fillSecondary,
+                                      borderRadius: BorderRadius.circular(5),
+                                    ),
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                                      child: SelectableText(
+                                        e.subtitle!,
+                                        style: context.type.mono.copyWith(
+                                          fontSize: 11,
+                                          height: 1.45,
+                                          color: context.colors.labelSecondary,
+                                        ),
+                                      ),
+                                    ),
                                   ),
                                 ),
                               ],
@@ -614,7 +631,7 @@ class AideaMenu<T> extends StatelessWidget {
               AideaButtonListItem.menu(
                 e.label,
                 subtitle: e.subtitle,
-                leading: e.icon == null ? null : Icon(e.icon),
+                leading: leadingBuilder?.call(e.value as T) ?? (e.icon == null ? null : Icon(e.icon)),
                 trailing: e.shortcut == null || context.aidea.touch
                     ? null
                     : Text(
@@ -655,24 +672,37 @@ Future<T?> showAideaMenu<T>(
   required List<AideaMenuEntry<T>> items,
   double width = 220,
   bool? alignRight,
+  double gap = 8,
+  bool fitContent = true,
+  Widget? Function(T value)? leadingBuilder,
 }) => _anchored<T>(
   anchor,
   width,
-  (context) => AideaMenu<T>(
-    items: items,
-    onSelected: (v) {
-      if (ModalRoute.isCurrentOf(context) == true) Navigator.of(context).pop(v);
-    },
-  ),
+  (context) {
+    final menu = AideaMenu<T>(
+      items: items,
+      leadingBuilder: leadingBuilder,
+      onSelected: (value) {
+        if (ModalRoute.isCurrentOf(context) == true) Navigator.of(context).pop(value);
+      },
+    );
+    return fitContent ? IntrinsicWidth(child: menu) : menu;
+  },
   transition: _OverlayTransition.menu,
   alignRight: alignRight,
+  gap: gap,
+  fitContent: fitContent,
 );
+
+/// [avoid] supplies the bounds of a larger control around [anchor]. The
+/// popover keeps the trigger's horizontal alignment and clears those bounds.
 Future<T?> showAideaPopover<T>(
   BuildContext anchor, {
   required WidgetBuilder builder,
   double width = 360,
   bool? alignRight,
   EdgeInsets padding = const EdgeInsets.all(12),
+  BuildContext? avoid,
 }) => _anchored<T>(
   anchor,
   width,
@@ -682,6 +712,7 @@ Future<T?> showAideaPopover<T>(
   ),
   transition: _OverlayTransition.popover,
   alignRight: alignRight,
+  avoid: avoid,
 );
 
 Future<T?> _anchored<T>(
@@ -690,9 +721,13 @@ Future<T?> _anchored<T>(
   WidgetBuilder builder, {
   required _OverlayTransition transition,
   bool? alignRight,
+  double gap = 8,
+  bool fitContent = false,
+  BuildContext? avoid,
 }) {
-  final box = anchor.findRenderObject();
   final overlay = Navigator.of(anchor).overlay?.context.findRenderObject();
+  final box = anchor.findRenderObject();
+  final exclusion = avoid?.findRenderObject();
   if (box is! RenderBox ||
       !box.attached ||
       !box.hasSize ||
@@ -702,67 +737,134 @@ Future<T?> _anchored<T>(
       overlay.size.isEmpty) {
     return Future<T?>.value();
   }
-  Rect anchorRect() => MatrixUtils.transformRect(box.getTransformTo(overlay), Offset.zero & box.size);
-  final rect = anchorRect();
+  Rect bounds(RenderBox target) =>
+      MatrixUtils.transformRect(target.getTransformTo(overlay), Offset.zero & target.size);
+  Rect verticalBounds(Rect trigger) => exclusion is RenderBox && exclusion.attached && exclusion.hasSize
+      ? trigger.expandToInclude(bounds(exclusion))
+      : trigger;
+  final rect = bounds(box);
   final right = alignRight ?? rect.center.dx > overlay.size.width / 2;
-  final above = rect.center.dy > overlay.size.height / 2;
+  final above =
+      avoid != null || (transition != _OverlayTransition.menu && rect.center.dy > overlay.size.height / 2);
   return _present<T>(
     anchor,
     (context) {
       final padding = MediaQuery.paddingOf(context);
-      return SafeArea(
-        child: LayoutBuilder(
-          builder: (_, constraints) {
-            final current = box.attached && box.hasSize ? anchorRect() : rect;
-            return CustomSingleChildLayout(
-              delegate: _Placement(current.shift(Offset(-padding.left, -padding.top)), width, right, above),
-              child: Builder(builder: builder),
-            );
-          },
+      final shift = Offset(-padding.left, -padding.top);
+      return _TrackAnchor(
+        anchor: box,
+        child: SafeArea(
+          child: LayoutBuilder(
+            builder: (_, _) {
+              final current = box.attached && box.hasSize ? bounds(box) : rect;
+              return CustomSingleChildLayout(
+                delegate: _Placement(
+                  anchor: current.shift(shift),
+                  vertical: verticalBounds(current).shift(shift),
+                  width: width,
+                  right: right,
+                  above: above,
+                  gap: gap,
+                  fitContent: fitContent,
+                ),
+                child: Builder(builder: builder),
+              );
+            },
+          ),
         ),
       );
     },
     transition: transition,
     origin: Alignment(
-      ((right ? rect.right : rect.left) / overlay.paintBounds.width * 2 - 1).clamp(-1.0, 1.0),
-      ((above ? rect.top : rect.bottom) / overlay.paintBounds.height * 2 - 1).clamp(-1.0, 1.0),
+      ((right ? rect.right : rect.left) / overlay.size.width * 2 - 1).clamp(-1.0, 1.0),
+      ((above ? rect.top : rect.bottom) / overlay.size.height * 2 - 1).clamp(-1.0, 1.0),
     ),
   );
 }
 
-class _Placement extends SingleChildLayoutDelegate {
-  const _Placement(this.anchor, this.width, this.right, this.above);
-  final bool right, above;
-  final Rect anchor;
-  final double width;
+class _TrackAnchor extends StatefulWidget {
+  const _TrackAnchor({required this.anchor, required this.child});
+
+  final RenderBox anchor;
+  final Widget child;
+
   @override
-  BoxConstraints getConstraintsForChild(BoxConstraints constraints) {
-    // Prefer a scrollable menu on one side of its anchor to covering the trigger.
-    final height = constraints.maxHeight;
-    final available = math.max(anchor.top, height - anchor.bottom) - 18;
-    final limit = math.max(0.0, height - 20);
-    return BoxConstraints.tightFor(width: math.min(width, math.max(0, constraints.maxWidth - 20)))
-        .copyWith(maxHeight: available < 96 ? limit : math.min(limit, available));
+  State<_TrackAnchor> createState() => _TrackAnchorState();
+}
+
+class _TrackAnchorState extends State<_TrackAnchor> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback(_check);
+  }
+
+  void _check(Duration _) {
+    if (!mounted) return;
+    if (!widget.anchor.attached && ModalRoute.isCurrentOf(context) == true) {
+      Navigator.of(context).pop();
+    } else {
+      // Observe existing frames without scheduling an otherwise idle frame.
+      WidgetsBinding.instance.addPostFrameCallback(_check);
+    }
   }
 
   @override
-  Offset getPositionForChild(Size size, Size childSize) {
-    final belowFits = anchor.bottom + 8 + childSize.height <= size.height - 10;
-    final aboveFits = anchor.top - 8 - childSize.height >= 10;
-    final y = belowFits && (!above || !aboveFits) ? anchor.bottom + 8 : anchor.top - 8 - childSize.height;
-    return Offset(
-      (right ? anchor.right - childSize.width : anchor.left).clamp(
-        10,
-        math.max(10.0, size.width - childSize.width - 10),
-      ),
-      y.clamp(10, math.max(10.0, size.height - childSize.height - 10)),
+  Widget build(BuildContext context) => widget.child;
+}
+
+class _Placement extends SingleChildLayoutDelegate {
+  const _Placement({
+    required this.anchor,
+    required this.vertical,
+    required this.width,
+    required this.right,
+    required this.above,
+    required this.gap,
+    required this.fitContent,
+  });
+
+  static const margin = 10.0;
+  final Rect anchor, vertical;
+  final double width, gap;
+  final bool right, above, fitContent;
+
+  @override
+  BoxConstraints getConstraintsForChild(BoxConstraints constraints) {
+    final availableWidth = math.max(0.0, constraints.maxWidth - 2 * margin);
+    final maxWidth = math.min(availableWidth, fitContent ? 340.0 : width);
+    final availableHeight = math.max(vertical.top, constraints.maxHeight - vertical.bottom) - gap - margin;
+    return BoxConstraints(
+      minWidth: width.clamp(0, maxWidth),
+      maxWidth: maxWidth,
+      maxHeight: availableHeight.clamp(0, math.max(0, constraints.maxHeight - 2 * margin)),
     );
   }
 
   @override
-  bool shouldRelayout(_Placement oldDelegate) =>
-      anchor != oldDelegate.anchor ||
-      width != oldDelegate.width ||
-      right != oldDelegate.right ||
-      above != oldDelegate.above;
+  Offset getPositionForChild(Size size, Size childSize) {
+    final below = vertical.bottom + gap;
+    final upper = vertical.top - gap - childSize.height;
+    final belowFits = below + childSize.height <= size.height - margin;
+    return Offset(
+      (right ? anchor.right - childSize.width : anchor.left).clamp(
+        margin,
+        math.max(margin, size.width - childSize.width - margin),
+      ),
+      (belowFits && (!above || upper < margin) ? below : upper).clamp(
+        margin,
+        math.max(margin, size.height - childSize.height - margin),
+      ),
+    );
+  }
+
+  @override
+  bool shouldRelayout(_Placement old) =>
+      anchor != old.anchor ||
+      vertical != old.vertical ||
+      width != old.width ||
+      right != old.right ||
+      above != old.above ||
+      gap != old.gap ||
+      fitContent != old.fitContent;
 }

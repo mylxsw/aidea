@@ -197,4 +197,53 @@ void main() {
       expect(find.byType(type), findsNothing);
     }
   });
+  testWidgets('content-grown menus honor safe margins, then dismiss if the trigger detaches', (tester) async {
+    final visible = ValueNotifier(true);
+    addTearDown(visible.dispose);
+    Future<int?>? result;
+    const label = '一项非常长的菜单选项，需要超过最小宽度才能显示完整的文案';
+    await tester.binding.setSurfaceSize(const Size(328, 600));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(padding: const EdgeInsets.only(left: 12, right: 20)),
+          child: child!,
+        ),
+        home: Scaffold(
+          body: Center(
+            child: ValueListenableBuilder(
+              valueListenable: visible,
+              builder: (_, show, _) => !show
+                  ? const Text('已移除')
+                  : Builder(
+                      builder: (anchor) => AideaButton(
+                        '打开菜单',
+                        onPressed: () => result = showAideaMenu<int>(
+                          anchor,
+                          width: 236,
+                          gap: 4,
+                          alignRight: false,
+                          items: const [AideaMenuEntry(label, value: 1)],
+                        ),
+                      ),
+                    ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('打开菜单'));
+    await tester.pumpAndSettle();
+    final menu = tester.getRect(find.byType(AideaMenu<int>));
+    expect(menu.width, 276);
+    expect(menu.left, 22);
+    expect(menu.right, 298);
+
+    visible.value = false;
+    await tester.pumpAndSettle();
+    expect(await result, isNull);
+    expect(find.byType(AideaMenu<int>), findsNothing);
+    expect(find.text('已移除').hitTestable(), findsOneWidget);
+  });
 }

@@ -75,6 +75,40 @@ class AideaButtonListItem extends StatelessWidget implements AideaGroupedRow {
     final grouped = !_menu && context.dependOnInheritedWidgetOfExactType<AideaGroupScope>() != null;
     final r = BorderRadius.circular(grouped ? 0 : t.radii.row);
     final color = danger ? c.critical : c.label;
+    final label = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text.rich(
+          titleSpan ?? TextSpan(text: title),
+          style: t.typography.body.copyWith(
+            fontWeight: selected
+                ? FontWeight.w600
+                : grouped
+                ? FontWeight.w500
+                : FontWeight.w400,
+            color: color,
+            fontSize: _menu ? t.metrics.menuFontSize : null,
+            height: _menu ? 1.3 : null,
+          ),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+        if (subtitle != null)
+          Tooltip(
+            message: subtitle!,
+            child: Text.rich(
+              subtitleSpan ?? TextSpan(text: subtitle!),
+              style: t.typography.caption.copyWith(
+                color: _menu || grouped && c.isDark ? c.labelTertiary : c.labelSecondary,
+                fontSize: _menu ? t.metrics.menuSubtitleFontSize : null,
+                height: _menu ? 1.3 : null,
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+      ],
+    );
     return AideaAction(
       scale: false,
       // Announce one disabled item, without exposing actions on its trailing widgets.
@@ -82,7 +116,7 @@ class AideaButtonListItem extends StatelessWidget implements AideaGroupedRow {
       radius: r,
       selected: _menu ? checked : selected,
       disabled: disabled,
-      hoverColor: _menu ? c.glassLens : null,
+      hoverColor: _menu ? c.menuHover : null,
       onPressed: onPressed,
       child: Container(
         constraints: BoxConstraints(
@@ -132,62 +166,29 @@ class AideaButtonListItem extends StatelessWidget implements AideaGroupedRow {
                     : leading!,
               ),
             Expanded(
-              child: LayoutBuilder(
-                builder: (context, constraints) => Row(
-                  spacing: 8,
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+              child: _menu
+                  ? label
+                  : LayoutBuilder(
+                      builder: (context, constraints) => Row(
+                        spacing: 8,
                         children: [
-                          Text.rich(
-                            titleSpan ?? TextSpan(text: title),
-                            style: t.typography.body.copyWith(
-                              fontWeight: selected
-                                  ? FontWeight.w600
-                                  : grouped
-                                  ? FontWeight.w500
-                                  : FontWeight.w400,
-                              color: color,
-                              fontSize: _menu ? t.metrics.menuFontSize : null,
-                              height: _menu ? 1.3 : null,
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          if (subtitle != null)
-                            Tooltip(
-                              message: subtitle!,
-                              child: Text.rich(
-                                subtitleSpan ?? TextSpan(text: subtitle!),
-                                style: t.typography.caption.copyWith(
-                                  color: _menu || grouped && c.isDark ? c.labelTertiary : c.labelSecondary,
-                                  fontSize: _menu ? t.metrics.menuSubtitleFontSize : null,
-                                  height: _menu ? 1.3 : null,
-                                ),
+                          Expanded(child: label),
+                          if (value != null)
+                            ConstrainedBox(
+                              constraints: BoxConstraints(maxWidth: constraints.maxWidth * .42),
+                              child: Text(
+                                value!,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
+                                style: t.typography.body.copyWith(
+                                  color: grouped && c.isDark ? c.labelTertiary : c.labelSecondary,
+                                  fontFeatures: const [FontFeature.tabularFigures()],
+                                ),
                               ),
                             ),
                         ],
                       ),
                     ),
-                    if (value != null)
-                      ConstrainedBox(
-                        constraints: BoxConstraints(maxWidth: constraints.maxWidth * .42),
-                        child: Text(
-                          value!,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: t.typography.body.copyWith(
-                            color: grouped && c.isDark ? c.labelTertiary : c.labelSecondary,
-                            fontFeatures: const [FontFeature.tabularFigures()],
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
             ),
             ?trailing,
             if (checked) Icon(LucideIcons.check, color: c.accent, size: _menu ? t.metrics.smallIcon : null),
