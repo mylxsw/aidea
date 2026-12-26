@@ -13,7 +13,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
 import 'fixture.dart' show Memory;
-import 'review_r2_test.dart' show io;
+import 'review_r2_test.dart' show io, press;
 import 'review_regression_test.dart' show flush;
 import 'schedules_page_test.dart' show count, openSchedulePage;
 
@@ -74,6 +74,7 @@ void main() {
       late _IdentityHost host;
       var identity = Completer<http.Response>();
       var identities = 0;
+      var signIns = 0;
       const model = ModelDescriptor('fixture-provider', 'fixture-model');
 
       http.Response profile(int id) =>
@@ -93,9 +94,15 @@ void main() {
                 return identity.future;
               case '/v1/users/quota':
                 return http.Response('{"total":42,"details":[]}', 200);
-              case '/v1/auth/sign-in':
+              case '/v1/auth/2in1/check':
                 return http.Response(
-                  '{"id":8,"name":"B","token":"isolated-B"}',
+                  '{"exist":true,"sign_in_method":"password"}',
+                  200,
+                );
+              case '/v1/auth/sign-in':
+                signIns++;
+                return http.Response(
+                  '{"id":8,"name":"B","token":"isolated-B-$signIns"}',
                   200,
                 );
               default:
@@ -129,9 +136,13 @@ void main() {
       );
       await openSchedulePage(tester);
       final empty = find.text('还没有定时任务');
-      final pending = find.text('账户身份尚未确认');
+      final checking = find.text('正在确认账户身份…');
+      final unconfirmed = find.text('账户身份尚未确认');
+      final retry = find.widgetWithText(AideaButton, '重试');
+      final login = find.widgetWithText(AideaButton, '登录');
       expect(empty, findsNothing);
-      expect(pending, findsOneWidget);
+      expect(checking, findsOneWidget);
+      expect(retry, findsNothing);
       expect(count(tester), isNull);
       expect(
         tester
@@ -145,13 +156,23 @@ void main() {
       });
       await flush(tester, () => app.account.error != null);
       expect(empty, findsNothing);
-      expect(pending, findsOneWidget);
+      expect(unconfirmed, findsOneWidget);
+      expect(retry, findsOneWidget);
 
-      identity = Completer<http.Response>()..complete(profile(7));
-      await io(
-        tester,
-        () => tester.tap(find.widgetWithText(AideaButton, '重试')),
-      );
+      identity = Completer<http.Response>();
+      final onRetry = tester.widget<AideaButton>(retry).onPressed!;
+      final beforeRetry = identities;
+      await io(tester, () async {
+        await tester.tap(retry);
+        // A repeat may arrive before the widget rebuild removes the button.
+        onRetry();
+        onRetry();
+      });
+      await flush(tester, () => checking.evaluate().isNotEmpty);
+      expect(identities, beforeRetry + 1);
+      expect(retry, findsNothing);
+      expect(empty, findsNothing);
+      await io(tester, () async => identity.complete(profile(7)));
       await flush(tester, () => empty.evaluate().isNotEmpty);
       expect(app.account.user?.user.id, 7);
       expect(
@@ -193,7 +214,7 @@ void main() {
       });
       await flush(
         tester,
-        () => identities >= 3 && pending.evaluate().isNotEmpty,
+        () => identities >= 3 && checking.evaluate().isNotEmpty,
       );
       expect(aPlan, findsNothing);
       expect(empty, findsNothing);
@@ -205,10 +226,55 @@ void main() {
       await flush(tester, () => empty.evaluate().isNotEmpty);
       expect(app.account.user?.user.id, 8);
       expect(aPlan, findsNothing);
+
+      identity = Completer<http.Response>()
+        ..complete(http.Response('unauthorized', 401));
+      await io(tester, app.account.refresh);
+      await flush(tester, () => find.text('登录已失效，请重新登录').evaluate().isNotEmpty);
+      expect(retry, findsNothing);
+      expect(empty, findsNothing);
+      expect(login, findsOneWidget);
+      expect(count(tester), isNull);
+
+      identity = Completer<http.Response>()..complete(profile(8));
+      await tester.tap(login);
+      await flush(
+        tester,
+        () => find.byType(AideaAuthCard).evaluate().isNotEmpty,
+      );
+      await tester.enterText(
+        find
+            .descendant(
+              of: find.byType(AideaAuthCard),
+              matching: find.byType(TextField),
+            )
+            .first,
+        'schedule-fixture@example.test',
+      );
+      await tester.tap(find.byType(AideaCheckbox));
+      await tester.pumpAndSettle();
+      await press(tester, '继续');
+      await flush(tester, () => find.text('密码登录').evaluate().isNotEmpty);
+      await tester.tap(find.text('密码登录'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('password')),
+        'test-only',
+      );
+      await press(tester, '登录');
+      await flush(tester, () => find.byType(AideaAuthCard).evaluate().isEmpty);
+      expect(signIns, 2);
+      expect(empty, findsOneWidget);
+
       await io(tester, app.account.logout);
       await flush(tester, () => find.text('登录后查看定时任务').evaluate().isNotEmpty);
       expect(empty, findsNothing);
       expect(count(tester), isNull);
+      await tester.tap(login);
+      await flush(
+        tester,
+        () => find.byType(AideaAuthCard).evaluate().isNotEmpty,
+      );
       await tester.pumpWidget(const SizedBox());
     },
   );

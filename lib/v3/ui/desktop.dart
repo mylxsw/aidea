@@ -686,6 +686,9 @@ class _DesktopState extends State<Desktop> {
     }
   }
 
+  void reauthenticate() =>
+      showAccount(context, app, () => preferences(1), reauth: true);
+
   Future<void> directory([String? recent]) => guard(hudContext, () async {
     if (app.capabilities.mobile) return mobileNotice('当前仅可访问应用内的 Workspace');
     if (showingList || switching) return;
@@ -1487,6 +1490,7 @@ class _DesktopState extends State<Desktop> {
     listenable: Listenable.merge([
       agent,
       app.account,
+      if (showSchedulePage) app.account.identityChanges,
       app.failedDirectories,
       ?app.keychain,
       settings,
@@ -1752,6 +1756,7 @@ class _DesktopState extends State<Desktop> {
                         ? 0
                         : MediaQuery.paddingOf(context).top,
                     onNew: () => start(scheduled: true),
+                    onLogin: reauthenticate,
                     onOpen: openScheduledConversation,
                     onToggle: toggleSchedule,
                   )
@@ -1775,12 +1780,7 @@ class _DesktopState extends State<Desktop> {
                         ? () =>
                               app.account.signedIn ? preferences(6) : account()
                         : account,
-                    reauthenticate: () => showAccount(
-                      context,
-                      app,
-                      () => preferences(1),
-                      reauth: true,
-                    ),
+                    reauthenticate: reauthenticate,
                     models: _Models(
                       app,
                       meta,
