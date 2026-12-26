@@ -17,6 +17,7 @@ dependencies:
       ref: 7f38d0fa862a5e75cc7be0ead2a53f2c6a33f6db
   http: ^1.6.0
   intl: ^0.20.2
+  timezone: ^0.10.1
 dev_dependencies:
   flutter_test:
     sdk: flutter
