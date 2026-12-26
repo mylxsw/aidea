@@ -169,11 +169,11 @@ void main() {
         of: find.byType(AideaMessageActions),
         matching: find.byTooltip('更多'),
       );
-      final right = t.getTopRight(more).dx;
+      final left = t.getTopLeft(more).dx;
       await tap(more);
       expect(
-        t.getTopRight(find.byWidgetPredicate((w) => w is AideaMenu<String>)).dx,
-        closeTo(right, .001),
+        t.getTopLeft(find.byType(AideaMenu<String>)).dx,
+        closeTo(left, .001),
       );
       await tap(find.text('引用回复'));
       expect(composer().quote, '完成');

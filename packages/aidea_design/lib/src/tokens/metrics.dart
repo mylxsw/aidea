@@ -43,7 +43,10 @@ class AideaRadii {
   final bool touch;
   double get control => 999;
   double get card => touch ? 22 : 16;
-  double get sheet => touch ? 38 : 26;
+  double get sheet => 26;
+  BorderRadius sheetBorder(double viewportWidth) => touch && viewportWidth < 640
+      ? const BorderRadius.vertical(top: Radius.circular(38), bottom: Radius.circular(46))
+      : BorderRadius.circular(sheet);
   double get composer => touch ? 28 : 24;
   double get menu => 14;
   double get multi => 20;
@@ -66,6 +69,9 @@ class AideaControlMetrics {
   double get hairline => .5;
   double get icon => touch ? 21 : 18;
   double get smallIcon => touch ? 17 : 15;
+  double get menuFontSize => touch ? 16 : 13;
+  double get menuSubtitleFontSize => touch ? 12.5 : 11;
+  double menuRowHeight({required bool hasSubtitle}) => hasSubtitle ? (touch ? 50 : 38) : control;
   double height(AideaSize size) => size == AideaSize.small ? small : control;
 }
 
@@ -116,6 +122,7 @@ class AideaMotion {
   Duration get drawer => ms(380);
   static const lensCurve = Cubic(.3, 1.5, .5, 1);
   static const toggleCurve = Cubic(.3, 1.4, .5, 1);
+  static const selectorCurve = Cubic(.3, 1.3, .5, 1);
   static const sheetCurve = Cubic(.3, 1.25, .5, 1);
   static const drawerCurve = Cubic(.3, 1.15, .5, 1);
 }

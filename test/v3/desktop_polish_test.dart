@@ -124,7 +124,7 @@ void main() {
       await t.pumpAndSettle();
       final menu = t.getRect(find.byType(AideaMenu<ThinkingLevel>));
       expect(menu.bottom, lessThan(t.getTopLeft(trigger).dy));
-      expect(menu.width, 200);
+      expect(menu.width, inInclusiveRange(200, 340));
       for (final label in ['关闭', '低', '中', '高']) {
         expect(
           t

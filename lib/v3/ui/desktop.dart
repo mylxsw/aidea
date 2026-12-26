@@ -69,7 +69,7 @@ Future<T?> modal<T>(
       width: width,
       child: AideaOverlaySurface(
         tier: AideaGlassTier.thick,
-        radius: BorderRadius.circular(c.aidea.radii.sheet),
+        radius: c.aidea.radii.sheetBorder(MediaQuery.sizeOf(c).width),
         padding: padding,
         child: content,
       ),
@@ -155,6 +155,7 @@ class _DesktopState extends State<Desktop> {
   late final StreamSubscription<(AgentSession, String)> completions;
   final focus = FocusNode(), editorFocus = FocusNode();
   final shell = GlobalKey<AideaAppShellState>();
+  final composerKey = GlobalKey();
   final tasksKey = GlobalKey(),
       moreKey = GlobalKey(),
       workspaceKey = GlobalKey();
@@ -350,6 +351,7 @@ class _DesktopState extends State<Desktop> {
       final method = await showAideaMenu<String>(
         anchor,
         width: 210,
+        fitContent: false,
         alignRight: false,
         items: const [
           AideaMenuEntry('照片', icon: LucideIcons.image, value: 'importPhoto'),
@@ -365,6 +367,7 @@ class _DesktopState extends State<Desktop> {
     final result = await showAideaMenu<String>(
       anchor,
       width: 260,
+      fitContent: false,
       alignRight: false,
       items: [
         const AideaMenuEntry(
@@ -1648,6 +1651,7 @@ class _DesktopState extends State<Desktop> {
                           ),
                         ),
                       AideaComposer(
+                        key: composerKey,
                         sendMode: settings.modifierSend
                             ? AideaSendMode.modifierEnter
                             : AideaSendMode.enter,
@@ -1776,6 +1780,7 @@ class _DesktopState extends State<Desktop> {
       await showAideaPopover<void>(
         anchor,
         width: 340,
+        avoid: composerKey.currentContext,
         padding: const EdgeInsets.all(6),
         builder: panel,
       );

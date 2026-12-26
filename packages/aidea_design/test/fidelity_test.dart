@@ -118,7 +118,7 @@ void main() {
     });
   }
 
-  testWidgets('nested and solid surfaces retain their rims without redundant filtering', (tester) async {
+  testWidgets('outer surfaces retain their rim and nested glass only tints', (tester) async {
     for (final opaque in [false, true]) {
       await tester.pumpWidget(
         _host(
@@ -134,7 +134,7 @@ void main() {
         of: find.byType(AideaGlassSurface).first,
         matching: find.byWidgetPredicate((w) => w is CustomPaint && w.foregroundPainter != null),
       );
-      expect(rims, findsNWidgets(2));
+      expect(rims, findsOneWidget);
     }
   });
 

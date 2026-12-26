@@ -544,8 +544,10 @@ void main() {
         ),
       ),
     );
-    expect(find.byType(AideaOverlaySurface), findsOneWidget);
-    expect(tester.widget<AideaOverlaySurface>(find.byType(AideaOverlaySurface)).tier, AideaGlassTier.thick);
+    expect(find.byType(AideaOverlaySurface), findsNothing);
+    final card = find.byType(AideaGlassSurface);
+    expect(card, findsOneWidget);
+    expect(tester.widget<AideaGlassSurface>(card).tier, AideaGlassTier.thick);
     expect(tester.getRect(find.byType(AideaTextField)).width, inInclusiveRange(300, 360));
   });
 
