@@ -70,7 +70,7 @@ class _Schedules extends ChangeNotifier {
       if (listFailed || current == null || current.enabled != enabled) {
         return null;
       }
-      return enabled ? '已开启 · ${_nextSchedule(current)}' : '已暂停';
+      return enabled ? '已开启 · ${scheduleNextLabel(current)}' : '已暂停';
     } on ScheduleRevisionConflict {
       if (!_valid(epoch)) return null;
       await refresh();
@@ -98,15 +98,13 @@ class _Schedules extends ChangeNotifier {
   }
 }
 
-String _nextSchedule(SchedulePlan plan) => switch (plan.nextAt) {
-  final date? => '下次 ${scheduleTimeLabel(date, plan.timeZone)}',
-  null => '暂无下次运行',
-};
+ScheduleRun _newerScheduleRun(ScheduleRun? latest, ScheduleRun run) =>
+    latest == null || run.dueAt.isAfter(latest.dueAt) ? run : latest;
 
 String _runLabel(ScheduleRunStatus status) => switch (status) {
   ScheduleRunStatus.queued => '排队中',
   ScheduleRunStatus.running => '执行中',
-  ScheduleRunStatus.reconciling => '等待回执',
+  ScheduleRunStatus.reconciling => '正在确认运行结果',
   ScheduleRunStatus.completed => '已完成',
   ScheduleRunStatus.failed => '执行失败',
   ScheduleRunStatus.interrupted => '已中断',
@@ -123,12 +121,14 @@ Widget _scheduleTouchTarget(Widget child, VoidCallback? onTap) =>
 class _SchedulePage extends StatelessWidget {
   const _SchedulePage({
     required this.state,
+    required this.systemTop,
     required this.onNew,
     required this.onOpen,
     required this.onToggle,
   });
 
   final _Schedules state;
+  final double systemTop;
   final VoidCallback onNew;
   final ValueChanged<SchedulePlan> onOpen;
   final void Function(SchedulePlan, bool) onToggle;
@@ -149,8 +149,10 @@ class _SchedulePage extends StatelessWidget {
     );
     final top = phone
         ? 112.0
-        : design.touch || Theme.of(context).platform == TargetPlatform.windows
-        ? 96.0
+        : design.touch
+        ? 90.0
+        : Theme.of(context).platform == TargetPlatform.windows
+        ? 98.0
         : 74.0;
     final horizontal = phone ? 16.0 : 28.0;
     final head = Row(
@@ -171,7 +173,7 @@ class _SchedulePage extends StatelessWidget {
     return AideaPageContainer(
       padding: EdgeInsets.fromLTRB(
         horizontal,
-        math.max(0, top - MediaQuery.paddingOf(context).top),
+        math.max(0, top - systemTop - MediaQuery.paddingOf(context).top),
         horizontal,
         60,
       ),
@@ -195,7 +197,7 @@ class _SchedulePage extends StatelessWidget {
           else if (plans == null)
             const _ScheduleNotice('正在读取定时任务…')
           else if (plans.isEmpty)
-            const _ScheduleNotice('还没有定时任务')
+            const _ScheduleNotice('还没有定时任务', empty: true)
           else
             AideaGroupedSurface(
               key: ValueKey((state, state._epoch)),
@@ -230,19 +232,35 @@ class _SchedulePage extends StatelessWidget {
 }
 
 class _ScheduleNotice extends StatelessWidget {
-  const _ScheduleNotice(this.message, {this.retry});
+  const _ScheduleNotice(this.message, {this.retry, this.empty = false});
 
   final String message;
   final VoidCallback? retry;
+  final bool empty;
 
   @override
   Widget build(BuildContext context) => AideaCard(
     elevated: false,
+    padding: empty
+        ? const EdgeInsets.symmetric(vertical: 44, horizontal: 20)
+        : const EdgeInsets.all(AideaSpacing.s4),
     child: Column(
       spacing: AideaSpacing.s2,
       children: [
-        Icon(LucideIcons.clock, color: context.colors.labelTertiary),
-        Text(message, style: context.type.caption),
+        Icon(
+          LucideIcons.clock,
+          size: empty ? 36 : null,
+          color: context.colors.labelTertiary,
+        ),
+        Text(
+          message,
+          textAlign: TextAlign.center,
+          style: empty
+              ? context.type.control.copyWith(
+                  color: context.colors.labelTertiary,
+                )
+              : context.type.caption,
+        ),
         if (retry != null)
           AideaButton('重试', size: AideaSize.small, onPressed: retry),
       ],
@@ -278,9 +296,7 @@ class _ScheduleRowState extends State<_ScheduleRow> {
 
   Future<ScheduleRun?> _latestRun() async {
     final runs = await widget.service.runs(widget.plan.id);
-    return runs.fold<ScheduleRun?>(null, (latest, run) {
-      return latest == null || run.dueAt.isAfter(latest.dueAt) ? run : latest;
-    });
+    return runs.fold<ScheduleRun?>(null, _newerScheduleRun);
   }
 
   @override
@@ -302,16 +318,18 @@ class _ScheduleRowState extends State<_ScheduleRow> {
   Widget build(BuildContext context) {
     final plan = widget.plan;
     final theme = context.aidea, colors = theme.colors;
-    final outline = TextButton.styleFrom(
-      padding: EdgeInsets.zero,
-      minimumSize: Size(0, theme.touch ? 44 : 20),
+    final touch = theme.touch;
+    ButtonStyle outline({required bool title}) => TextButton.styleFrom(
+      padding: touch
+          ? EdgeInsets.only(top: title ? 7 : 0, bottom: title ? 0 : 7)
+          : EdgeInsets.zero,
+      minimumSize: touch ? const Size(44, 44) : Size(0, title ? 19 : 18),
+      visualDensity: VisualDensity.standard,
       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
       alignment: Alignment.centerLeft,
       foregroundColor: colors.label,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
     );
-    final summary =
-        '${plan.rule} · ${plan.enabled ? _nextSchedule(plan) : '已暂停'}';
     final control = AideaSwitch(
       label: plan.name,
       value: plan.enabled,
@@ -319,15 +337,15 @@ class _ScheduleRowState extends State<_ScheduleRow> {
     );
     return Padding(
       padding: EdgeInsets.symmetric(
-        horizontal: theme.touch ? 16 : 14,
-        vertical: 10,
+        horizontal: touch ? 16 : 14,
+        vertical: touch ? 2 : 10,
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         spacing: AideaSpacing.s3,
         children: [
           Padding(
-            padding: const EdgeInsets.only(top: 2),
+            padding: EdgeInsets.only(top: touch ? 11.5 : 2),
             child: AideaSettingIcon(
               LucideIcons.clock,
               color: plan.enabled
@@ -340,7 +358,7 @@ class _ScheduleRowState extends State<_ScheduleRow> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 TextButton(
-                  style: outline,
+                  style: outline(title: true),
                   onPressed: widget.onOpen,
                   child: Row(
                     spacing: 5,
@@ -364,27 +382,27 @@ class _ScheduleRowState extends State<_ScheduleRow> {
                     ],
                   ),
                 ),
+                if (!touch) const SizedBox(height: 4),
                 Semantics(
                   expanded: expanded,
                   child: TextButton(
-                    style: outline,
+                    style: outline(title: false),
                     onPressed: () => setState(() => expanded = !expanded),
                     child: Row(
-                      spacing: 4,
+                      spacing: 2,
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Icon(
-                          expanded
-                              ? LucideIcons.chevronDown
-                              : LucideIcons.chevronRight,
+                          expanded ? Icons.arrow_drop_down : Icons.arrow_right,
                           size: 12,
                         ),
                         Flexible(
                           child: Text(
-                            summary,
+                            scheduleSummary(plan),
                             style: context.type.caption.copyWith(
                               fontSize: 13,
                               fontWeight: FontWeight.w400,
+                              color: colors.labelSecondary,
                             ),
                           ),
                         ),
@@ -434,10 +452,13 @@ class _ScheduleRowState extends State<_ScheduleRow> {
               ],
             ),
           ),
-          if (theme.touch)
-            _scheduleTouchTarget(
-              control,
-              widget.busy ? null : () => widget.onToggle(!plan.enabled),
+          if (touch)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: _scheduleTouchTarget(
+                control,
+                widget.busy ? null : () => widget.onToggle(!plan.enabled),
+              ),
             )
           else
             Padding(padding: const EdgeInsets.only(top: 4), child: control),

@@ -1,9 +1,9 @@
 import 'package:flutter/foundation.dart';
 import 'package:intl/intl.dart';
-import 'package:timezone/timezone.dart' as tz;
 
 import '../models/config.dart';
 import '../scheduling/local_schedule_service.dart' as scheduling;
+import 'schedule_labels.dart';
 import 'schedule_service.dart';
 
 /// Projects the S1 service's committed state for the scheduled tasks page.
@@ -78,7 +78,7 @@ class LocalSchedulePageService implements SchedulePageService {
 
   static String _ruleLabel(scheduling.ScheduleRule rule) {
     if (rule.at case final at?) {
-      return '单次 ${scheduleTimeLabel(at, rule.timeZone)}';
+      return '单次 ${DateFormat('M/d HH:mm').format(scheduleWallTime(at, rule.timeZone))}';
     }
     final time =
         '${rule.hour!.toString().padLeft(2, '0')}:${rule.minute!.toString().padLeft(2, '0')}';
@@ -89,7 +89,7 @@ class LocalSchedulePageService implements SchedulePageService {
         '每周${'一二三四五六日'[rule.weekday! - 1]}',
       scheduling.ScheduleFrequency.once => '单次',
     };
-    return '$repeat $time（${rule.timeZone}）';
+    return '$repeat $time';
   }
 
   static String? _readiness(scheduling.ScheduleReadiness readiness) =>
@@ -101,12 +101,4 @@ class LocalSchedulePageService implements SchedulePageService {
         scheduling.ScheduleReadiness.targetUnavailable => '工作区或模型不可用',
         scheduling.ScheduleReadiness.unauthorized => '执行授权已失效',
       };
-}
-
-String scheduleTimeLabel(DateTime instant, String? zone) {
-  final time = zone == null
-      ? instant.toLocal()
-      : tz.TZDateTime.from(instant, tz.getLocation(zone));
-  final label = DateFormat('M/d HH:mm').format(time);
-  return zone == null ? label : '$label（$zone）';
 }

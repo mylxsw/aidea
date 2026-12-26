@@ -24,6 +24,7 @@ import '../models/reasoning.dart';
 import '../security/secret_store.dart';
 import '../settings/store.dart';
 import 'local_schedule_page_service.dart';
+import 'schedule_labels.dart';
 import 'schedule_service.dart';
 part 'thread.dart';
 part 'tasks.dart';
@@ -835,7 +836,10 @@ class _DesktopState extends State<Desktop> {
       if (files.isNotEmpty) '工作区附件：${jsonEncode(files)}',
     ].join('\n').trim();
     if (app.capabilities.mobile) FocusScope.of(context).unfocus();
-    setState(() => _load(null));
+    setState(() {
+      scheduledResult = null;
+      _load(null);
+    });
     var id = current;
     _DraftScope recovery = (id, root);
     if (id == null) {
@@ -1053,11 +1057,19 @@ class _DesktopState extends State<Desktop> {
       return latest == null || run.dueAt.isAfter(latest.dueAt) ? run : latest;
     });
     if (result == null) {
-      final message = runs.isEmpty ? '还没有运行过' : '还没有可查看的运行结果';
-      notify(
-        hudContext,
-        '$message · ${_nextSchedule(latestPlan)}',
-        warning: false,
+      final latest = runs.fold<ScheduleRun?>(null, _newerScheduleRun);
+      final message = switch (latest?.status) {
+        null => '还没有运行过',
+        ScheduleRunStatus.failed => '上次运行失败',
+        ScheduleRunStatus.interrupted => '上次运行已中断',
+        ScheduleRunStatus.reconciling => '正在确认运行结果',
+        _ => '还没有可查看的运行结果',
+      };
+      hud.show(
+        '$message · ${scheduleNextLabel(latestPlan)}',
+        warning:
+            latest != null && latest.status != ScheduleRunStatus.reconciling,
+        wrapMessage: true,
       );
     } else {
       final id = latestPlan.conversationId;
@@ -1087,7 +1099,7 @@ class _DesktopState extends State<Desktop> {
         message == null) {
       return;
     }
-    notify(hudContext, message, warning: warning);
+    hud.show(message, warning: warning, wrapMessage: true);
   }
 
   Future<void> tasks() async {
@@ -1528,6 +1540,7 @@ class _DesktopState extends State<Desktop> {
                   )
                 : null,
             extendBody:
+                showSchedulePage ||
                 AideaAppShell.edgeToEdge(context) ||
                 (!showingList && (s == null || meta == null)),
             dockFade: s != null && meta != null,
@@ -1691,6 +1704,9 @@ class _DesktopState extends State<Desktop> {
             child: showSchedulePage
                 ? _SchedulePage(
                     state: schedules,
+                    systemTop: AideaAppShell.edgeToEdge(context)
+                        ? 0
+                        : MediaQuery.paddingOf(context).top,
                     onNew: () => start(scheduled: true),
                     onOpen: openScheduledConversation,
                     onToggle: toggleSchedule,

@@ -1,12 +1,15 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show ContentType;
 
 import 'package:aidea_design/aidea_design.dart';
 import 'package:askaide/v3/app/bootstrap.dart' as product;
 import 'package:askaide/v3/models/config.dart';
 import 'package:askaide/v3/settings/store.dart';
+import 'package:askaide/v3/ui/schedule_labels.dart';
 import 'package:askaide/v3/ui/schedule_service.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 
 import 'fixture.dart';
@@ -70,6 +73,8 @@ SchedulePlan makePlan({
   int revision = 3,
   bool enabled = true,
   String? waitingReason,
+  String? timeZone,
+  DateTime? nextAt,
 }) => SchedulePlan(
   id: id,
   name: name,
@@ -79,8 +84,9 @@ SchedulePlan makePlan({
   conversationId: conversationId,
   enabled: enabled,
   revision: revision,
-  nextAt: enabled ? DateTime(2027, 1, 4, 9) : null,
+  nextAt: enabled ? nextAt ?? DateTime(2027, 1, 4, 9) : null,
   waitingReason: waitingReason,
+  timeZone: timeZone,
 );
 
 Future<Fixture> mountScheduleHost(
@@ -113,8 +119,11 @@ Future<Fixture> mountScheduleHost(
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = size ?? const Size(1280, 800);
   if (mobile) {
-    tester.view.padding = const FakeViewPadding(top: 54, bottom: 34);
-    tester.view.viewPadding = const FakeViewPadding(top: 54, bottom: 34);
+    final insets = tester.view.physicalSize.shortestSide < 600
+        ? const FakeViewPadding(top: 54, bottom: 34)
+        : const FakeViewPadding(top: 24, bottom: 20);
+    tester.view.padding = insets;
+    tester.view.viewPadding = insets;
   }
   product.services = Future.value(fixture.app);
   addTearDown(() {
@@ -143,7 +152,240 @@ String? count(WidgetTester tester) => tester
     .firstOrNull
     ?.data;
 
+Future<void> runScheduledFollow(
+  WidgetTester tester, {
+  required bool phone,
+  Widget Function(Widget)? wrap,
+  Future<void> Function()? capture,
+}) async {
+  final store = ControlledSchedules();
+  late String id;
+  var calls = 0;
+  final fixture = await mountScheduleHost(
+    tester,
+    store,
+    mobile: phone,
+    wrap: wrap,
+    size: phone ? const Size(393, 852) : const Size(1280, 800),
+    prepare: (fixture) async {
+      fixture.server.listen((request) async {
+        await request.drain<void>();
+        final response = request.response;
+        response.headers.contentType = ContentType(
+          'text',
+          'event-stream',
+          charset: 'utf-8',
+        );
+        final text = ++calls == 1
+            ? '已定位的定时结果'
+            : [...List.filled(65, '新回复的一段内容'), '新回复结尾'].join('\n\n');
+        response.write(
+          'data: ${jsonEncode({
+            'choices': [
+              {
+                'index': 0,
+                'delta': {'role': 'assistant', 'content': text},
+                'finish_reason': 'stop',
+              },
+            ],
+          })}\n\ndata: [DONE]\n\n',
+        );
+        await response.close();
+      });
+      id = await fixture.app.agent.create('对应原对话');
+      await fixture.app.agent.send(id, '定时：汇总待办');
+      store.plans['daily'] = makePlan(conversationId: id);
+      store.records['daily'] = [
+        ScheduleRun(
+          dueAt: DateTime(2027, 1, 3),
+          status: ScheduleRunStatus.completed,
+          turnId: fixture.app.agent
+              .loaded(id)!
+              .conversation
+              .messages
+              .last
+              .runId,
+        ),
+      ];
+    },
+  );
+  await openSchedulePage(tester, phone: phone);
+  await io(tester, () => tester.tap(find.text('整理晨报')));
+  await ui.flush(
+    tester,
+    () => find.text('已定位的定时结果').hitTestable().evaluate().isNotEmpty,
+  );
+  final composer = find.descendant(
+    of: find.byType(AideaComposer),
+    matching: find.byType(EditableText),
+  );
+  await tester.enterText(composer, '接着展开说说');
+  await tester.pump();
+  await io(tester, () => tester.tap(find.bySemanticsLabel('发送').hitTestable()));
+  final last = find.text('新回复结尾');
+  await ui.flush(
+    tester,
+    () =>
+        fixture.app.agent.loaded(id)?.busy == false &&
+        last.hitTestable().evaluate().isNotEmpty,
+  );
+  expect(Scrollable.of(tester.element(last)).position.extentAfter, lessThan(1));
+  expect(calls, 2);
+  await capture?.call();
+  await tester.pumpWidget(const SizedBox());
+}
+
 void main() {
+  test(
+    'schedule labels use plan dates and relative days across time zones',
+    () {
+      const zone = 'Pacific/Auckland';
+      final plan = makePlan(
+        timeZone: zone,
+        nextAt: DateTime.utc(2027, 1, 3, 20),
+      );
+      expect(
+        scheduleNextLabel(plan, now: DateTime.utc(2027, 1, 2, 20)),
+        startsWith('下次 明天 09:00'),
+      );
+      expect(
+        scheduleNextLabel(plan, now: DateTime.utc(2027, 1, 3, 18)),
+        startsWith('下次 今天 09:00'),
+      );
+      expect(
+        scheduleSummary(plan, now: DateTime.utc(2027, 1, 1, 20)),
+        startsWith('工作日 09:00 · 下次 1/4 周一 09:00'),
+      );
+    },
+  );
+
+  for (final (platform, size, mobile, pageTop) in const [
+    (TargetPlatform.macOS, Size(1280, 800), false, 74.0),
+    (TargetPlatform.windows, Size(1280, 800), false, 98.0),
+    (TargetPlatform.iOS, Size(820, 1180), true, 90.0),
+    (TargetPlatform.iOS, Size(1180, 820), true, 90.0),
+    (TargetPlatform.iOS, Size(393, 852), true, 112.0),
+  ]) {
+    testWidgets('SC-01 schedule layout at $platform ${size.width}', (
+      tester,
+    ) async {
+      final store = ControlledSchedules()..plans['daily'] = makePlan();
+      await mountScheduleHost(tester, store, mobile: mobile, size: size);
+      await openSchedulePage(tester, phone: mobile && size.width < 1024);
+      final page = find.byType(AideaPageContainer);
+      final header = find.descendant(of: page, matching: find.text('定时任务'));
+      final group = find.descendant(
+        of: page,
+        matching: find.byType(AideaGroupedSurface),
+      );
+      final icon = find.descendant(
+        of: page,
+        matching: find.byType(AideaSettingIcon),
+      );
+      final title = find.text('整理晨报');
+      final time = find.text(scheduleSummary(store.plans['daily']!));
+      final delta = tester.getCenter(time).dy - tester.getCenter(title).dy;
+      expect(
+        tester.getTopLeft(header).dy,
+        inInclusiveRange(pageTop, pageTop + 8),
+      );
+      if (platform == TargetPlatform.macOS) {
+        expect(tester.getTopLeft(group).dy, closeTo(128, 2));
+        expect(tester.getSize(group).height, closeTo(61, 2));
+      }
+      expect(delta, closeTo(mobile ? 37 : 22, 2));
+      if (mobile) {
+        expect(
+          tester.getCenter(icon).dy,
+          closeTo(tester.getCenter(title).dy, 1),
+        );
+        for (final label in [title, time]) {
+          final button = find.ancestor(
+            of: label,
+            matching: find.byType(TextButton),
+          );
+          expect(tester.getSize(button).height, greaterThanOrEqualTo(44));
+        }
+      }
+      await tester.pumpWidget(const SizedBox());
+    }, variant: TargetPlatformVariant.only(platform));
+  }
+
+  testWidgets('SC-01 empty card and full first-run hint at 1.6x on a phone', (
+    tester,
+  ) async {
+    final store = ControlledSchedules();
+    tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await mountScheduleHost(
+      tester,
+      store,
+      mobile: true,
+      size: const Size(393, 852),
+    );
+    await openSchedulePage(tester, phone: true);
+    final card = find.descendant(
+      of: find.byType(AideaPageContainer),
+      matching: find.byType(AideaCard),
+    );
+    final icon = find.descendant(
+      of: card,
+      matching: find.byIcon(LucideIcons.clock),
+    );
+    expect(tester.getSize(icon), const Size(36, 36));
+    expect(
+      tester.widget<AideaCard>(card).padding,
+      const EdgeInsets.symmetric(vertical: 44, horizontal: 20),
+    );
+    final plan = makePlan(
+      timeZone: 'Pacific/Auckland',
+      nextAt: DateTime.utc(2027, 1, 3, 20),
+    );
+    store.plans[plan.id] = plan;
+    store.publish();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(plan.name));
+    await tester.pumpAndSettle();
+    final notice = find.text('还没有运行过 · ${scheduleNextLabel(plan)}');
+    final paragraph = tester.renderObject<RenderParagraph>(notice);
+    expect(paragraph.didExceedMaxLines, isFalse);
+    expect(
+      paragraph
+          .getBoxesForSelection(
+            TextSelection(
+              baseOffset: 0,
+              extentOffset: paragraph.text.toPlainText().length,
+            ),
+          )
+          .map((box) => box.top)
+          .toSet(),
+      hasLength(greaterThan(1)),
+    );
+    store.records[plan.id] = [
+      ScheduleRun(
+        dueAt: DateTime(2027, 1, 3),
+        status: ScheduleRunStatus.failed,
+      ),
+    ];
+    store.publish();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(plan.name));
+    await tester.pumpAndSettle();
+    expect(tester.widget<AideaHud>(find.byType(AideaHud)).warning, isTrue);
+    expect(find.text('上次运行失败 · ${scheduleNextLabel(plan)}'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
+  for (final platform in [TargetPlatform.macOS, TargetPlatform.iOS]) {
+    testWidgets(
+      'SC-02 sending from a revealed result follows the new reply on $platform',
+      (tester) async {
+        await runScheduledFollow(tester, phone: platform == TargetPlatform.iOS);
+      },
+      variant: TargetPlatformVariant.only(platform),
+    );
+  }
+
   testWidgets(
     'SC-01 expansion, current runs and versioned switch share the sidebar snapshot',
     (tester) async {
@@ -164,7 +406,7 @@ void main() {
       expect(find.text('排队中'), findsOneWidget);
       expect(find.text('等待对话空闲'), findsOneWidget);
       expect(find.text('本机测试模型'), findsNothing);
-      await tester.tap(find.text('工作日 09:00 · 下次 1/4 09:00'));
+      await tester.tap(find.text(scheduleSummary(service.plans['daily']!)));
       await tester.pumpAndSettle();
       expect(find.text('本机测试模型'), findsOneWidget);
       expect(find.text('汇总行业新闻，标出处和日期'), findsOneWidget);
@@ -206,7 +448,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(service.writes.last, ('daily', true, 5));
       expect(count(tester), '1');
-      expect(find.text('工作日 09:00 · 下次 1/4 09:00'), findsOneWidget);
+      expect(
+        find.text(scheduleSummary(service.plans['daily']!)),
+        findsOneWidget,
+      );
 
       await tester.pumpWidget(const SizedBox());
     },
@@ -245,16 +490,17 @@ void main() {
       );
       await openSchedulePage(tester);
       final selectionBeforeRun = fixture.app.agent.selected;
+      final next = scheduleNextLabel(service.plans['daily']!);
       await tester.tap(find.text('整理晨报'));
       await tester.pumpAndSettle();
-      expect(find.text('还没有运行过 · 下次 1/4 09:00'), findsOneWidget);
+      expect(find.text('还没有运行过 · $next'), findsOneWidget);
       await tester.tap(find.text('已移除对话的任务'));
       await tester.pumpAndSettle();
       expect(find.text('关联对话已不可用'), findsOneWidget);
 
       await tester.tap(find.text('查看每周汇总'));
       await tester.pumpAndSettle();
-      expect(find.text('还没有运行过 · 下次 1/4 09:00'), findsOneWidget);
+      expect(find.text('还没有运行过 · $next'), findsOneWidget);
       final at = DateTime(2027, 1, 4, 9);
       service.records['weekly'] = [
         ScheduleRun(dueAt: at, status: ScheduleRunStatus.completed),
@@ -273,7 +519,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('查看每周汇总'));
       await tester.pumpAndSettle();
-      expect(find.text('还没有可查看的运行结果 · 下次 1/4 09:00'), findsOneWidget);
+      expect(find.text('还没有可查看的运行结果 · $next'), findsOneWidget);
       service.records['weekly'] = [
         ScheduleRun(
           dueAt: at,

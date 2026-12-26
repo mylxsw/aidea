@@ -100,15 +100,27 @@ Future<void> runScheduleCombination(
   tester.view.physicalSize = const Size(1280, 800);
   await mount();
   expect(count(tester), '1');
-  const rule = '工作日 09:00（Asia/Singapore）';
-  const next = '下次 1/4 09:00（Asia/Singapore）';
+  const rule = '工作日 09:00';
+  final summary = find.textContaining('$rule · 下次 ');
   expect(plan.nextAt, DateTime.utc(2027, 1, 4, 1));
   if (Platform.environment['GUL13_EXPECT_DIFFERENT_ZONE'] == '1') {
     final local = plan.nextAt!.toLocal();
     expect(local.weekday, DateTime.sunday);
     expect(local.hour, 17);
+    expect(
+      tester.widget<Text>(summary).data,
+      endsWith('09:00（Asia/Singapore）'),
+    );
+    expect(
+      RegExp('Asia/Singapore').allMatches(tester.widget<Text>(summary).data!),
+      hasLength(1),
+    );
   }
-  await tester.tap(find.text('$rule · $next'));
+  if (Platform.environment['TZ'] == 'Asia/Singapore') {
+    expect(tester.widget<Text>(summary).data, endsWith('09:00'));
+  }
+  final next = tester.widget<Text>(summary).data!.substring('$rule · '.length);
+  await tester.tap(summary);
   await tester.pumpAndSettle();
   expect(find.text('汇总待办'), findsOneWidget);
   expect(
@@ -128,7 +140,10 @@ Future<void> runScheduleCombination(
   await capture?.call('SC-02-before-first-run');
 
   await io(tester, () => tester.tap(find.byType(AideaSwitch)));
-  await flush(tester, () => find.text('$rule · 已暂停').evaluate().isNotEmpty);
+  await flush(
+    tester,
+    () => find.textContaining('$rule · 已暂停').evaluate().isNotEmpty,
+  );
   expect(app.localSchedules!.list().single.enabled, isFalse);
   expect(count(tester), isNull);
 
@@ -141,7 +156,7 @@ Future<void> runScheduleCombination(
     await app.localSchedules!.tick();
     await app.localSchedules!.tick();
   });
-  await flush(tester, () => find.text('等待回执').evaluate().isNotEmpty);
+  await flush(tester, () => find.text('正在确认运行结果').evaluate().isNotEmpty);
   final pending = app.localSchedules!.runs(plan.id).single;
   expect(pending.state, ScheduleRunState.reconciling);
   expect(pending.turnId, isNull);
@@ -153,10 +168,7 @@ Future<void> runScheduleCombination(
   await io(tester, () => tester.tap(find.text('定时汇总')));
   await flush(
     tester,
-    () => find
-        .text('还没有可查看的运行结果 · 下次 1/5 09:00（Asia/Singapore）')
-        .evaluate()
-        .isNotEmpty,
+    () => find.textContaining('正在确认运行结果 · 下次 ').evaluate().isNotEmpty,
   );
   expect(app.agent.selected, selectionBeforeRun);
   expect(find.widgetWithText(AideaButton, '新建'), findsOneWidget);
@@ -207,7 +219,7 @@ Future<void> runScheduleCombination(
   });
   await mount();
   expect(count(tester), '1');
-  await flush(tester, () => find.text('等待回执').evaluate().isNotEmpty);
+  await flush(tester, () => find.text('正在确认运行结果').evaluate().isNotEmpty);
   await io(tester, () async {
     host.receiptReadable = true;
     await app.localSchedules!.tick();
