@@ -1,6 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
+import 'package:askaide/v3/account/controller.dart';
+import 'package:askaide/v3/agent/service.dart';
 import 'package:askaide/v3/app/services.dart';
+import 'package:askaide/v3/scheduling/local_schedule_service.dart';
 import 'package:askaide/v3/security/secret_store.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -22,9 +25,19 @@ class Memory implements SecretStore {
 }
 
 class Fixture {
-  Fixture({this.disposeTimeout, this.mobile = false});
+  Fixture({
+    this.disposeTimeout,
+    this.mobile = false,
+    this.localScheduleHost,
+    this.localScheduleClock,
+    this.localScheduleTimeZone,
+  });
   final bool mobile;
   final Duration? disposeTimeout;
+  final LocalScheduleHost Function(AgentService, AccountController)?
+  localScheduleHost;
+  final DateTime Function()? localScheduleClock;
+  final String? localScheduleTimeZone;
 
   final memory = Memory();
   final root = Directory.systemTemp.createTempSync('aidea-test-');
@@ -64,6 +77,9 @@ class Fixture {
       directory: support,
       home: root,
       secrets: memory,
+      localScheduleHost: localScheduleHost,
+      localScheduleClock: localScheduleClock,
+      localScheduleTimeZone: localScheduleTimeZone,
       apiBaseUrl: url,
       client: MockClient((r) async {
         if (r.method == 'DELETE' && r.url.path == '/v1/users/destroy') {

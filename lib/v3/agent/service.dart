@@ -2,14 +2,18 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:ffi' as ffi;
 import 'dart:io';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_agent_harness/harness.dart';
 import 'package:flutter_agent_harness/session.dart' show Session;
 import 'package:path/path.dart' as p;
+
 import '../capabilities/service.dart';
 import '../models/config.dart';
 import '../models/reasoning.dart';
 import '../models/router.dart';
+import '../scheduling/local_schedule_service.dart'
+    show LocalSchedulePlan, ScheduleConversationBinding;
 import '../settings/store.dart';
 import 'retry.dart';
 import 'session.dart';
@@ -136,6 +140,11 @@ class AgentService extends ChangeNotifier {
   final AtomicJson _index;
   final ModelRouter router;
   final CapabilityService capabilities;
+  Tool? Function(
+    ScheduleConversationBinding binding,
+    bool Function() currentJournal,
+  )?
+  scheduleCreationTool;
   final _sessions = <String, ({AgentSession session, Future<void> ready})>{};
   final _deleting = <String, Future<void>>{};
   bool _closed = false;
@@ -389,6 +398,76 @@ class AgentService extends ChangeNotifier {
     return _resolveJournal(id, row['journals']?[row['workspace']] as String?);
   }
 
+  /// Resolve a committed workspace journal without switching the conversation
+  /// or interpreting an unknown workspace as the root journal.
+  Directory journalForWorkspace(
+    String id,
+    String workspace, {
+    String? journalId,
+  }) {
+    if (_closed || _deleting.containsKey(id)) throw StateError('会话已关闭');
+    _index.refresh();
+    final row = _requireSession(_index.data, id);
+    final journals = _journals(row);
+    if (row['archived'] == true ||
+        !journals.containsKey(workspace) ||
+        validateWorkspace(Directory(workspace)) != workspace) {
+      throw StateError('对话的工作区日志不可用');
+    }
+    final journal = _resolveJournal(id, journals[workspace]).$2;
+    if (journalId != null && p.basename(journal.path) != journalId) {
+      throw StateError('工作区日志已变更');
+    }
+    return journal;
+  }
+
+  /// Use the same lock as interactive writes and workspace switching while
+  /// addressing the scheduled journal independently of the visible journal.
+  Future<T> withScheduleJournal<T>(
+    LocalSchedulePlan plan,
+    Future<T> Function(Directory) action, {
+    Cancellation? waiting,
+  }) => SessionLock.run(
+    _store.resolveId(plan.draft.conversationId).resolveSymbolicLinksSync(),
+    () => action(
+      journalForWorkspace(
+        plan.draft.conversationId,
+        plan.target.workspace,
+        journalId: plan.journalId,
+      ),
+    ),
+    waiting: waiting,
+  );
+
+  Tool? _scheduleCreation(String id, Directory journal, String workspace) {
+    final create = scheduleCreationTool;
+    if (create == null) return null;
+    final journalPath = journal.resolveSymbolicLinksSync();
+    final binding = (
+      conversationId: id,
+      workspace: workspace,
+      journalId: p.basename(journalPath),
+    );
+    bool currentJournal() {
+      if (_closed || _deleting.containsKey(id)) return false;
+      try {
+        final bound = journalForWorkspace(
+          id,
+          workspace,
+          journalId: binding.journalId,
+        );
+        return _requireSession(_index.data, id)['workspace'] == workspace &&
+            p.equals(bound.resolveSymbolicLinksSync(), journalPath);
+      } on StateError {
+        return false;
+      } on FileSystemException {
+        return false;
+      }
+    }
+
+    return currentJournal() ? create(binding, currentJournal) : null;
+  }
+
   Future<void> changeWorkspace(String id, Directory directory) async {
     final path = validateWorkspace(directory);
     final root = Directory(path);
@@ -526,6 +605,8 @@ class AgentService extends ChangeNotifier {
           final meta = info(id);
           return (meta.model, meta.thinking);
         },
+        scheduleCreation: (journal, workspace) =>
+            _scheduleCreation(id, journal, workspace),
       );
       String? heldRequest;
       session.addListener(() {

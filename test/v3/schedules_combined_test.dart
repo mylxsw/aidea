@@ -46,7 +46,7 @@ Future<void> runScheduleCombination(
         throw StateError('Unexpected network request');
       }),
       localScheduleHost: (agent, _) =>
-          host = ScheduleConversationHost(agent, support)
+          host = ScheduleConversationHost(agent)
             ..receiptReadable = receiptReadable,
       localScheduleClock: () => now,
     );

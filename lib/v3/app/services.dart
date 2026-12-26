@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
@@ -13,14 +14,17 @@ import 'package:flutter_agent_harness/harness.dart'
         newId;
 import 'package:flutter_agent_harness/http_io.dart';
 import 'package:path/path.dart' as p;
+
 import '../account/controller.dart';
 import 'mobile_sample.dart';
 import '../agent/service.dart';
 import '../agent/session.dart';
+import '../capabilities/config.dart' show ApprovalMode;
 import '../capabilities/service.dart';
 import '../models/config.dart';
 import '../models/reasoning.dart';
 import '../models/router.dart';
+import '../scheduling/desktop_host.dart';
 import '../scheduling/local_schedule_service.dart';
 import '../security/secret_store.dart';
 import '../settings/store.dart';
@@ -87,6 +91,7 @@ class V3AppServices {
     this.agent,
     this._replyHistoryWriter,
     this.localSchedules,
+    this._desktopScheduleHost,
   );
   final bool _native;
   final MacSecretStore? keychain;
@@ -98,6 +103,7 @@ class V3AppServices {
   final CapabilityService capabilities;
   final AgentService agent;
   final LocalScheduleService? localSchedules;
+  final DesktopScheduleHost? _desktopScheduleHost;
   final ReplyHistoryWriter? _replyHistoryWriter;
 
   Future<String> latestRelease() async {
@@ -204,6 +210,7 @@ class V3AppServices {
     LocalScheduleHost Function(AgentService, AccountController)?
     localScheduleHost,
     DateTime Function()? localScheduleClock,
+    String? localScheduleTimeZone,
     String apiBaseUrl = const String.fromEnvironment(
       'AIDEA_API_BASE_URL',
       defaultValue: 'https://ai-api.aicode.cc',
@@ -265,14 +272,54 @@ class V3AppServices {
         await settings.save(workspace: workspace);
       }
     }
-    final localSchedules = mobile || localScheduleHost == null
+    late final V3AppServices services;
+    final scheduleDirectory = Directory(p.join(root.path, 'local-schedules'));
+    final desktopScheduleHost =
+        !mobile &&
+            directory == null &&
+            Platform.isMacOS &&
+            localScheduleHost == null
+        ? DesktopScheduleHost(
+            agent,
+            account,
+            await _scheduleDeviceId(scheduleDirectory),
+            <T>(path, action) =>
+                services._withScheduleDirectory<T>(path, action),
+          )
+        : null;
+    final scheduleHost = mobile
+        ? null
+        : localScheduleHost?.call(agent, account) ?? desktopScheduleHost;
+    final localSchedules = scheduleHost == null
         ? null
         : LocalScheduleService(
-            Directory(p.join(root.path, 'local-schedules')),
-            localScheduleHost(agent, account),
+            scheduleDirectory,
+            scheduleHost,
             now: localScheduleClock,
           );
-    final services = V3AppServices._(
+    if (localSchedules != null) {
+      final timeZone =
+          localScheduleTimeZone ??
+          (directory == null && Platform.isMacOS
+              ? await MacSecretStore.channel.invokeMethod<String>(
+                  'scheduleTimeZone',
+                )
+              : null);
+      agent.scheduleCreationTool = (binding, currentJournal) =>
+          localSchedules.creationTool(
+            binding,
+            defaultTimeZone: timeZone,
+            allowed: () {
+              settings.refresh();
+              return currentJournal() &&
+                  (desktopScheduleHost == null ||
+                      !agent.info(binding.conversationId).model.official) &&
+                  settings.approval != ApprovalMode.deny &&
+                  !settings.disabledTools.contains(scheduleCreateToolName);
+            },
+          );
+    }
+    services = V3AppServices._(
       directory == null,
       store is MacSecretStore ? store : null,
       transport,
@@ -283,6 +330,7 @@ class V3AppServices {
       agent,
       replyHistoryWriter,
       localSchedules,
+      desktopScheduleHost,
     );
     if (services._native) {
       // The index is shared. Only use its selection to restore this window.
@@ -391,6 +439,42 @@ class V3AppServices {
     if (_native && _closing == null) syncDirectories();
   }
 
+  static Future<String> _scheduleDeviceId(Directory directory) async {
+    final state = AtomicJson(File(p.join(directory.path, 'device.json')));
+    try {
+      await state.update((row) => row['id'] ??= newId());
+      return state.data['id'] as String;
+    } finally {
+      await state.close();
+    }
+  }
+
+  final _scheduleDirectories = <String, int>{};
+  Future<T?> _withScheduleDirectory<T>(
+    String path,
+    Future<T> Function() action,
+  ) async {
+    if (_closing != null) return null;
+    _scheduleDirectories.update(path, (count) => count + 1, ifAbsent: () => 1);
+    try {
+      await syncDirectories();
+      final allowed = await MacSecretStore.channel.invokeMethod<bool>(
+        'workspaceAccess',
+        path,
+      );
+      if (allowed != true || _closing != null) return null;
+      return await action();
+    } finally {
+      final count = _scheduleDirectories[path]!;
+      if (count == 1) {
+        _scheduleDirectories.remove(path);
+      } else {
+        _scheduleDirectories[path] = count - 1;
+      }
+      if (_closing == null) await syncDirectories();
+    }
+  }
+
   int _syncSequence = 0;
   Future<void> syncDirectories() async {
     final sequence = ++_syncSequence;
@@ -401,6 +485,7 @@ class V3AppServices {
       ?_restoringWorkspace,
       ?_visibleSession?.workspace.path,
       ...agent.busyWorkspaces,
+      ..._scheduleDirectories.keys,
     }.toList();
     List<String> failures;
     try {
@@ -432,6 +517,7 @@ class V3AppServices {
       try {
         if (localSchedules case final schedules?) await schedules.close();
       } finally {
+        _desktopScheduleHost?.dispose();
         await Future.wait([
           agent.close(),
           capabilities.dispose(),

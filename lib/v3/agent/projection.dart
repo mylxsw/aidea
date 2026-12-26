@@ -86,6 +86,7 @@ String toolDisplayName(String? name) => switch (name) {
   'mcp_discover' => '获取工具列表',
   'mcp_call' => '调用外部工具',
   'ask_user' => '询问用户',
+  'schedule_create' => '创建本机定时任务',
   _ => '调用工具',
 };
 

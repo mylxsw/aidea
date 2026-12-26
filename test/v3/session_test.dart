@@ -10,7 +10,12 @@ import 'package:flutter_agent_harness/harness.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'fixture.dart';
 
-Future<void> reply(HttpResponse r, {String? tool, Json args = const {}}) async {
+Future<void> reply(
+  HttpResponse r, {
+  String? tool,
+  Json args = const {},
+  String text = 'hello',
+}) async {
   r.headers.contentType = ContentType('text', 'event-stream');
   void frame(Json j) => r.write('data: ${jsonEncode(j)}\n\n');
   void delta(Json d, [String? finish]) => frame({
@@ -20,7 +25,7 @@ Future<void> reply(HttpResponse r, {String? tool, Json args = const {}}) async {
   });
   delta({'role': 'assistant', 'reasoning_content': 'thought'});
   if (tool == null) {
-    delta({'content': 'hello'});
+    delta({'content': text});
   } else {
     delta({
       'tool_calls': [

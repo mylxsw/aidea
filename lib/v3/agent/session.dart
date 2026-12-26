@@ -115,6 +115,7 @@ class AgentSession extends ChangeNotifier {
     Directory? lockDirectory,
     this.currentWorkspace,
     this.currentRoute,
+    this.scheduleCreation,
   }) : _workspace = workspace,
        _directory = (lockDirectory ?? dir).resolveSymbolicLinksSync() {
     _session = _openJournal(dir, store, workspace);
@@ -145,6 +146,7 @@ class AgentSession extends ChangeNotifier {
   late DurableSession _session;
   final String Function()? currentWorkspace;
   final SessionRoute Function()? currentRoute;
+  final Tool? Function(Directory journal, String workspace)? scheduleCreation;
   bool _switching = false;
   final String _directory;
 
@@ -733,6 +735,10 @@ class AgentSession extends ChangeNotifier {
     QuestionAnswer? answer,
   }) async {
     if (_closed || busy || _switching) throw StateError('会话正忙或已关闭');
+    final scheduleCreate = scheduleCreation?.call(
+      _journalDirectory,
+      workspace.path,
+    );
     final target = _pause;
     final waiting = _queued = Cancellation();
     try {
@@ -795,6 +801,7 @@ class AgentSession extends ChangeNotifier {
           answer,
           provider,
           retryOf,
+          scheduleCreate,
         );
       }, waiting: waiting);
     } on StateError {
@@ -818,6 +825,7 @@ class AgentSession extends ChangeNotifier {
     QuestionAnswer? answer,
     ModelProviderConfig? provider,
     String? retryOf,
+    Tool? scheduleCreate,
   ) async {
     final pause = history.pause;
     final resume = pause != null;
@@ -934,10 +942,13 @@ class AgentSession extends ChangeNotifier {
         resume: resume,
         expectedPauseSequence: pause?['sequence'],
         disabled: capabilities.disabledTools,
-        policy: capabilities.policy(local, _ask, {
-          'provider': model.provider,
-          'model': model.id,
-        }, pendingTools: pendingTools),
+        policy: capabilities.policy(
+          local,
+          _ask,
+          {'provider': model.provider, 'model': model.id},
+          pendingTools: pendingTools,
+          scheduleCreate: scheduleCreate,
+        ),
       );
       if (model.official) unawaited(router.account.refresh());
       return result;

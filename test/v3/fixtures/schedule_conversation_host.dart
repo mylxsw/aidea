@@ -4,17 +4,14 @@ import 'package:askaide/v3/agent/service.dart';
 import 'package:askaide/v3/scheduling/local_schedule_service.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_agent_harness/harness.dart';
-import 'package:path/path.dart' as p;
 
 /// A controlled host for newly created conversations in a temporary profile.
 /// It uses the real conversation journal and a model that emits fixture text.
 final class ScheduleConversationHost extends ChangeNotifier
     implements LocalScheduleHost {
-  ScheduleConversationHost(this.agent, Directory support)
-    : _sessions = SessionStore(Directory(p.join(support.path, 'sessions')));
+  ScheduleConversationHost(this.agent);
 
   final AgentService agent;
-  final SessionStore _sessions;
   int modelCalls = 0;
   String? committedTurnId;
   Future<void> Function(ScheduleInvocation)? afterJournalCommit;
@@ -51,8 +48,14 @@ final class ScheduleConversationHost extends ChangeNotifier
     );
   }
 
-  FileSessionRepository _journal(String id) =>
-      FileSessionRepository(_sessions.resolveId(id));
+  FileSessionRepository _journal(LocalSchedulePlan plan) =>
+      FileSessionRepository(
+        agent.journalForWorkspace(
+          plan.draft.conversationId,
+          plan.target.workspace,
+          journalId: plan.journalId,
+        ),
+      );
 
   Future<void> appendTurn(
     LocalSchedulePlan plan,
@@ -60,7 +63,7 @@ final class ScheduleConversationHost extends ChangeNotifier
     String text,
   ) async {
     final session = DurableSession.stored(
-      _journal(plan.draft.conversationId),
+      _journal(plan),
       suppliedWorkspace: Directory(plan.target.workspace),
     );
     try {
@@ -78,11 +81,17 @@ final class ScheduleConversationHost extends ChangeNotifier
 
   @override
   Future<ScheduleReadiness> check(LocalSchedulePlan plan) async {
-    if (await resolveTarget(plan.draft.conversationId) != plan.target) {
+    if (!workspaceAuthorized) return ScheduleReadiness.unauthorized;
+    final id = plan.draft.conversationId;
+    final FileSessionRepository journal;
+    try {
+      journal = _journal(plan);
+    } on StateError {
+      return ScheduleReadiness.targetUnavailable;
+    } on FileSystemException {
       return ScheduleReadiness.targetUnavailable;
     }
-    final id = plan.draft.conversationId;
-    final history = Transcript.fold(await _journal(id).history());
+    final history = Transcript.fold(await journal.history());
     if (agent.loaded(id)?.busy == true || history.pause != null) {
       return ScheduleReadiness.busy;
     }
@@ -97,7 +106,7 @@ final class ScheduleConversationHost extends ChangeNotifier
     }
     invocation.requireAuthority();
     final session = DurableSession.stored(
-      _journal(plan.draft.conversationId),
+      _journal(plan),
       suppliedWorkspace: Directory(plan.target.workspace),
     );
     try {
@@ -137,9 +146,7 @@ final class ScheduleConversationHost extends ChangeNotifier
         'Fixture journal is temporarily unreadable',
       );
     }
-    final history = Transcript.fold(
-      await _journal(invocation.plan.draft.conversationId).history(),
-    );
+    final history = Transcript.fold(await _journal(invocation.plan).history());
     final runId =
         history.requests[invocation.run.requestId]?['runId'] as String?;
     return runId != null && history.finishes[runId]?['status'] == 'completed'

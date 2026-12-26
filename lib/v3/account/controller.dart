@@ -1,6 +1,8 @@
 import 'dart:math';
+
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+
 import '../security/secret_store.dart';
 import 'api.dart';
 import 'notification.dart';
@@ -45,6 +47,11 @@ class AccountController extends ChangeNotifier {
 
   int _refreshSequence = 0;
   UserInfo? user;
+  int? _profileEpoch;
+
+  /// The verified profile for the current credential generation.
+  int? get authenticatedUserId =>
+      signedIn && _profileEpoch == _epoch ? user?.user.id : null;
   QuotaResp? quota;
   String? error;
   bool get signedIn => _token?.isNotEmpty == true;
@@ -74,6 +81,7 @@ class AccountController extends ChangeNotifier {
       final (info, balance) = await (api.userInfo(), api.quotaDetails()).wait;
       if (stale()) return;
       user = info;
+      _profileEpoch = epoch;
       quota = balance;
       error = null;
     } catch (_) {
