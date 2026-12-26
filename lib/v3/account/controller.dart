@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'dart:io' show SocketException;
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
@@ -33,11 +35,11 @@ class AccountController extends ChangeNotifier {
   late final AideaAccountApi api;
   String? _token;
   int _epoch = 0;
+  int? _credentialEpoch;
   int get sessionEpoch => _epoch;
   final _errors = <String>[];
   List<String> get errors => List.unmodifiable(_errors);
   void _record(String message) {
-    error = message;
     _errors.insert(
       0,
       '${DateTime.now().toIso8601String().substring(0, 19)} · $message',
@@ -46,6 +48,8 @@ class AccountController extends ChangeNotifier {
   }
 
   int _refreshSequence = 0;
+  int _identityFailures = 0;
+  Timer? _identityRetry;
   UserInfo? user;
   int? _profileEpoch;
 
@@ -53,40 +57,120 @@ class AccountController extends ChangeNotifier {
   int? get authenticatedUserId =>
       signedIn && _profileEpoch == _epoch ? user?.user.id : null;
   QuotaResp? quota;
-  String? error;
+  String? _identityError, _quotaError;
+  String? get error => _identityError ?? _quotaError;
   bool get signedIn => _token?.isNotEmpty == true;
+
+  int _advanceEpoch() {
+    _identityRetry?.cancel();
+    _identityRetry = null;
+    _identityFailures = 0;
+    return ++_epoch;
+  }
+
+  void _installCredential(String? token, int epoch) {
+    _token = token;
+    _credentialEpoch = epoch;
+    _profileEpoch = null;
+    user = null;
+    quota = null;
+    _identityError = null;
+    _quotaError = null;
+  }
+
   Future<void> restore() async {
-    final epoch = ++_epoch;
+    final epoch = _advanceEpoch();
+    notifyListeners();
     try {
       final token = await _store.read(sessionKey);
       if (epoch != _epoch) return;
-      _token = token;
-      error = null;
+      _installCredential(token, epoch);
       notifyListeners();
-      if (signedIn) await refresh();
+      await _refresh(waitForQuota: false);
     } catch (_) {
       if (epoch == _epoch) {
-        _record('无法恢复登录，请检查钥匙串');
+        _identityError = '无法恢复登录，请检查钥匙串';
+        _record(_identityError!);
         notifyListeners();
       }
     }
   }
 
-  Future<void> refresh() async {
-    if (!signedIn) return;
+  Future<void> refresh() => _refresh();
+
+  Future<void> _refresh({bool waitForQuota = true}) async {
     final epoch = _epoch;
+    if (!signedIn || _credentialEpoch != epoch) return;
+    _identityRetry?.cancel();
+    _identityRetry = null;
     final sequence = ++_refreshSequence;
-    bool stale() => epoch != _epoch || sequence != _refreshSequence;
+    final identity = _refreshIdentity(epoch, sequence);
+    final balance = _refreshQuota(epoch, sequence);
+    // Startup can authorize the scheduler as soon as identity settles.
+    if (waitForQuota) {
+      await Future.wait([identity, balance]);
+    } else {
+      unawaited(balance);
+      await identity;
+    }
+  }
+
+  bool _currentRefresh(int epoch, int sequence) =>
+      signedIn &&
+      epoch == _epoch &&
+      _credentialEpoch == epoch &&
+      sequence == _refreshSequence;
+
+  Future<void> _refreshIdentity(int epoch, int sequence) async {
+    if (!_currentRefresh(epoch, sequence)) return;
     try {
-      final (info, balance) = await (api.userInfo(), api.quotaDetails()).wait;
-      if (stale()) return;
+      final info = await api.userInfo();
+      if (!_currentRefresh(epoch, sequence)) return;
+      if (info == null || info.user.id <= 0) {
+        throw const AideaApiException(200, '账户身份无效');
+      }
       user = info;
       _profileEpoch = epoch;
+      _identityFailures = 0;
+      _identityError = null;
+    } catch (failure) {
+      if (!_currentRefresh(epoch, sequence)) return;
+      if (failure case AideaApiException(status: 401 || 403)) {
+        user = null;
+        _profileEpoch = null;
+      }
+      _identityError = '账户身份刷新失败，请检查网络或重新登录';
+      _record(_identityError!);
+      if (_isTemporaryIdentityFailure(failure)) {
+        final delay = Duration(seconds: min(1 << _identityFailures, 30));
+        _identityFailures = min(_identityFailures + 1, 5);
+        _identityRetry = Timer(delay, () {
+          _identityRetry = null;
+          unawaited(_refreshIdentity(epoch, sequence));
+        });
+      }
+    }
+    notifyListeners();
+  }
+
+  bool _isTemporaryIdentityFailure(Object failure) => switch (failure) {
+    SocketException() || TimeoutException() || http.ClientException() => true,
+    AideaApiException(:final status) =>
+      status == 408 || status == 429 || (status >= 500 && status < 600),
+    _ => false,
+  };
+
+  Future<void> _refreshQuota(int epoch, int sequence) async {
+    if (!_currentRefresh(epoch, sequence)) return;
+    try {
+      final balance = await api.quotaDetails();
+      if (!_currentRefresh(epoch, sequence)) return;
       quota = balance;
-      error = null;
+      _quotaError = null;
     } catch (_) {
-      if (stale()) return;
-      _record('账户信息刷新失败，请检查网络或重新登录');
+      if (!_currentRefresh(epoch, sequence)) return;
+      _quotaError = '额度刷新失败，请检查网络后重试';
+      _record(_quotaError!);
     }
     notifyListeners();
   }
@@ -127,28 +211,31 @@ class AccountController extends ChangeNotifier {
     Future<SignInResp> request, {
     bool Function()? beginCommit,
   }) async {
-    final epoch = ++_epoch;
-    final result = await request;
-    if (epoch != _epoch) return;
-    if (result.token.isEmpty) throw const AideaApiException(401, '登录失败');
-    // A dismissed login must never replace the previous keychain entry.
-    if (beginCommit != null && !beginCommit()) return;
-    await _store.write(sessionKey, result.token);
-    if (epoch != _epoch) return;
-    _token = result.token;
-    user = null;
-    quota = null;
-    error = null;
+    final epoch = _advanceEpoch();
     notifyListeners();
-    await refresh();
+    try {
+      final result = await request;
+      if (epoch != _epoch) return;
+      if (result.token.isEmpty) throw const AideaApiException(401, '登录失败');
+      // A dismissed login must never replace the previous keychain entry.
+      if (beginCommit != null && !beginCommit()) return;
+      await _store.write(sessionKey, result.token);
+      if (epoch != _epoch) return;
+      _installCredential(result.token, epoch);
+      notifyListeners();
+      await refresh();
+    } finally {
+      // A failed or dismissed switch leaves the existing token in place.
+      // Verify it afresh after the attempt, under the still-current epoch.
+      if (epoch == _epoch && _credentialEpoch != epoch && signedIn) {
+        _credentialEpoch = epoch;
+        unawaited(_refresh(waitForQuota: false));
+      }
+    }
   }
 
   Future<void> logout() async {
-    _epoch++;
-    _token = null;
-    user = null;
-    quota = null;
-    error = null;
+    _installCredential(null, _advanceEpoch());
     if (_store case final MacSecretStore store) store.clear();
     final deletion = _store.delete(sessionKey);
     notifyListeners();
@@ -180,8 +267,7 @@ class AccountController extends ChangeNotifier {
   }) => api.notifications(startId: startId, perPage: perPage);
   @override
   void dispose() {
-    _epoch++;
-    _token = null;
+    _installCredential(null, _advanceEpoch());
     super.dispose();
   }
 }
