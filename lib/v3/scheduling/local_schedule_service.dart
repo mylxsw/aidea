@@ -207,6 +207,7 @@ final class LocalScheduleService extends ChangeNotifier {
         await _recover(authority);
         final plans =
             _plans(_store.data, authority)
+                .where((row) => !_runs(row).values.any(_awaitsReceipt))
                 .map(LocalSchedulePlan._read)
                 .where(
                   (plan) =>
@@ -310,16 +311,21 @@ final class LocalScheduleService extends ChangeNotifier {
     } catch (error) {
       // The executor may already have submitted before it lost its reply.
       result =
-          await _receipt(invocation) ??
-          (error is ScheduleException && error.code == ScheduleError.superseded
-              ? const ScheduleResult.failed(
-                  ScheduleRunFailure.authorizationChanged,
-                )
-              : const ScheduleResult.interrupted());
+          error is ScheduleException && error.code == ScheduleError.superseded
+          ? const ScheduleResult._reconciling(
+              ScheduleRunFailure.authorizationChanged,
+            )
+          : await _receipt(invocation);
     } finally {
       _active = null;
     }
-    await _finish(plan, run, result, notifyAuthority: authority);
+    if (!_isCurrent(authority) &&
+        result.state != ScheduleRunState.reconciling) {
+      result = const ScheduleResult._reconciling(
+        ScheduleRunFailure.authorizationChanged,
+      );
+    }
+    await _finish(plan, run, result, authority: authority, announce: true);
   }
 
   Future<void> _recover(ScheduleAuthority authority) async {
@@ -327,29 +333,34 @@ final class LocalScheduleService extends ChangeNotifier {
     for (final row in entries) {
       final plan = LocalSchedulePlan._read(row);
       for (final receipt in _runs(row).values) {
+        if (!_awaitsReceipt(receipt)) continue;
         final run = ScheduleRun._read(plan.id, receipt);
-        if (run.state != ScheduleRunState.running) continue;
         if (!_isCurrent(authority)) return;
         final invocation = _active = _invocation(plan, run, authority);
-        final ScheduleResult? result;
+        final ScheduleResult result;
         try {
           result = await _receipt(invocation);
         } finally {
           _active = null;
         }
         if (!_isCurrent(authority)) return;
-        await _finish(plan, run, result ?? const ScheduleResult.interrupted());
+        if (run.state == ScheduleRunState.reconciling &&
+            result.state == ScheduleRunState.reconciling) {
+          continue;
+        }
+        await _finish(plan, run, result, authority: authority);
       }
     }
   }
 
-  Future<ScheduleResult?> _receipt(ScheduleInvocation invocation) async {
+  Future<ScheduleResult> _receipt(ScheduleInvocation invocation) async {
     try {
       invocation.requireAuthority();
-      return await _host.recover(invocation);
+      final result = await _host.recover(invocation);
+      invocation.requireAuthority();
+      return result ?? const ScheduleResult.interrupted();
     } catch (_) {
-      // Unavailable evidence is never permission to resubmit.
-      return null;
+      return const ScheduleResult._reconciling();
     }
   }
 
@@ -357,38 +368,50 @@ final class LocalScheduleService extends ChangeNotifier {
     LocalSchedulePlan plan,
     ScheduleRun run,
     ScheduleResult result, {
-    ScheduleAuthority? notifyAuthority,
+    required ScheduleAuthority authority,
+    bool announce = false,
   }) async {
     ScheduleRun? completed;
-    await _store.update((data) {
-      final stored = data[plan.id] as Json?;
-      if (stored == null) return;
-      final occurrences = _runs(stored);
-      final previous = occurrences[run.requestId];
-      if (previous == null ||
-          previous['state'] != ScheduleRunState.running.name) {
-        return;
-      }
-      final receipt = occurrences[run.requestId] = Json.of(previous);
-      receipt['state'] = result.state.name;
-      receipt['turnId'] = result.turnId;
-      receipt['failure'] = result.failure?.name;
-      receipt['endedAt'] = _now().microsecondsSinceEpoch;
-      final row = _copyPlan(data, plan.id)..['runs'] = occurrences;
-      final revoked = result.failure == ScheduleRunFailure.authorizationChanged;
-      if ((revoked || result.state == ScheduleRunState.interrupted) &&
-          row['enabled'] == true) {
-        row['enabled'] = false;
-        row['nextAt'] = null;
-        row['revision'] = (row['revision'] as int) + 1;
-        if (revoked) row['readiness'] = ScheduleReadiness.unauthorized.name;
-      }
-      if (result.state == ScheduleRunState.completed) {
-        completed = ScheduleRun._read(plan.id, receipt);
-      }
-    });
-    if (notifyAuthority != null &&
-        _isCurrent(notifyAuthority) &&
+    await _store.update(
+      (data) {
+        final stored = data[plan.id] as Json?;
+        if (stored == null) return;
+        final occurrences = _runs(stored);
+        final previous = occurrences[run.requestId];
+        if (previous == null ||
+            previous['state'] != run.state.name ||
+            !_awaitsReceipt(previous)) {
+          return;
+        }
+        final receipt = occurrences[run.requestId] = Json.of(previous);
+        receipt['state'] = result.state.name;
+        receipt['turnId'] = result.turnId;
+        receipt['failure'] = result.failure?.name;
+        final pending = result.state == ScheduleRunState.reconciling;
+        receipt['endedAt'] = pending ? null : _now().microsecondsSinceEpoch;
+        if (result.state == ScheduleRunState.interrupted) {
+          receipt['receiptChecked'] = true;
+        }
+        final row = _copyPlan(data, plan.id)..['runs'] = occurrences;
+        final revoked =
+            result.failure == ScheduleRunFailure.authorizationChanged;
+        if ((revoked || result.state == ScheduleRunState.interrupted) &&
+            row['enabled'] == true) {
+          row['enabled'] = false;
+          row['nextAt'] = null;
+          row['revision'] = (row['revision'] as int) + 1;
+          if (revoked) row['readiness'] = ScheduleReadiness.unauthorized.name;
+        }
+        if (result.state == ScheduleRunState.completed) {
+          completed = ScheduleRun._read(plan.id, receipt);
+        }
+      },
+      canCommit: () =>
+          (announce && result.state == ScheduleRunState.reconciling) ||
+          _isCurrent(authority),
+    );
+    if (announce &&
+        _isCurrent(authority) &&
         completed != null &&
         !_completed.isClosed) {
       _completed.add(completed!);
@@ -397,6 +420,15 @@ final class LocalScheduleService extends ChangeNotifier {
 
   Map<String, Json> _runs(Json row) =>
       Map<String, Json>.from(row['runs'] as Map? ?? const <String, Json>{});
+
+  // Earlier ledgers used interrupted for both a confirmed absence and a read
+  // failure. Recheck those receipts without re-enabling their paused plans.
+  bool _awaitsReceipt(Json receipt) =>
+      receipt['state'] == ScheduleRunState.running.name ||
+      receipt['state'] == ScheduleRunState.reconciling.name ||
+      (receipt['state'] == ScheduleRunState.interrupted.name &&
+          receipt['failure'] == ScheduleRunFailure.outcomeUnknown.name &&
+          receipt['receiptChecked'] != true);
 
   ScheduleInvocation _invocation(
     LocalSchedulePlan plan,
