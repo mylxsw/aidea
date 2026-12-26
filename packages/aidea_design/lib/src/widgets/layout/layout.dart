@@ -610,12 +610,14 @@ class AideaAppShellState extends State<AideaAppShell> {
     _activePanel = next;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || _activePanel != next) return;
+      // A resize can switch panels underneath an active dialog or popover.
+      final canFocus = ModalRoute.isCurrentOf(context) != false;
       if (next != null) {
-        next.requestFocus();
+        if (canFocus) next.requestFocus();
       } else {
         final previous = _previousFocus;
         _previousFocus = null;
-        if (previous != null && previous.parent != null && previous.canRequestFocus) {
+        if (canFocus && previous != null && previous.parent != null && previous.canRequestFocus) {
           previous.requestFocus();
         }
       }

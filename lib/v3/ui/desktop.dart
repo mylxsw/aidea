@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter/services.dart';
 import 'package:aidea_design/aidea_design.dart';
+import 'package:aidea_design/src/foundation/action.dart' show AideaAction;
 import 'package:flutter_agent_harness/harness.dart' show ThinkingLevel;
 import 'package:path/path.dart' as p;
 import '../account/controller.dart';
@@ -151,6 +152,7 @@ class _DesktopState extends State<Desktop> {
   final composerKey = GlobalKey();
   final historySearchAnchor = GlobalKey();
   bool historySearchOpen = false;
+  String historySearchQuery = '';
   final tasksKey = GlobalKey(),
       moreKey = GlobalKey(),
       workspaceKey = GlobalKey();
@@ -499,6 +501,7 @@ class _DesktopState extends State<Desktop> {
   @override
   void initState() {
     super.initState();
+    HardwareKeyboard.instance.addHandler(handleHistoryShortcut);
     completions = agent.completedTurns.listen((receipt) {
       final (source, runId) = receipt;
       if (mounted &&
@@ -522,6 +525,7 @@ class _DesktopState extends State<Desktop> {
 
   @override
   void dispose() {
+    HardwareKeyboard.instance.removeHandler(handleHistoryShortcut);
     settings.removeListener(syncWorkspace);
     app.showSession(null);
     input.dispose();
@@ -961,28 +965,50 @@ class _DesktopState extends State<Desktop> {
     await select(id, reveal: true);
   }
 
+  bool handleHistoryShortcut(KeyEvent event) {
+    if (historySearchOpen ||
+        ModalRoute.isCurrentOf(context) != true ||
+        event is! KeyDownEvent ||
+        event.logicalKey != LogicalKeyboardKey.keyK) {
+      return false;
+    }
+    final windows = Theme.of(context).platform == TargetPlatform.windows;
+    final shortcut = SingleActivator(
+      LogicalKeyboardKey.keyK,
+      control: windows,
+      meta: !windows,
+    );
+    if (!shortcut.accepts(event, HardwareKeyboard.instance)) return false;
+    unawaited(openHistorySearch(keyboard: true));
+    return true;
+  }
+
   Future<void> openHistorySearch({bool keyboard = false}) async {
     if (historySearchOpen) return;
     historySearchOpen = true;
     String? id;
+    final previousFocus = FocusManager.instance.primaryFocus;
     final shellState = shell.currentState;
     final phone = context.aidea.touch && MediaQuery.sizeOf(context).width < 640;
     final wasOpen = shellState?.sidebarOpen == true;
+    Widget content(BuildContext _) => _HistorySearch(
+      agent,
+      sheet: phone,
+      autofocus: keyboard || !phone,
+      initialQuery: historySearchQuery,
+      onQueryChanged: (value) => historySearchQuery = value,
+    );
     try {
       if (phone) {
         shellState?.closeDrawer();
         FocusScope.of(context).unfocus();
-        id = await showAideaSheetBuilder<String>(
-          hudContext,
-          (_) => _HistorySearch(agent, sheet: true, autofocus: false),
-        );
+        id = await showAideaSheetBuilder<String>(hudContext, content);
       } else {
         if (!wasOpen) {
           shellState?.showSidebar(true);
           // Let the drawer claim focus before the search route takes it.
           await WidgetsBinding.instance.endOfFrame;
         }
-        // A collapsed wide sidebar mounts its anchor as it slides in.
         while (mounted &&
             shellState?.sidebarOpen == true &&
             historySearchAnchor.currentContext == null) {
@@ -996,16 +1022,24 @@ class _DesktopState extends State<Desktop> {
           alignRight: false,
           padding: EdgeInsets.zero,
           scrollable: false,
-          builder: (_) => _HistorySearch(
-            agent,
-            sheet: false,
-            autofocus: keyboard || !anchor.aidea.touch,
-          ),
+          reanchor: historySearchAnchor,
+          builder: content,
         );
       }
     } finally {
       historySearchOpen = false;
       if (mounted && !phone && !wasOpen) shellState?.showSidebar(false);
+      if (id == null && !phone && mounted && previousFocus != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted &&
+              !historySearchOpen &&
+              ModalRoute.isCurrentOf(context) == true &&
+              previousFocus.context != null &&
+              previousFocus.canRequestFocus) {
+            previousFocus.requestFocus();
+          }
+        });
+      }
     }
     if (mounted && id != null) {
       shellState?.closeDrawer();
@@ -1028,26 +1062,12 @@ class _DesktopState extends State<Desktop> {
         .length;
     final taskCount = pending;
     final now = DateTime.now();
-    final today = DateTime.utc(now.year, now.month, now.day);
-    String group(SessionInfo s) {
-      if (s.pinned) return '置顶';
-      final date = s.createdAt;
-      if (date == null) return '更早';
-      final days = today
-          .difference(DateTime.utc(date.year, date.month, date.day))
-          .inDays;
-      return switch (days) {
-        <= 0 => '今天',
-        1 => '昨天',
-        <= 7 => '前 7 天',
-        _ => '更早',
-      };
-    }
-
     final groups = <String, List<SessionInfo>>{};
     for (final s in rows) {
-      (groups[group(s)] ??= []).add(s);
+      final label = s.pinned ? '置顶' : _conversationDay(s.createdAt, now);
+      (groups[label] ??= []).add(s);
     }
+
     // A phone drawer closes from its scrim, and "新对话" is listed below.
     final phone =
         app.capabilities.mobile &&
@@ -1098,18 +1118,15 @@ class _DesktopState extends State<Desktop> {
           ),
           Padding(
             padding: const EdgeInsets.fromLTRB(4, 0, 4, 6),
-            child: Semantics(
+            child: TextFieldTapRegion(
               key: historySearchAnchor,
-              button: true,
-              label: '搜索对话',
-              excludeSemantics: true,
-              onTap: openHistorySearch,
-              child: GestureDetector(
-                onTap: openHistorySearch,
-                child: MouseRegion(
-                  cursor: SystemMouseCursors.click,
-                  child: AbsorbPointer(
-                    child: ExcludeFocus(
+              child: AideaAction(
+                label: '搜索对话',
+                scale: false,
+                onPressed: openHistorySearch,
+                child: AbsorbPointer(
+                  child: ExcludeFocus(
+                    child: ExcludeSemantics(
                       child: AideaTextField(
                         leading: const Icon(LucideIcons.search),
                         translucent: true,
@@ -1279,12 +1296,6 @@ class _DesktopState extends State<Desktop> {
       return CallbackShortcuts(
         bindings: {
           const SingleActivator(LogicalKeyboardKey.keyN, meta: true): start,
-          SingleActivator(
-            LogicalKeyboardKey.keyK,
-            control: Theme.of(context).platform == TargetPlatform.windows,
-            meta: Theme.of(context).platform != TargetPlatform.windows,
-          ): () =>
-              openHistorySearch(keyboard: true),
           if (!allTasks && desktopPlatform)
             const SingleActivator(LogicalKeyboardKey.keyO, meta: true):
                 directory,

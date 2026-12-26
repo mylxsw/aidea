@@ -7,35 +7,49 @@ class _HistorySearch extends StatefulWidget {
     this.agent, {
     required this.sheet,
     required this.autofocus,
+    required this.initialQuery,
+    required this.onQueryChanged,
   });
 
   final AgentService agent;
   final bool sheet, autofocus;
+  final String initialQuery;
+  final ValueChanged<String> onQueryChanged;
 
   @override
   State<_HistorySearch> createState() => _HistorySearchState();
 }
 
 class _HistorySearchState extends State<_HistorySearch> {
-  final controller = TextEditingController();
+  late final TextEditingController controller;
   final focus = FocusNode();
   final scroll = ScrollController();
   final selectedRow = GlobalKey();
-  String filter = '全部', query = '';
+  String filter = '全部';
+  RegExp? query;
   bool loading = true;
   int selected = 0;
   List<_HistoryHit> results = [];
   final summaries =
-      <String, ({List<String> messages, bool task, bool artifact})>{};
+      <String, ({List<String> messages, List<String> tasks, bool artifact})>{};
 
   @override
   void initState() {
     super.initState();
+    controller = TextEditingController.fromValue(
+      TextEditingValue(
+        text: widget.initialQuery,
+        selection: TextSelection.collapsed(offset: widget.initialQuery.length),
+      ),
+    );
+    setQuery(widget.initialQuery);
     updateResults();
     unawaited(load());
     if (widget.autofocus) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) focus.requestFocus();
+        if (mounted && ModalRoute.isCurrentOf(context) == true) {
+          focus.requestFocus();
+        }
       });
     }
   }
@@ -63,7 +77,11 @@ class _HistorySearchState extends State<_HistorySearch> {
                 ' ',
               ),
           ],
-          task: s.plan != null || events.isNotEmpty,
+          tasks: [
+            if (s.plan case final plan?) taskIntentSummary(plan.request),
+            for (final run in _runs(events))
+              if (run.prompt.trim().isNotEmpty) taskIntentSummary(run.prompt),
+          ],
           artifact: events.any(
             (e) =>
                 e['type'] == 'toolFinished' &&
@@ -90,31 +108,11 @@ class _HistorySearchState extends State<_HistorySearch> {
     }
   }
 
-  InlineSpan highlight(BuildContext context, String text, String query) {
-    if (query.isEmpty) return TextSpan(text: text);
-    final lower = text.toLowerCase();
-    final spans = <InlineSpan>[];
-    var start = 0;
-    while (start < text.length) {
-      final hit = lower.indexOf(query, start);
-      if (hit < 0) {
-        spans.add(TextSpan(text: text.substring(start)));
-        break;
-      }
-      if (hit > start) spans.add(TextSpan(text: text.substring(start, hit)));
-      spans.add(
-        TextSpan(
-          text: text.substring(hit, hit + query.length),
-          style: TextStyle(
-            color: context.colors.accentInk,
-            backgroundColor: context.colors.accentTint,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-      );
-      start = hit + query.length;
-    }
-    return TextSpan(children: spans);
+  void setQuery(String value) {
+    final text = value.trim();
+    query = text.isEmpty
+        ? null
+        : RegExp(RegExp.escape(text), caseSensitive: false, unicode: true);
   }
 
   void updateResults() {
@@ -126,29 +124,33 @@ class _HistorySearchState extends State<_HistorySearch> {
 
   _HistoryHit? match(SessionInfo info) {
     final summary = summaries[info.id];
+    final tasks = summary?.tasks ?? [];
     if (filter == '置顶' && !info.pinned ||
-        filter == '任务' && summary?.task != true ||
+        filter == '任务' && tasks.isEmpty ||
         filter == '成果物' && summary?.artifact != true) {
       return null;
     }
-    final message = query.isEmpty
-        ? null
-        : summary?.messages
-              .where((m) => m.toLowerCase().contains(query))
-              .firstOrNull;
-    if (query.isNotEmpty &&
-        !info.title.toLowerCase().contains(query) &&
-        message == null) {
-      return null;
+    String? snippet;
+    if (query case final pattern?) {
+      for (final message in summary?.messages ?? <String>[]) {
+        if (pattern.firstMatch(message) case final hit?) {
+          snippet = _historySnippet(message, hit);
+          break;
+        }
+      }
+      if (snippet == null) {
+        final task = tasks.where(pattern.hasMatch).firstOrNull;
+        if (task != null) snippet = '任务 · $task';
+      }
+      if (snippet == null && !pattern.hasMatch(info.title)) return null;
     }
-    final raw = message ?? summary?.messages.lastOrNull ?? '';
-    final hit = raw.toLowerCase().indexOf(query);
-    final start = math.max(0, hit - 16);
-    final end = math.min(raw.length, math.max(start + 60, hit + query.length));
     return (
       info: info,
       snippet:
-          '${start > 0 ? '…' : ''}${raw.substring(start, end)}${end < raw.length ? '…' : ''}',
+          snippet ??
+          (tasks.isNotEmpty
+              ? '任务 · ${tasks.first}'
+              : _historySnippet(summary?.messages.firstOrNull ?? '')),
     );
   }
 
@@ -211,12 +213,13 @@ class _HistorySearchState extends State<_HistorySearch> {
       controller: controller,
       focusNode: focus,
       translucent: true,
-      clearable: true,
+      clearable: context.aidea.touch,
       leading: const Icon(LucideIcons.search),
       trailing: context.aidea.touch ? null : const AideaKeycap('esc'),
       placeholder: '搜索对话、任务和成果物',
       onChanged: (value) => setState(() {
-        query = value.trim().toLowerCase();
+        widget.onQueryChanged(value);
+        setQuery(value);
         resetResults();
       }),
     );
@@ -226,7 +229,14 @@ class _HistorySearchState extends State<_HistorySearch> {
         title: '搜索',
         fullScreen: true,
         header: field,
-        child: content,
+        child: LayoutBuilder(
+          builder: (_, constraints) => constraints.hasBoundedHeight
+              ? content
+              : ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 380),
+                  child: content,
+                ),
+        ),
       );
     }
     return Focus(
@@ -248,64 +258,52 @@ class _HistorySearchState extends State<_HistorySearch> {
 
   Widget resultList(BuildContext context) {
     final value = controller.text;
+    final now = DateTime.now();
     final resultItems = [
-      if (loading || results.isNotEmpty || widget.sheet)
+      if (loading || results.isNotEmpty)
         Padding(
           padding: const EdgeInsets.fromLTRB(10, 6, 10, 4),
           child: Text(
             loading
                 ? '正在搜索…'
-                : query.isEmpty
+                : query == null
                 ? '最近'
                 : '${results.length} 个对话',
             style: context.type.caption.copyWith(
               fontSize: 11,
+              fontWeight: FontWeight.w600,
               color: context.colors.labelTertiary,
             ),
           ),
         ),
       if (!loading && results.isEmpty)
         Padding(
-          padding: const EdgeInsets.all(32),
+          padding: const EdgeInsets.symmetric(vertical: 44, horizontal: 20),
           child: Column(
-            spacing: 12,
+            spacing: 8,
             children: [
-              Icon(LucideIcons.search, color: context.colors.labelTertiary),
+              Icon(
+                LucideIcons.search,
+                size: 36,
+                color: context.colors.labelTertiary,
+              ),
               Text('没有找到“${value.trim()}”', style: context.type.caption),
             ],
           ),
         ),
       for (final (index, r) in results.indexed)
-        AideaButtonListItem(
-          r.info.title,
+        AideaSearchResult(
+          title: r.info.title,
           key: !widget.sheet && index == selected ? selectedRow : null,
-          selected: !widget.sheet && index == selected,
+          selected: index == selected,
           subtitle: r.snippet.isEmpty ? null : r.snippet,
-          titleSpan: highlight(context, r.info.title, query),
-          subtitleSpan: highlight(context, r.snippet, query),
-          trailing: r.info.createdAt == null
-              ? null
-              : Text(
-                  DateFormat(
-                    r.info.createdAt!.year == DateTime.now().year &&
-                            r.info.createdAt!.month == DateTime.now().month &&
-                            r.info.createdAt!.day == DateTime.now().day
-                        ? 'HH:mm'
-                        : 'M/d',
-                  ).format(r.info.createdAt!),
-                  style: context.type.caption.copyWith(
-                    fontSize: 11,
-                    color: context.colors.labelTertiary,
-                  ),
-                ),
-          leading: Icon(
-            summaries[r.info.id]?.artifact == true
-                ? LucideIcons.fileText
-                : summaries[r.info.id]?.task == true
-                ? LucideIcons.listChecks
-                : LucideIcons.sparkles,
-            color: context.colors.labelSecondary,
-          ),
+          match: query,
+          when: _historyTime(r.info.createdAt, now),
+          icon: summaries[r.info.id]?.tasks.isNotEmpty == true
+              ? LucideIcons.listChecks
+              : summaries[r.info.id]?.artifact == true
+              ? LucideIcons.fileText
+              : LucideIcons.sparkles,
           onPressed: () => open(r),
         ),
     ];
@@ -363,4 +361,43 @@ class _HistorySearchState extends State<_HistorySearch> {
       ],
     );
   }
+}
+
+String _historySnippet(String text, [Match? hit]) {
+  final graphemes = text.characters;
+  if (hit == null) {
+    return '${graphemes.take(40)}${graphemes.length > 40 ? '…' : ''}';
+  }
+
+  // Translate match offsets to whole graphemes before taking context. A match
+  // can itself lie inside a joined emoji or a base letter with combining marks.
+  final edges = [0];
+  for (final character in graphemes) {
+    edges.add(edges.last + character.length);
+  }
+  final first = edges.indexWhere((edge) => edge > hit.start) - 1;
+  final after = edges.indexWhere((edge) => edge >= hit.end);
+  final start = math.max(0, first - 16);
+  final end = math.min(edges.length - 1, after + 22);
+  return '${start > 0 ? '…' : ''}${text.substring(edges[start], edges[end])}${end < edges.length - 1 ? '…' : ''}';
+}
+
+String _conversationDay(DateTime? date, DateTime now) {
+  if (date == null) return '更早';
+  final days = DateTime.utc(
+    now.year,
+    now.month,
+    now.day,
+  ).difference(DateTime.utc(date.year, date.month, date.day)).inDays;
+  return switch (days) {
+    <= 0 => '今天',
+    1 => '昨天',
+    <= 7 => '前 7 天',
+    _ => '更早',
+  };
+}
+
+String _historyTime(DateTime? date, DateTime now) {
+  final day = _conversationDay(date, now);
+  return day == '今天' && date != null ? DateFormat('HH:mm').format(date) : day;
 }

@@ -1,4 +1,5 @@
 import 'package:aidea_design/aidea_design.dart';
+import 'package:aidea_design/src/foundation/action.dart' show AideaAction;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -16,7 +17,7 @@ Finder get _editor =>
     find.descendant(of: _popover, matching: find.byType(EditableText));
 Finder _result(String title) => find.descendant(
   of: _popover,
-  matching: find.widgetWithText(AideaButtonListItem, title),
+  matching: find.widgetWithText(AideaSearchResult, title),
 );
 
 Future<void> _openWithKey(WidgetTester t, TargetPlatform platform) async {
@@ -64,17 +65,30 @@ void main() {
           findsOneWidget,
           reason:
               'Search results for ${t.widget<EditableText>(_editor).controller.text}; '
-              'titles: ${t.widgetList<AideaButtonListItem>(find.descendant(of: _popover, matching: find.byType(AideaButtonListItem))).map((row) => row.title)}',
+              'titles: ${t.widgetList<AideaSearchResult>(find.descendant(of: _popover, matching: find.byType(AideaSearchResult))).map((row) => row.title)}',
         );
         expect(
-          t.widget<AideaButtonListItem>(_result('京都计划 22')).selected,
+          t.widget<AideaSearchResult>(_result('京都计划 22')).selected,
           isTrue,
         );
+        t.testTextInput.updateEditingValue(
+          const TextEditingValue(
+            text: '京都',
+            selection: TextSelection.collapsed(offset: 2),
+            composing: TextRange(start: 0, end: 2),
+          ),
+        );
+        await t.pump();
+        await t.sendKeyEvent(LogicalKeyboardKey.enter);
+        await t.pumpAndSettle();
+        expect(_popover, findsOneWidget);
+        expect(f.app.agent.selected, previous);
+        await t.enterText(_editor, '京都');
         await t.sendKeyEvent(LogicalKeyboardKey.arrowUp);
         await t.pumpAndSettle();
         expect(_result('京都计划 01').hitTestable(), findsOneWidget);
         expect(
-          t.widget<AideaButtonListItem>(_result('京都计划 01')).selected,
+          t.widget<AideaSearchResult>(_result('京都计划 01')).selected,
           isTrue,
         );
         await t.sendKeyEvent(LogicalKeyboardKey.arrowDown);
@@ -93,7 +107,7 @@ void main() {
         await t.sendKeyEvent(LogicalKeyboardKey.arrowDown);
         await t.pumpAndSettle();
         expect(
-          t.widget<AideaButtonListItem>(_result('京都计划 21')).selected,
+          t.widget<AideaSearchResult>(_result('京都计划 21')).selected,
           isTrue,
         );
         await io(t, () => t.sendKeyEvent(LogicalKeyboardKey.enter));
@@ -104,6 +118,121 @@ void main() {
       variant: TargetPlatformVariant.only(platform),
     );
   }
+
+  for (final platform in [TargetPlatform.macOS, TargetPlatform.windows]) {
+    testWidgets(
+      'HS-02 global shortcut at startup, after blank click and after result navigation on $platform',
+      (t) async {
+        final f = Fixture(disposeTimeout: const Duration(seconds: 8));
+        late String matchId;
+        await io(t, () async {
+          await ui.start(f, signedIn: false);
+          matchId = await f.app.agent.create('旧对话');
+          await f.app.agent.create('当前对话');
+        });
+        await ui.mount(t, f);
+        Future<void> close() async {
+          await t.sendKeyEvent(LogicalKeyboardKey.escape);
+          await t.pumpAndSettle();
+          expect(_popover, findsNothing);
+        }
+
+        await _openWithKey(t, platform);
+        expect(_editor, findsOneWidget);
+        await close();
+        await t.tapAt(const Offset(710, 200));
+        await _openWithKey(t, platform);
+        expect(_editor, findsOneWidget);
+        await close();
+        final sidebarRow = find.descendant(
+          of: find.byType(AideaSidebar),
+          matching: find.text('旧对话'),
+        );
+        await io(t, () => t.tap(sidebarRow));
+        await ui.flush(t, () => f.app.agent.selected == matchId);
+        await _openWithKey(t, platform);
+        expect(_editor, findsOneWidget);
+        await t.enterText(_editor, '当前');
+        await io(t, () => t.tap(_result('当前对话')));
+        await ui.flush(t, () => f.app.agent.selected != matchId);
+        await _openWithKey(t, platform);
+        expect(t.widget<EditableText>(_editor).controller.text, '当前');
+        await close();
+        await t.pumpWidget(const SizedBox());
+      },
+      variant: TargetPlatformVariant.only(platform),
+    );
+  }
+
+  testWidgets(
+    'HS-02 pointer dismissal restores composer and Tab can activate the sidebar search',
+    (t) async {
+      final f = Fixture();
+      await io(t, () => ui.start(f, signedIn: false));
+      await ui.mount(t, f);
+      final editor = find
+          .descendant(
+            of: find.byType(AideaComposer),
+            matching: find.byType(EditableText),
+          )
+          .first;
+      await t.tap(editor);
+      await t.pumpAndSettle();
+      final previous = t.widget<EditableText>(editor).focusNode;
+      expect(previous.hasPrimaryFocus, isTrue);
+      for (final escape in [true, false]) {
+        await t.tap(_trigger);
+        await t.pumpAndSettle();
+        expect(_editor, findsOneWidget);
+        if (escape) {
+          await t.sendKeyEvent(LogicalKeyboardKey.escape);
+        } else {
+          await t.tapAt(const Offset(700, 200));
+        }
+        await t.pumpAndSettle();
+        expect(_popover, findsNothing);
+        expect(previous.hasPrimaryFocus, isTrue);
+      }
+
+      bool focusedTrigger() =>
+          FocusManager.instance.primaryFocus?.context
+              ?.findAncestorWidgetOfExactType<AideaAction>()
+              ?.label ==
+          '搜索对话';
+      for (var i = 0; i < 25 && !focusedTrigger(); i++) {
+        await t.sendKeyEvent(LogicalKeyboardKey.tab);
+        await t.pumpAndSettle();
+      }
+      expect(focusedTrigger(), isTrue);
+      await t.sendKeyEvent(LogicalKeyboardKey.enter);
+      await t.pumpAndSettle();
+      expect(_editor, findsOneWidget);
+      await t.pumpWidget(const SizedBox());
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+
+  testWidgets(
+    'HS-01 resizing a narrow desktop keeps the query and editor focused',
+    (t) async {
+      final f = Fixture();
+      await io(t, () => ui.start(f, signedIn: false));
+      await ui.mount(t, f, size: const Size(810, 730));
+      await _openWithKey(t, TargetPlatform.macOS);
+      await t.enterText(_editor, '保留查询');
+      await t.binding.setSurfaceSize(const Size(1240, 820));
+      await t.pumpAndSettle();
+      final field = t.widget<EditableText>(_editor);
+      expect(field.controller.text, '保留查询');
+      expect(field.focusNode.hasFocus, isTrue);
+      expect(t.takeException(), isNull);
+      await t.sendKeyEvent(LogicalKeyboardKey.escape);
+      await t.pumpAndSettle();
+      expect(_popover, findsNothing);
+      await t.pumpWidget(const SizedBox());
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
 
   testWidgets(
     'HS-01 sidebar opens filtered search with highlights and empty results',
@@ -122,13 +251,15 @@ void main() {
       expect(_editor, findsOneWidget);
       await t.enterText(_editor, '京都');
       await ui.flush(t, () => find.text('2 个对话').evaluate().isNotEmpty);
-      final hit = t.widget<AideaButtonListItem>(_result('京都散步'));
-      expect(
-        (hit.titleSpan! as TextSpan).children!.whereType<TextSpan>().any(
-          (span) => span.text == '京都' && span.style?.backgroundColor != null,
-        ),
-        isTrue,
+      final hit = t.widget<AideaSearchResult>(_result('京都散步'));
+      expect(hit.match?.allMatches(hit.title).single.group(0), '京都');
+      expect(find.text('esc'), findsOneWidget);
+      final title = find.descendant(
+        of: _result('京都散步'),
+        matching: find.text('京都散步'),
       );
+      expect(t.widget<Text>(title).style?.fontWeight, FontWeight.w600);
+      expect(t.widget<Text>(title).style?.color, t.element(title).colors.label);
       for (final label in ['全部', '任务', '成果物', '置顶']) {
         expect(find.widgetWithText(AideaChip, label), findsOneWidget);
       }
@@ -168,8 +299,17 @@ void main() {
         await t.pump();
       });
       await ui.flush(t, () => _editor.evaluate().isNotEmpty);
-      expect(t.testTextInput.isVisible, isFalse);
+      expect(t.widget<EditableText>(_editor).focusNode.hasFocus, isTrue);
       await t.enterText(_editor, '京都');
+      t.view.physicalSize = const Size(1180, 820);
+      await t.pumpAndSettle();
+      expect(t.widget<EditableText>(_editor).controller.text, '京都');
+      expect(t.widget<EditableText>(_editor).focusNode.hasFocus, isTrue);
+      expect(t.takeException(), isNull);
+      // Returning to portrait keeps the same route and enables the drawer
+      // dismissal assertion below.
+      t.view.physicalSize = const Size(820, 1180);
+      await t.pumpAndSettle();
       final result = _result('京都旅行');
       await ui.flush(t, () => result.evaluate().isNotEmpty);
       await io(t, () async {

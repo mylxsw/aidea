@@ -148,18 +148,15 @@ void main() {
       );
       await t.enterText(search, 'Second');
       await ui.flush(t, () => find.text('Second task').evaluate().isNotEmpty);
-      final result = t.widget<AideaButtonListItem>(
+      final result = t.widget<AideaSearchResult>(
         find.descendant(
           of: find.byType(AideaPopover),
-          matching: find.widgetWithText(AideaButtonListItem, 'Earlier'),
+          matching: find.widgetWithText(AideaSearchResult, 'Earlier'),
         ),
       );
       expect(
-        (result.subtitleSpan! as TextSpan).children!.whereType<TextSpan>().any(
-          (span) =>
-              span.text == 'Second' && span.style?.backgroundColor != null,
-        ),
-        isTrue,
+        result.match?.allMatches(result.subtitle!).single.group(0),
+        'Second',
       );
       expect(f.app.agent.loaded(old), isNull);
       await t.sendKeyEvent(LogicalKeyboardKey.escape);
