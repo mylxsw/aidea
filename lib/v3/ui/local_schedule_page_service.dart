@@ -12,6 +12,7 @@ class LocalSchedulePageService implements SchedulePageService {
 
   final scheduling.LocalScheduleService service;
   final Iterable<ModelDescriptor> Function() models;
+  bool get hasListAuthority => service.hasListAuthority;
 
   @override
   Listenable get changes => service;
