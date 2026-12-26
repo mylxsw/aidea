@@ -16,13 +16,28 @@ final class ScheduleConversationHost extends ChangeNotifier
   final AgentService agent;
   final SessionStore _sessions;
   int modelCalls = 0;
+  String? committedTurnId;
+  bool loseExecutionReply = false;
+  bool receiptReadable = true;
+  bool workspaceAuthorized = true;
+  final recoveredRequests = <String>[];
+  ScheduleAuthority? _authority = (
+    ownerId: 'fixture-owner',
+    deviceId: 'fixture-desktop',
+    epoch: 1,
+  );
 
   @override
-  ScheduleAuthority get authority =>
-      (ownerId: 'fixture-owner', deviceId: 'fixture-desktop', epoch: 1);
+  ScheduleAuthority? get authority => _authority;
+
+  void changeAuthority(ScheduleAuthority? value) {
+    _authority = value;
+    notifyListeners();
+  }
 
   @override
   Future<ScheduleTarget?> resolveTarget(String conversationId) async {
+    if (!workspaceAuthorized) return null;
     final session = agent.sessions
         .where((info) => info.id == conversationId)
         .firstOrNull;
@@ -94,6 +109,12 @@ final class ScheduleConversationHost extends ChangeNotifier
         client: _FixtureModel(() => modelCalls++),
         cancel: invocation.cancellation,
       );
+      if (turn.status == 'completed') committedTurnId = turn.turnId;
+      if (loseExecutionReply) {
+        throw StateError(
+          'Fixture lost the execution reply after journal commit',
+        );
+      }
       return turn.status == 'completed'
           ? ScheduleResult.completed(turn.turnId)
           : const ScheduleResult.failed(ScheduleRunFailure.rejected);
@@ -105,6 +126,15 @@ final class ScheduleConversationHost extends ChangeNotifier
   @override
   Future<ScheduleResult?> recover(ScheduleInvocation invocation) async {
     invocation.requireAuthority();
+    if (!workspaceAuthorized) {
+      throw const ScheduleException(ScheduleError.targetUnavailable);
+    }
+    recoveredRequests.add(invocation.run.requestId);
+    if (!receiptReadable) {
+      throw const FileSystemException(
+        'Fixture journal is temporarily unreadable',
+      );
+    }
     final history = Transcript.fold(
       await _journal(invocation.plan.draft.conversationId).history(),
     );

@@ -421,8 +421,8 @@ void main() {
         final unknown = await service.create(draft(), creationKey: 'unknown');
         await service.close();
 
-        // Simulate a desktop that died after persisting both claims but before
-        // updating either run result. One durable conversation receipt exists.
+        // The legacy scheduler permanently interrupted one run on a read
+        // failure. The other desktop died after persisting its claim.
         final file = File(p.join(storage.path, 'schedules.json'));
         final rows =
             jsonDecode(await file.readAsString()) as Map<String, dynamic>;
@@ -432,15 +432,20 @@ void main() {
               'schedule-${plan.id}-${plan.nextAt!.microsecondsSinceEpoch}';
           ids.add(id);
           final row = rows[plan.id] as Map<String, dynamic>;
-          row['nextAt'] = plan.nextAt!
-              .add(const Duration(days: 1))
-              .microsecondsSinceEpoch;
+          final legacy = plan.id == known.id;
+          row['enabled'] = !legacy;
+          row['nextAt'] = legacy
+              ? null
+              : plan.nextAt!
+                    .add(const Duration(days: 1))
+                    .microsecondsSinceEpoch;
           row['runs'] = {
             id: {
               'requestId': id,
               'dueAt': plan.nextAt!.microsecondsSinceEpoch,
               'startedAt': plan.nextAt!.microsecondsSinceEpoch,
-              'state': 'running',
+              'state': legacy ? 'interrupted' : 'running',
+              if (legacy) 'failure': 'outcomeUnknown',
             },
           };
         }
@@ -459,6 +464,10 @@ void main() {
         expect(peer.submissions, isEmpty);
         expect(completions, isEmpty);
         expect(service.runs(known.id).single.turnId, 'durable-turn');
+        expect(
+          service.list().firstWhere((plan) => plan.id == known.id).enabled,
+          isFalse,
+        );
         expect(
           service.runs(unknown.id).single.state,
           ScheduleRunState.interrupted,
@@ -533,6 +542,126 @@ void main() {
       skip: File('/usr/bin/python3').existsSync()
           ? false
           : 'Requires the POSIX fixture',
+    );
+
+    test(
+      'lost reply and unreadable journal reconcile across restart and reauthorization without undoing pause',
+      () async {
+        var requests = 0;
+        final support = Directory(p.join(root.path, 'recover-app'));
+        late ScheduleConversationHost host;
+        Future<V3AppServices> boot() => V3AppServices.bootstrap(
+          directory: support,
+          home: root,
+          secrets: Memory(),
+          apiBaseUrl: 'http://127.0.0.1:9',
+          client: MockClient((_) async {
+            requests++;
+            throw StateError('Fixture has no network');
+          }),
+          localScheduleHost: (agent, _) =>
+              host = ScheduleConversationHost(agent, support),
+          localScheduleClock: () => now,
+        );
+        var app = await boot();
+        try {
+          await app.credentialsReady;
+          final original = await app.agent.create(
+            'Recover persisted result',
+            workspace: workspace,
+            model: const ModelDescriptor('fixture-provider', 'fixture-model'),
+          );
+          var local = app.localSchedules!;
+          final plan = await local.create(
+            ScheduleDraft(
+              title: 'Read after restart',
+              conversationId: original,
+              instruction: 'Append once',
+              rule: daily(),
+            ),
+            creationKey: 'recover-entry',
+          );
+          now = plan.nextAt!;
+          host.loseExecutionReply = true;
+          host.receiptReadable = false;
+          await local.tick();
+          final pending = local.runs(plan.id).single;
+          expect(pending.state, ScheduleRunState.reconciling);
+          expect(pending.endedAt, isNull);
+          expect(local.list().single.enabled, isTrue);
+          expect(host.modelCalls, 1);
+          expect(host.recoveredRequests, [pending.requestId]);
+          final originalTurn = host.committedTurnId!;
+          final completedHistory = await app.agent.searchMessages(original);
+          expect(completedHistory, ['Append once', '本机定时验证结果']);
+
+          // Even a later due time cannot submit while the receipt is unresolved.
+          now = now.add(const Duration(days: 1));
+          await local.tick();
+          expect(host.modelCalls, 1);
+          expect(host.recoveredRequests, [
+            pending.requestId,
+            pending.requestId,
+          ]);
+          final paused = await local.setEnabled(
+            plan.id,
+            false,
+            expectedRevision: local.list().single.revision,
+          );
+          final authority = host.authority!;
+          await app.dispose();
+          host.dispose();
+          app = await boot();
+          local = app.localSchedules!;
+          final notifications = <ScheduleRun>[];
+          final listener = local.completed.listen(notifications.add);
+          addTearDown(listener.cancel);
+          host.changeAuthority((
+            ownerId: 'different-owner',
+            deviceId: authority.deviceId,
+            epoch: 2,
+          ));
+          await local.tick();
+          expect(local.list(), isEmpty);
+          expect(host.recoveredRequests, isEmpty);
+          host.workspaceAuthorized = false;
+          host.changeAuthority((
+            ownerId: authority.ownerId,
+            deviceId: authority.deviceId,
+            epoch: 3,
+          ));
+          await local.tick();
+          expect(
+            local.runs(plan.id).single.state,
+            ScheduleRunState.reconciling,
+          );
+          expect(host.recoveredRequests, isEmpty);
+
+          host.workspaceAuthorized = true;
+          host.changeAuthority((
+            ownerId: authority.ownerId,
+            deviceId: authority.deviceId,
+            epoch: 4,
+          ));
+          await local.tick();
+          await local.tick();
+          final receipt = local.runs(plan.id).single;
+          expect(receipt.state, ScheduleRunState.completed);
+          expect(receipt.requestId, pending.requestId);
+          expect(receipt.turnId, originalTurn);
+          expect(host.recoveredRequests, [pending.requestId]);
+          expect(host.modelCalls, 0);
+          expect(local.list().single.enabled, isFalse);
+          expect(local.list().single.nextAt, isNull);
+          expect(local.list().single.revision, paused.revision);
+          expect(await app.agent.searchMessages(original), completedHistory);
+          expect(notifications, isEmpty);
+          expect(requests, 0);
+        } finally {
+          await app.dispose();
+          host.dispose();
+        }
+      },
     );
 
     test(

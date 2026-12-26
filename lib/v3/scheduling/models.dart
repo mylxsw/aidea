@@ -91,7 +91,7 @@ DateTime? _time(Object? value) => value == null
     ? null
     : DateTime.fromMicrosecondsSinceEpoch(value as int, isUtc: true);
 
-enum ScheduleRunState { running, completed, failed, interrupted }
+enum ScheduleRunState { running, completed, failed, interrupted, reconciling }
 
 enum ScheduleRunFailure {
   rejected,
@@ -112,6 +112,10 @@ final class ScheduleResult {
   const ScheduleResult.interrupted()
     : state = ScheduleRunState.interrupted,
       failure = ScheduleRunFailure.outcomeUnknown,
+      turnId = null;
+
+  const ScheduleResult._reconciling([this.failure])
+    : state = ScheduleRunState.reconciling,
       turnId = null;
 
   final ScheduleRunState state;
@@ -175,6 +179,9 @@ abstract interface class LocalScheduleHost implements Listenable {
   /// Only return a completed result after its conversation receipt is durable.
   Future<ScheduleResult> execute(ScheduleInvocation invocation);
 
-  /// Read the durable receipt by request ID. This must never submit or replay.
+  /// Read the durable receipt by request ID. Return null only after a
+  /// successful, authorized lookup confirms that no receipt is available.
+  /// Throw when access or the journal is temporarily unavailable. Never submit
+  /// or replay during recovery.
   Future<ScheduleResult?> recover(ScheduleInvocation invocation);
 }
