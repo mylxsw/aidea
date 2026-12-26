@@ -16,7 +16,18 @@ class AideaGlassSurface extends StatelessWidget {
     this.radius,
     this.oval = false,
     this.padding = EdgeInsets.zero,
-  });
+  }) : _overlay = false;
+
+  const AideaGlassSurface.overlay({
+    super.key,
+    required this.child,
+    this.tier = AideaGlassTier.thick,
+    this.radius,
+    this.padding = EdgeInsets.zero,
+  }) : _overlay = true,
+       oval = false;
+
+  final bool _overlay;
   final AideaGlassTier tier;
   final BorderRadius? radius;
   final bool oval;
@@ -78,20 +89,20 @@ class AideaGlassSurface extends StatelessWidget {
     }
     Widget clip(Widget content) =>
         oval ? ClipOval(child: content) : ClipRRect(borderRadius: shape, child: content);
-    final edge = nested
-        ? Colors.transparent
-        : t.reducedTransparency
-        ? c.glassSolidEdge
-        : c.glassEdge;
     final surface = CustomPaint(
       painter: nested ? null : _GlassShadow(oval, shape, spec),
-      foregroundPainter: _Rim(
-        oval,
-        shape,
-        nested ? c.lensRim : c.glassRim,
-        nested || tier == AideaGlassTier.clear ? Colors.transparent : c.glassRimSecondary,
-        edge,
-      ),
+      foregroundPainter: nested
+          ? null
+          : _Rim(
+              oval,
+              shape,
+              _overlay ? c.overlayRim : c.glassRim,
+              tier == AideaGlassTier.clear || (_overlay && c.isDark)
+                  ? Colors.transparent
+                  : c.glassRimSecondary,
+              _overlay ? c.overlayEdge : c.glassEdge,
+              _overlay ? c.overlayInnerEdge : Colors.transparent,
+            ),
       child: clip(body),
     );
     if (fade == null) return surface;
@@ -151,10 +162,10 @@ class _GlassShadow extends CustomPainter {
 }
 
 class _Rim extends CustomPainter {
-  const _Rim(this.oval, this.radius, this.top, this.bottom, this.edge);
+  const _Rim(this.oval, this.radius, this.top, this.bottom, this.edge, this.innerEdge);
   final bool oval;
   final BorderRadius radius;
-  final Color top, bottom, edge;
+  final Color top, bottom, edge, innerEdge;
   @override
   void paint(Canvas canvas, Size size) {
     final rect = Offset.zero & size;
@@ -164,6 +175,7 @@ class _Rim extends CustomPainter {
       ..strokeWidth = .5
       ..color = edge;
     if (edge.a != 0) canvas.drawRRect(r.inflate(.25), stroke);
+    if (innerEdge.a != 0) canvas.drawRRect(r.deflate(.25), stroke..color = innerEdge);
     // Subtract the shifted silhouette, just like two CSS inset shadows.
     // This follows the top and bottom arcs without lighting vertical edges.
     final silhouette = Path()..addRRect(r);
@@ -184,7 +196,12 @@ class _Rim extends CustomPainter {
 
   @override
   bool shouldRepaint(_Rim old) =>
-      old.oval != oval || old.radius != radius || old.top != top || old.bottom != bottom || old.edge != edge;
+      old.oval != oval ||
+      old.radius != radius ||
+      old.top != top ||
+      old.bottom != bottom ||
+      old.edge != edge ||
+      old.innerEdge != innerEdge;
 }
 
 class AideaCard extends StatelessWidget {

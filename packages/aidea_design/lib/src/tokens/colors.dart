@@ -56,6 +56,9 @@ class AideaColors {
   Color get glassEdge => isDark ? const Color.fromRGBO(0, 0, 0, .55) : const Color.fromRGBO(0, 0, 0, .075);
   Color get glassLens =>
       isDark ? const Color.fromRGBO(255, 255, 255, .13) : const Color.fromRGBO(120, 120, 128, .15);
+  Color get overlayRim => isDark ? const Color.fromRGBO(255, 255, 255, .10) : glassRim;
+  Color get overlayInnerEdge => isDark ? const Color.fromRGBO(255, 255, 255, .13) : Colors.transparent;
+  Color get overlayEdge => isDark ? const Color.fromRGBO(0, 0, 0, .70) : glassEdge;
   Color get glassSolidEdge => isDark ? const Color(0x40FFFFFF) : const Color(0x30000000);
   Color get lensRim => const Color.fromRGBO(255, 255, 255, .4);
   Color get sheen => Colors.white.withValues(alpha: isDark ? .045 : .13);
