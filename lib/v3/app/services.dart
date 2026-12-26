@@ -430,7 +430,7 @@ class V3AppServices {
     failedDirectories.dispose();
     try {
       try {
-        await localSchedules?.close();
+        if (localSchedules case final schedules?) await schedules.close();
       } finally {
         await Future.wait([
           agent.close(),

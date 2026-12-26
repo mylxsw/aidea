@@ -17,6 +17,7 @@ final class ScheduleConversationHost extends ChangeNotifier
   final SessionStore _sessions;
   int modelCalls = 0;
   String? committedTurnId;
+  Future<void> Function(ScheduleInvocation)? afterJournalCommit;
   bool loseExecutionReply = false;
   bool receiptReadable = true;
   bool workspaceAuthorized = true;
@@ -88,6 +89,7 @@ final class ScheduleConversationHost extends ChangeNotifier
         cancel: invocation.cancellation,
       );
       if (turn.status == 'completed') committedTurnId = turn.turnId;
+      await afterJournalCommit?.call(invocation);
       if (loseExecutionReply) {
         throw StateError(
           'Fixture lost the execution reply after journal commit',

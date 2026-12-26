@@ -308,22 +308,22 @@ final class LocalScheduleService extends ChangeNotifier {
     try {
       invocation.requireAuthority();
       result = await _host.execute(invocation);
-    } catch (error) {
+    } catch (_) {
       // The executor may already have submitted before it lost its reply.
-      result =
-          error is ScheduleException && error.code == ScheduleError.superseded
-          ? const ScheduleResult._reconciling(
-              ScheduleRunFailure.authorizationChanged,
-            )
-          : await _receipt(invocation);
+      result = _isCurrent(authority)
+          ? await _receipt(invocation)
+          : const ScheduleResult._reconciling();
     } finally {
       _active = null;
     }
-    if (!_isCurrent(authority) &&
-        result.state != ScheduleRunState.reconciling) {
+    if (_host.authority != authority) {
       result = const ScheduleResult._reconciling(
         ScheduleRunFailure.authorizationChanged,
       );
+    } else if (_closed) {
+      // Closing cancels the in-flight operation without changing its grant.
+      // The next service instance reconciles the same durable request.
+      result = const ScheduleResult._reconciling();
     }
     await _finish(plan, run, result, authority: authority, announce: true);
   }
