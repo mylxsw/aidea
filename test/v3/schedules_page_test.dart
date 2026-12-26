@@ -296,7 +296,12 @@ void main() {
         tester,
         () => tester.tap(find.bySemanticsLabel('发送').hitTestable()),
       );
-      await ui.flush(tester, () => find.text('hello').evaluate().isNotEmpty);
+      await ui.flush(tester, () {
+        final id = fixture.app.agent.selected;
+        return id != null &&
+            fixture.app.agent.loaded(id)?.busy == false &&
+            find.text('hello').evaluate().isNotEmpty;
+      });
       expect(requests.any((text) => text.contains(input)), isTrue);
       final id = fixture.app.agent.sessions.single.id;
       expect(fixture.app.agent.info(id).title, contains('整理晨报'));
