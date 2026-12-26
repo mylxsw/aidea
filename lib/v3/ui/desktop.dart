@@ -490,6 +490,7 @@ class _DesktopState extends State<Desktop> {
   }
 
   String? current;
+  String? scheduledResult;
   AgentSession? get session => opened[current];
   SessionInfo? get info =>
       agent.sessions.where((s) => s.id == current).firstOrNull;
@@ -570,6 +571,7 @@ class _DesktopState extends State<Desktop> {
       allTasks = false;
       showSchedulePage = false;
       current = null;
+      scheduledResult = null;
       app.showSession(null);
       _load(null);
       archived = false;
@@ -584,16 +586,30 @@ class _DesktopState extends State<Desktop> {
     if (scheduled) editorFocus.requestFocus();
   }
 
-  Future<void> select(String id, {bool reveal = false}) =>
+  Future<void> select(String id, {bool reveal = false, String? resultRun}) =>
       guard(hudContext, () async {
         if (!_canLeaveEditor()) return;
         final ticket = ++selection;
         final previousRoot = workspace;
+        final epoch = app.account.sessionEpoch;
         try {
           await agent.select(
             id,
-            canCommit: () =>
-                mounted && selection == ticket && _canLeaveEditor(),
+            canCommit: () {
+              if (!mounted || selection != ticket || !_canLeaveEditor()) {
+                return false;
+              }
+              if (resultRun != null) {
+                if (app.account.sessionEpoch != epoch) return false;
+                final target = agent.loaded(id);
+                if (target == null ||
+                    target.workspace.path != agent.info(id).workspace ||
+                    target.visibleReply(resultRun) == null) {
+                  throw StateError('这次运行的结果已不可用');
+                }
+              }
+              return true;
+            },
             onSelected: (next) => setState(() {
               // No await since canCommit. Include edits made during the flush.
               _saveEditor();
@@ -606,6 +622,7 @@ class _DesktopState extends State<Desktop> {
               allTasks = false;
               showSchedulePage = false;
               current = id;
+              scheduledResult = resultRun;
               app.showSession(next);
               if (reveal) {
                 final target = agent.info(id);
@@ -617,7 +634,11 @@ class _DesktopState extends State<Desktop> {
             }),
           );
         } catch (_) {
-          if (mounted && selection == ticket) rethrow;
+          if (mounted &&
+              selection == ticket &&
+              (resultRun == null || app.account.sessionEpoch == epoch)) {
+            rethrow;
+          }
         }
       });
   void preferences([int tab = 0]) {
@@ -1001,18 +1022,51 @@ class _DesktopState extends State<Desktop> {
     unawaited(schedules.refresh());
   }
 
-  void openScheduledConversation(SchedulePlan plan) {
-    final id = plan.conversationId;
-    if (id == null) {
+  Future<void> openScheduledConversation(SchedulePlan plan) async {
+    final state = schedules;
+    final source = state.service;
+    if (source == null) return;
+    final ticket = ++selection;
+    final epoch = app.account.sessionEpoch;
+    bool stillOnPage() =>
+        mounted &&
+        showSchedulePage &&
+        schedules == state &&
+        selection == ticket &&
+        app.account.sessionEpoch == epoch;
+    final List<ScheduleRun> runs;
+    try {
+      runs = await source.runs(plan.id);
+    } catch (_) {
+      if (stillOnPage()) notify(hudContext, '无法读取运行结果，请重试');
+      return;
+    }
+    if (!stillOnPage() || state.listFailed) return;
+    final latestPlan = state.plans
+        ?.where((item) => item.id == plan.id)
+        .firstOrNull;
+    if (latestPlan == null) return;
+    final result = runs.fold<ScheduleRun?>(null, (latest, run) {
+      if (run.status != ScheduleRunStatus.completed ||
+          run.turnId?.trim().isNotEmpty != true) {
+        return latest;
+      }
+      return latest == null || run.dueAt.isAfter(latest.dueAt) ? run : latest;
+    });
+    if (result == null) {
+      final message = runs.isEmpty ? '还没有运行过' : '还没有可查看的运行结果';
       notify(
         hudContext,
-        '还没有运行过 · ${_nextSchedule(plan.nextAt)}',
+        '$message · ${_nextSchedule(latestPlan)}',
         warning: false,
       );
-    } else if (agent.sessions.any((item) => item.id == id)) {
-      unawaited(select(id, reveal: true));
     } else {
-      notify(hudContext, '关联对话已不可用');
+      final id = latestPlan.conversationId;
+      if (id == null || !agent.sessions.any((item) => item.id == id)) {
+        notify(hudContext, '关联对话已不可用');
+        return;
+      }
+      await select(id, reveal: true, resultRun: result.turnId);
     }
   }
 
@@ -1649,6 +1703,7 @@ class _DesktopState extends State<Desktop> {
                 : _Thread(
                     key: ValueKey(meta.id),
                     session: s,
+                    scheduledResult: scheduledResult,
                     model: meta.model,
                     onPreview: showPreview,
                     preview: preview,

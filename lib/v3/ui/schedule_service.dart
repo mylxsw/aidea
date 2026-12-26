@@ -31,10 +31,11 @@ class SchedulePlan {
     this.conversationId,
     this.nextAt,
     this.waitingReason,
+    this.timeZone,
   });
 
   final String id, name, rule, instruction, model;
-  final String? conversationId, waitingReason;
+  final String? conversationId, waitingReason, timeZone;
   final bool enabled;
   final int revision;
   final DateTime? nextAt;
@@ -44,9 +45,10 @@ enum ScheduleRunStatus { queued, running, completed, failed, interrupted }
 
 @immutable
 class ScheduleRun {
-  const ScheduleRun({required this.dueAt, required this.status});
+  const ScheduleRun({required this.dueAt, required this.status, this.turnId});
   final DateTime dueAt;
   final ScheduleRunStatus status;
+  final String? turnId;
 }
 
 /// The host rejected the write because the plan changed. Refresh and let the

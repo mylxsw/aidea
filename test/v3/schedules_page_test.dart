@@ -213,7 +213,7 @@ void main() {
   );
 
   testWidgets(
-    'SC-02 no conversation gives a notice, a linked plan opens the original thread',
+    'SC-02 linked plans stay in the list until there is a valid receipt',
     (tester) async {
       final service = ControlledSchedules();
       service.plans['daily'] = makePlan();
@@ -227,7 +227,6 @@ void main() {
             id: 'weekly',
             name: '查看每周汇总',
             conversationId: original,
-            enabled: false,
           );
           service.plans['gone'] = makePlan(
             id: 'gone',
@@ -235,9 +234,17 @@ void main() {
             conversationId: 'gone',
             enabled: false,
           );
+          service.records['gone'] = [
+            ScheduleRun(
+              dueAt: DateTime(2027, 1, 4, 9),
+              status: ScheduleRunStatus.completed,
+              turnId: 'gone-turn',
+            ),
+          ];
         },
       );
       await openSchedulePage(tester);
+      final selectionBeforeRun = fixture.app.agent.selected;
       await tester.tap(find.text('整理晨报'));
       await tester.pumpAndSettle();
       expect(find.text('还没有运行过 · 下次 1/4 09:00'), findsOneWidget);
@@ -245,13 +252,42 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('关联对话已不可用'), findsOneWidget);
 
-      await tester.runAsync(() => tester.tap(find.text('查看每周汇总')));
+      await tester.tap(find.text('查看每周汇总'));
+      await tester.pumpAndSettle();
+      expect(find.text('还没有运行过 · 下次 1/4 09:00'), findsOneWidget);
+      final at = DateTime(2027, 1, 4, 9);
+      service.records['weekly'] = [
+        ScheduleRun(dueAt: at, status: ScheduleRunStatus.completed),
+        ScheduleRun(
+          dueAt: at,
+          status: ScheduleRunStatus.completed,
+          turnId: ' ',
+        ),
+        ScheduleRun(
+          dueAt: at,
+          status: ScheduleRunStatus.running,
+          turnId: 'busy',
+        ),
+      ];
+      service.publish();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('查看每周汇总'));
+      await tester.pumpAndSettle();
+      expect(find.text('还没有可查看的运行结果 · 下次 1/4 09:00'), findsOneWidget);
+      service.records['weekly'] = [
+        ScheduleRun(
+          dueAt: at,
+          status: ScheduleRunStatus.completed,
+          turnId: 'missing',
+        ),
+      ];
+      await io(tester, () => tester.tap(find.text('查看每周汇总')));
       await ui.flush(
         tester,
-        () => find.byType(AideaComposer).evaluate().isNotEmpty,
+        () => find.text('这次运行的结果已不可用').evaluate().isNotEmpty,
       );
-      expect(fixture.app.agent.selected, original);
-      expect(find.widgetWithText(AideaButton, '新建'), findsNothing);
+      expect(fixture.app.agent.selected, selectionBeforeRun);
+      expect(find.widgetWithText(AideaButton, '新建'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     },
   );

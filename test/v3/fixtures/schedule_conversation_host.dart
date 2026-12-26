@@ -38,6 +38,28 @@ final class ScheduleConversationHost extends ChangeNotifier
   FileSessionRepository _journal(String id) =>
       FileSessionRepository(_sessions.resolveId(id));
 
+  Future<void> appendTurn(
+    LocalSchedulePlan plan,
+    String request,
+    String text,
+  ) async {
+    final session = DurableSession.stored(
+      _journal(plan.draft.conversationId),
+      suppliedWorkspace: Directory(plan.target.workspace),
+    );
+    try {
+      await session.submit(
+        request,
+        request,
+        null,
+        (_) async => false,
+        client: _FixtureModel(() {}, text: text),
+      );
+    } finally {
+      await session.close();
+    }
+  }
+
   @override
   Future<ScheduleReadiness> check(LocalSchedulePlan plan) async {
     if (await resolveTarget(plan.draft.conversationId) != plan.target) {
@@ -95,8 +117,9 @@ final class ScheduleConversationHost extends ChangeNotifier
 }
 
 final class _FixtureModel implements ModelClient {
-  _FixtureModel(this.started);
+  _FixtureModel(this.started, {this.text = '本机定时验证结果'});
   final VoidCallback started;
+  final String text;
 
   @override
   String get adapter => 'schedule-fixture';
@@ -109,7 +132,7 @@ final class _FixtureModel implements ModelClient {
   ) async* {
     if (cancel.cancelled) return;
     started();
-    yield TextDelta('本机定时验证结果');
+    yield TextDelta(text);
     yield AttemptCompleted('endTurn', 'stop');
   }
 }

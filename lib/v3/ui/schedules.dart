@@ -70,7 +70,7 @@ class _Schedules extends ChangeNotifier {
       if (listFailed || current == null || current.enabled != enabled) {
         return null;
       }
-      return enabled ? '已开启 · ${_nextSchedule(current.nextAt)}' : '已暂停';
+      return enabled ? '已开启 · ${_nextSchedule(current)}' : '已暂停';
     } on ScheduleRevisionConflict {
       if (!_valid(epoch)) return null;
       await refresh();
@@ -98,9 +98,10 @@ class _Schedules extends ChangeNotifier {
   }
 }
 
-String _nextSchedule(DateTime? date) => date == null
-    ? '暂无下次运行'
-    : '下次 ${DateFormat('M/d HH:mm').format(date.toLocal())}';
+String _nextSchedule(SchedulePlan plan) => switch (plan.nextAt) {
+  final date? => '下次 ${scheduleTimeLabel(date, plan.timeZone)}',
+  null => '暂无下次运行',
+};
 
 String _runLabel(ScheduleRunStatus status) => switch (status) {
   ScheduleRunStatus.queued => '排队中',
@@ -309,7 +310,7 @@ class _ScheduleRowState extends State<_ScheduleRow> {
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
     );
     final summary =
-        '${plan.rule} · ${plan.enabled ? _nextSchedule(plan.nextAt) : '已暂停'}';
+        '${plan.rule} · ${plan.enabled ? _nextSchedule(plan) : '已暂停'}';
     final control = AideaSwitch(
       label: plan.name,
       value: plan.enabled,

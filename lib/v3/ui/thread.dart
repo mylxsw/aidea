@@ -40,6 +40,7 @@ class _Thread extends StatelessWidget {
   const _Thread({
     super.key,
     required this.session,
+    this.scheduledResult,
     required this.onPreview,
     required this.model,
     required this.preview,
@@ -53,6 +54,7 @@ class _Thread extends StatelessWidget {
     required this.start,
   });
   final AgentSession session;
+  final String? scheduledResult;
   final ModelDescriptor model;
   final ValueChanged<_Preview?> onPreview;
   final _Preview? preview;
@@ -102,6 +104,9 @@ class _Thread extends StatelessWidget {
             }
           }
         }
+        final resultKey = scheduledResult == null
+            ? null
+            : ValueKey(scheduledResult);
         final children = <Widget>[
           for (final m in messages)
             if (m.role == 'user') ...[
@@ -170,6 +175,9 @@ class _Thread extends StatelessWidget {
           if (!session.busy && c.status == 'interrupted')
             Text(AideaTaskStatus.interrupted.label),
         ];
+        final resultIndex = resultKey == null
+            ? -1
+            : children.indexWhere((child) => child.key == resultKey);
         final showFailure = !session.busy && (error != null || failed != null);
         return LayoutBuilder(
           builder: (context, box) {
@@ -182,31 +190,35 @@ class _Thread extends StatelessWidget {
               box.maxWidth,
               (box.maxHeight - padding.vertical).clamp(0.0, double.infinity),
             );
-            return _MessageList([
-              ...children,
-              if (showFailure)
-                _FailureCard(
-                  key: ValueKey((failed, error)),
-                  viewport: adaptive ? viewport : null,
-                  message: error ?? '任务失败',
-                  actions: [
-                    if (failed != null)
-                      AideaButton(
-                        '重试',
-                        onPressed: () => guard(context, () async {
-                          await agent.retry(id, expectedRequestId: failed);
-                        }),
-                      ),
-                    if (error?.contains('登录') == true)
-                      AideaButton('登录', onPressed: reauthenticate),
-                    if (error?.contains('智慧果') == true)
-                      AideaButton('去充值', onPressed: recharge),
-                    if (error?.contains('30 分钟') == true)
-                      AideaButton('新对话', onPressed: start),
-                    models,
-                  ],
-                ),
-            ], adaptive: adaptive);
+            return _MessageList(
+              [
+                ...children,
+                if (showFailure)
+                  _FailureCard(
+                    key: ValueKey((failed, error)),
+                    viewport: adaptive ? viewport : null,
+                    message: error ?? '任务失败',
+                    actions: [
+                      if (failed != null)
+                        AideaButton(
+                          '重试',
+                          onPressed: () => guard(context, () async {
+                            await agent.retry(id, expectedRequestId: failed);
+                          }),
+                        ),
+                      if (error?.contains('登录') == true)
+                        AideaButton('登录', onPressed: reauthenticate),
+                      if (error?.contains('智慧果') == true)
+                        AideaButton('去充值', onPressed: recharge),
+                      if (error?.contains('30 分钟') == true)
+                        AideaButton('新对话', onPressed: start),
+                      models,
+                    ],
+                  ),
+              ],
+              adaptive: adaptive,
+              resultIndex: resultIndex,
+            );
           },
         );
       },
@@ -293,6 +305,7 @@ class _Thread extends StatelessWidget {
       );
     });
     return AideaMessageActions(
+      key: m.runId == scheduledResult ? ValueKey(m.runId) : null,
       alwaysVisible: last,
       meta: origin == null
           ? null
@@ -1132,8 +1145,13 @@ class _FailureCardState extends State<_FailureCard> {
 }
 
 class _MessageList extends StatefulWidget {
-  const _MessageList(this.items, {required this.adaptive});
+  const _MessageList(
+    this.items, {
+    required this.adaptive,
+    required this.resultIndex,
+  });
   final bool adaptive;
+  final int resultIndex;
   final List<Widget> items;
   @override
   State<_MessageList> createState() => _MessageListState();
@@ -1141,7 +1159,7 @@ class _MessageList extends StatefulWidget {
 
 class _MessageListState extends State<_MessageList> {
   final scroll = ScrollController();
-  bool follow = true;
+  late bool follow = widget.resultIndex < 0;
   bool userScrolling = false;
   @override
   void dispose() {
@@ -1153,6 +1171,29 @@ class _MessageListState extends State<_MessageList> {
   Widget build(BuildContext context) {
     final phone = AideaAppShell.edgeToEdge(context);
     final padding = MediaQuery.paddingOf(context);
+    final insets = EdgeInsets.only(
+      left: phone ? 18 : AideaSpacing.messageInset,
+      right: phone ? 18 : AideaSpacing.messageInset,
+      top: phone ? padding.top : AideaSpacing.s4,
+      bottom: phone
+          ? padding.bottom
+          : widget.adaptive
+          ? 0
+          : AideaSpacing.s4,
+    );
+    Widget item(int index) => Align(
+      alignment: Alignment.topCenter,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(
+          maxWidth: AideaSpacing.messageMaxWidth,
+        ),
+        child: SizedBox(width: double.infinity, child: widget.items[index]),
+      ),
+    );
+    Widget separator(BuildContext _, int _) =>
+        const SizedBox(height: AideaSpacing.s5);
+    final result = widget.resultIndex;
+    const resultSliver = ValueKey('scheduled-result');
     return NotificationListener<ScrollMetricsNotification>(
       onNotification: (event) {
         if (event.depth == 0 && follow) {
@@ -1189,30 +1230,41 @@ class _MessageListState extends State<_MessageList> {
           }
           return false;
         },
-        child: ListView.separated(
-          controller: scroll,
-          padding: EdgeInsets.only(
-            left: phone ? 18 : AideaSpacing.messageInset,
-            right: phone ? 18 : AideaSpacing.messageInset,
-            top: phone ? padding.top : AideaSpacing.s4,
-            bottom: phone
-                ? padding.bottom
-                : widget.adaptive
-                ? 0
-                : AideaSpacing.s4,
-          ),
-          itemCount: widget.items.length,
-          separatorBuilder: (_, _) => const SizedBox(height: AideaSpacing.s5),
-          itemBuilder: (_, i) => Align(
-            alignment: Alignment.topCenter,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(
-                maxWidth: AideaSpacing.messageMaxWidth,
+        child: result < 0
+            ? ListView.separated(
+                controller: scroll,
+                padding: insets,
+                itemCount: widget.items.length,
+                separatorBuilder: separator,
+                itemBuilder: (_, i) => item(i),
+              )
+            // A centered sliver can start at an old result without building
+            // all preceding messages. Earlier messages grow above it.
+            : CustomScrollView(
+                controller: scroll,
+                center: resultSliver,
+                semanticChildCount: widget.items.length,
+                slivers: [
+                  if (result > 0)
+                    SliverPadding(
+                      padding: insets.copyWith(bottom: AideaSpacing.s5),
+                      sliver: SliverList.separated(
+                        itemCount: result,
+                        itemBuilder: (_, i) => item(result - i - 1),
+                        separatorBuilder: separator,
+                      ),
+                    ),
+                  SliverPadding(
+                    key: resultSliver,
+                    padding: insets,
+                    sliver: SliverList.separated(
+                      itemCount: widget.items.length - result,
+                      itemBuilder: (_, i) => item(result + i),
+                      separatorBuilder: separator,
+                    ),
+                  ),
+                ],
               ),
-              child: SizedBox(width: double.infinity, child: widget.items[i]),
-            ),
-          ),
-        ),
       ),
     );
   }

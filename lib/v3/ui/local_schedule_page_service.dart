@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:intl/intl.dart';
+import 'package:timezone/timezone.dart' as tz;
 
 import '../models/config.dart';
 import '../scheduling/local_schedule_service.dart' as scheduling;
@@ -35,6 +36,7 @@ class LocalSchedulePageService implements SchedulePageService {
           revision: plan.revision,
           conversationId: plan.draft.conversationId,
           nextAt: plan.nextAt,
+          timeZone: plan.draft.rule.timeZone,
           waitingReason: _readiness(plan.readiness),
         ),
     ];
@@ -61,6 +63,7 @@ class LocalSchedulePageService implements SchedulePageService {
     for (final run in service.runs(id))
       ScheduleRun(
         dueAt: run.dueAt,
+        turnId: run.turnId,
         status: switch (run.state) {
           scheduling.ScheduleRunState.running => ScheduleRunStatus.running,
           scheduling.ScheduleRunState.completed => ScheduleRunStatus.completed,
@@ -73,7 +76,7 @@ class LocalSchedulePageService implements SchedulePageService {
 
   static String _ruleLabel(scheduling.ScheduleRule rule) {
     if (rule.at case final at?) {
-      return '单次 ${DateFormat('M/d HH:mm').format(at.toLocal())}';
+      return '单次 ${scheduleTimeLabel(at, rule.timeZone)}';
     }
     final time =
         '${rule.hour!.toString().padLeft(2, '0')}:${rule.minute!.toString().padLeft(2, '0')}';
@@ -84,7 +87,7 @@ class LocalSchedulePageService implements SchedulePageService {
         '每周${'一二三四五六日'[rule.weekday! - 1]}',
       scheduling.ScheduleFrequency.once => '单次',
     };
-    return '$repeat $time';
+    return '$repeat $time（${rule.timeZone}）';
   }
 
   static String? _readiness(scheduling.ScheduleReadiness readiness) =>
@@ -96,4 +99,12 @@ class LocalSchedulePageService implements SchedulePageService {
         scheduling.ScheduleReadiness.targetUnavailable => '工作区或模型不可用',
         scheduling.ScheduleReadiness.unauthorized => '执行授权已失效',
       };
+}
+
+String scheduleTimeLabel(DateTime instant, String? zone) {
+  final time = zone == null
+      ? instant.toLocal()
+      : tz.TZDateTime.from(instant, tz.getLocation(zone));
+  final label = DateFormat('M/d HH:mm').format(time);
+  return zone == null ? label : '$label（$zone）';
 }
