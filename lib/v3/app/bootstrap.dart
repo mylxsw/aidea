@@ -21,9 +21,13 @@ void bootstrap() {
   );
   _lifecycle ??= AppLifecycleListener(
     onResume: () async {
-      if (Platform.isMacOS) return;
       try {
-        (await services)?.settings.refresh();
+        final app = await services;
+        if (Platform.isMacOS) {
+          app?.localSchedules?.wake();
+        } else {
+          app?.settings.refresh();
+        }
       } catch (_) {
         debugPrint('AIdea settings unavailable on resume');
       }

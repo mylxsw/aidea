@@ -21,6 +21,7 @@ import '../capabilities/service.dart';
 import '../models/config.dart';
 import '../models/reasoning.dart';
 import '../models/router.dart';
+import '../scheduling/local_schedule_service.dart';
 import '../security/secret_store.dart';
 import '../settings/store.dart';
 
@@ -85,6 +86,7 @@ class V3AppServices {
     this.capabilities,
     this.agent,
     this._replyHistoryWriter,
+    this.localSchedules,
   );
   final bool _native;
   final MacSecretStore? keychain;
@@ -95,6 +97,7 @@ class V3AppServices {
   final ModelRouter models;
   final CapabilityService capabilities;
   final AgentService agent;
+  final LocalScheduleService? localSchedules;
   final ReplyHistoryWriter? _replyHistoryWriter;
 
   Future<String> latestRelease() async {
@@ -198,6 +201,9 @@ class V3AppServices {
     Directory? home,
     http.Client? client,
     SecretStore? secrets,
+    LocalScheduleHost Function(AgentService, AccountController)?
+    localScheduleHost,
+    DateTime Function()? localScheduleClock,
     String apiBaseUrl = const String.fromEnvironment(
       'AIDEA_API_BASE_URL',
       defaultValue: 'https://ai-api.aicode.cc',
@@ -259,6 +265,13 @@ class V3AppServices {
         await settings.save(workspace: workspace);
       }
     }
+    final localSchedules = mobile || localScheduleHost == null
+        ? null
+        : LocalScheduleService(
+            Directory(p.join(root.path, 'local-schedules')),
+            localScheduleHost(agent, account),
+            now: localScheduleClock,
+          );
     final services = V3AppServices._(
       directory == null,
       store is MacSecretStore ? store : null,
@@ -269,6 +282,7 @@ class V3AppServices {
       capabilities,
       agent,
       replyHistoryWriter,
+      localSchedules,
     );
     if (services._native) {
       // The index is shared. Only use its selection to restore this window.
@@ -313,6 +327,11 @@ class V3AppServices {
       capabilities.retryCleanup(),
     ]).then<void>((_) {});
     services.credentialsReady.ignore();
+    if (localSchedules != null) {
+      services.credentialsReady.then<void>((_) {
+        if (services._closing == null) localSchedules.start();
+      }).ignore();
+    }
     return services;
   }
 
@@ -410,11 +429,15 @@ class V3AppServices {
     agent.removeListener(syncDirectories);
     failedDirectories.dispose();
     try {
-      await Future.wait([
-        agent.close(),
-        capabilities.dispose(),
-        settings.close(),
-      ]);
+      try {
+        if (localSchedules case final schedules?) await schedules.close();
+      } finally {
+        await Future.wait([
+          agent.close(),
+          capabilities.dispose(),
+          settings.close(),
+        ]);
+      }
     } finally {
       account.dispose();
       keychain?.dispose();
