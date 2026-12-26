@@ -23,6 +23,7 @@ import '../models/config.dart';
 import '../models/reasoning.dart';
 import '../security/secret_store.dart';
 import '../settings/store.dart';
+import 'local_schedule_page_service.dart';
 import 'schedule_service.dart';
 part 'thread.dart';
 part 'tasks.dart';
@@ -501,7 +502,7 @@ class _DesktopState extends State<Desktop> {
   @override
   void initState() {
     super.initState();
-    schedules = _Schedules(widget.schedules, app.account);
+    schedules = _Schedules(_scheduleSource(), app.account);
     scheduleLifecycle = AppLifecycleListener(
       onResume: () => schedules.refresh(),
     );
@@ -526,12 +527,23 @@ class _DesktopState extends State<Desktop> {
     }).ignore();
   }
 
+  SchedulePageService? _scheduleSource() {
+    if (widget.schedules case final source?) return source;
+    final runtime = app.localSchedules;
+    return runtime == null
+        ? null
+        : LocalSchedulePageService(
+            runtime,
+            () => [...settings.catalog, ...settings.customModels],
+          );
+  }
+
   @override
   void didUpdateWidget(covariant Desktop oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.schedules != widget.schedules) {
       schedules.dispose();
-      schedules = _Schedules(widget.schedules, app.account);
+      schedules = _Schedules(_scheduleSource(), app.account);
     }
   }
 
