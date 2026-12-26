@@ -417,6 +417,8 @@ void main() {
       (tester) async {
         final history = await _mount(tester);
         await _openSearch(tester);
+        await tester.tap(_chip('任务'));
+        await _settle(tester);
         await _focusWithKeyboard(tester, 'cobalt');
         _expectRows(tester, [_normalTitle]);
         final duration = tester.element(_sheet).aidea.motion.sheet;
@@ -438,6 +440,7 @@ void main() {
           tester.widget<EditableText>(_editable).controller.text,
           'cobalt',
         );
+        expect(tester.widget<AideaChip>(_chip('任务')).selected, isTrue);
         _expectRows(tester, [_normalTitle]);
         history.expectUnopened();
       },

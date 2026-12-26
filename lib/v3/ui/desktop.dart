@@ -152,7 +152,7 @@ class _DesktopState extends State<Desktop> {
   final composerKey = GlobalKey();
   final historySearchAnchor = GlobalKey();
   bool historySearchOpen = false;
-  String historySearchQuery = '';
+  String historySearchQuery = '', historySearchFilter = '全部';
   final tasksKey = GlobalKey(),
       moreKey = GlobalKey(),
       workspaceKey = GlobalKey();
@@ -996,7 +996,9 @@ class _DesktopState extends State<Desktop> {
       sheet: phone,
       autofocus: keyboard || !phone,
       initialQuery: historySearchQuery,
+      initialFilter: historySearchFilter,
       onQueryChanged: (value) => historySearchQuery = value,
+      onFilterChanged: (value) => historySearchFilter = value,
     );
     try {
       if (phone) {

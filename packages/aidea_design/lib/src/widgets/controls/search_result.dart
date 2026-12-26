@@ -112,15 +112,16 @@ class _SearchMarks extends CustomPainter {
       ellipsis: '…',
     )..layout(maxWidth: size.width);
     final paint = Paint()..color = color;
-    canvas.save();
-    canvas.clipRect(Offset.zero & size);
+    final clip = Offset.zero & size;
     for (final hit in hits) {
       for (final box in layout.getBoxesForSelection(hit)) {
-        final bounds = Rect.fromLTRB(box.left - 1, box.top, box.right + 1, box.bottom);
-        canvas.drawRRect(RRect.fromRectAndRadius(bounds, const Radius.circular(3)), paint);
+        // Fit the bounds before rounding so edge matches keep their corners.
+        final bounds = Rect.fromLTRB(box.left - 1, box.top, box.right + 1, box.bottom).intersect(clip);
+        if (!bounds.isEmpty) {
+          canvas.drawRRect(RRect.fromRectAndRadius(bounds, const Radius.circular(3)), paint);
+        }
       }
     }
-    canvas.restore();
     layout.dispose();
   }
 

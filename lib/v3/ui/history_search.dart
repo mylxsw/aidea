@@ -8,13 +8,15 @@ class _HistorySearch extends StatefulWidget {
     required this.sheet,
     required this.autofocus,
     required this.initialQuery,
+    required this.initialFilter,
     required this.onQueryChanged,
+    required this.onFilterChanged,
   });
 
   final AgentService agent;
   final bool sheet, autofocus;
-  final String initialQuery;
-  final ValueChanged<String> onQueryChanged;
+  final String initialQuery, initialFilter;
+  final ValueChanged<String> onQueryChanged, onFilterChanged;
 
   @override
   State<_HistorySearch> createState() => _HistorySearchState();
@@ -25,9 +27,10 @@ class _HistorySearchState extends State<_HistorySearch> {
   final focus = FocusNode();
   final scroll = ScrollController();
   final selectedRow = GlobalKey();
-  String filter = '全部';
+  late String filter;
   RegExp? query;
-  bool loading = true;
+  String? keyboardSelection;
+  bool loading = true, openFirstWhenLoaded = false;
   int selected = 0;
   List<_HistoryHit> results = [];
   final summaries =
@@ -42,6 +45,7 @@ class _HistorySearchState extends State<_HistorySearch> {
         selection: TextSelection.collapsed(offset: widget.initialQuery.length),
       ),
     );
+    filter = widget.initialFilter;
     setQuery(widget.initialQuery);
     updateResults();
     unawaited(load());
@@ -100,11 +104,16 @@ class _HistorySearchState extends State<_HistorySearch> {
         debugPrint('Could not search conversation ${s.id}: $e');
       }
     }
-    if (mounted) {
-      setState(() {
-        loading = false;
-        updateResults();
-      });
+    if (!mounted) return;
+    final previous = selected;
+    setState(() {
+      loading = false;
+      updateResults();
+    });
+    if (openFirstWhenLoaded && results.isNotEmpty) {
+      open(results.first);
+    } else if (keyboardSelection != null && selected != previous) {
+      revealSelected(towardsEnd: selected > previous);
     }
   }
 
@@ -116,9 +125,10 @@ class _HistorySearchState extends State<_HistorySearch> {
   }
 
   void updateResults() {
-    final previousId = results.elementAtOrNull(selected)?.info.id;
     results = [for (final info in widget.agent.sessions.reversed) ?match(info)];
-    final index = results.indexWhere((result) => result.info.id == previousId);
+    final index = results.indexWhere(
+      (result) => result.info.id == keyboardSelection,
+    );
     selected = math.max(0, index);
   }
 
@@ -155,7 +165,8 @@ class _HistorySearchState extends State<_HistorySearch> {
   }
 
   void resetResults() {
-    results = [];
+    keyboardSelection = null;
+    openFirstWhenLoaded = false;
     updateResults();
     if (scroll.hasClients) scroll.jumpTo(0);
   }
@@ -183,7 +194,14 @@ class _HistorySearchState extends State<_HistorySearch> {
     final key = event.logicalKey;
     if (key == LogicalKeyboardKey.enter ||
         key == LogicalKeyboardKey.numpadEnter) {
-      if (event is KeyDownEvent && results.isNotEmpty) open(results[selected]);
+      if (event is KeyDownEvent) {
+        if (loading && keyboardSelection == null) {
+          // Body matches can precede the provisional title-only first row.
+          openFirstWhenLoaded = true;
+        } else if (results.isNotEmpty) {
+          open(results[selected]);
+        }
+      }
       return KeyEventResult.handled;
     }
     if (results.isEmpty ||
@@ -193,18 +211,29 @@ class _HistorySearchState extends State<_HistorySearch> {
     }
     final previous = selected;
     final offset = key == LogicalKeyboardKey.arrowDown ? 1 : -1;
-    setState(() => selected = (selected + offset) % results.length);
+    final next = (selected + offset) % results.length;
+    if (next != previous) {
+      setState(() {
+        selected = next;
+        keyboardSelection = results[next].info.id;
+        openFirstWhenLoaded = false;
+      });
+      revealSelected(towardsEnd: next > previous);
+    }
+    return KeyEventResult.handled;
+  }
+
+  void revealSelected({required bool towardsEnd}) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (selectedRow.currentContext case final row?) {
         Scrollable.ensureVisible(
           row,
-          alignmentPolicy: selected >= previous
+          alignmentPolicy: towardsEnd
               ? ScrollPositionAlignmentPolicy.keepVisibleAtEnd
               : ScrollPositionAlignmentPolicy.keepVisibleAtStart,
         );
       }
     });
-    return KeyEventResult.handled;
   }
 
   @override
@@ -287,7 +316,12 @@ class _HistorySearchState extends State<_HistorySearch> {
                 size: 36,
                 color: context.colors.labelTertiary,
               ),
-              Text('没有找到“${value.trim()}”', style: context.type.caption),
+              Text(
+                '没有找到“${value.trim()}”',
+                style: context.type.caption.copyWith(
+                  color: context.colors.labelTertiary,
+                ),
+              ),
             ],
           ),
         ),
@@ -330,6 +364,7 @@ class _HistorySearchState extends State<_HistorySearch> {
                   inkSelected: true,
                   onPressed: () => setState(() {
                     filter = f;
+                    widget.onFilterChanged(f);
                     resetResults();
                   }),
                 ),

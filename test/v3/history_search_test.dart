@@ -1,7 +1,11 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:aidea_design/aidea_design.dart';
 import 'package:aidea_design/action.dart' show AideaAction;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_agent_harness/harness.dart' show FileSessionRepository;
 import 'package:flutter_test/flutter_test.dart';
 
 import 'fixture.dart';
@@ -20,17 +24,70 @@ Finder _result(String title) => find.descendant(
   matching: find.widgetWithText(AideaSearchResult, title),
 );
 
-Future<void> _openWithKey(WidgetTester t, TargetPlatform platform) async {
+class _GatedJournal implements File {
+  _GatedJournal(this.file, this.ready);
+
+  final File file;
+  final Future<void> ready;
+
+  @override
+  Future<Uint8List> readAsBytes() async {
+    await ready;
+    return file.readAsBytes();
+  }
+
+  @override
+  Uint8List readAsBytesSync() => file.readAsBytesSync();
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+Future<void> _openWithKey(
+  WidgetTester t,
+  TargetPlatform platform, {
+  Completer<void>? journalGate,
+}) async {
   final modifier = platform == TargetPlatform.windows
       ? LogicalKeyboardKey.controlLeft
       : LogicalKeyboardKey.metaLeft;
   await io(t, () async {
-    await t.sendKeyDownEvent(modifier);
-    await t.sendKeyEvent(LogicalKeyboardKey.keyK);
-    await t.sendKeyUpEvent(modifier);
-    await t.pump();
+    final parent = Zone.current;
+    await IOOverrides.runZoned(
+      () async {
+        await t.sendKeyDownEvent(modifier);
+        await t.sendKeyEvent(LogicalKeyboardKey.keyK);
+        await t.sendKeyUpEvent(modifier);
+        await t.pump();
+      },
+      createFile: (path) {
+        final file = parent.run(() => File(path));
+        return journalGate != null &&
+                !journalGate.isCompleted &&
+                path.endsWith('/events.jsonl')
+            ? _GatedJournal(file, journalGate.future)
+            : file;
+      },
+    );
   });
   await t.pumpAndSettle();
+}
+
+Future<void> _seedSearchBody(Fixture fixture, String id) async {
+  final journal = await FileSessionRepository(
+    Directory('${fixture.support.path}/sessions/$id'),
+  ).open();
+  try {
+    journal.record({'type': 'runStarted', 'runId': id, 'message': '旅行路线'});
+    journal.record({
+      'type': 'runFinished',
+      'runId': id,
+      'answer': '京都车站',
+      'status': 'completed',
+    });
+  } finally {
+    journal.close();
+  }
 }
 
 void main() {
@@ -164,6 +221,89 @@ void main() {
     );
   }
 
+  for (final mode in ['default', 'moved', 'early Enter']) {
+    testWidgets(
+      'HS-02 retained query resolves the correct selection after body loading ($mode)',
+      (t) async {
+        const platform = TargetPlatform.macOS;
+        final f = Fixture(disposeTimeout: const Duration(seconds: 8));
+        const firstTitle = '京都旧计划';
+        const secondTitle = '京都备选';
+        const bodyTitle = '新路线';
+        late String oldId, bodyId, current;
+        final retainFilter = mode == 'moved';
+        final gate = Completer<void>();
+        addTearDown(() {
+          if (!gate.isCompleted) gate.complete();
+        });
+        await io(t, () async {
+          await ui.start(f, signedIn: false);
+          oldId = await f.app.agent.create(secondTitle);
+          final titleId = await f.app.agent.create(firstTitle);
+          bodyId = await f.app.agent.create(bodyTitle);
+          await _seedSearchBody(f, bodyId);
+          if (retainFilter) {
+            for (final id in [oldId, titleId, bodyId]) {
+              await f.app.agent.edit(id, pinned: true);
+            }
+            await f.app.agent.create('京都未置顶');
+          }
+          current = await f.app.agent.create('当前对话');
+        });
+        await ui.mount(t, f);
+        await _openWithKey(t, platform);
+        if (retainFilter) await t.tap(find.widgetWithText(AideaChip, '置顶'));
+        await t.enterText(_editor, '京都');
+        await ui.flush(t, () => find.text('3 个对话').evaluate().isNotEmpty);
+        await t.sendKeyEvent(LogicalKeyboardKey.escape);
+        await t.pumpAndSettle();
+
+        await _openWithKey(t, platform, journalGate: gate);
+        expect(t.widget<EditableText>(_editor).controller.text, '京都');
+        if (retainFilter) {
+          expect(
+            t.widget<AideaChip>(find.widgetWithText(AideaChip, '置顶')).selected,
+            isTrue,
+          );
+          expect(_result('京都未置顶'), findsNothing);
+        }
+        expect(find.text('正在搜索…'), findsOneWidget);
+        expect(_result(bodyTitle), findsNothing);
+        expect(
+          t.widget<AideaSearchResult>(_result(firstTitle)).selected,
+          isTrue,
+        );
+
+        if (mode == 'moved') {
+          await t.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+          await t.pump();
+          expect(
+            t.widget<AideaSearchResult>(_result(secondTitle)).selected,
+            isTrue,
+          );
+        } else if (mode == 'early Enter') {
+          await io(t, () => t.sendKeyEvent(LogicalKeyboardKey.enter));
+          await t.pump();
+          expect(_popover, findsOneWidget);
+          expect(f.app.agent.selected, current);
+        }
+
+        await io(t, () async => gate.complete());
+        final target = mode == 'moved' ? oldId : bodyId;
+        if (mode != 'early Enter') {
+          await ui.flush(t, () => find.text('3 个对话').evaluate().isNotEmpty);
+          final selected = _result(mode == 'moved' ? secondTitle : bodyTitle);
+          expect(t.widget<AideaSearchResult>(selected).selected, isTrue);
+          await io(t, () => t.sendKeyEvent(LogicalKeyboardKey.enter));
+        }
+        await ui.flush(t, () => f.app.agent.selected == target);
+        expect(_popover, findsNothing);
+        await t.pumpWidget(const SizedBox());
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+    );
+  }
+
   testWidgets(
     'HS-02 pointer dismissal restores composer and Tab can activate the sidebar search',
     (t) async {
@@ -269,7 +409,12 @@ void main() {
       expect(_result('京都散步'), findsOneWidget);
       await t.enterText(_editor, '无匹配项');
       await t.pumpAndSettle();
-      expect(find.text('没有找到“无匹配项”'), findsOneWidget);
+      final empty = find.text('没有找到“无匹配项”');
+      expect(empty, findsOneWidget);
+      expect(
+        t.widget<Text>(empty).style?.color,
+        t.element(empty).colors.labelTertiary,
+      );
       await t.sendKeyEvent(LogicalKeyboardKey.enter);
       await t.pumpAndSettle();
       expect(_popover, findsOneWidget);
