@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../foundation/action.dart';
+import '../../foundation/glass_scope.dart';
 import '../../theme/aidea_theme.dart';
 import '../../tokens/metrics.dart';
 import '../surface/materials.dart';
@@ -34,8 +35,8 @@ class AideaButton extends StatelessWidget {
     final (bg, fg) = switch (role) {
       AideaButtonRole.primary => (c.accentFill, c.onAccent),
       AideaButtonRole.secondary => (c.fill, c.label),
-      AideaButtonRole.glass => (Colors.transparent, c.label),
-      AideaButtonRole.text => (Colors.transparent, c.accentInk),
+      AideaButtonRole.glass => (c.glassLens, c.label),
+      AideaButtonRole.text => (Colors.transparent, c.accent),
       AideaButtonRole.danger => (c.critical.withValues(alpha: .12), c.critical),
     };
     final joined = _Group.styleOf(context) == AideaButtonGroupStyle.joined;
@@ -83,7 +84,7 @@ class AideaButton extends StatelessWidget {
         ),
       ),
     );
-    if (role == AideaButtonRole.glass && !joined && !toolbar) {
+    if (role == AideaButtonRole.glass && !joined && !AideaGlassScope.of(context)) {
       result = AideaGlassSurface(radius: r, child: result);
     }
     final primary = role == AideaButtonRole.primary;
@@ -143,6 +144,7 @@ class AideaIconButton extends StatelessWidget {
       radius: r,
       selected: active,
       disabled: onPressed == null,
+      hoverColor: close ? c.pressed : null,
       child: Container(
         width: t.metrics.height(size),
         height: t.metrics.height(size),
@@ -158,7 +160,7 @@ class AideaIconButton extends StatelessWidget {
         ),
         child: Icon(
           icon,
-          size: iconSize ?? (size == AideaSize.small ? t.metrics.smallIcon : t.metrics.icon),
+          size: iconSize ?? (close || size == AideaSize.small ? t.metrics.smallIcon : t.metrics.icon),
           color: active
               ? c.accent
               : close

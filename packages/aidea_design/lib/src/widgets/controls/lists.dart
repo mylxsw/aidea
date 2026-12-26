@@ -34,7 +34,26 @@ class AideaButtonListItem extends StatelessWidget implements AideaGroupedRow {
     this.chevron = false,
     this.disabled = false,
     this.onPressed,
-  });
+  }) : _menu = false;
+
+  const AideaButtonListItem.menu(
+    this.title, {
+    super.key,
+    this.subtitle,
+    this.leading,
+    this.trailing,
+    this.checked = false,
+    this.danger = false,
+    this.disabled = false,
+    required this.onPressed,
+  }) : _menu = true,
+       titleSpan = null,
+       subtitleSpan = null,
+       value = null,
+       selected = false,
+       chevron = false;
+
+  final bool _menu;
   final String title;
   final String? subtitle, value;
 
@@ -53,7 +72,7 @@ class AideaButtonListItem extends StatelessWidget implements AideaGroupedRow {
   @override
   Widget build(BuildContext context) {
     final t = context.aidea, c = t.colors;
-    final grouped = context.dependOnInheritedWidgetOfExactType<AideaGroupScope>() != null;
+    final grouped = !_menu && context.dependOnInheritedWidgetOfExactType<AideaGroupScope>() != null;
     final r = BorderRadius.circular(grouped ? 0 : t.radii.row);
     final color = danger ? c.critical : c.label;
     return AideaAction(
@@ -61,30 +80,50 @@ class AideaButtonListItem extends StatelessWidget implements AideaGroupedRow {
       // Announce one disabled item, without exposing actions on its trailing widgets.
       label: disabled ? [title, ?subtitle, ?value].join('，') : null,
       radius: r,
-      selected: selected,
+      selected: _menu ? checked : selected,
       disabled: disabled,
+      hoverColor: _menu ? c.glassLens : null,
       onPressed: onPressed,
       child: Container(
-        constraints: BoxConstraints(minHeight: grouped ? (t.touch ? 52 : 44) : t.metrics.control),
+        constraints: BoxConstraints(
+          minHeight: _menu
+              ? t.metrics.menuRowHeight(hasSubtitle: subtitle != null)
+              : grouped
+              ? (t.touch ? 52 : 44)
+              : t.metrics.control,
+        ),
         decoration: BoxDecoration(color: selected ? c.glassLens : null, borderRadius: r),
         padding: EdgeInsets.symmetric(
           horizontal: grouped
               ? t.metrics.listInset
-              : t.touch
+              : _menu || t.touch
               ? 10
               : 8,
           vertical: grouped
               ? 10
               : subtitle == null
               ? 0
+              : _menu
+              ? 5
               : 6,
         ),
         child: Row(
-          spacing: grouped ? t.metrics.listGap : 9,
+          spacing: _menu
+              ? 10
+              : grouped
+              ? t.metrics.listGap
+              : 9,
           children: [
             if (leading != null)
               IconTheme(
-                data: IconThemeData(size: t.metrics.icon, color: danger ? c.critical : c.icon),
+                data: IconThemeData(
+                  size: _menu ? t.metrics.smallIcon : t.metrics.icon,
+                  color: _menu
+                      ? color
+                      : danger
+                      ? c.critical
+                      : c.icon,
+                ),
                 child: grouped
                     ? SizedBox(
                         width: t.metrics.leadingSlot,
@@ -110,6 +149,8 @@ class AideaButtonListItem extends StatelessWidget implements AideaGroupedRow {
                                   ? FontWeight.w500
                                   : FontWeight.w400,
                               color: color,
+                              fontSize: _menu ? t.metrics.menuFontSize : null,
+                              height: _menu ? 1.3 : null,
                             ),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
@@ -120,7 +161,9 @@ class AideaButtonListItem extends StatelessWidget implements AideaGroupedRow {
                               child: Text.rich(
                                 subtitleSpan ?? TextSpan(text: subtitle!),
                                 style: t.typography.caption.copyWith(
-                                  color: grouped && c.isDark ? c.labelTertiary : c.labelSecondary,
+                                  color: _menu || grouped && c.isDark ? c.labelTertiary : c.labelSecondary,
+                                  fontSize: _menu ? t.metrics.menuSubtitleFontSize : null,
+                                  height: _menu ? 1.3 : null,
                                 ),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
@@ -147,7 +190,7 @@ class AideaButtonListItem extends StatelessWidget implements AideaGroupedRow {
               ),
             ),
             ?trailing,
-            if (checked) Icon(LucideIcons.check, color: c.accent),
+            if (checked) Icon(LucideIcons.check, color: c.accent, size: _menu ? t.metrics.smallIcon : null),
             if (chevron) Icon(LucideIcons.chevronRight, size: t.metrics.smallIcon, color: c.labelTertiary),
           ],
         ),

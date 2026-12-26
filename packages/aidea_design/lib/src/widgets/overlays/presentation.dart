@@ -2,15 +2,14 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../foundation/glass_fade.dart';
 import '../../theme/aidea_theme.dart';
+import '../../tokens/colors.dart';
 import '../../tokens/metrics.dart';
 import '../surface/materials.dart';
 import '../controls/buttons.dart';
 import '../controls/lists.dart';
-import '../controls/indicators.dart';
 
 /// Retain Material dialog focus, insets and barrier behavior for custom glass dialogs.
 /// [useSafeArea] false lets a full-bleed panel paint under the system bars;
@@ -21,11 +20,13 @@ Future<T?> showAideaGlassDialog<T>({
   bool useSafeArea = true,
 }) {
   final navigator = Navigator.of(context, rootNavigator: true);
+  final theme = context.aidea;
   return navigator.push(
     _GlassDialogRoute<T>(
       context: context,
       builder: builder,
-      barrierColor: context.colors.scrim,
+      barrierColor: theme.colors.scrim,
+      animationStyle: AnimationStyle(duration: theme.motion.sheet),
       themes: InheritedTheme.capture(from: context, to: navigator.context),
       useSafeArea: useSafeArea,
     ),
@@ -39,6 +40,7 @@ class _GlassDialogRoute<T> extends DialogRoute<T> {
     super.barrierColor,
     super.themes,
     super.useSafeArea,
+    super.animationStyle,
   });
 
   @override
@@ -48,98 +50,132 @@ class _GlassDialogRoute<T> extends DialogRoute<T> {
     Animation<double> secondaryAnimation,
     Widget child,
   ) {
-    if (Theme.of(context).platform != TargetPlatform.macOS) {
-      return super.buildTransitions(context, animation, secondaryAnimation, child);
-    }
-    final progress = animation.drive(CurveTween(curve: Curves.easeOut));
-    return GlassFade(
-      opacity: progress,
-      child: ScaleTransition(scale: Tween(begin: .96, end: 1.0).animate(progress), child: child),
-    );
+    if (transitionDuration == Duration.zero) return child;
+    return _OverlayTransition.sheet.build(context, animation, child);
   }
 }
 
-Future<T?> _present<T>(BuildContext context, WidgetBuilder builder, {bool sheet = false, Alignment? origin}) {
+enum _OverlayTransition {
+  menu(220, 160, .94, AideaMotion.selectorCurve),
+  popover(250, 180, .97, AideaMotion.selectorCurve, offset: -6),
+  sheet(320, 220, .96, AideaMotion.sheetCurve, offset: 10),
+  dialog(250, 180, 1.06, AideaMotion.selectorCurve);
+
+  const _OverlayTransition(this.milliseconds, this.fade, this.scale, this.curve, {this.offset = 0});
+  final int milliseconds, fade;
+  final double scale, offset;
+  final Curve curve;
+
+  Widget build(
+    BuildContext context,
+    Animation<double> animation,
+    Widget child, {
+    Alignment alignment = Alignment.center,
+  }) {
+    final reverse = animation.status == AnimationStatus.reverse;
+    final ratio = fade / milliseconds;
+    final opacity = animation.drive(
+      CurveTween(
+        curve: reverse
+            ? Interval(1 - ratio, 1, curve: Curves.ease.flipped)
+            : Interval(0, ratio, curve: Curves.ease),
+      ),
+    );
+    final progress = animation.drive(CurveTween(curve: reverse ? Curves.ease : curve));
+    Widget content = ScaleTransition(
+      alignment: alignment,
+      scale: Tween(begin: scale, end: 1.0).animate(progress),
+      child: child,
+    );
+    if (offset != 0) {
+      content = AnimatedBuilder(
+        animation: progress,
+        child: content,
+        builder: (_, child) =>
+            Transform.translate(offset: Offset(0, offset * (1 - progress.value)), child: child),
+      );
+    }
+    return GlassFade.transition(opacity: opacity, child: content);
+  }
+}
+
+Future<T?> _present<T>(
+  BuildContext context,
+  WidgetBuilder builder, {
+  required _OverlayTransition transition,
+  Alignment? origin,
+}) {
   final theme = context.aidea;
   final anchored = origin != null;
-  final duration = sheet
-      ? theme.motion.sheet
-      : anchored
-      ? theme.motion.ms(220)
-      : theme.motion.toggle;
+  final sheet = transition == _OverlayTransition.sheet;
+  final dismissible = transition != _OverlayTransition.dialog;
+  final duration = theme.motion.ms(transition.milliseconds);
   final captured = InheritedTheme.capture(from: context, to: Navigator.of(context).context);
-  Widget page(BuildContext context) {
-    if (!anchored) return builder(context);
-    return CallbackShortcuts(
-      bindings: {
-        const SingleActivator(LogicalKeyboardKey.escape): () {
-          if (ModalRoute.isCurrentOf(context) == true) Navigator.pop(context);
-        },
-      },
-      child: Focus(autofocus: true, skipTraversal: true, child: builder(context)),
-    );
-  }
 
   return showGeneralDialog<T>(
     context: context,
     useRootNavigator: false,
     requestFocus: true,
-    barrierDismissible: true,
-    barrierLabel: '关闭',
+    barrierDismissible: dismissible,
+    barrierLabel: dismissible ? '关闭' : null,
     barrierColor: anchored ? Colors.transparent : theme.colors.scrim,
     transitionDuration: duration,
-    pageBuilder: (context, _, _) => captured.wrap(
-      Material(
-        type: MaterialType.transparency,
-        child: DefaultTextStyle(
-          style: theme.typography.body,
-          child: SafeArea(
-            // Phone sheets float at the prototype's screen insets; their body
-            // supplies the home-indicator clearance instead of lifting the rim.
-            top: !(sheet && theme.touch && MediaQuery.sizeOf(context).width < 640),
-            bottom: !(sheet && theme.touch && MediaQuery.sizeOf(context).width < 640),
+    pageBuilder: (context, animation, _) {
+      final phone = theme.touch && MediaQuery.sizeOf(context).width < 640;
+      Widget page = CallbackShortcuts(
+        bindings: {
+          const SingleActivator(LogicalKeyboardKey.escape): () {
+            if (ModalRoute.isCurrentOf(context) == true) Navigator.of(context).maybePop();
+          },
+        },
+        child: Focus(
+          autofocus: true,
+          skipTraversal: true,
+          includeSemantics: false,
+          child: Builder(builder: builder),
+        ),
+      );
+      if (!anchored) {
+        // Phone sheets supply their own screen-edge and home-indicator insets.
+        page = SafeArea(top: !(sheet && phone), bottom: !(sheet && phone), child: page);
+      }
+      if (sheet && phone && duration != Duration.zero) {
+        page = _PhoneSheetMotion(animation: animation, child: page);
+      }
+      return captured.wrap(
+        Material(
+          type: MaterialType.transparency,
+          child: DefaultTextStyle(
+            style: theme.typography.body,
             child: Padding(
               padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
-              child: Builder(builder: page),
+              child: page,
             ),
           ),
         ),
-      ),
-    ),
+      );
+    },
     transitionBuilder: (context, animation, _, child) {
-      final curved = animation.drive(
-        CurveTween(
-          curve: animation.status == AnimationStatus.reverse ? Curves.easeOutCubic : AideaMotion.sheetCurve,
-        ),
-      );
-      if (sheet && MediaQuery.sizeOf(context).width < 640) {
-        return SlideTransition(
-          position: Tween(begin: const Offset(0, 1), end: Offset.zero).animate(curved),
-          child: child,
-        );
+      if (duration == Duration.zero || sheet && theme.touch && MediaQuery.sizeOf(context).width < 640) {
+        return child;
       }
-      return GlassFade.transition(
-        opacity: animation,
-        child: ScaleTransition(
-          alignment: origin ?? Alignment.center,
-          scale: Tween(
-            begin: anchored
-                ? .94
-                : sheet
-                ? .96
-                : 1.06,
-            end: 1.0,
-          ).animate(curved),
-          child: child,
-        ),
-      );
+      return transition.build(context, animation, child, alignment: origin ?? Alignment.center);
     },
   );
 }
 
+class _PhoneSheetMotion extends InheritedWidget {
+  const _PhoneSheetMotion({required this.animation, required super.child});
+
+  final Animation<double> animation;
+
+  @override
+  bool updateShouldNotify(_PhoneSheetMotion oldWidget) => oldWidget.animation != animation;
+}
+
 /// Present a state-owned sheet when its header and body share controllers.
 Future<T?> showAideaSheetBuilder<T>(BuildContext context, WidgetBuilder builder) =>
-    _present<T>(context, builder, sheet: true);
+    _present<T>(context, builder, transition: _OverlayTransition.sheet);
 
 Future<T?> showAideaSheet<T>(
   BuildContext context, {
@@ -161,7 +197,7 @@ Future<T?> showAideaSheet<T>(
     padding: padding,
     child: Builder(builder: builder),
   ),
-  sheet: true,
+  transition: _OverlayTransition.sheet,
 );
 
 /// Draw inside the glass so its rim follows the same fade as the content.
@@ -180,27 +216,7 @@ class AideaOverlaySurface extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final shape = radius ?? BorderRadius.circular(context.aidea.radii.multi);
-    final content = Padding(padding: padding, child: child);
-    return AideaGlassSurface(
-      tier: tier,
-      radius: shape,
-      child: context.colors.isDark
-          ? DecoratedBox(
-              position: DecorationPosition.foreground,
-              decoration: BoxDecoration(
-                borderRadius: shape,
-                border: Border.all(color: Colors.white.withValues(alpha: .13)),
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [Colors.white.withValues(alpha: .09), Colors.transparent],
-                  stops: const [0, .08],
-                ),
-              ),
-              child: content,
-            )
-          : content,
-    );
+    return AideaGlassSurface.overlay(tier: tier, radius: shape, padding: padding, child: child);
   }
 }
 
@@ -263,7 +279,7 @@ class _SheetState extends State<AideaSheet> {
       },
       onVerticalDragEnd: (e) {
         if (_dragCancelled) return;
-        final dismiss = drag >= 60 || (e.primaryVelocity ?? 0) > 650;
+        final dismiss = drag > 110 || (e.primaryVelocity ?? 0) > 600;
         if (!dismiss || widget.onClose != null) _cancelDrag();
         if (dismiss) close();
       },
@@ -284,83 +300,105 @@ class _SheetState extends State<AideaSheet> {
           : BorderRadius.circular(t.radii.sheet);
       final title = Center(
         heightFactor: 1,
-        child: Text(widget.title, style: t.typography.heading, maxLines: 1, overflow: TextOverflow.ellipsis),
+        child: Text(
+          widget.title,
+          style: t.typography.heading.copyWith(fontWeight: FontWeight.w700),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
       );
+      Widget panel = AnimatedContainer(
+        duration: _tracking ? Duration.zero : t.motion.toggle,
+        curve: Curves.easeOutCubic,
+        transform: Matrix4.translationValues(0, drag, 0),
+        child: SizedBox(
+          width: phone ? double.infinity : widget.width,
+          height: phone && widget.fullScreen ? height : null,
+          child: AideaOverlaySurface(
+            tier: AideaGlassTier.thick,
+            radius: radius,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (t.touch)
+                  _dragArea(
+                    SizedBox(
+                      height: 18,
+                      width: double.infinity,
+                      child: Center(
+                        child: Container(
+                          width: 36,
+                          height: 5,
+                          decoration: BoxDecoration(
+                            color: t.colors.labelTertiary.withValues(alpha: .5),
+                            borderRadius: t.radii.pill,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                Padding(
+                  padding: EdgeInsets.fromLTRB(12, t.touch ? 4 : 12, 12, 8),
+                  child: Row(
+                    spacing: 8,
+                    children: [
+                      AideaIconButton.close(onPressed: close),
+                      Expanded(
+                        child:
+                            widget.header ??
+                            (t.touch
+                                ? _dragArea(
+                                    ConstrainedBox(
+                                      constraints: BoxConstraints(minHeight: t.metrics.control),
+                                      child: title,
+                                    ),
+                                  )
+                                : title),
+                      ),
+                      if (widget.header == null || widget.trailing != null)
+                        widget.trailing ?? SizedBox(width: t.metrics.control),
+                    ],
+                  ),
+                ),
+                if (phone && widget.fullScreen)
+                  Expanded(
+                    child: Padding(padding: widget.padding ?? EdgeInsets.zero, child: widget.child),
+                  )
+                else
+                  Flexible(
+                    child: SingleChildScrollView(
+                      padding: widget.padding ?? EdgeInsets.fromLTRB(20, 8, 20, phone ? 28 : 20),
+                      child: widget.child,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      );
+      final motion = context.dependOnInheritedWidgetOfExactType<_PhoneSheetMotion>();
+      if (phone && motion != null) {
+        panel = AnimatedBuilder(
+          animation: motion.animation,
+          child: panel,
+          builder: (_, child) {
+            final curve = motion.animation.status == AnimationStatus.reverse
+                ? Curves.ease
+                : AideaMotion.sheetCurve;
+            return FractionalTranslation(
+              translation: Offset(0, 1.1 * (1 - curve.transform(motion.animation.value))),
+              child: child,
+            );
+          },
+        );
+      }
       return Align(
-        alignment: compact ? Alignment.bottomCenter : Alignment.center,
+        alignment: phone ? Alignment.bottomCenter : Alignment.center,
         child: Padding(
           padding: phone
               ? EdgeInsets.fromLTRB(8, top, 8, 8)
-              : EdgeInsets.symmetric(horizontal: 8, vertical: compact ? 8 : 30),
-          child: AnimatedContainer(
-            duration: _tracking ? Duration.zero : t.motion.toggle,
-            curve: Curves.easeOutCubic,
-            transform: Matrix4.translationValues(0, drag <= 60 ? drag : 60 + (drag - 60) * .58, 0),
-            child: SizedBox(
-              width: compact ? double.infinity : widget.width,
-              height: phone && widget.fullScreen ? height : null,
-              child: AideaOverlaySurface(
-                tier: AideaGlassTier.thick,
-                radius: radius,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (t.touch)
-                      _dragArea(
-                        SizedBox(
-                          height: 18,
-                          width: double.infinity,
-                          child: Center(
-                            child: Container(
-                              width: 36,
-                              height: 5,
-                              decoration: BoxDecoration(
-                                color: t.colors.labelTertiary.withValues(alpha: .5),
-                                borderRadius: t.radii.pill,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    Padding(
-                      padding: EdgeInsets.fromLTRB(12, t.touch ? 4 : 12, 12, 8),
-                      child: Row(
-                        spacing: 8,
-                        children: [
-                          AideaIconButton.close(onPressed: close),
-                          Expanded(
-                            child:
-                                widget.header ??
-                                (t.touch
-                                    ? _dragArea(
-                                        ConstrainedBox(
-                                          constraints: BoxConstraints(minHeight: t.metrics.control),
-                                          child: title,
-                                        ),
-                                      )
-                                    : title),
-                          ),
-                          if (widget.header == null || widget.trailing != null)
-                            widget.trailing ?? SizedBox(width: t.metrics.control),
-                        ],
-                      ),
-                    ),
-                    if (phone && widget.fullScreen)
-                      Expanded(
-                        child: Padding(padding: widget.padding ?? EdgeInsets.zero, child: widget.child),
-                      )
-                    else
-                      Flexible(
-                        child: SingleChildScrollView(
-                          padding: widget.padding ?? EdgeInsets.fromLTRB(20, 8, 20, compact ? 28 : 20),
-                          child: widget.child,
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ),
-          ),
+              : const EdgeInsets.symmetric(horizontal: 8, vertical: 30),
+          child: panel,
         ),
       );
     },
@@ -376,6 +414,7 @@ Future<bool?> showAideaDialog(
 }) => _present<bool>(
   context,
   (_) => AideaDialog(title: title, message: message, confirm: confirm, danger: danger),
+  transition: _OverlayTransition.dialog,
 );
 
 class AideaDialog extends StatelessWidget {
@@ -392,41 +431,68 @@ class AideaDialog extends StatelessWidget {
   final ValueChanged<bool>? onResult;
   @override
   Widget build(BuildContext context) {
-    void choose(bool result) => onResult != null ? onResult!(result) : Navigator.of(context).pop(result);
+    final theme = context.aidea;
+    final touch = theme.touch;
+    void choose(bool? result) {
+      final callback = onResult;
+      if (callback != null) {
+        callback(result ?? false);
+      } else {
+        Navigator.of(context).pop(result);
+      }
+    }
+
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(12),
         child: SizedBox(
           width: 300,
           child: AideaOverlaySurface(
-            tier: AideaGlassTier.thick,
-            radius: BorderRadius.circular(context.aidea.touch ? 30 : 22),
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(18, 20, 18, 16),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(title, textAlign: TextAlign.center, style: context.type.heading),
-                  const SizedBox(height: 6),
-                  Text(
-                    message,
-                    textAlign: TextAlign.center,
-                    style: context.type.body.copyWith(color: context.colors.labelSecondary),
-                  ),
-                  const SizedBox(height: 16),
-                  AideaButtonGroup(
-                    equalWidth: true,
+            radius: BorderRadius.circular(touch ? 30 : 22),
+            child: Stack(
+              children: [
+                SingleChildScrollView(
+                  padding: EdgeInsets.fromLTRB(18, touch ? 48 : 44, 18, 16),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      AideaButton('取消', onPressed: () => choose(false)),
-                      AideaButton(
-                        confirm,
-                        role: danger ? AideaButtonRole.danger : AideaButtonRole.primary,
-                        onPressed: () => choose(true),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 24),
+                        child: Text(
+                          title,
+                          textAlign: TextAlign.center,
+                          style: context.type.body.copyWith(fontSize: 16, fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      if (message.isNotEmpty) ...[
+                        Text(
+                          message,
+                          textAlign: TextAlign.center,
+                          style: context.type.body.copyWith(
+                            color: context.colors.labelSecondary,
+                            fontSize: touch ? 14 : 13,
+                            height: 1.55,
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                      ],
+                      AideaButtonGroup(
+                        equalWidth: true,
+                        children: [
+                          AideaButton('取消', onPressed: () => choose(false)),
+                          AideaButton(
+                            confirm,
+                            role: danger ? AideaButtonRole.danger : AideaButtonRole.primary,
+                            onPressed: () => choose(true),
+                          ),
+                        ],
                       ),
                     ],
                   ),
-                ],
-              ),
+                ),
+                Positioned(left: 10, top: 10, child: AideaIconButton.close(onPressed: () => choose(null))),
+              ],
             ),
           ),
         ),
@@ -486,10 +552,12 @@ class AideaMenu<T> extends StatelessWidget {
         children: [
           for (final e in items)
             if (e.divider)
-              Divider(indent: 8, endIndent: 8, thickness: .5, height: 10, color: context.colors.separator)
+              Divider(indent: 8, endIndent: 8, thickness: .5, height: 10.5, color: context.colors.separator)
             else if (e.value == null)
               Padding(
-                padding: const EdgeInsets.fromLTRB(10, 6, 10, 4),
+                padding: e.subtitle == null
+                    ? const EdgeInsets.fromLTRB(10, 6, 10, 4)
+                    : const EdgeInsets.fromLTRB(10, 8, 10, 6),
                 child: e.subtitle != null
                     ? Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -501,9 +569,13 @@ class AideaMenu<T> extends StatelessWidget {
                               height: 30,
                               decoration: BoxDecoration(
                                 borderRadius: BorderRadius.circular(8),
-                                color: context.colors.blue.withValues(alpha: .16),
+                                color: AideaColors.starterReport.withValues(alpha: .16),
                               ),
-                              child: Icon(e.icon, color: context.colors.blue, size: 17),
+                              child: Icon(
+                                e.icon,
+                                color: AideaColors.starterReport,
+                                size: context.aidea.metrics.smallIcon,
+                              ),
                             ),
                           Expanded(
                             child: Column(
@@ -518,7 +590,9 @@ class AideaMenu<T> extends StatelessWidget {
                                 SelectableText(
                                   e.subtitle!,
                                   style: context.type.caption.copyWith(
-                                    fontFamily: 'monospace',
+                                    fontFamily: 'Menlo',
+                                    fontSize: 11,
+                                    height: 1.45,
                                     color: context.colors.labelSecondary,
                                   ),
                                 ),
@@ -530,17 +604,27 @@ class AideaMenu<T> extends StatelessWidget {
                     : Text(
                         e.label,
                         style: context.type.caption.copyWith(
+                          color: context.colors.labelTertiary,
                           fontWeight: FontWeight.w600,
                           fontSize: context.aidea.touch ? 13 : 11,
                         ),
                       ),
               )
             else
-              AideaButtonListItem(
+              AideaButtonListItem.menu(
                 e.label,
                 subtitle: e.subtitle,
-                leading: Icon(e.icon ?? LucideIcons.circle),
-                trailing: e.shortcut == null ? null : AideaKeycap(e.shortcut!),
+                leading: e.icon == null ? null : Icon(e.icon),
+                trailing: e.shortcut == null || context.aidea.touch
+                    ? null
+                    : Text(
+                        e.shortcut!,
+                        style: context.type.caption.copyWith(
+                          color: context.colors.labelTertiary,
+                          fontSize: 11,
+                          letterSpacing: .22,
+                        ),
+                      ),
                 danger: e.danger,
                 disabled: e.disabled,
                 checked: e.checked,
@@ -580,6 +664,7 @@ Future<T?> showAideaMenu<T>(
       if (ModalRoute.isCurrentOf(context) == true) Navigator.of(context).pop(v);
     },
   ),
+  transition: _OverlayTransition.menu,
   alignRight: alignRight,
 );
 Future<T?> showAideaPopover<T>(
@@ -595,22 +680,49 @@ Future<T?> showAideaPopover<T>(
     padding: padding,
     child: Builder(builder: builder),
   ),
+  transition: _OverlayTransition.popover,
   alignRight: alignRight,
 );
 
-Future<T?> _anchored<T>(BuildContext anchor, double width, WidgetBuilder builder, {bool? alignRight}) {
-  final box = anchor.findRenderObject()! as RenderBox;
-  final overlay = Navigator.of(anchor).overlay!.context.findRenderObject()!;
-  final rect = box.localToGlobal(Offset.zero, ancestor: overlay) & box.size;
-  final padding = MediaQuery.paddingOf(anchor);
-  final right = alignRight ?? rect.center.dx > overlay.paintBounds.center.dx;
-  final above = rect.center.dy > overlay.paintBounds.center.dy;
+Future<T?> _anchored<T>(
+  BuildContext anchor,
+  double width,
+  WidgetBuilder builder, {
+  required _OverlayTransition transition,
+  bool? alignRight,
+}) {
+  final box = anchor.findRenderObject();
+  final overlay = Navigator.of(anchor).overlay?.context.findRenderObject();
+  if (box is! RenderBox ||
+      !box.attached ||
+      !box.hasSize ||
+      overlay is! RenderBox ||
+      !overlay.attached ||
+      !overlay.hasSize ||
+      overlay.size.isEmpty) {
+    return Future<T?>.value();
+  }
+  Rect anchorRect() => MatrixUtils.transformRect(box.getTransformTo(overlay), Offset.zero & box.size);
+  final rect = anchorRect();
+  final right = alignRight ?? rect.center.dx > overlay.size.width / 2;
+  final above = rect.center.dy > overlay.size.height / 2;
   return _present<T>(
     anchor,
-    (context) => CustomSingleChildLayout(
-      delegate: _Placement(rect.shift(Offset(-padding.left, -padding.top)), width, right, above),
-      child: Builder(builder: builder),
-    ),
+    (context) {
+      final padding = MediaQuery.paddingOf(context);
+      return SafeArea(
+        child: LayoutBuilder(
+          builder: (_, constraints) {
+            final current = box.attached && box.hasSize ? anchorRect() : rect;
+            return CustomSingleChildLayout(
+              delegate: _Placement(current.shift(Offset(-padding.left, -padding.top)), width, right, above),
+              child: Builder(builder: builder),
+            );
+          },
+        ),
+      );
+    },
+    transition: transition,
     origin: Alignment(
       ((right ? rect.right : rect.left) / overlay.paintBounds.width * 2 - 1).clamp(-1.0, 1.0),
       ((above ? rect.top : rect.bottom) / overlay.paintBounds.height * 2 - 1).clamp(-1.0, 1.0),
@@ -635,9 +747,9 @@ class _Placement extends SingleChildLayoutDelegate {
 
   @override
   Offset getPositionForChild(Size size, Size childSize) {
-    final y = !above && anchor.bottom + 8 + childSize.height <= size.height - 10
-        ? anchor.bottom + 8
-        : anchor.top - 8 - childSize.height;
+    final belowFits = anchor.bottom + 8 + childSize.height <= size.height - 10;
+    final aboveFits = anchor.top - 8 - childSize.height >= 10;
+    final y = belowFits && (!above || !aboveFits) ? anchor.bottom + 8 : anchor.top - 8 - childSize.height;
     return Offset(
       (right ? anchor.right - childSize.width : anchor.left).clamp(
         10,
