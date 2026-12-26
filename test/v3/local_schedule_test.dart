@@ -561,8 +561,9 @@ void main() {
             }),
             localScheduleHost: (agent, _) {
               host = ScheduleConversationHost(agent, support);
-              if (restoredAuthority != null)
+              if (restoredAuthority != null) {
                 host.changeAuthority(restoredAuthority);
+              }
               return host;
             },
             localScheduleClock: () => now,
@@ -658,8 +659,9 @@ void main() {
                 beforeClose.revision + (revoked ? 1 : 0),
                 reason: scenario,
               );
-              if (revoked)
+              if (revoked) {
                 expect(restored.readiness, ScheduleReadiness.unauthorized);
+              }
 
               now = claimed.nextAt!;
               await reopened.tick();
