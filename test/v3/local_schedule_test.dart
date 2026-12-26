@@ -545,6 +545,153 @@ void main() {
     );
 
     test(
+      'closing stops the runner but only a revoked grant stops the recurring plan',
+      () async {
+        for (final scenario in ['return', 'recheck', 'pause', 'revoke']) {
+          final support = Directory(p.join(root.path, 'close-$scenario'));
+          late ScheduleConversationHost host;
+          ScheduleAuthority? restoredAuthority;
+          Future<V3AppServices> boot() => V3AppServices.bootstrap(
+            directory: support,
+            home: root,
+            secrets: Memory(),
+            apiBaseUrl: 'http://127.0.0.1:9',
+            client: MockClient((_) async {
+              throw StateError('Fixture has no network access');
+            }),
+            localScheduleHost: (agent, _) {
+              host = ScheduleConversationHost(agent, support);
+              if (restoredAuthority != null)
+                host.changeAuthority(restoredAuthority);
+              return host;
+            },
+            localScheduleClock: () => now,
+          );
+          now = DateTime.utc(2026, 12, 28, 8);
+          var app = await boot();
+          final release = Completer<void>();
+          try {
+            await app.credentialsReady;
+            final conversation = await app.agent.create(
+              'Original scheduled conversation',
+              workspace: workspace,
+              model: const ModelDescriptor('fixture-provider', 'fixture-model'),
+            );
+            final local = app.localSchedules!;
+            final plan = await local.create(
+              ScheduleDraft(
+                title: 'Lifecycle fixture',
+                conversationId: conversation,
+                instruction: 'Run the daily report',
+                rule: daily(),
+              ),
+              creationKey: 'close-$scenario',
+            );
+            final persisted = Completer<ScheduleInvocation>();
+            host.afterJournalCommit = (invocation) async {
+              persisted.complete(invocation);
+              await release.future;
+              if (scenario != 'return') invocation.requireAuthority();
+            };
+            now = plan.nextAt!;
+            final tick = local.tick();
+            final invocation = await persisted.future.timeout(
+              const Duration(seconds: 5),
+            );
+            final turnId = host.committedTurnId;
+            final claimed = local.list().single;
+            final beforeClose = scenario == 'pause'
+                ? await local.setEnabled(
+                    plan.id,
+                    false,
+                    expectedRevision: claimed.revision,
+                  )
+                : claimed;
+            final closed = local.close();
+            if (scenario == 'revoke') {
+              final authority = host.authority!;
+              restoredAuthority = (
+                ownerId: authority.ownerId,
+                deviceId: authority.deviceId,
+                epoch: authority.epoch + 1,
+              );
+              host.changeAuthority(restoredAuthority);
+            }
+            release.complete();
+            await Future.wait([tick, closed]);
+            expect(host.modelCalls, 1, reason: scenario);
+            expect(host.recoveredRequests, isEmpty, reason: scenario);
+            await app.dispose();
+            host.dispose();
+
+            app = await boot();
+            final reopened = app.localSchedules!;
+            final completions = <ScheduleRun>[];
+            final listener = reopened.completed.listen(completions.add);
+            try {
+              await reopened.tick();
+              await reopened.tick();
+              final restored = reopened.list().single;
+              expect(host.recoveredRequests, [
+                invocation.run.requestId,
+              ], reason: scenario);
+              expect(
+                reopened.runs(plan.id).single.turnId,
+                turnId,
+                reason: scenario,
+              );
+              expect(host.modelCalls, 0, reason: scenario);
+              expect(completions, isEmpty, reason: scenario);
+              final revoked = scenario == 'revoke';
+              expect(
+                restored.enabled,
+                !revoked && beforeClose.enabled,
+                reason: scenario,
+              );
+              expect(
+                restored.nextAt,
+                revoked ? null : beforeClose.nextAt,
+                reason: scenario,
+              );
+              expect(
+                restored.revision,
+                beforeClose.revision + (revoked ? 1 : 0),
+                reason: scenario,
+              );
+              if (revoked)
+                expect(restored.readiness, ScheduleReadiness.unauthorized);
+
+              now = claimed.nextAt!;
+              await reopened.tick();
+              await reopened.tick();
+              expect(
+                host.modelCalls,
+                restored.enabled ? 1 : 0,
+                reason: scenario,
+              );
+              expect(
+                reopened.runs(plan.id),
+                hasLength(restored.enabled ? 2 : 1),
+                reason: scenario,
+              );
+              expect(await app.agent.searchMessages(conversation), [
+                'Run the daily report',
+                '本机定时验证结果',
+                if (restored.enabled) ...['Run the daily report', '本机定时验证结果'],
+              ], reason: scenario);
+            } finally {
+              await listener.cancel();
+            }
+          } finally {
+            if (!release.isCompleted) release.complete();
+            await app.dispose();
+            host.dispose();
+          }
+        }
+      },
+    );
+
+    test(
       'lost reply and unreadable journal reconcile across restart and reauthorization without undoing pause',
       () async {
         var requests = 0;
