@@ -314,6 +314,64 @@ class _ScheduleRowState extends State<_ScheduleRow> {
     }
   }
 
+  Widget _details(BuildContext context, AsyncSnapshot<ScheduleRun?> result) {
+    final plan = widget.plan;
+    final touch = context.aidea.touch;
+    final colors = context.colors;
+    final caption = context.type.caption;
+    final run = result.data;
+    final details = <Widget>[
+      if (expanded) ...[
+        if (!touch && (plan.model.isNotEmpty || plan.instruction.isNotEmpty))
+          const SizedBox(height: 5),
+        if (plan.model.isNotEmpty)
+          Text(
+            plan.model,
+            style: caption.copyWith(color: colors.labelTertiary),
+          ),
+        if (plan.instruction.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(
+              plan.instruction,
+              style: caption.copyWith(
+                color: colors.labelSecondary,
+                height: 1.45,
+              ),
+            ),
+          ),
+      ],
+      if (plan.waitingReason case final reason? when reason.isNotEmpty)
+        Text(reason, style: caption),
+      if (result.hasError)
+        Text('无法读取运行状态', style: caption)
+      else if (run != null)
+        Text(switch (run.status) {
+          ScheduleRunStatus.queued ||
+          ScheduleRunStatus.running ||
+          ScheduleRunStatus.reconciling => _runLabel(run.status),
+          _ => '上次运行 · ${_runLabel(run.status)}',
+        }, style: caption),
+    ];
+    if (details.isEmpty) return const SizedBox.shrink();
+    final content = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: details,
+    );
+    if (!touch) return content;
+    // Use the empty tail of the 44 pt time button for the visual spacing,
+    // keeping its full hit area. The offset and padding leave 10 pt at the
+    // bottom including the row's 2 pt inset.
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 3),
+      child: Transform.translate(
+        offset: const Offset(0, -5),
+        transformHitTests: false,
+        child: content,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final plan = widget.plan;
@@ -410,51 +468,7 @@ class _ScheduleRowState extends State<_ScheduleRow> {
                     ),
                   ),
                 ),
-                if (expanded) ...[
-                  if (!touch &&
-                      (plan.model.isNotEmpty || plan.instruction.isNotEmpty))
-                    const SizedBox(height: 5),
-                  if (plan.model.isNotEmpty)
-                    Text(
-                      plan.model,
-                      style: context.type.caption.copyWith(
-                        color: colors.labelTertiary,
-                      ),
-                    ),
-                  if (plan.instruction.isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 4),
-                      child: Text(
-                        plan.instruction,
-                        style: context.type.caption.copyWith(
-                          color: colors.labelSecondary,
-                          height: 1.45,
-                        ),
-                      ),
-                    ),
-                ],
-                if (plan.waitingReason case final reason?
-                    when reason.isNotEmpty)
-                  Text(reason, style: context.type.caption),
-                FutureBuilder<ScheduleRun?>(
-                  future: latest,
-                  builder: (context, result) {
-                    if (result.hasError) {
-                      return Text('无法读取运行状态', style: context.type.caption);
-                    }
-                    final run = result.data;
-                    if (run == null) return const SizedBox.shrink();
-                    final label = _runLabel(run.status);
-                    final active =
-                        run.status == ScheduleRunStatus.queued ||
-                        run.status == ScheduleRunStatus.running ||
-                        run.status == ScheduleRunStatus.reconciling;
-                    return Text(
-                      active ? label : '上次运行 · $label',
-                      style: context.type.caption,
-                    );
-                  },
-                ),
+                FutureBuilder<ScheduleRun?>(future: latest, builder: _details),
               ],
             ),
           ),

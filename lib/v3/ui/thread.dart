@@ -41,6 +41,7 @@ class _Thread extends StatelessWidget {
     super.key,
     required this.session,
     this.scheduledResult,
+    required this.onContinueReply,
     required this.onPreview,
     required this.model,
     required this.preview,
@@ -55,6 +56,7 @@ class _Thread extends StatelessWidget {
   });
   final AgentSession session;
   final String? scheduledResult;
+  final VoidCallback onContinueReply;
   final ModelDescriptor model;
   final ValueChanged<_Preview?> onPreview;
   final _Preview? preview;
@@ -66,6 +68,14 @@ class _Thread extends StatelessWidget {
   final Widget models;
   void openPreview(_Preview target) =>
       onPreview(preview?.reselect(target) ?? target);
+
+  Future<void> _continueReply(
+    BuildContext context,
+    Future<void> Function() action,
+  ) => guard(context, () {
+    onContinueReply();
+    return action();
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -201,7 +211,7 @@ class _Thread extends StatelessWidget {
                       if (failed != null)
                         AideaButton(
                           '重试',
-                          onPressed: () => guard(context, () async {
+                          onPressed: () => _continueReply(context, () async {
                             await agent.retry(id, expectedRequestId: failed);
                           }),
                         ),
@@ -278,7 +288,7 @@ class _Thread extends StatelessWidget {
     Future<void> retryWith(
       ModelDescriptor selected, {
       bool adoptModel = false,
-    }) => guard(context, () async {
+    }) => _continueReply(context, () async {
       await app.regenerateReply(
         id,
         revision!,

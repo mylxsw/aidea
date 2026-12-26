@@ -152,9 +152,12 @@ String? count(WidgetTester tester) => tester
     .firstOrNull
     ?.data;
 
+enum ScheduleFollowAction { send, regenerate, retry }
+
 Future<void> runScheduledFollow(
   WidgetTester tester, {
   required bool phone,
+  ScheduleFollowAction action = ScheduleFollowAction.send,
   Widget Function(Widget)? wrap,
   Future<void> Function()? capture,
 }) async {
@@ -171,12 +174,19 @@ Future<void> runScheduledFollow(
       fixture.server.listen((request) async {
         await request.drain<void>();
         final response = request.response;
+        calls++;
+        if (action == ScheduleFollowAction.retry && calls == 2) {
+          response.statusCode = 402;
+          response.write('{"error":{"message":"quota"}}');
+          await response.close();
+          return;
+        }
         response.headers.contentType = ContentType(
           'text',
           'event-stream',
           charset: 'utf-8',
         );
-        final text = ++calls == 1
+        final text = calls == 1
             ? '已定位的定时结果'
             : [...List.filled(65, '新回复的一段内容'), '新回复结尾'].join('\n\n');
         response.write(
@@ -207,6 +217,9 @@ Future<void> runScheduledFollow(
               .runId,
         ),
       ];
+      if (action == ScheduleFollowAction.retry) {
+        expect((await fixture.app.agent.send(id, '失败的后续请求'))?.status, 'failed');
+      }
     },
   );
   await openSchedulePage(tester, phone: phone);
@@ -215,13 +228,29 @@ Future<void> runScheduledFollow(
     tester,
     () => find.text('已定位的定时结果').hitTestable().evaluate().isNotEmpty,
   );
-  final composer = find.descendant(
-    of: find.byType(AideaComposer),
-    matching: find.byType(EditableText),
-  );
-  await tester.enterText(composer, '接着展开说说');
-  await tester.pump();
-  await io(tester, () => tester.tap(find.bySemanticsLabel('发送').hitTestable()));
+  switch (action) {
+    case ScheduleFollowAction.send:
+      final composer = find.descendant(
+        of: find.byType(AideaComposer),
+        matching: find.byType(EditableText),
+      );
+      await tester.enterText(composer, '接着展开说说');
+      await tester.pump();
+      await io(
+        tester,
+        () => tester.tap(find.bySemanticsLabel('发送').hitTestable()),
+      );
+    case ScheduleFollowAction.regenerate:
+      await io(
+        tester,
+        () => tester.tap(find.byTooltip(AideaMessageAction.retry.label)),
+      );
+    case ScheduleFollowAction.retry:
+      final retry = find.widgetWithText(AideaButton, '重试');
+      await tester.ensureVisible(retry);
+      await tester.pumpAndSettle();
+      await io(tester, () => tester.tap(retry));
+  }
   final last = find.text('新回复结尾');
   await ui.flush(
     tester,
@@ -230,8 +259,64 @@ Future<void> runScheduledFollow(
         last.hitTestable().evaluate().isNotEmpty,
   );
   expect(Scrollable.of(tester.element(last)).position.extentAfter, lessThan(1));
-  expect(calls, 2);
+  expect(calls, action == ScheduleFollowAction.retry ? 3 : 2);
   await capture?.call();
+  await tester.pumpWidget(const SizedBox());
+}
+
+Future<void> runTouchScheduleSpacing(
+  WidgetTester tester, {
+  required Size size,
+  Widget Function(Widget)? wrap,
+  Future<void> Function()? capture,
+}) async {
+  final store = ControlledSchedules()
+    ..plans['daily'] = makePlan()
+    ..plans['confirming'] = makePlan(id: 'confirming', name: '确认运行的计划')
+    ..plans['done'] = makePlan(id: 'done', name: '运行完成的计划')
+    ..records['confirming'] = [
+      ScheduleRun(
+        dueAt: DateTime(2027, 1, 3),
+        status: ScheduleRunStatus.reconciling,
+      ),
+    ]
+    ..records['done'] = [
+      ScheduleRun(
+        dueAt: DateTime(2027, 1, 3),
+        status: ScheduleRunStatus.completed,
+      ),
+    ];
+  await mountScheduleHost(tester, store, mobile: true, size: size, wrap: wrap);
+  await openSchedulePage(tester, phone: size.width < 1024);
+  final plan = store.plans['daily']!;
+  final time = find.text(scheduleSummary(plan)).first;
+  final button = find.ancestor(of: time, matching: find.byType(TextButton));
+  final timeTarget = tester.getRect(button);
+  expect(timeTarget.height, greaterThanOrEqualTo(44));
+  final bottomOfTarget = Offset(
+    tester.getCenter(time).dx,
+    timeTarget.bottom - 1,
+  );
+  await tester.tapAt(bottomOfTarget);
+  await tester.pumpAndSettle();
+  final group = find.byType(AideaGroupedSurface);
+  final dividers = find.descendant(of: group, matching: find.byType(Divider));
+  final model = find.descendant(of: group, matching: find.text(plan.model));
+  expect(
+    tester.getCenter(model).dy - tester.getCenter(time).dy,
+    closeTo(30, 2),
+  );
+  for (final (text, bottom) in [
+    (plan.instruction, tester.getTopLeft(dividers.at(0)).dy),
+    ('正在确认运行结果', tester.getTopLeft(dividers.at(1)).dy),
+    ('上次运行 · 已完成', tester.getBottomLeft(group).dy),
+  ]) {
+    expect(bottom - tester.getBottomLeft(find.text(text)).dy, closeTo(10, 0.5));
+  }
+  await capture?.call();
+  await tester.tapAt(bottomOfTarget);
+  await tester.pumpAndSettle();
+  expect(model, findsNothing);
   await tester.pumpWidget(const SizedBox());
 }
 
@@ -377,12 +462,28 @@ void main() {
   }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
   for (final platform in [TargetPlatform.macOS, TargetPlatform.iOS]) {
+    for (final action in ScheduleFollowAction.values) {
+      testWidgets(
+        'SC-02 ${action.name} from a revealed result follows the reply on $platform',
+        (tester) => runScheduledFollow(
+          tester,
+          phone: platform == TargetPlatform.iOS,
+          action: action,
+        ),
+        variant: TargetPlatformVariant.only(platform),
+      );
+    }
+  }
+
+  for (final size in [
+    const Size(393, 852),
+    const Size(820, 1180),
+    const Size(1180, 820),
+  ]) {
     testWidgets(
-      'SC-02 sending from a revealed result follows the new reply on $platform',
-      (tester) async {
-        await runScheduledFollow(tester, phone: platform == TargetPlatform.iOS);
-      },
-      variant: TargetPlatformVariant.only(platform),
+      'SC-01 touch spacing leaves room for the last line at ${size.width}',
+      (tester) => runTouchScheduleSpacing(tester, size: size),
+      variant: TargetPlatformVariant.only(TargetPlatform.iOS),
     );
   }
 

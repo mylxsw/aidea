@@ -132,8 +132,9 @@ Future<void> runScheduleCombination(
   );
 
   final selectionBeforeRun = app.agent.selected;
-  await io(tester, () => tester.tap(find.text('定时汇总')));
-  await flush(tester, () => find.text('还没有运行过 · $next').evaluate().isNotEmpty);
+  await tester.tap(find.text('定时汇总'));
+  await tester.pumpAndSettle();
+  expect(find.text('还没有运行过 · $next'), findsOneWidget);
   expect(app.agent.selected, selectionBeforeRun);
   expect(find.widgetWithText(AideaButton, '新建'), findsOneWidget);
   expect(app.localSchedules!.runs(plan.id), isEmpty);

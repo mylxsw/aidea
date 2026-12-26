@@ -769,6 +769,11 @@ class _DesktopState extends State<Desktop> {
       setState(() => attachments.add(relative));
     }
   });
+
+  void _followLatestReply() {
+    if (scheduledResult != null) setState(() => scheduledResult = null);
+  }
+
   Future<void> send(String text) => guard(hudContext, () async {
     if (creating || switching || session?.busy == true) return;
     if (session?.acceptsText == false) {
@@ -836,10 +841,8 @@ class _DesktopState extends State<Desktop> {
       if (files.isNotEmpty) '工作区附件：${jsonEncode(files)}',
     ].join('\n').trim();
     if (app.capabilities.mobile) FocusScope.of(context).unfocus();
-    setState(() {
-      scheduledResult = null;
-      _load(null);
-    });
+    _followLatestReply();
+    setState(() => _load(null));
     var id = current;
     _DraftScope recovery = (id, root);
     if (id == null) {
@@ -1719,6 +1722,7 @@ class _DesktopState extends State<Desktop> {
                     key: ValueKey(meta.id),
                     session: s,
                     scheduledResult: scheduledResult,
+                    onContinueReply: _followLatestReply,
                     model: meta.model,
                     onPreview: showPreview,
                     preview: preview,
