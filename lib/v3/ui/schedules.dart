@@ -3,7 +3,8 @@ part of 'desktop.dart';
 const _schedulePrefill = '每个工作日 9:00 ';
 
 class _Schedules extends ChangeNotifier {
-  _Schedules(this.service, this.account) : _epoch = account.sessionEpoch {
+  _Schedules(this.service, this.account, this.onAccountChanged)
+    : _epoch = account.sessionEpoch {
     account.addListener(_accountChanged);
     service?.changes.addListener(refresh);
     refresh();
@@ -11,13 +12,20 @@ class _Schedules extends ChangeNotifier {
 
   final SchedulePageService? service;
   final AccountController account;
+  final VoidCallback onAccountChanged;
   int _epoch;
   int _request = 0;
   bool _disposed = false;
   List<SchedulePlan>? plans;
   bool listFailed = false, refreshing = false;
-  int get enabledCount =>
-      listFailed ? 0 : plans?.where((plan) => plan.enabled).length ?? 0;
+  bool get canRead => switch (service) {
+    LocalSchedulePageService(:final hasListAuthority) => hasListAuthority,
+    null => false,
+    _ => true,
+  };
+  int get enabledCount => !canRead || listFailed
+      ? 0
+      : plans?.where((plan) => plan.enabled).length ?? 0;
   int snapshot = 0;
   final pending = <String>{};
 
@@ -27,6 +35,7 @@ class _Schedules extends ChangeNotifier {
     plans = null;
     listFailed = false;
     pending.clear();
+    onAccountChanged();
     unawaited(refresh());
   }
 
@@ -36,6 +45,13 @@ class _Schedules extends ChangeNotifier {
     final source = service;
     if (source == null) return;
     final request = ++_request, epoch = _epoch;
+    if (!canRead) {
+      plans = null;
+      listFailed = false;
+      refreshing = false;
+      notifyListeners();
+      return;
+    }
     refreshing = true;
     notifyListeners();
     try {
@@ -54,7 +70,9 @@ class _Schedules extends ChangeNotifier {
 
   Future<String?> toggle(SchedulePlan plan, bool enabled) async {
     final source = service;
-    if (source == null || listFailed || !pending.add(plan.id)) return null;
+    if (source == null || !canRead || listFailed || !pending.add(plan.id)) {
+      return null;
+    }
     final epoch = _epoch;
     notifyListeners();
     try {
@@ -98,6 +116,10 @@ class _Schedules extends ChangeNotifier {
   }
 }
 
+class _ScheduleResultUnavailable implements Exception {
+  const _ScheduleResultUnavailable();
+}
+
 ScheduleRun _newerScheduleRun(ScheduleRun? latest, ScheduleRun run) =>
     latest == null || run.dueAt.isAfter(latest.dueAt) ? run : latest;
 
@@ -139,7 +161,7 @@ class _SchedulePage extends StatelessWidget {
     final phone = design.touch && MediaQuery.sizeOf(context).width < 640;
     final plans = state.plans;
     final source = state.service;
-    final newAction = source == null ? null : onNew;
+    final newAction = state.canRead ? onNew : null;
     final newButton = AideaButton(
       '新建',
       size: AideaSize.small,
@@ -189,6 +211,11 @@ class _SchedulePage extends StatelessWidget {
           ),
           if (source == null)
             const _ScheduleNotice('定时服务尚未连接')
+          else if (!state.canRead)
+            _ScheduleNotice(
+              state.account.signedIn ? '账户身份尚未确认' : '登录后查看定时任务',
+              retry: state.account.signedIn ? state.account.refresh : null,
+            )
           else if (state.listFailed)
             _ScheduleNotice(
               state.refreshing ? '正在读取定时任务…' : '无法读取定时任务',

@@ -1,10 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show ContentType;
+import 'dart:io' show ContentType, Directory;
 
 import 'package:aidea_design/aidea_design.dart';
 import 'package:askaide/v3/app/bootstrap.dart' as product;
 import 'package:askaide/v3/models/config.dart';
+import 'package:askaide/v3/security/secret_store.dart';
 import 'package:askaide/v3/settings/store.dart';
 import 'package:askaide/v3/ui/schedule_labels.dart';
 import 'package:askaide/v3/ui/schedule_service.dart';
@@ -636,6 +637,88 @@ void main() {
       expect(fixture.app.agent.selected, selectionBeforeRun);
       expect(find.widgetWithText(AideaButton, '新建'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'SC-02 successful B result does not carry the A workspace warning',
+    (tester) async {
+      final service = ControlledSchedules();
+      late String chat, workspaceB, turn;
+      final fixture = await mountScheduleHost(
+        tester,
+        service,
+        prepare: (fixture) async {
+          final agent = fixture.app.agent;
+          workspaceB = (Directory(
+            '${fixture.root.path}/workspace-b',
+          )..createSync()).resolveSymbolicLinksSync();
+          fixture.server.listen((request) async {
+            await request.drain<void>();
+            await reply(request.response);
+          });
+          chat = await agent.create(
+            '同一对话的两个工作区',
+            workspace: Directory(workspaceB),
+          );
+          final result = await agent.send(chat, '定时运行 B');
+          turn = result!.turnId;
+          await agent.changeWorkspace(chat, fixture.work);
+          service.plans['daily'] = makePlan(conversationId: chat);
+          service.records['daily'] = [
+            ScheduleRun(
+              dueAt: DateTime(2027, 1, 4, 9),
+              status: ScheduleRunStatus.completed,
+              turnId: turn,
+            ),
+          ];
+        },
+      );
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(
+        MacSecretStore.channel,
+        (call) async => call.method == 'directory' ? workspaceB : null,
+      );
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(MacSecretStore.channel, null),
+      );
+
+      await openSchedulePage(tester);
+      final title = find.text('整理晨报');
+      final warning = find.text('这次运行的结果已不可用');
+      await io(tester, () => tester.tap(title));
+      await ui.flush(tester, () => warning.evaluate().isNotEmpty);
+      expect(find.text('hello'), findsNothing);
+      // Walk through the sidebar and directory chooser before retrying the title.
+      await io(tester, () => tester.tap(find.text('同一对话的两个工作区')));
+      await ui.flush(
+        tester,
+        () => find.byType(AideaWorkspacePill).evaluate().isNotEmpty,
+      );
+      await tester.tap(find.byType(AideaWorkspacePill));
+      await tester.pumpAndSettle();
+      await io(tester, () => tester.tap(find.text('选择其他文件夹…')));
+      await ui.flush(
+        tester,
+        () => fixture.app.agent.info(chat).workspace == workspaceB,
+      );
+      await openSchedulePage(tester);
+      await io(tester, () => tester.tap(title));
+      await ui.flush(
+        tester,
+        () =>
+            title.evaluate().isEmpty &&
+            fixture.app.agent.loaded(chat)?.visibleReply(turn)?.body == 'hello',
+      );
+      expect(fixture.app.agent.selected, chat);
+      expect(warning, findsNothing);
+      await tester.pumpWidget(const SizedBox());
+      var disposed = false;
+      await io(tester, () async {
+        unawaited(fixture.app.dispose().then((_) => disposed = true));
+      });
+      await ui.flush(tester, () => disposed);
     },
   );
 

@@ -152,6 +152,7 @@ class _DesktopState extends State<Desktop> {
   late final AppLifecycleListener scheduleLifecycle;
   final input = TextEditingController(), search = TextEditingController();
   final hud = AideaHudController();
+  AideaHud? _scheduleTitleNotice;
   late final StreamSubscription<(AgentSession, String)> completions;
   final focus = FocusNode(), editorFocus = FocusNode();
   final shell = GlobalKey<AideaAppShellState>();
@@ -504,7 +505,11 @@ class _DesktopState extends State<Desktop> {
   @override
   void initState() {
     super.initState();
-    schedules = _Schedules(_scheduleSource(), app.account);
+    schedules = _Schedules(
+      _scheduleSource(),
+      app.account,
+      _dismissScheduleTitleNotice,
+    );
     scheduleLifecycle = AppLifecycleListener(
       onResume: () => schedules.refresh(),
     );
@@ -545,7 +550,11 @@ class _DesktopState extends State<Desktop> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.schedules != widget.schedules) {
       schedules.dispose();
-      schedules = _Schedules(_scheduleSource(), app.account);
+      schedules = _Schedules(
+        _scheduleSource(),
+        app.account,
+        _dismissScheduleTitleNotice,
+      );
     }
   }
 
@@ -566,6 +575,7 @@ class _DesktopState extends State<Desktop> {
 
   void start({bool scheduled = false}) {
     if (!_saveEditor()) return;
+    _dismissScheduleTitleNotice();
     selection++;
     setState(() {
       resetPanel();
@@ -601,12 +611,14 @@ class _DesktopState extends State<Desktop> {
                 return false;
               }
               if (resultRun != null) {
-                if (app.account.sessionEpoch != epoch) return false;
+                if (app.account.sessionEpoch != epoch || !schedules.canRead) {
+                  return false;
+                }
                 final target = agent.loaded(id);
                 if (target == null ||
                     target.workspace.path != agent.info(id).workspace ||
                     target.visibleReply(resultRun) == null) {
-                  throw StateError('这次运行的结果已不可用');
+                  throw const _ScheduleResultUnavailable();
                 }
               }
               return true;
@@ -622,6 +634,7 @@ class _DesktopState extends State<Desktop> {
               }
               allTasks = false;
               showSchedulePage = false;
+              _dismissScheduleTitleNotice();
               current = id;
               scheduledResult = resultRun;
               app.showSession(next);
@@ -634,6 +647,13 @@ class _DesktopState extends State<Desktop> {
               _load(queue == null || queue.isEmpty ? null : queue.removeAt(0));
             }),
           );
+        } on _ScheduleResultUnavailable {
+          if (mounted &&
+              selection == ticket &&
+              app.account.sessionEpoch == epoch &&
+              schedules.canRead) {
+            _showScheduleTitleNotice('这次运行的结果已不可用', warning: true);
+          }
         } catch (_) {
           if (mounted &&
               selection == ticket &&
@@ -1008,6 +1028,7 @@ class _DesktopState extends State<Desktop> {
         }
       });
   void showTasks() {
+    _dismissScheduleTitleNotice();
     selection++;
     setState(() {
       resetPanel();
@@ -1019,6 +1040,7 @@ class _DesktopState extends State<Desktop> {
   }
 
   void openSchedules() {
+    _dismissScheduleTitleNotice();
     selection++;
     setState(() {
       resetPanel();
@@ -1029,22 +1051,41 @@ class _DesktopState extends State<Desktop> {
     unawaited(schedules.refresh());
   }
 
+  void _showScheduleTitleNotice(
+    String message, {
+    required bool warning,
+    bool wrapMessage = false,
+  }) {
+    hud.show(message, warning: warning, wrapMessage: wrapMessage);
+    _scheduleTitleNotice = hud.value;
+  }
+
+  void _dismissScheduleTitleNotice() {
+    final notice = _scheduleTitleNotice;
+    _scheduleTitleNotice = null;
+    if (notice != null && identical(notice, hud.value)) hud.dismiss();
+  }
+
   Future<void> openScheduledConversation(SchedulePlan plan) async {
     final state = schedules;
     final source = state.service;
-    if (source == null) return;
+    if (source == null || !state.canRead) return;
+    _dismissScheduleTitleNotice();
     final ticket = ++selection;
     final epoch = app.account.sessionEpoch;
     bool stillOnPage() =>
         showSchedulePage &&
         schedules == state &&
+        state.canRead &&
         selection == ticket &&
         app.account.sessionEpoch == epoch;
     final List<ScheduleRun> runs;
     try {
       runs = await source.runs(plan.id);
     } catch (_) {
-      if (mounted && stillOnPage()) notify(hudContext, '无法读取运行结果，请重试');
+      if (mounted && stillOnPage()) {
+        _showScheduleTitleNotice('无法读取运行结果，请重试', warning: true);
+      }
       return;
     }
     if (!mounted || !stillOnPage() || state.listFailed) return;
@@ -1068,7 +1109,7 @@ class _DesktopState extends State<Desktop> {
         ScheduleRunStatus.reconciling => '正在确认运行结果',
         _ => '还没有可查看的运行结果',
       };
-      hud.show(
+      _showScheduleTitleNotice(
         '$message · ${scheduleNextLabel(latestPlan)}',
         warning:
             latest != null && latest.status != ScheduleRunStatus.reconciling,
@@ -1077,7 +1118,7 @@ class _DesktopState extends State<Desktop> {
     } else {
       final id = latestPlan.conversationId;
       if (id == null || !agent.sessions.any((item) => item.id == id)) {
-        notify(hudContext, '关联对话已不可用');
+        _showScheduleTitleNotice('关联对话已不可用', warning: true);
         return;
       }
       await select(id, reveal: true, resultRun: result.turnId);
