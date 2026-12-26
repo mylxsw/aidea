@@ -411,6 +411,9 @@ class _ScheduleRowState extends State<_ScheduleRow> {
                   ),
                 ),
                 if (expanded) ...[
+                  if (!touch &&
+                      (plan.model.isNotEmpty || plan.instruction.isNotEmpty))
+                    const SizedBox(height: 5),
                   if (plan.model.isNotEmpty)
                     Text(
                       plan.model,
@@ -423,7 +426,10 @@ class _ScheduleRowState extends State<_ScheduleRow> {
                       padding: const EdgeInsets.only(top: 4),
                       child: Text(
                         plan.instruction,
-                        style: context.type.caption,
+                        style: context.type.caption.copyWith(
+                          color: colors.labelSecondary,
+                          height: 1.45,
+                        ),
                       ),
                     ),
                 ],

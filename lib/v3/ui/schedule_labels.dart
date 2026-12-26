@@ -82,7 +82,7 @@ bool _matchesSystemZone(String zone, DateTime now, DateTime? nextAt) {
   // as well as the due time, since two zones can share today's offset.
   return [
     now,
-    if (nextAt != null) nextAt,
+    ?nextAt,
     DateTime.utc(now.year, 1, 15),
     DateTime.utc(now.year, 7, 15),
   ].every(
