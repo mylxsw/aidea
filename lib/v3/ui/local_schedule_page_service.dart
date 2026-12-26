@@ -66,6 +66,8 @@ class LocalSchedulePageService implements SchedulePageService {
         turnId: run.turnId,
         status: switch (run.state) {
           scheduling.ScheduleRunState.running => ScheduleRunStatus.running,
+          scheduling.ScheduleRunState.reconciling =>
+            ScheduleRunStatus.reconciling,
           scheduling.ScheduleRunState.completed => ScheduleRunStatus.completed,
           scheduling.ScheduleRunState.failed => ScheduleRunStatus.failed,
           scheduling.ScheduleRunState.interrupted =>

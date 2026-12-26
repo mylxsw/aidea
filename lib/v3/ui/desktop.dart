@@ -1029,7 +1029,6 @@ class _DesktopState extends State<Desktop> {
     final ticket = ++selection;
     final epoch = app.account.sessionEpoch;
     bool stillOnPage() =>
-        mounted &&
         showSchedulePage &&
         schedules == state &&
         selection == ticket &&
@@ -1038,10 +1037,10 @@ class _DesktopState extends State<Desktop> {
     try {
       runs = await source.runs(plan.id);
     } catch (_) {
-      if (stillOnPage()) notify(hudContext, '无法读取运行结果，请重试');
+      if (mounted && stillOnPage()) notify(hudContext, '无法读取运行结果，请重试');
       return;
     }
-    if (!stillOnPage() || state.listFailed) return;
+    if (!mounted || !stillOnPage() || state.listFailed) return;
     final latestPlan = state.plans
         ?.where((item) => item.id == plan.id)
         .firstOrNull;

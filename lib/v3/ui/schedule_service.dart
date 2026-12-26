@@ -41,7 +41,14 @@ class SchedulePlan {
   final DateTime? nextAt;
 }
 
-enum ScheduleRunStatus { queued, running, completed, failed, interrupted }
+enum ScheduleRunStatus {
+  queued,
+  running,
+  reconciling,
+  completed,
+  failed,
+  interrupted,
+}
 
 @immutable
 class ScheduleRun {

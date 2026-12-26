@@ -106,6 +106,7 @@ String _nextSchedule(SchedulePlan plan) => switch (plan.nextAt) {
 String _runLabel(ScheduleRunStatus status) => switch (status) {
   ScheduleRunStatus.queued => '排队中',
   ScheduleRunStatus.running => '执行中',
+  ScheduleRunStatus.reconciling => '等待回执',
   ScheduleRunStatus.completed => '已完成',
   ScheduleRunStatus.failed => '执行失败',
   ScheduleRunStatus.interrupted => '已中断',
@@ -422,7 +423,8 @@ class _ScheduleRowState extends State<_ScheduleRow> {
                     final label = _runLabel(run.status);
                     final active =
                         run.status == ScheduleRunStatus.queued ||
-                        run.status == ScheduleRunStatus.running;
+                        run.status == ScheduleRunStatus.running ||
+                        run.status == ScheduleRunStatus.reconciling;
                     return Text(
                       active ? label : '上次运行 · $label',
                       style: context.type.caption,

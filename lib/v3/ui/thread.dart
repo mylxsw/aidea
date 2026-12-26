@@ -104,9 +104,8 @@ class _Thread extends StatelessWidget {
             }
           }
         }
-        final resultKey = scheduledResult == null
-            ? null
-            : ValueKey(scheduledResult);
+        final result = scheduledResult;
+        final resultKey = result == null ? null : ValueKey(result);
         final children = <Widget>[
           for (final m in messages)
             if (m.role == 'user') ...[
@@ -216,6 +215,7 @@ class _Thread extends StatelessWidget {
                     ],
                   ),
               ],
+              key: resultIndex >= 0 ? resultKey : null,
               adaptive: adaptive,
               resultIndex: resultIndex,
             );
@@ -1147,6 +1147,7 @@ class _FailureCardState extends State<_FailureCard> {
 class _MessageList extends StatefulWidget {
   const _MessageList(
     this.items, {
+    super.key,
     required this.adaptive,
     required this.resultIndex,
   });
@@ -1193,6 +1194,8 @@ class _MessageListState extends State<_MessageList> {
     Widget separator(BuildContext _, int _) =>
         const SizedBox(height: AideaSpacing.s5);
     final result = widget.resultIndex;
+    Widget indexedItem(int index) =>
+        IndexedSemantics(index: index, child: item(index));
     const resultSliver = ValueKey('scheduled-result');
     return NotificationListener<ScrollMetricsNotification>(
       onNotification: (event) {
@@ -1249,8 +1252,9 @@ class _MessageListState extends State<_MessageList> {
                     SliverPadding(
                       padding: insets.copyWith(bottom: AideaSpacing.s5),
                       sliver: SliverList.separated(
+                        addSemanticIndexes: false,
                         itemCount: result,
-                        itemBuilder: (_, i) => item(result - i - 1),
+                        itemBuilder: (_, i) => indexedItem(result - i - 1),
                         separatorBuilder: separator,
                       ),
                     ),
@@ -1258,8 +1262,9 @@ class _MessageListState extends State<_MessageList> {
                     key: resultSliver,
                     padding: insets,
                     sliver: SliverList.separated(
+                      addSemanticIndexes: false,
                       itemCount: widget.items.length - result,
-                      itemBuilder: (_, i) => item(result + i),
+                      itemBuilder: (_, i) => indexedItem(result + i),
                       separatorBuilder: separator,
                     ),
                   ),

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:aidea_design/aidea_design.dart';
@@ -23,6 +24,7 @@ void main() => testWidgets(
 Future<void> runScheduleCombination(
   WidgetTester tester, {
   Future<void> Function(String scene)? capture,
+  Widget Function(Widget)? wrap,
 }) async {
   late V3AppServices app;
   late ScheduleConversationHost host;
@@ -33,7 +35,7 @@ Future<void> runScheduleCombination(
   final support = Directory('${root.path}/app');
   var now = DateTime.utc(2027, 1, 4);
   var requests = 0;
-  Future<void> bootstrap() async {
+  Future<void> bootstrap({bool receiptReadable = true}) async {
     app = await V3AppServices.bootstrap(
       directory: support,
       home: root,
@@ -44,7 +46,8 @@ Future<void> runScheduleCombination(
         throw StateError('Unexpected network request');
       }),
       localScheduleHost: (agent, _) =>
-          host = ScheduleConversationHost(agent, support),
+          host = ScheduleConversationHost(agent, support)
+            ..receiptReadable = receiptReadable,
       localScheduleClock: () => now,
     );
     await app.credentialsReady;
@@ -53,7 +56,8 @@ Future<void> runScheduleCombination(
   Future<void> mount() async {
     product.services = Future.value(app);
     // No UI service override: Desktop binds the app's S1 service.
-    await tester.pumpWidget(const product.AideaApp());
+    const entry = product.AideaApp();
+    await tester.pumpWidget(wrap?.call(entry) ?? entry);
     await flush(tester, () => find.byType(AideaComposer).evaluate().isNotEmpty);
     await openSchedulePage(tester);
   }
@@ -131,21 +135,32 @@ Future<void> runScheduleCombination(
   await io(tester, () => tester.tap(find.byType(AideaSwitch)));
   await flush(tester, () => count(tester) == '1');
   await io(tester, () async {
+    host.loseExecutionReply = true;
+    host.receiptReadable = false;
     now = app.localSchedules!.list().single.nextAt!;
     await app.localSchedules!.tick();
     await app.localSchedules!.tick();
   });
-  await flush(tester, () => find.text('上次运行 · 已完成').evaluate().isNotEmpty);
-  expect(
-    app.localSchedules!.runs(plan.id).single.state,
-    ScheduleRunState.completed,
-  );
-  expect(host.modelCalls, 1);
-  expect(requests, 0);
-  final turnId = app.localSchedules!.runs(plan.id).single.turnId;
+  await flush(tester, () => find.text('等待回执').evaluate().isNotEmpty);
+  final pending = app.localSchedules!.runs(plan.id).single;
+  expect(pending.state, ScheduleRunState.reconciling);
+  expect(pending.turnId, isNull);
+  final turnId = host.committedTurnId;
   expect(turnId, isNotEmpty);
+  expect(host.modelCalls, 1);
+  expect(host.recoveredRequests.toSet(), {pending.requestId});
   expect(count(tester), '1');
-  await capture?.call('SC-01-completed');
+  await io(tester, () => tester.tap(find.text('定时汇总')));
+  await flush(
+    tester,
+    () => find
+        .text('还没有可查看的运行结果 · 下次 1/5 09:00（Asia/Singapore）')
+        .evaluate()
+        .isNotEmpty,
+  );
+  expect(app.agent.selected, selectionBeforeRun);
+  expect(find.widgetWithText(AideaButton, '新建'), findsOneWidget);
+  await capture?.call('SC-02-receipt-unavailable');
   await io(
     tester,
     () => host.appendTurn(
@@ -168,20 +183,48 @@ Future<void> runScheduleCombination(
     await capture?.call(scene);
   }
 
-  await openResult('SC-02-exact-result');
-
   await tester.pumpWidget(const SizedBox());
+  var disposed = false;
+  Object? disposeError;
   await io(tester, () async {
-    await app.dispose();
+    // The old UI may have started journal work in the widget test zone.
+    // Keep pumping that zone while the app closes its real files.
+    unawaited(
+      app.dispose().then(
+        (_) => disposed = true,
+        onError: (Object error) {
+          disposeError = error;
+          disposed = true;
+        },
+      ),
+    );
+  });
+  await flush(tester, () => disposed);
+  expect(disposeError, isNull);
+  await io(tester, () async {
     host.dispose();
-    await bootstrap();
+    await bootstrap(receiptReadable: false);
   });
   await mount();
   expect(count(tester), '1');
+  await flush(tester, () => find.text('等待回执').evaluate().isNotEmpty);
+  await io(tester, () async {
+    host.receiptReadable = true;
+    await app.localSchedules!.tick();
+  });
   await flush(tester, () => find.text('上次运行 · 已完成').evaluate().isNotEmpty);
-  expect(app.localSchedules!.runs(plan.id).single.turnId, turnId);
-  await capture?.call('SC-02-reopen-completed');
-  await openResult('SC-02-reopen-result');
+  final recovered = app.localSchedules!.runs(plan.id).single;
+  expect(recovered.state, ScheduleRunState.completed);
+  expect(recovered.requestId, pending.requestId);
+  expect(recovered.turnId, turnId);
+  expect(host.recoveredRequests.toSet(), {pending.requestId});
+  expect(count(tester), '1');
+  await capture?.call('SC-02-reconnected-list');
+  await openResult('SC-02-exact-result');
+  await openSchedulePage(tester);
+  expect(count(tester), '1');
+  expect(find.text('上次运行 · 已完成'), findsOneWidget);
   expect(host.modelCalls, 0);
+  expect(requests, 0);
   await tester.pumpWidget(const SizedBox());
 }
