@@ -1,5 +1,5 @@
 import 'package:aidea_design/aidea_design.dart';
-import 'package:aidea_design/src/foundation/action.dart' show AideaAction;
+import 'package:aidea_design/action.dart' show AideaAction;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';

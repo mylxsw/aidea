@@ -8,7 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter/services.dart';
 import 'package:aidea_design/aidea_design.dart';
-import 'package:aidea_design/src/foundation/action.dart' show AideaAction;
+import 'package:aidea_design/action.dart' show AideaAction;
 import 'package:flutter_agent_harness/harness.dart' show ThinkingLevel;
 import 'package:path/path.dart' as p;
 import '../account/controller.dart';

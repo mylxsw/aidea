@@ -458,7 +458,7 @@ void main() {
       () => _journal(
         history.fixture,
         id,
-        '${prefix}${family}${contextBefore}needle${suffix}${family}${suffix}',
+        '$prefix$family${contextBefore}needle$suffix$family$suffix',
         'Reply',
       ),
     );
@@ -467,7 +467,7 @@ void main() {
     var row = tester.widget<AideaSearchResult>(_row(_normalTitle));
     expect(row.subtitle, startsWith('…'));
     expect(row.subtitle, endsWith('…'));
-    expect(row.subtitle, contains('${family}${contextBefore}needle'));
+    expect(row.subtitle, contains('$family${contextBefore}needle'));
     await _query(tester, '👨');
     row = tester.widget<AideaSearchResult>(_row(_normalTitle));
     expect(row.subtitle, contains(family));
