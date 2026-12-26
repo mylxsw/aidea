@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 import 'package:aidea_design/aidea_design.dart';
 import '../ui/desktop.dart';
+import '../ui/schedule_service.dart';
 import 'services.dart';
 
 Future<V3AppServices>? services;
@@ -46,7 +47,8 @@ void bootstrap() {
 }
 
 class AideaApp extends StatefulWidget {
-  const AideaApp({super.key});
+  const AideaApp({super.key, this.schedules});
+  final SchedulePageService? schedules;
   @override
   State<AideaApp> createState() => _AppState();
 }
@@ -97,7 +99,7 @@ class _AppState extends State<AideaApp> {
                   : SystemUiOverlayStyle.dark,
               child: child!,
             ),
-            home: Desktop(app),
+            home: Desktop(app, schedules: widget.schedules),
           );
         },
       );

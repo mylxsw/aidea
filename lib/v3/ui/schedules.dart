@@ -1,0 +1,445 @@
+part of 'desktop.dart';
+
+const _schedulePrefill = '每个工作日 9:00 ';
+
+class _Schedules extends ChangeNotifier {
+  _Schedules(this.service, this.account) : _epoch = account.sessionEpoch {
+    account.addListener(_accountChanged);
+    service?.changes.addListener(refresh);
+    refresh();
+  }
+
+  final SchedulePageService? service;
+  final AccountController account;
+  int _epoch;
+  int _request = 0;
+  bool _disposed = false;
+  List<SchedulePlan>? plans;
+  bool listFailed = false, refreshing = false;
+  int get enabledCount =>
+      listFailed ? 0 : plans?.where((plan) => plan.enabled).length ?? 0;
+  int snapshot = 0;
+  final pending = <String>{};
+
+  void _accountChanged() {
+    if (_epoch == account.sessionEpoch) return;
+    _epoch = account.sessionEpoch;
+    plans = null;
+    listFailed = false;
+    pending.clear();
+    unawaited(refresh());
+  }
+
+  bool _valid(int epoch) => !_disposed && epoch == account.sessionEpoch;
+
+  Future<void> refresh() async {
+    final source = service;
+    if (source == null) return;
+    final request = ++_request, epoch = _epoch;
+    refreshing = true;
+    notifyListeners();
+    try {
+      final result = await source.list();
+      if (!_valid(epoch) || request != _request) return;
+      plans = List.unmodifiable(result);
+      listFailed = false;
+      snapshot++;
+    } catch (_) {
+      if (!_valid(epoch) || request != _request) return;
+      listFailed = true;
+    }
+    refreshing = false;
+    notifyListeners();
+  }
+
+  Future<String?> toggle(SchedulePlan plan, bool enabled) async {
+    final source = service;
+    if (source == null || listFailed || !pending.add(plan.id)) return null;
+    final epoch = _epoch;
+    notifyListeners();
+    try {
+      await source.setEnabled(
+        plan.id,
+        enabled,
+        expectedRevision: plan.revision,
+      );
+      if (!_valid(epoch)) return null;
+      await refresh();
+      if (!_valid(epoch)) return null;
+      final current = plans?.where((item) => item.id == plan.id).firstOrNull;
+      if (listFailed || current == null || current.enabled != enabled) {
+        return null;
+      }
+      return enabled ? '已开启 · ${_nextSchedule(current.nextAt)}' : '已暂停';
+    } on ScheduleRevisionConflict {
+      if (!_valid(epoch)) return null;
+      await refresh();
+      if (!_valid(epoch)) return null;
+      throw StateError(listFailed ? '计划已变更，请重试刷新' : '计划已变更，请核对后再操作');
+    } catch (_) {
+      if (!_valid(epoch)) return null;
+      await refresh();
+      if (!_valid(epoch)) return null;
+      throw StateError('无法确认开关结果，请核对当前状态');
+    } finally {
+      if (_valid(epoch)) {
+        pending.remove(plan.id);
+        notifyListeners();
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    account.removeListener(_accountChanged);
+    service?.changes.removeListener(refresh);
+    super.dispose();
+  }
+}
+
+String _nextSchedule(DateTime? date) => date == null
+    ? '暂无下次运行'
+    : '下次 ${DateFormat('M/d HH:mm').format(date.toLocal())}';
+
+String _runLabel(ScheduleRunStatus status) => switch (status) {
+  ScheduleRunStatus.queued => '排队中',
+  ScheduleRunStatus.running => '执行中',
+  ScheduleRunStatus.completed => '已完成',
+  ScheduleRunStatus.failed => '执行失败',
+  ScheduleRunStatus.interrupted => '已中断',
+};
+
+Widget _scheduleTouchTarget(Widget child, VoidCallback? onTap) =>
+    GestureDetector(
+      excludeFromSemantics: true,
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: SizedBox(height: 44, child: Center(widthFactor: 1, child: child)),
+    );
+
+class _SchedulePage extends StatelessWidget {
+  const _SchedulePage({
+    required this.state,
+    required this.onNew,
+    required this.onOpen,
+    required this.onToggle,
+  });
+
+  final _Schedules state;
+  final VoidCallback onNew;
+  final ValueChanged<SchedulePlan> onOpen;
+  final void Function(SchedulePlan, bool) onToggle;
+
+  @override
+  Widget build(BuildContext context) {
+    final design = context.aidea;
+    final phone = design.touch && MediaQuery.sizeOf(context).width < 640;
+    final plans = state.plans;
+    final source = state.service;
+    final newAction = source == null ? null : onNew;
+    final newButton = AideaButton(
+      '新建',
+      size: AideaSize.small,
+      role: AideaButtonRole.primary,
+      leading: const Icon(LucideIcons.plus),
+      onPressed: newAction,
+    );
+    final top = phone
+        ? 112.0
+        : design.touch || Theme.of(context).platform == TargetPlatform.windows
+        ? 96.0
+        : 74.0;
+    final horizontal = phone ? 16.0 : 28.0;
+    final head = Row(
+      spacing: AideaSpacing.s3,
+      children: [
+        Expanded(
+          child: Padding(
+            padding: EdgeInsets.only(left: phone ? 4 : 0),
+            child: Text(
+              '定时任务',
+              style: context.type.display.copyWith(fontSize: phone ? 32 : 28),
+            ),
+          ),
+        ),
+        design.touch ? _scheduleTouchTarget(newButton, newAction) : newButton,
+      ],
+    );
+    return AideaPageContainer(
+      padding: EdgeInsets.fromLTRB(
+        horizontal,
+        math.max(0, top - MediaQuery.paddingOf(context).top),
+        horizontal,
+        60,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: AideaSpacing.s2,
+        children: [
+          Padding(
+            padding: EdgeInsets.only(
+              bottom: phone ? AideaSpacing.s2 : AideaSpacing.s3,
+            ),
+            child: head,
+          ),
+          if (source == null)
+            const _ScheduleNotice('定时服务尚未连接')
+          else if (state.listFailed)
+            _ScheduleNotice(
+              state.refreshing ? '正在读取定时任务…' : '无法读取定时任务',
+              retry: state.refreshing ? null : state.refresh,
+            )
+          else if (plans == null)
+            const _ScheduleNotice('正在读取定时任务…')
+          else if (plans.isEmpty)
+            const _ScheduleNotice('还没有定时任务')
+          else
+            AideaGroupedSurface(
+              key: ValueKey((state, state._epoch)),
+              children: [
+                for (final plan in plans)
+                  _ScheduleRow(
+                    key: ValueKey(plan.id),
+                    plan: plan,
+                    service: source,
+                    snapshot: state.snapshot,
+                    busy: state.pending.contains(plan.id),
+                    onOpen: () => onOpen(plan),
+                    onToggle: (value) => onToggle(plan, value),
+                  ),
+              ],
+            ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(6, 0, 6, 0),
+            child: Text(
+              '本机任务需保持电脑开机。',
+              style: context.type.caption.copyWith(
+                color: context.colors.labelTertiary,
+                fontSize: design.touch ? 13 : 11.5,
+                height: 1.55,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ScheduleNotice extends StatelessWidget {
+  const _ScheduleNotice(this.message, {this.retry});
+
+  final String message;
+  final VoidCallback? retry;
+
+  @override
+  Widget build(BuildContext context) => AideaCard(
+    elevated: false,
+    child: Column(
+      spacing: AideaSpacing.s2,
+      children: [
+        Icon(LucideIcons.clock, color: context.colors.labelTertiary),
+        Text(message, style: context.type.caption),
+        if (retry != null)
+          AideaButton('重试', size: AideaSize.small, onPressed: retry),
+      ],
+    ),
+  );
+}
+
+class _ScheduleRow extends StatefulWidget {
+  const _ScheduleRow({
+    super.key,
+    required this.plan,
+    required this.service,
+    required this.snapshot,
+    required this.busy,
+    required this.onOpen,
+    required this.onToggle,
+  });
+
+  final SchedulePlan plan;
+  final SchedulePageService service;
+  final int snapshot;
+  final bool busy;
+  final VoidCallback onOpen;
+  final ValueChanged<bool> onToggle;
+
+  @override
+  State<_ScheduleRow> createState() => _ScheduleRowState();
+}
+
+class _ScheduleRowState extends State<_ScheduleRow> {
+  bool expanded = false;
+  late Future<ScheduleRun?> latest;
+
+  Future<ScheduleRun?> _latestRun() async {
+    final runs = await widget.service.runs(widget.plan.id);
+    return runs.fold<ScheduleRun?>(null, (latest, run) {
+      return latest == null || run.dueAt.isAfter(latest.dueAt) ? run : latest;
+    });
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    latest = _latestRun();
+  }
+
+  @override
+  void didUpdateWidget(covariant _ScheduleRow oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.service != widget.service ||
+        oldWidget.snapshot != widget.snapshot) {
+      latest = _latestRun();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final plan = widget.plan;
+    final theme = context.aidea, colors = theme.colors;
+    final outline = TextButton.styleFrom(
+      padding: EdgeInsets.zero,
+      minimumSize: Size(0, theme.touch ? 44 : 20),
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      alignment: Alignment.centerLeft,
+      foregroundColor: colors.label,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+    );
+    final summary =
+        '${plan.rule} · ${plan.enabled ? _nextSchedule(plan.nextAt) : '已暂停'}';
+    final control = AideaSwitch(
+      label: plan.name,
+      value: plan.enabled,
+      onChanged: widget.busy ? null : widget.onToggle,
+    );
+    return Padding(
+      padding: EdgeInsets.symmetric(
+        horizontal: theme.touch ? 16 : 14,
+        vertical: 10,
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: AideaSpacing.s3,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: AideaSettingIcon(
+              LucideIcons.clock,
+              color: plan.enabled
+                  ? AideaColors.starterTravel
+                  : const Color(0xffaeaeb2),
+            ),
+          ),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                TextButton(
+                  style: outline,
+                  onPressed: widget.onOpen,
+                  child: Row(
+                    spacing: 5,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Flexible(
+                        child: Text(
+                          plan.name,
+                          style: context.type.control.copyWith(
+                            color: plan.enabled
+                                ? colors.label
+                                : colors.labelSecondary,
+                          ),
+                        ),
+                      ),
+                      Icon(
+                        LucideIcons.chevronRight,
+                        size: 12,
+                        color: colors.labelTertiary,
+                      ),
+                    ],
+                  ),
+                ),
+                Semantics(
+                  expanded: expanded,
+                  child: TextButton(
+                    style: outline,
+                    onPressed: () => setState(() => expanded = !expanded),
+                    child: Row(
+                      spacing: 4,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          expanded
+                              ? LucideIcons.chevronDown
+                              : LucideIcons.chevronRight,
+                          size: 12,
+                        ),
+                        Flexible(
+                          child: Text(
+                            summary,
+                            style: context.type.caption.copyWith(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w400,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                if (expanded) ...[
+                  if (plan.model.isNotEmpty)
+                    Text(
+                      plan.model,
+                      style: context.type.caption.copyWith(
+                        color: colors.labelTertiary,
+                      ),
+                    ),
+                  if (plan.instruction.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Text(
+                        plan.instruction,
+                        style: context.type.caption,
+                      ),
+                    ),
+                ],
+                if (plan.waitingReason case final reason?
+                    when reason.isNotEmpty)
+                  Text(reason, style: context.type.caption),
+                FutureBuilder<ScheduleRun?>(
+                  future: latest,
+                  builder: (context, result) {
+                    if (result.hasError) {
+                      return Text('无法读取运行状态', style: context.type.caption);
+                    }
+                    final run = result.data;
+                    if (run == null) return const SizedBox.shrink();
+                    final label = _runLabel(run.status);
+                    final active =
+                        run.status == ScheduleRunStatus.queued ||
+                        run.status == ScheduleRunStatus.running;
+                    return Text(
+                      active ? label : '上次运行 · $label',
+                      style: context.type.caption,
+                    );
+                  },
+                ),
+              ],
+            ),
+          ),
+          if (theme.touch)
+            _scheduleTouchTarget(
+              control,
+              widget.busy ? null : () => widget.onToggle(!plan.enabled),
+            )
+          else
+            Padding(padding: const EdgeInsets.only(top: 4), child: control),
+        ],
+      ),
+    );
+  }
+}

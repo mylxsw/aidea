@@ -23,8 +23,10 @@ import '../models/config.dart';
 import '../models/reasoning.dart';
 import '../security/secret_store.dart';
 import '../settings/store.dart';
+import 'schedule_service.dart';
 part 'thread.dart';
 part 'tasks.dart';
+part 'schedules.dart';
 part 'artifacts.dart';
 part 'preferences.dart';
 part 'account.dart';
@@ -125,8 +127,9 @@ class _KeychainNotice extends StatelessWidget {
 }
 
 class Desktop extends StatefulWidget {
-  const Desktop(this.app, {super.key});
+  const Desktop(this.app, {super.key, this.schedules});
   final V3AppServices app;
+  final SchedulePageService? schedules;
   @override
   State<Desktop> createState() => _DesktopState();
 }
@@ -143,6 +146,8 @@ class _DesktopState extends State<Desktop> {
   V3AppServices get app => widget.app;
   AgentService get agent => app.agent;
   V3SettingsStore get settings => app.settings;
+  late _Schedules schedules;
+  late final AppLifecycleListener scheduleLifecycle;
   final input = TextEditingController(), search = TextEditingController();
   final hud = AideaHudController();
   late final StreamSubscription<(AgentSession, String)> completions;
@@ -490,10 +495,16 @@ class _DesktopState extends State<Desktop> {
   String? get workspace =>
       session?.workspace.path ?? info?.workspace ?? settings.workspace;
   bool archived = false, creating = false, allTasks = false;
+  bool showSchedulePage = false;
+  bool get showingList => allTasks || showSchedulePage;
   int selection = 0, accessRevision = 0;
   @override
   void initState() {
     super.initState();
+    schedules = _Schedules(widget.schedules, app.account);
+    scheduleLifecycle = AppLifecycleListener(
+      onResume: () => schedules.refresh(),
+    );
     completions = agent.completedTurns.listen((receipt) {
       final (source, runId) = receipt;
       if (mounted &&
@@ -516,7 +527,18 @@ class _DesktopState extends State<Desktop> {
   }
 
   @override
+  void didUpdateWidget(covariant Desktop oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.schedules != widget.schedules) {
+      schedules.dispose();
+      schedules = _Schedules(widget.schedules, app.account);
+    }
+  }
+
+  @override
   void dispose() {
+    scheduleLifecycle.dispose();
+    schedules.dispose();
     settings.removeListener(syncWorkspace);
     app.showSession(null);
     input.dispose();
@@ -528,18 +550,26 @@ class _DesktopState extends State<Desktop> {
     super.dispose();
   }
 
-  void start() {
+  void start({bool scheduled = false}) {
+    if (!_saveEditor()) return;
     selection++;
     setState(() {
-      if (!_saveEditor()) return;
       resetPanel();
       allTasks = false;
+      showSchedulePage = false;
       current = null;
       app.showSession(null);
       _load(null);
       archived = false;
       search.clear();
+      if (scheduled) {
+        input.value = const TextEditingValue(
+          text: _schedulePrefill,
+          selection: TextSelection.collapsed(offset: _schedulePrefill.length),
+        );
+      }
     });
+    if (scheduled) editorFocus.requestFocus();
   }
 
   Future<void> select(String id, {bool reveal = false}) =>
@@ -562,6 +592,7 @@ class _DesktopState extends State<Desktop> {
                 resetPanel();
               }
               allTasks = false;
+              showSchedulePage = false;
               current = id;
               app.showSession(next);
               if (reveal) {
@@ -603,7 +634,7 @@ class _DesktopState extends State<Desktop> {
 
   Future<void> directory([String? recent]) => guard(hudContext, () async {
     if (app.capabilities.mobile) return mobileNotice('当前仅可访问应用内的 Workspace');
-    if (allTasks || switching) return;
+    if (showingList || switching) return;
     final ticket = selection;
     final id = current, old = workspace;
     final dir = recent ?? await choose();
@@ -845,7 +876,7 @@ class _DesktopState extends State<Desktop> {
               value: 'export',
               icon: LucideIcons.download,
             ),
-            if (s.id == current && !allTasks)
+            if (s.id == current && !showingList)
               const AideaMenuEntry(
                 '任务详情',
                 value: '任务详情',
@@ -941,9 +972,57 @@ class _DesktopState extends State<Desktop> {
     setState(() {
       resetPanel();
       allTasks = true;
+      showSchedulePage = false;
       // Keep the editor bound to its draft, but the chat is no longer visible.
       app.showSession(null);
     });
+  }
+
+  void openSchedules() {
+    selection++;
+    setState(() {
+      resetPanel();
+      allTasks = false;
+      showSchedulePage = true;
+      app.showSession(null);
+    });
+    unawaited(schedules.refresh());
+  }
+
+  void openScheduledConversation(SchedulePlan plan) {
+    final id = plan.conversationId;
+    if (id == null) {
+      notify(
+        hudContext,
+        '还没有运行过 · ${_nextSchedule(plan.nextAt)}',
+        warning: false,
+      );
+    } else if (agent.sessions.any((item) => item.id == id)) {
+      unawaited(select(id, reveal: true));
+    } else {
+      notify(hudContext, '关联对话已不可用');
+    }
+  }
+
+  Future<void> toggleSchedule(SchedulePlan plan, bool enabled) async {
+    final state = schedules;
+    final epoch = app.account.sessionEpoch;
+    String? message;
+    var warning = false;
+    try {
+      message = await state.toggle(plan, enabled);
+    } on StateError catch (error) {
+      message = error.message;
+      warning = true;
+    }
+    if (!mounted ||
+        !showSchedulePage ||
+        schedules != state ||
+        app.account.sessionEpoch != epoch ||
+        message == null) {
+      return;
+    }
+    notify(hudContext, message, warning: warning);
   }
 
   Future<void> tasks() async {
@@ -1150,7 +1229,7 @@ class _DesktopState extends State<Desktop> {
           ),
           AideaNavItem(
             '新对话',
-            selected: !allTasks && current == null && !archived,
+            selected: !showingList && current == null && !archived,
             icon: LucideIcons.squarePen,
             onPressed: start,
             trailing: context.aidea.touch ? null : const AideaKeycap('⌘N'),
@@ -1186,6 +1265,20 @@ class _DesktopState extends State<Desktop> {
                   ),
             selected: allTasks,
             onPressed: showTasks,
+          ),
+          AideaNavItem(
+            '定时任务',
+            icon: LucideIcons.clock,
+            selected: showSchedulePage,
+            onPressed: openSchedules,
+            trailing: switch (schedules.enabledCount) {
+              final count when count > 0 => Text(
+                '$count',
+                style: context.type.caption,
+                key: const ValueKey('enabled-schedule-count'),
+              ),
+              _ => null,
+            },
           ),
         ],
       ),
@@ -1236,7 +1329,7 @@ class _DesktopState extends State<Desktop> {
                         info: s,
                         snippet: search.text.isEmpty ? null : _matches[s.id],
                         session: opened[s.id],
-                        selected: !allTasks && s.id == current,
+                        selected: !showingList && s.id == current,
                         onSelect: () => select(s.id),
                         onMenu: (anchor) => menu(s, anchor),
                       ),
@@ -1256,12 +1349,13 @@ class _DesktopState extends State<Desktop> {
 
   @override
   Widget build(BuildContext context) => PopScope(
-    canPop: !app.capabilities.mobile || !allTasks,
+    canPop: !app.capabilities.mobile || !showingList,
     onPopInvokedWithResult: (didPop, _) {
-      if (didPop || !allTasks || !app.capabilities.mobile) return;
+      if (didPop || !showingList || !app.capabilities.mobile) return;
       if (shell.currentState?.drawerOpen == true) return;
       setState(() {
         allTasks = false;
+        showSchedulePage = false;
         app.showSession(session);
       });
     },
@@ -1275,13 +1369,14 @@ class _DesktopState extends State<Desktop> {
       app.failedDirectories,
       ?app.keychain,
       settings,
+      schedules,
       ...opened.values,
       if (session != null) session!.conversation,
     ]),
     builder: (context, _) {
       final s = session, meta = info;
       final canInspect =
-          !allTasks &&
+          !showingList &&
           s != null &&
           meta != null &&
           (preview != null || hasPreviewFiles(s.conversation));
@@ -1325,10 +1420,11 @@ class _DesktopState extends State<Desktop> {
 
             WidgetsBinding.instance.addPostFrameCallback(focusSearch);
           },
-          if (!allTasks && desktopPlatform)
+          if (!showingList && desktopPlatform)
             const SingleActivator(LogicalKeyboardKey.keyO, meta: true):
                 directory,
-          if (!allTasks && Theme.of(context).platform == TargetPlatform.windows)
+          if (!showingList &&
+              Theme.of(context).platform == TargetPlatform.windows)
             const SingleActivator(LogicalKeyboardKey.keyO, control: true):
                 directory,
           const SingleActivator(LogicalKeyboardKey.comma, meta: true):
@@ -1346,7 +1442,7 @@ class _DesktopState extends State<Desktop> {
                 ? null
                 : running.map(taskProgress).reduce((a, b) => a + b) /
                       running.length,
-            onMore: allTasks
+            onMore: showingList
                 ? null
                 : meta != null
                 ? () => menu(meta)
@@ -1368,9 +1464,9 @@ class _DesktopState extends State<Desktop> {
                 : null,
             extendBody:
                 AideaAppShell.edgeToEdge(context) ||
-                (!allTasks && (s == null || meta == null)),
+                (!showingList && (s == null || meta == null)),
             dockFade: s != null && meta != null,
-            toolbar: allTasks
+            toolbar: showingList
                 ? null
                 : LayoutBuilder(
                     builder: (context, box) {
@@ -1425,7 +1521,7 @@ class _DesktopState extends State<Desktop> {
                     () => setState(resetPanel),
                     key: ValueKey(accessRevision),
                   ),
-            dock: allTasks
+            dock: showingList
                 ? null
                 : Column(
                     mainAxisSize: MainAxisSize.min,
@@ -1527,7 +1623,14 @@ class _DesktopState extends State<Desktop> {
                         ),
                     ],
                   ),
-            child: allTasks
+            child: showSchedulePage
+                ? _SchedulePage(
+                    state: schedules,
+                    onNew: () => start(scheduled: true),
+                    onOpen: openScheduledConversation,
+                    onToggle: toggleSchedule,
+                  )
+                : allTasks
                 ? _Tasks(agent, (id) => select(id, reveal: true))
                 : s == null || meta == null
                 ? Builder(builder: welcome)
