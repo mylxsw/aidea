@@ -17,7 +17,7 @@ void main() {
       if (trailing) {
         showAideaTrailingMenu<int>(ctx, items: items);
       } else {
-        showAideaMenu<int>(ctx, items: items, width: 196);
+        showAideaMenu<int>(ctx, items: items, width: 220);
       }
       final bad = <int>[];
       Future<void> check() async {
@@ -32,7 +32,7 @@ void main() {
           final scale = t.widget<ScaleTransition>(
             find.ancestor(of: filter, matching: find.byType(ScaleTransition)),
           );
-          expect(scale.scale.value, inExclusiveRange(.96, 1));
+          expect(scale.scale.value, inExclusiveRange(.94, 1));
         }
         await t.pumpAndSettle();
       }

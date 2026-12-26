@@ -11,7 +11,6 @@ import '../../tokens/metrics.dart';
 import '../controls/buttons.dart';
 import '../controls/selection.dart';
 import '../overlays/presentation.dart';
-import 'message_parts.dart';
 
 /// Version, clipboard and export actions belong to the host of the preview.
 class AideaArtifactHeader extends StatelessWidget {
@@ -64,8 +63,9 @@ class AideaArtifactHeader extends StatelessWidget {
         onPressed: exportFormats.isEmpty
             ? onExport
             : () async {
-                final format = await showAideaTrailingMenu(
+                final format = await showAideaMenu(
                   anchor,
+                  alignRight: true,
                   items: [
                     for (final name in exportFormats.keys)
                       AideaMenuEntry('导出 $name', icon: LucideIcons.download, value: name),

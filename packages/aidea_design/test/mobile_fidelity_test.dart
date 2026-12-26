@@ -403,7 +403,7 @@ void main() {
         expect(rect.left, 8);
         expect(rect.right, width - 8);
         expect(rect.bottom, closeTo(992, .1));
-        final glass = tester.widget<AideaOverlaySurface>(surface);
+        final glass = tester.widget<AideaGlassSurface>(surface);
         expect(glass.tier, AideaGlassTier.thick);
         expect(
           glass.radius,

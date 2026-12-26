@@ -313,6 +313,9 @@ class _Thread extends StatelessWidget {
       onMoreMenu: (anchor) async {
         final action = await showAideaTrailingMenu<String>(
           anchor,
+          alignRight: false,
+          gap: 4,
+          width: 236,
           providers: {
             if (idle && canRetry)
               for (final (index, candidate) in alternateModels.indexed)

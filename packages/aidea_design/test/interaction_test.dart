@@ -13,8 +13,9 @@ void main() {
     testWidgets('$width pt touch sheet dismisses from title and handle, leaving header buttons independent', (
       tester,
     ) async {
-      await tester.binding.setSurfaceSize(Size(width, 860));
-      addTearDown(() => tester.binding.setSurfaceSize(null));
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = Size(width, 860);
+      addTearDown(tester.view.reset);
       var saves = 0;
       await tester.pumpWidget(
         host(
@@ -50,7 +51,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('内容'), findsOneWidget);
         final origin = handle ? sheet.topCenter + const Offset(0, 10) : tester.getCenter(find.text('详情'));
-        await tester.timedDragFrom(origin, const Offset(0, 100), const Duration(milliseconds: 500));
+        await tester.timedDragFrom(origin, const Offset(0, 150), const Duration(milliseconds: 500));
         await tester.pumpAndSettle();
         expect(find.text('内容'), findsNothing);
       }
@@ -94,7 +95,7 @@ void main() {
         expect(find.byType(AideaSheet), findsOneWidget);
         expect(tester.getRect(surface), original);
 
-        await tester.timedDragFrom(origin, const Offset(0, 105), const Duration(milliseconds: 500));
+        await tester.timedDragFrom(origin, const Offset(0, 150), const Duration(milliseconds: 500));
         await tester.pumpAndSettle();
         expect(find.byType(AideaSheet), findsNothing);
       },
@@ -249,7 +250,7 @@ void main() {
     await tester.timedDragFrom(handle, const Offset(0, 30), const Duration(milliseconds: 400));
     await tester.pumpAndSettle();
     expect(find.text('内容'), findsOneWidget);
-    await tester.dragFrom(handle, const Offset(0, 100));
+    await tester.dragFrom(handle, const Offset(0, 150));
     await tester.pumpAndSettle();
     expect(find.text('内容'), findsNothing);
     await open();

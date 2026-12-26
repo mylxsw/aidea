@@ -381,7 +381,9 @@ class _AccountState extends State<_Account> {
           width: 480,
           child: AideaOverlaySurface(
             tier: AideaGlassTier.thick,
-            radius: BorderRadius.circular(context.aidea.radii.sheet),
+            radius: context.aidea.radii.sheetBorder(
+              MediaQuery.sizeOf(context).width,
+            ),
             padding: inset,
             child: SingleChildScrollView(
               child: Column(
