@@ -82,6 +82,93 @@ Finder _sharing() => find.byWidgetPredicate(
 );
 
 void main() {
+  for (final mode in ['empty', 'retryEmpty', 'scopeBounce', 'offlineBounce']) {
+    testWidgets('review: selection must clear on $mode', (tester) async {
+      final access = ControlledPhoneAccess(mobile: true);
+      await _open(tester, mobile: true, access: access);
+      await _tap(tester, qaComputer.name);
+      await _tap(tester, qaProject.name);
+      final selected = find.text('在线 · 局域网 · QA 晨报');
+      expect(selected, findsOneWidget);
+      if (mode == 'scopeBounce') {
+        access.scope = 2;
+        access.publish(devices: []);
+        access.scope = 1;
+        access.publish();
+      } else if (mode == 'offlineBounce') {
+        access.publish(devices: [qaOffline]);
+        access.publish();
+      } else {
+        access.projectEmpty = true;
+        access.projectError = mode == 'retryEmpty';
+        await _tap(tester, qaComputer.name);
+        if (access.projectError) {
+          expect(find.text('无法读取已授权项目'), findsOneWidget);
+          access.projectError = false;
+          await _tap(tester, '重试');
+        }
+        expect(find.text('没有已授权的项目'), findsOneWidget);
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      }
+      await tester.pumpAndSettle();
+      final count = selected.evaluate().length;
+      await tester.pumpWidget(const SizedBox());
+      expect(
+        count,
+        0,
+        reason: 'QA 晨报 should no longer be selected after $mode',
+      );
+    });
+  }
+  testWidgets('project re-read reconciles the selection by ID', (tester) async {
+    final access = ControlledPhoneAccess(mobile: true);
+    await _open(tester, mobile: true, access: access);
+    await _tap(tester, qaComputer.name);
+    await _tap(tester, qaProject.name);
+
+    const changedName = 'QA 早间报告';
+    access.projectGate = Completer<List<PhoneAccessProject>>()
+      ..complete([(id: qaProject.id, name: changedName)]);
+    await _tap(tester, qaComputer.name);
+    expect(find.text(changedName), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.text('在线 · 局域网 · $changedName'), findsOneWidget);
+
+    access.projectGate = Completer<List<PhoneAccessProject>>()
+      ..complete([(id: 'different-project', name: changedName)]);
+    await _tap(tester, qaComputer.name);
+    expect(find.text(changedName), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.text('在线 · 局域网 · $changedName'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('review: escape cancels a delayed mobile accept', (tester) async {
+    final access = ControlledPhoneAccess(mobile: true)
+      ..acceptGate = Completer<void>();
+    await _open(tester, mobile: true, access: access);
+    await _tap(tester, '添加电脑');
+    await _tap(tester, qaComputer.name);
+    await tester.enterText(
+      find.descendant(
+        of: find.byType(AideaSheet),
+        matching: find.byType(EditableText),
+      ),
+      '123456',
+    );
+    await _tap(tester, '配对');
+    expect(find.text('正在连接电脑…'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(access.lastAttempt!.cancellations, 1);
+    access.acceptGate!.complete();
+    await tester.pumpAndSettle();
+    expect(access.loads, 0);
+    expect(find.byType(AideaSheet), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
   testWidgets('normal entry has no pairing adapter', (tester) async {
     await _open(tester, mobile: false);
     expect(find.text('当前环境暂不可用'), findsOneWidget);

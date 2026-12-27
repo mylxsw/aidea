@@ -127,8 +127,35 @@ class _PhoneAccessPreferencesState extends State<_PhoneAccessPreferences> {
   ({Object scope, String deviceId, PhoneAccessProject project})? _selection;
 
   @override
+  void initState() {
+    super.initState();
+    widget.access?.overview.addListener(_checkSelection);
+  }
+
+  @override
+  void didUpdateWidget(_PhoneAccessPreferences oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.access, widget.access)) {
+      oldWidget.access?.overview.removeListener(_checkSelection);
+      _selection = null;
+      widget.access?.overview.addListener(_checkSelection);
+    }
+  }
+
+  void _checkSelection() {
+    final access = widget.access;
+    final selected = _selection;
+    if (access != null &&
+        selected != null &&
+        !_available(access, selected.scope, selected.deviceId)) {
+      setState(() => _selection = null);
+    }
+  }
+
+  @override
   void dispose() {
     final access = widget.access;
+    access?.overview.removeListener(_checkSelection);
     final view = access?.overview.value;
     if (!widget.client &&
         view != null &&
@@ -242,17 +269,42 @@ class _PhoneAccessPreferencesState extends State<_PhoneAccessPreferences> {
     if (_selection case final selection? when selection.deviceId != peer) {
       setState(() => _selection = null);
     }
-    final project = await showAideaSheet<PhoneAccessProject>(
+    await showAideaSheet<void>(
       context,
       title: '选择项目',
-      builder: (context) =>
-          _AuthorizedProjects(access: access, peer: peer, scope: scope),
+      builder: (context) => _AuthorizedProjects(
+        access: access,
+        peer: peer,
+        scope: scope,
+        onRead: (projects) {
+          final selected = _selection;
+          if (!mounted ||
+              !_available(access, scope, peer) ||
+              selected == null ||
+              selected.scope != scope ||
+              selected.deviceId != peer) {
+            return;
+          }
+          final current = projects
+              .where((project) => project.id == selected.project.id)
+              .firstOrNull;
+          if (current == selected.project) return;
+          setState(() {
+            _selection = current == null
+                ? null
+                : (scope: scope, deviceId: peer, project: current);
+          });
+        },
+        onSelect: (project) {
+          if (mounted && _available(access, scope, peer)) {
+            setState(
+              () =>
+                  _selection = (scope: scope, deviceId: peer, project: project),
+            );
+          }
+        },
+      ),
     );
-    if (mounted && _available(access, scope, peer) && project != null) {
-      setState(
-        () => _selection = (scope: scope, deviceId: peer, project: project),
-      );
-    }
   }
 
   @override
@@ -280,10 +332,6 @@ class _PhoneAccessPreferencesState extends State<_PhoneAccessPreferences> {
       valueListenable: access.overview,
       builder: (context, view, _) {
         final selected = _selection;
-        final validSelection =
-            selected != null &&
-            _available(access, selected.scope, selected.deviceId);
-        if (selected != null && !validSelection) _selection = null;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           spacing: gap,
@@ -305,7 +353,7 @@ class _PhoneAccessPreferencesState extends State<_PhoneAccessPreferences> {
                               : null,
                           onRemove: !_busy ? () => _remove(access, peer) : null,
                           project:
-                              validSelection && selected.deviceId == peer.id
+                              selected != null && selected.deviceId == peer.id
                               ? selected.project.name
                               : null,
                         ),
@@ -802,11 +850,15 @@ class _AuthorizedProjects extends StatefulWidget {
     required this.access,
     required this.peer,
     required this.scope,
+    required this.onRead,
+    required this.onSelect,
   });
 
   final PhoneAccessPresentation access;
   final String peer;
   final Object scope;
+  final ValueChanged<List<PhoneAccessProject>> onRead;
+  final ValueChanged<PhoneAccessProject> onSelect;
 
   @override
   State<_AuthorizedProjects> createState() => _AuthorizedProjectsState();
@@ -830,8 +882,24 @@ class _AuthorizedProjectsState extends State<_AuthorizedProjects> {
     if (!_invalidated) _projects = _load();
   }
 
-  Future<List<PhoneAccessProject>> _load() async =>
-      widget.access.listProjects(widget.peer);
+  bool get _canSelect =>
+      mounted &&
+      !_invalidated &&
+      _authorized &&
+      ModalRoute.isCurrentOf(context) == true;
+
+  Future<List<PhoneAccessProject>> _load() async {
+    try {
+      final projects = await Future.sync(
+        () => widget.access.listProjects(widget.peer),
+      );
+      if (_canSelect) widget.onRead(projects);
+      return projects;
+    } catch (_) {
+      if (_canSelect) widget.onRead(const []);
+      rethrow;
+    }
+  }
 
   void _checkAuthorization() {
     if (!_invalidated && !_authorized) setState(() => _invalidated = true);
@@ -886,7 +954,9 @@ class _AuthorizedProjectsState extends State<_AuthorizedProjects> {
                   leading: const Icon(LucideIcons.folder),
                   chevron: true,
                   onPressed: () {
-                    if (_authorized) Navigator.pop(context, project);
+                    if (!_canSelect) return;
+                    widget.onSelect(project);
+                    Navigator.pop(context);
                   },
                 ),
             ],
