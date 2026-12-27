@@ -2,11 +2,14 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:aidea_design/aidea_design.dart';
+import 'package:askaide/v3/app/bootstrap.dart' as product;
 import 'package:askaide/v3/app/services.dart';
 import 'package:askaide/v3/pairing/pairing.dart';
 import 'package:askaide/v3/pairing/phone_access_host.dart';
 import 'package:askaide/v3/pairing/phone_access_client.dart';
 import 'package:crypto/crypto.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -203,6 +206,7 @@ class _Fixture {
   Future<V3AppServices> bootPhone({
     String name = 'phone',
     bool verifyAppAccount = false,
+    bool trusted = false,
   }) async {
     final base = _directory('mobile-$name');
     final transport = loopbackPairingTransport(certificates.context(name));
@@ -228,6 +232,7 @@ class _Fixture {
         };
         return http.Response(jsonEncode(data), 200);
       }),
+      trustedPairingComputers: trusted ? [address] : const [],
       pairingClient: (account) => PairingClientOptions(
         identity: () {
           if (verifyAppAccount &&
@@ -280,6 +285,95 @@ void main() {
     );
     await fixture.start();
   });
+
+  testWidgets('unconfigured mobile pairing is disabled in settings', (
+    tester,
+  ) async {
+    final originalServices = product.services;
+    product.services = Future.value(fixture.mobile);
+    addTearDown(() => product.services = originalServices);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1240, 820);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(const product.AideaApp());
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('设置').hitTestable().first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('电脑').hitTestable().last);
+    await tester.pumpAndSettle();
+
+    expect(find.text('当前环境暂不可用'), findsOneWidget);
+    await tester.tap(find.text('添加电脑').hitTestable().last);
+    await tester.pumpAndSettle();
+    expect(find.byType(AideaSheet), findsNothing);
+    expect(fixture.requests, 0);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets(
+    'mobile settings uses configured pairing and invalidates on logout',
+    (tester) async {
+      final f = fixture;
+      final originalServices = product.services;
+      f.mobile = (await tester.runAsync(() async {
+        await f.mobile.dispose();
+        return f.bootPhone(verifyAppAccount: true, trusted: true);
+      }))!;
+      product.services = Future.value(f.mobile);
+      addTearDown(() => product.services = originalServices);
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1240, 820);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(const product.AideaApp());
+      await tester.pumpAndSettle();
+      Future<void> tap(String label) async {
+        final target = find.text(label).hitTestable().last;
+        await tester.tap(target);
+        await tester.pumpAndSettle();
+      }
+
+      await tester.tap(find.byTooltip('设置').hitTestable().first);
+      await tester.pumpAndSettle();
+      await tap('电脑');
+      await tap('添加电脑');
+      await tap('输入地址');
+      final fields = find.descendant(
+        of: find.byType(AideaSheet).last,
+        matching: find.byType(TextField),
+      );
+      final offer = (await tester.runAsync(() async {
+        f.host.setEnabled(true);
+        return f.host.offer(f.address);
+      }))!;
+      await tester.enterText(fields.first, '127.0.0.2');
+      await tester.enterText(fields.last, offer.code);
+      await tap('配对');
+      expect(find.text('找不到设备，请检查地址和连接后重试'), findsOneWidget);
+      expect(f.requests, 0);
+
+      await tester.enterText(
+        fields.first,
+        '${f.address.host}:${f.address.port}',
+      );
+      await tester.runAsync(() async {
+        await tester.tap(find.text('配对').hitTestable().last);
+        for (var i = 0; f.host.incomingAttempt == null && i < 100; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+      });
+      await tester.pumpAndSettle();
+      expect(f.host.incomingAttempt, isNotNull);
+      await tester.runAsync(f.mobile.account.logout);
+      await tester.pumpAndSettle();
+      expect(find.text('账户或设备访问已变更，请关闭后重试'), findsOneWidget);
+      expect(find.text('确认配对'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 
   Future<String> ready(
     LocalPhoneAccessClient access,

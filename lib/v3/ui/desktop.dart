@@ -24,6 +24,7 @@ import '../capabilities/service.dart';
 import '../models/config.dart';
 import '../models/reasoning.dart';
 import '../pairing/pairing.dart';
+import '../pairing/phone_access_client.dart';
 import '../pairing/phone_access_host.dart';
 import '../security/secret_store.dart';
 import '../settings/store.dart';
@@ -35,6 +36,7 @@ part 'account.dart';
 part 'editors.dart';
 part 'phone_access_preferences.dart';
 part 'phone_access_host_presentation.dart';
+part 'phone_access_client_presentation.dart';
 
 const gap = AideaSpacing.s3;
 const inset = EdgeInsets.all(AideaSpacing.s4);

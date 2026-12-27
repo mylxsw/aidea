@@ -258,6 +258,23 @@ class _Preferences extends StatefulWidget {
 
 class _PreferencesState extends State<_Preferences> {
   final hud = AideaHudController();
+  late final _MobilePhoneAccessPresentation? _mobilePhoneAccess = switch ((
+    app.phoneAccessClient,
+    app.pairingClient,
+    app.phoneAccessClientConfiguration,
+  )) {
+    (final service?, final ledger?, final configuration?) =>
+      _MobilePhoneAccessPresentation(
+        service,
+        ledger,
+        configuration,
+        app.account,
+      ),
+    _ => null,
+  };
+
+  PhoneAccessPresentation? get _phoneAccess =>
+      PhoneAccessScope.maybeOf(context) ?? _mobilePhoneAccess;
   late int tab = widget.tab;
   late bool overview = widget.tab == 0;
   final history = <int>[];
@@ -325,6 +342,7 @@ class _PreferencesState extends State<_Preferences> {
 
   @override
   void dispose() {
+    _mobilePhoneAccess?.dispose();
     hud.dispose();
     s.removeListener(syncProbes);
     super.dispose();
@@ -881,12 +899,15 @@ class _PreferencesState extends State<_Preferences> {
             ),
           ]),
           const SizedBox(height: 12),
-          if (PhoneAccessScope.maybeOf(context) case final access?)
+          if (_phoneAccess case final access?)
             ValueListenableBuilder(
               valueListenable: access.overview,
               builder: (context, view, _) => AideaGroupedSurface(
                 children: [
-                  row(phoneAccessTab, value: '${view.devices.length} 台'),
+                  row(
+                    phoneAccessTab,
+                    value: view.available ? '${view.devices.length} 台' : null,
+                  ),
                 ],
               ),
             )
@@ -948,7 +969,7 @@ class _PreferencesState extends State<_Preferences> {
   };
 
   Widget _phoneAccessPage() {
-    final access = PhoneAccessScope.maybeOf(context);
+    final access = _phoneAccess;
     final client = app.capabilities.mobile;
     final host = app.phoneAccessHost;
     if (access == null && !client && host != null) {

@@ -41,6 +41,7 @@ typedef PhoneAccessInvite = ({
 class PhoneAccessOverview {
   const PhoneAccessOverview({
     required this.scope,
+    this.available = true,
     this.sharing = false,
     this.invite,
     this.request,
@@ -55,6 +56,7 @@ class PhoneAccessOverview {
 
   // The adapter changes this when the account or device authority changes.
   final Object scope;
+  final bool available;
   final bool sharing, revocationPending, waitingForPhone, inviteExpired;
   final PhoneAccessInvite? invite;
   final PhoneAccessRequest? request;
@@ -359,30 +361,27 @@ class _PhoneAccessPreferencesState extends State<_PhoneAccessPreferences> {
     );
   }
 
+  Widget _unavailable() => AideaGroupedSurface(
+    children: [
+      if (widget.client)
+        const AideaButtonListItem('添加电脑', leading: Icon(LucideIcons.plus))
+      else
+        const AideaButtonListItem(
+          '允许手机访问',
+          trailing: AideaSwitch(value: false, onChanged: null, label: '允许手机访问'),
+        ),
+      const AideaButtonListItem('当前环境暂不可用'),
+    ],
+  );
+
   @override
   Widget build(BuildContext context) {
     final access = widget.access;
-    if (access == null) {
-      return AideaGroupedSurface(
-        children: [
-          if (widget.client)
-            const AideaButtonListItem('添加电脑', leading: Icon(LucideIcons.plus))
-          else
-            const AideaButtonListItem(
-              '允许手机访问',
-              trailing: AideaSwitch(
-                value: false,
-                onChanged: null,
-                label: '允许手机访问',
-              ),
-            ),
-          const AideaButtonListItem('当前环境暂不可用'),
-        ],
-      );
-    }
+    if (access == null) return _unavailable();
     return ValueListenableBuilder(
       valueListenable: access.overview,
       builder: (context, view, _) {
+        if (!view.available) return _unavailable();
         final selected = _selection;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
