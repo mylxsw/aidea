@@ -1,6 +1,7 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui' show AppExitResponse;
-import 'package:flutter/foundation.dart' show kDebugMode;
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 import 'package:aidea_design/aidea_design.dart';
@@ -45,13 +46,54 @@ void bootstrap() {
   );
 }
 
+/// Defers the first engine frame before runApp can start drawing on iOS.
+Widget createLaunchApp() =>
+    defaultTargetPlatform == TargetPlatform.iOS &&
+        !WidgetsBinding.instance.firstFrameRasterized
+    ? AideaApp._withHandoff(_IosLaunchHandoff())
+    : const AideaApp();
+
+class _IosLaunchHandoff {
+  _IosLaunchHandoff() {
+    _binding.deferFirstFrame();
+    _deadline = Timer(const Duration(seconds: 1), release);
+  }
+
+  final _binding = WidgetsBinding.instance;
+  Timer? _deadline;
+  bool _releaseScheduled = false;
+
+  void releaseAfterBuild() {
+    if (_deadline == null || _releaseScheduled) return;
+    _releaseScheduled = true;
+    _binding.addPostFrameCallback((_) => release());
+  }
+
+  void release() {
+    final deadline = _deadline;
+    if (deadline == null) return;
+    _deadline = null;
+    deadline.cancel();
+    _binding.allowFirstFrame();
+  }
+}
+
 class AideaApp extends StatefulWidget {
-  const AideaApp({super.key});
+  const AideaApp({super.key}) : _handoff = null;
+  const AideaApp._withHandoff(this._handoff);
+
+  final _IosLaunchHandoff? _handoff;
   @override
   State<AideaApp> createState() => _AppState();
 }
 
 class _AppState extends State<AideaApp> {
+  @override
+  void dispose() {
+    widget._handoff?.releaseAfterBuild();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) => _buildAttempt(services);
 
@@ -62,15 +104,33 @@ class _AppState extends State<AideaApp> {
     builder: (context, snapshot) {
       final app = snapshot.data;
       if (app == null) {
+        ThemeData launchTheme(Brightness brightness) => AideaThemeData(
+          brightness: brightness,
+          density: AideaDensity.auto,
+        ).toMaterialTheme();
+        if (defaultTargetPlatform == TargetPlatform.iOS &&
+            attempt != null &&
+            !snapshot.hasError) {
+          return MaterialApp(
+            debugShowCheckedModeBanner: false,
+            theme: launchTheme(Brightness.light),
+            darkTheme: launchTheme(Brightness.dark),
+            themeAnimationDuration: Duration.zero,
+            home: Builder(
+              builder: (context) => Material(
+                color: Theme.of(context).scaffoldBackgroundColor,
+                animationDuration: Duration.zero,
+                child: Center(child: _IosLoading(handoff: widget._handoff)),
+              ),
+            ),
+          );
+        }
+        widget._handoff?.releaseAfterBuild();
         // FutureBuilder retains the previous error while a new future waits.
         final failed =
             snapshot.hasError &&
             snapshot.connectionState == ConnectionState.done;
         final retrying = snapshot.hasError && !failed;
-        ThemeData launchTheme(Brightness brightness) => AideaThemeData(
-          brightness: brightness,
-          density: AideaDensity.auto,
-        ).toMaterialTheme();
         return MaterialApp(
           debugShowCheckedModeBanner: false,
           theme: snapshot.hasError ? launchTheme(Brightness.light) : null,
@@ -97,6 +157,7 @@ class _AppState extends State<AideaApp> {
           ),
         );
       }
+      widget._handoff?.releaseAfterBuild();
       return ListenableBuilder(
         listenable: app.settings,
         builder: (context, _) {
@@ -162,6 +223,111 @@ class _LaunchRecovery extends StatelessWidget {
           ),
         ),
       ),
+    ),
+  );
+}
+
+/// Mirrors the native launch storyboard until the application is ready.
+class _IosLoading extends StatefulWidget {
+  const _IosLoading({required this.handoff});
+
+  final _IosLaunchHandoff? handoff;
+
+  @override
+  State<_IosLoading> createState() => _IosLoadingState();
+}
+
+class _IosLoadingState extends State<_IosLoading> with WidgetsBindingObserver {
+  static const _handoffDuration = Duration(milliseconds: 240);
+
+  final _binding = WidgetsBinding.instance;
+  Timer? _captionTimer;
+  bool _resolvedArtwork = false;
+  late bool _scaleCaption;
+  late bool _reduceMotion;
+
+  @override
+  void initState() {
+    super.initState();
+    _binding.addObserver(this);
+    _reduceMotion =
+        _binding.platformDispatcher.accessibilityFeatures.reduceMotion;
+    // A retry is already inside Flutter and has no native launch screen.
+    _scaleCaption = widget.handoff == null || _binding.firstFrameRasterized;
+  }
+
+  void _resolveArtwork({required bool loaded}) {
+    if (_resolvedArtwork) return;
+    _resolvedArtwork = true;
+    widget.handoff?.releaseAfterBuild();
+    if (loaded && !_scaleCaption) unawaited(_restoreCaptionScale());
+  }
+
+  Future<void> _restoreCaptionScale() async {
+    await _binding.waitUntilFirstFrameRasterized;
+    if (!mounted) return;
+    // Start at the storyboard's type size while UIKit fades the launch view.
+    // Then adapt to Dynamic Type without moving the caption in a single frame.
+    _captionTimer = Timer(_handoffDuration, () {
+      setState(() => _scaleCaption = true);
+    });
+  }
+
+  @override
+  void didChangeAccessibilityFeatures() {
+    final reduceMotion =
+        _binding.platformDispatcher.accessibilityFeatures.reduceMotion;
+    if (reduceMotion != _reduceMotion) {
+      setState(() => _reduceMotion = reduceMotion);
+    }
+  }
+
+  @override
+  void dispose() {
+    _binding.removeObserver(this);
+    _captionTimer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    label: '正在加载 AIdea',
+    excludeSemantics: true,
+    child: Image.asset(
+      'assets/app-256-transparent.png',
+      width: 128,
+      height: 128,
+      frameBuilder: (context, mark, frame, _) {
+        if (frame == null) {
+          return const AideaProgressRing();
+        }
+        _resolveArtwork(loaded: true);
+        const initialSize = AideaLaunchCaption.initialFontSize;
+        final captionSize = _scaleCaption
+            ? MediaQuery.textScalerOf(context).scale(initialSize)
+            : initialSize;
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          spacing: 14,
+          children: [
+            mark,
+            if (_reduceMotion || MediaQuery.disableAnimationsOf(context))
+              AideaLaunchCaption(fontSize: captionSize)
+            else
+              TweenAnimationBuilder<double>(
+                tween: Tween(begin: captionSize, end: captionSize),
+                duration: _handoffDuration,
+                curve: Curves.easeInOut,
+                builder: (context, size, _) =>
+                    AideaLaunchCaption(fontSize: size),
+              ),
+          ],
+        );
+      },
+      errorBuilder: (context, error, stack) {
+        _resolveArtwork(loaded: false);
+        return const AideaProgressRing();
+      },
     ),
   );
 }

@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:aidea_design/aidea_design.dart';
 import 'package:askaide/main.dart' as product;
 import 'package:askaide/v3/app/bootstrap.dart' as launch;
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -85,7 +86,17 @@ void main() {
       expect(attempts, hasLength(1));
       expect(_retry, findsNothing);
       expect(find.byType(AideaAppShell), findsNothing);
-      expect(find.byType(AideaProgressRing), findsOneWidget);
+      if (defaultTargetPlatform == TargetPlatform.iOS) {
+        expect(
+          find.byWidgetPredicate(
+            (widget) =>
+                widget is Semantics && widget.properties.label == '正在加载 AIdea',
+          ),
+          findsOneWidget,
+        );
+      } else {
+        expect(find.byType(AideaProgressRing), findsOneWidget);
+      }
       attempts.single.complete('2.0.0');
       await _reachHome(tester);
       expect(attempts, hasLength(1));

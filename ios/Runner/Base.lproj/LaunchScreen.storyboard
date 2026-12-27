@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="UTF-8" standalone="no"?>
-<document type="com.apple.InterfaceBuilder3.CocoaTouch.Storyboard.XIB" version="3.0" toolsVersion="12121" systemVersion="16G29" targetRuntime="iOS.CocoaTouch" propertyAccessControl="none" useAutolayout="YES" launchScreen="YES" colorMatched="YES" initialViewController="01J-lp-oVM">
+<document type="com.apple.InterfaceBuilder3.CocoaTouch.Storyboard.XIB" version="3.0" toolsVersion="12121" systemVersion="16G29" targetRuntime="iOS.CocoaTouch" propertyAccessControl="none" useAutolayout="YES" useTraitCollections="YES" launchScreen="YES" colorMatched="YES" initialViewController="01J-lp-oVM">
     <dependencies>
         <deployment identifier="iOS"/>
         <plugIn identifier="com.apple.InterfaceBuilder.IBCocoaTouchPlugin" version="12089"/>
+        <capability name="Named colors" minToolsVersion="9.0"/>
     </dependencies>
     <scenes>
         <!--View Controller-->
@@ -16,19 +17,40 @@
                     <view key="view" contentMode="scaleToFill" id="Ze5-6b-2t3">
                         <autoresizingMask key="autoresizingMask" widthSizable="YES" heightSizable="YES"/>
                         <subviews>
-                            <imageView clipsSubviews="YES" userInteractionEnabled="NO" contentMode="scaleToFill" image="LaunchBackground" translatesAutoresizingMaskIntoConstraints="NO" id="tWc-Dq-wcI"/>
-                            <imageView opaque="NO" clipsSubviews="YES" multipleTouchEnabled="YES" contentMode="center" image="LaunchImage" translatesAutoresizingMaskIntoConstraints="NO" id="YRO-k0-Ey4"></imageView>
+                            <stackView opaque="NO" userInteractionEnabled="NO" axis="vertical" alignment="center" spacing="14" translatesAutoresizingMaskIntoConstraints="NO" id="GUL-launch-content">
+                                <subviews>
+                                    <imageView opaque="NO" userInteractionEnabled="NO" contentMode="scaleAspectFit" image="LaunchImage" translatesAutoresizingMaskIntoConstraints="NO" id="YRO-k0-Ey4">
+                                        <constraints>
+                                            <constraint firstAttribute="width" constant="128" id="GUL-launch-mark-width"/>
+                                            <constraint firstAttribute="height" constant="128" id="GUL-launch-mark-height"/>
+                                        </constraints>
+                                    </imageView>
+                                    <view opaque="NO" userInteractionEnabled="NO" translatesAutoresizingMaskIntoConstraints="NO" id="GUL-launch-label-backing">
+                                        <subviews>
+                                            <imageView opaque="NO" userInteractionEnabled="NO" contentMode="scaleToFill" horizontalHuggingPriority="1" verticalHuggingPriority="1" horizontalCompressionResistancePriority="1" verticalCompressionResistancePriority="1" image="LaunchCaptionBacking" translatesAutoresizingMaskIntoConstraints="NO" id="GUL-caption-art"/>
+                                            <label opaque="NO" userInteractionEnabled="NO" text="LOADING" textAlignment="center" translatesAutoresizingMaskIntoConstraints="NO" id="GUL-launch-label">
+                                                <fontDescription key="fontDescription" type="system" weight="heavy" pointSize="14"/>
+                                                <color key="textColor" name="LaunchCaption"/>
+                                            </label>
+                                        </subviews>
+                                        <constraints>
+                                            <constraint firstItem="GUL-caption-art" firstAttribute="leading" secondItem="GUL-launch-label-backing" secondAttribute="leading" id="GUL-caption-art-leading"/>
+                                            <constraint firstItem="GUL-caption-art" firstAttribute="trailing" secondItem="GUL-launch-label-backing" secondAttribute="trailing" id="GUL-caption-art-trailing"/>
+                                            <constraint firstItem="GUL-caption-art" firstAttribute="top" secondItem="GUL-launch-label-backing" secondAttribute="top" id="GUL-caption-art-top"/>
+                                            <constraint firstItem="GUL-caption-art" firstAttribute="bottom" secondItem="GUL-launch-label-backing" secondAttribute="bottom" id="GUL-caption-art-bottom"/>
+                                            <constraint firstItem="GUL-launch-label" firstAttribute="leading" secondItem="GUL-launch-label-backing" secondAttribute="leading" constant="8" id="GUL-caption-leading"/>
+                                            <constraint firstAttribute="trailing" secondItem="GUL-launch-label" secondAttribute="trailing" constant="8" id="GUL-caption-trailing"/>
+                                            <constraint firstItem="GUL-launch-label" firstAttribute="top" secondItem="GUL-launch-label-backing" secondAttribute="top" constant="4" id="GUL-caption-top"/>
+                                            <constraint firstAttribute="bottom" secondItem="GUL-launch-label" secondAttribute="bottom" constant="4" id="GUL-caption-bottom"/>
+                                        </constraints>
+                                    </view>
+                                </subviews>
+                            </stackView>
                         </subviews>
-                        <color key="backgroundColor" red="1" green="1" blue="1" alpha="1" colorSpace="custom" customColorSpace="sRGB"/>
+                        <color key="backgroundColor" name="LaunchSurface"/>
                         <constraints>
-                            <constraint firstItem="YRO-k0-Ey4" firstAttribute="leading" secondItem="Ze5-6b-2t3" secondAttribute="leading" id="3T2-ad-Qdv"/>
-                            <constraint firstItem="tWc-Dq-wcI" firstAttribute="bottom" secondItem="Ze5-6b-2t3" secondAttribute="bottom" id="RPx-PI-7Xg"/>
-                            <constraint firstItem="tWc-Dq-wcI" firstAttribute="top" secondItem="Ze5-6b-2t3" secondAttribute="top" id="SdS-ul-q2q"/>
-                            <constraint firstAttribute="trailing" secondItem="tWc-Dq-wcI" secondAttribute="trailing" id="Swv-Gf-Rwn"/>
-                            <constraint firstAttribute="trailing" secondItem="YRO-k0-Ey4" secondAttribute="trailing" id="TQA-XW-tRk"/>
-                            <constraint firstItem="YRO-k0-Ey4" firstAttribute="bottom" secondItem="Ze5-6b-2t3" secondAttribute="bottom" id="duK-uY-Gun"/>
-                            <constraint firstItem="tWc-Dq-wcI" firstAttribute="leading" secondItem="Ze5-6b-2t3" secondAttribute="leading" id="kV7-tw-vXt"/>
-                            <constraint firstItem="YRO-k0-Ey4" firstAttribute="top" secondItem="Ze5-6b-2t3" secondAttribute="top" id="xPn-NY-SIU"/>
+                            <constraint firstItem="GUL-launch-content" firstAttribute="centerX" secondItem="Ze5-6b-2t3" secondAttribute="centerX" id="GUL-launch-center-x"/>
+                            <constraint firstItem="GUL-launch-content" firstAttribute="centerY" secondItem="Ze5-6b-2t3" secondAttribute="centerY" id="GUL-launch-center-y"/>
                         </constraints>
                     </view>
                 </viewController>
@@ -38,7 +60,13 @@
         </scene>
     </scenes>
     <resources>
-        <image name="LaunchImage" width="512" height="646"/>
-        <image name="LaunchBackground" width="1" height="1"/>
+        <image name="LaunchCaptionBacking" width="80" height="25"/>
+        <image name="LaunchImage" width="128" height="128"/>
+        <namedColor name="LaunchCaption">
+            <color red="0.286275" green="0.176471" blue="0.345098" alpha="1" colorSpace="custom" customColorSpace="sRGB"/>
+        </namedColor>
+        <namedColor name="LaunchSurface">
+            <color red="1" green="1" blue="1" alpha="1" colorSpace="custom" customColorSpace="sRGB"/>
+        </namedColor>
     </resources>
 </document>
