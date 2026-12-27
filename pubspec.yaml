@@ -18,6 +18,8 @@ dependencies:
   http: ^1.6.0
   intl: ^0.20.2
   timezone: ^0.10.1
+  qr: ^3.0.2
+  image: ^4.8.0
 dev_dependencies:
   flutter_test:
     sdk: flutter

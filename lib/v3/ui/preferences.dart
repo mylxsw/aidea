@@ -935,12 +935,7 @@ class _PreferencesState extends State<_Preferences> {
     2 => tools(),
     3 => skillPage(),
     4 => mcp(),
-    phoneAccessTab => [
-      _PhoneAccessPreferences(
-        client: app.capabilities.mobile,
-        access: PhoneAccessScope.maybeOf(context),
-      ),
-    ],
+    phoneAccessTab => [_phoneAccessPage()],
     _ => [
       _AccountSettings(
         app,
@@ -951,6 +946,17 @@ class _PreferencesState extends State<_Preferences> {
       ),
     ],
   };
+
+  Widget _phoneAccessPage() {
+    final access = PhoneAccessScope.maybeOf(context);
+    final client = app.capabilities.mobile;
+    final host = app.phoneAccessHost;
+    if (access == null && !client && host != null) {
+      return _DesktopPhoneAccessPage(key: ObjectKey(host), host: host);
+    }
+    return _PhoneAccessPreferences(client: client, access: access);
+  }
+
   Widget directory() => context.aidea.touch
       ? AideaButtonListItem(
           '应用工作区',

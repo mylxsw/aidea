@@ -50,11 +50,12 @@ class PhoneAccessOverview {
     this.nearby = const [],
     this.revocationPending = false,
     this.waitingForPhone = false,
+    this.inviteExpired = false,
   });
 
   // The adapter changes this when the account or device authority changes.
   final Object scope;
-  final bool sharing, revocationPending, waitingForPhone;
+  final bool sharing, revocationPending, waitingForPhone, inviteExpired;
   final PhoneAccessInvite? invite;
   final PhoneAccessRequest? request;
   final String? lan, tailscale;
@@ -464,7 +465,9 @@ class _PhoneAccessPreferencesState extends State<_PhoneAccessPreferences> {
         if (view.sharing)
           _InviteRow(
             invite: view.invite,
-            expired: !_inviteIsLive(view.invite),
+            expired:
+                view.inviteExpired ||
+                (view.invite != null && !_inviteIsLive(view.invite)),
             waitingForPhone: view.waitingForPhone,
             onCreate: _busy
                 ? null
@@ -646,11 +649,8 @@ class _InviteRow extends StatelessWidget {
     if (invite == null || expired) {
       return AideaButtonListItem(
         '扫码配对',
-        subtitle: invite == null ? '在手机上打开 设置 › 电脑 › 添加电脑' : '配对二维码已过期',
-        trailing: AideaButton(
-          invite == null ? '生成配对码' : '重新生成',
-          onPressed: onCreate,
-        ),
+        subtitle: expired ? '配对二维码已过期' : '在手机上打开 设置 › 电脑 › 添加电脑',
+        trailing: AideaButton(expired ? '重新生成' : '生成配对码', onPressed: onCreate),
       );
     }
     final hint = context.type.caption.copyWith(
@@ -671,7 +671,11 @@ class _InviteRow extends StatelessWidget {
               color: Colors.white,
               borderRadius: BorderRadius.circular(12),
             ),
-            child: Image(image: invite.qr, semanticLabel: '配对二维码'),
+            child: Image(
+              image: invite.qr,
+              semanticLabel: '配对二维码',
+              filterQuality: FilterQuality.none,
+            ),
           ),
           Expanded(
             child: Column(
