@@ -4,8 +4,10 @@ import 'dart:io';
 
 import 'package:askaide/v3/app/services.dart';
 import 'package:askaide/v3/pairing/pairing.dart';
+import 'package:askaide/v3/pairing/phone_access_host.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
 import 'fixture.dart' show Memory;
@@ -255,6 +257,120 @@ void main() {
     );
     await fixture.start();
   });
+
+  test(
+    'application host publishes real peer withdrawal and replaces the invite immediately',
+    () async {
+      final f = fixture;
+      f.phoneIdentity = (subject: 'entry-phone', generation: '1', account: '7');
+      final secrets = Memory();
+      await secrets.write('account.session', 'isolated-session');
+      final app = await V3AppServices.bootstrap(
+        directory: Directory('${f.root.path}/entry'),
+        home: f.root,
+        secrets: secrets,
+        client: MockClient((request) async {
+          final data = switch (request.url.path) {
+            '/v1/users/current' => {
+              'user': {'id': 7},
+              'control': {},
+            },
+            '/v1/users/quota' => {'total': 0, 'details': []},
+            _ => fail('Unexpected account request'),
+          };
+          return http.Response(jsonEncode(data), 200);
+        }),
+        phoneAccessHost: (account, _) => PhoneAccessHostOptions(
+          pairing: PairingHostOptions(
+            deviceId: certificates.id('desktop'),
+            identity: () => account.signedIn && account.user?.user.id == 7
+                ? (
+                    subject: 'desktop',
+                    generation: '${account.sessionEpoch}',
+                    account: '7',
+                  )
+                : null,
+            peerIdentity: (id) =>
+                id == certificates.id('phone') ? f.phoneIdentity : null,
+            directory: (id) => f.directoryGrants[id],
+            now: () => f.now,
+          ),
+          projectIds: () => ['public-project', 'missing-project'],
+          securityContext: certificates.context('desktop'),
+        ),
+      );
+      addTearDown(app.dispose);
+      await app.credentialsReady;
+      expect(app.account.user?.user.id, 7);
+      final service = app.phoneAccessHost!;
+      final changes = <PairingInvitationPhase?>[];
+      service.addListener(() => changes.add(service.invitation?.phase));
+      expect(service.sharing, isFalse);
+      await service.setSharing(true);
+      await service.createInvite();
+      final offer = service.invitation!.offer!;
+      expect(service.projects.map((p) => p.id), ['public-project']);
+      final pending = await f.phone.accept(
+        offer.address,
+        code: offer.code,
+        offerId: offer.id,
+      );
+      expect(service.invitation?.attempt?.pairingId, pending.pairingId);
+      await service.confirmRequest(pending.pairingId, {'public-project'});
+      expect(service.invitation?.phase, PairingInvitationPhase.awaitingPhone);
+      await f.phone.cancel(offer.address.deviceId);
+      expect(service.invitation?.phase, PairingInvitationPhase.cancelled);
+      expect(service.invitation?.offer, isNull);
+      expect(service.invitation?.attempt, isNull);
+      expect(service.devices, isEmpty);
+      await expectLater(
+        f.phone.accept(offer.address, code: offer.code, offerId: offer.id),
+        _fails(PairingError.cancelled),
+      );
+
+      await service.createInvite();
+      final next = service.invitation!.offer!;
+      expect(next.id, isNot(offer.id));
+      await expectLater(
+        f.phone.accept(next.address, code: offer.code, offerId: offer.id),
+        _fails(PairingError.expired),
+      );
+      final received = await f.phone.accept(
+        next.address,
+        code: next.code,
+        offerId: next.id,
+      );
+      expect(service.invitation?.attempt?.pairingId, received.pairingId);
+      f.now = next.expiresAt;
+      expect(service.invitation?.phase, PairingInvitationPhase.expired);
+      expect(service.invitation?.offer, isNull);
+      await expectLater(
+        service.confirmRequest(received.pairingId, {'public-project'}),
+        _fails(PairingError.expired),
+      );
+      app.pairingHost!.refreshInvitation();
+      expect(
+        changes,
+        containsAllInOrder([
+          PairingInvitationPhase.available,
+          PairingInvitationPhase.awaitingComputer,
+          PairingInvitationPhase.awaitingPhone,
+          PairingInvitationPhase.cancelled,
+          PairingInvitationPhase.available,
+          PairingInvitationPhase.awaitingComputer,
+          PairingInvitationPhase.expired,
+        ]),
+      );
+      await service.createInvite();
+      final scope = service.scope;
+      await app.account.logout();
+      expect(service.scope, isNot(scope));
+      expect(service.invitation?.phase, PairingInvitationPhase.cancelled);
+      expect(service.invitation?.offer, isNull);
+      await service.setSharing(false);
+      expect(service.sharing, isFalse);
+    },
+  );
 
   for (final restart in [false, true]) {
     test(

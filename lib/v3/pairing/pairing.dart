@@ -165,6 +165,24 @@ final class PairingHostOptions {
   final DateTime Function() now;
 }
 
+enum PairingInvitationPhase {
+  available,
+  awaitingComputer,
+  awaitingPhone,
+  cancelled,
+  expired,
+  completed,
+}
+
+/// A current projection of the server's invitation. Terminal phases carry
+/// the deadline but contain neither credentials nor pending peer details.
+typedef PairingInvitation = ({
+  PairingInvitationPhase phase,
+  PairingOffer? offer,
+  PairedPhone? attempt,
+  DateTime expiresAt,
+});
+
 final class _Invite {
   _Invite(this.offer, this.owner);
   final PairingOffer offer;
@@ -190,6 +208,8 @@ final class LocalPairingHost extends ChangeNotifier {
   final PairingHostOptions _options;
   final _revoking = <String>{};
   _Invite? _invite;
+  PairingInvitation? _terminalInvitation;
+  Timer? _inviteTimer;
   bool _enabled = false;
   bool _closed = false;
   int _enableRevision = 0;
@@ -204,7 +224,7 @@ final class LocalPairingHost extends ChangeNotifier {
     if (value) _owner();
     _enabled = value;
     _enableRevision++;
-    _invite = null;
+    _clearInvitation();
     notifyListeners();
   }
 
@@ -219,9 +239,77 @@ final class LocalPairingHost extends ChangeNotifier {
       _random.nextInt(1000000).toString().padLeft(6, '0'),
       _options.now().toUtc().add(_offerLifetime),
     );
+    _clearInvitation();
     _invite = _Invite(offer, owner);
+    _watchExpiry(offer);
     notifyListeners();
     return offer;
+  }
+
+  PairingInvitation? get invitation {
+    if (!enabled) return null;
+    final invite = _invite;
+    if (invite == null) return _terminalInvitation;
+    final terminal = _inactivePhase(invite);
+    if (terminal != null) return _terminal(invite, terminal);
+    final id = invite.attempt;
+    final device = invite.device;
+    return (
+      phase: id == null
+          ? PairingInvitationPhase.available
+          : invite.projects == null
+          ? PairingInvitationPhase.awaitingComputer
+          : PairingInvitationPhase.awaitingPhone,
+      offer: invite.offer,
+      attempt: id == null || device == null
+          ? null
+          : (pairingId: id, deviceId: device),
+      expiresAt: invite.offer.expiresAt,
+    );
+  }
+
+  PairingInvitationPhase? _inactivePhase(_Invite invite) {
+    if (!_options.now().isBefore(invite.offer.expiresAt)) {
+      return PairingInvitationPhase.expired;
+    }
+    return _live(invite) ? null : PairingInvitationPhase.cancelled;
+  }
+
+  PairingInvitation _terminal(_Invite invite, PairingInvitationPhase phase) => (
+    phase: phase,
+    offer: null,
+    attempt: null,
+    expiresAt: invite.offer.expiresAt,
+  );
+
+  void _clearInvitation() {
+    _inviteTimer?.cancel();
+    _inviteTimer = null;
+    _invite = null;
+    _terminalInvitation = null;
+  }
+
+  void _endInvitation(_Invite invite, PairingInvitationPhase phase) {
+    _clearInvitation();
+    _terminalInvitation = _terminal(invite, phase);
+  }
+
+  void _watchExpiry(PairingOffer offer) {
+    _inviteTimer = Timer(offer.expiresAt.difference(_options.now()), () {
+      if (_invite?.offer != offer) return;
+      refreshInvitation();
+      if (_invite?.offer == offer) _watchExpiry(offer);
+    });
+  }
+
+  /// Called by the expiry timer and when the application authority changes.
+  void refreshInvitation() {
+    final invite = _invite;
+    if (invite == null || _closed) return;
+    final phase = _inactivePhase(invite);
+    if (phase == null) return;
+    _endInvitation(invite, phase);
+    notifyListeners();
   }
 
   String? get pendingAttempt => incomingAttempt?.pairingId;
@@ -261,8 +349,8 @@ final class LocalPairingHost extends ChangeNotifier {
   /// published grant for that exact attempt if it committed first.
   Future<void> cancel(String offerId) async {
     final invite = _invite;
-    if (invite?.offer.id == offerId) {
-      _invite = null;
+    if (invite != null && invite.offer.id == offerId) {
+      _endInvitation(invite, PairingInvitationPhase.cancelled);
       notifyListeners();
     }
     final owner = _owner();
@@ -273,6 +361,16 @@ final class LocalPairingHost extends ChangeNotifier {
         await revoke(entry.key);
       }
     }
+  }
+
+  List<PairingProject> offerableProjects(Iterable<String> ids) {
+    final owner = _options.identity();
+    if (!enabled || owner == null) return const [];
+    return List.unmodifiable([
+      for (final id in ids.toSet())
+        if (_project(id, owner) case (final directory, _))
+          (id: id, name: directory.name),
+    ]);
   }
 
   List<PairedPhone> listDevices() {
@@ -330,7 +428,13 @@ final class LocalPairingHost extends ChangeNotifier {
   _Invite _currentInvite() {
     final owner = _readyOwner();
     final invite = _invite;
-    if (invite == null) _reject(PairingError.cancelled);
+    if (invite == null) {
+      _reject(
+        _terminalInvitation?.phase == PairingInvitationPhase.expired
+            ? PairingError.expired
+            : PairingError.cancelled,
+      );
+    }
     if (!_options.now().isBefore(invite.offer.expiresAt)) {
       _reject(PairingError.expired);
     }
@@ -488,7 +592,7 @@ final class LocalPairingHost extends ChangeNotifier {
       canCommit: current,
       onCommitted: () {
         committed = true;
-        _invite = null;
+        _endInvitation(invite, PairingInvitationPhase.completed);
       },
     );
     if (!committed || _grant(id, device) == null) {
@@ -508,7 +612,7 @@ final class LocalPairingHost extends ChangeNotifier {
           invite.identity != peer) {
         _reject(PairingError.unauthorized);
       }
-      _invite = null;
+      _endInvitation(invite, PairingInvitationPhase.cancelled);
       notifyListeners();
     }
     final row = _store.readLatest()[id];
@@ -577,7 +681,7 @@ final class LocalPairingHost extends ChangeNotifier {
 
   Future<void> _close() async {
     _closed = true;
-    _invite = null;
+    _clearInvitation();
     await _store.close();
     super.dispose();
   }

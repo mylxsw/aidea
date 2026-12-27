@@ -26,3 +26,9 @@ flutter test --no-pub --reporter expanded test/v3/pairing_test.dart
 ```
 
 用例从桌面和移动的产品服务装配进入，使用不同的临时数据根、TLS 证书、测试身份与可控时钟。受控断网和延迟回包包裹真实回环通道。正式设置/扫码页面联验和多端真机验收待继续。
+
+## 桌面设置的应用装配
+
+桌面通过 `V3AppServices.bootstrap(phoneAccessHost: ...)` 装配 `PhoneAccessHostOptions`，提供经授权的 TLS 上下文、账户代次、已校验设备和目录及可展示项目 ID。未配置时 `app.phoneAccessHost` 为空。设置页从应用服务读取 `LocalPhoneAccessHost`，无需从外层注入取证适配器。显式开启后才绑定回环，关闭共享或应用退出释放监听。启用只对这个应用进程有效。
+
+`invitation` 是宿主权威状态，阶段为 `available`、`awaitingComputer`、`awaitingPhone`、`cancelled`、`expired` 和 `completed`。观察服务通知后投影有效二维码、可确认项目或等待提示。终态只带时间，邀约凭据和待确认请求均为空。远端撤回、计时器到期与账户代次切换会更新状态，取消或过期后可立即重建。单独的 `pairingHost` 注入仍用于直接调用底层事务的测试，设置页使用 `phoneAccessHost` 装配。

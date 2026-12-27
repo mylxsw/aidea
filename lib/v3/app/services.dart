@@ -25,6 +25,7 @@ import '../scheduling/local_schedule_service.dart';
 import '../security/secret_store.dart';
 import '../settings/store.dart';
 import '../pairing/pairing.dart';
+import '../pairing/phone_access_host.dart';
 
 class _DurableReplyHistoryWriter implements ReplyHistoryWriter {
   const _DurableReplyHistoryWriter();
@@ -84,6 +85,7 @@ class V3AppServices {
     this.settings,
     this.account,
     this.pairingHost,
+    this.phoneAccessHost,
     this.pairingClient,
     this.models,
     this.capabilities,
@@ -98,6 +100,7 @@ class V3AppServices {
   final V3SettingsStore settings;
   final AccountController account;
   final LocalPairingHost? pairingHost;
+  final LocalPhoneAccessHost? phoneAccessHost;
   final LocalPairingClient? pairingClient;
   final ModelRouter models;
   final CapabilityService capabilities;
@@ -205,6 +208,8 @@ class V3AppServices {
     Directory? mobileBase,
     Directory? home,
     PairingHostOptions Function(AccountController, AgentService)? pairingHost,
+    PhoneAccessHostOptions Function(AccountController, AgentService)?
+    phoneAccessHost,
     PairingClientOptions Function(AccountController)? pairingClient,
     http.Client? client,
     SecretStore? secrets,
@@ -267,12 +272,20 @@ class V3AppServices {
     );
     final agent = AgentService(root, models, capabilities);
     final pairings = Directory(p.join(root.path, 'pairing'));
-    final host = mobile || pairingHost == null
+    assert(pairingHost == null || phoneAccessHost == null);
+    final accessOptions = mobile ? null : phoneAccessHost?.call(account, agent);
+    final hostOptions =
+        accessOptions?.pairing ??
+        (mobile ? null : pairingHost?.call(account, agent));
+    final host = hostOptions == null
         ? null
         : LocalPairingHost(
             File(p.join(pairings.path, 'phones.json')),
-            pairingHost(account, agent),
+            hostOptions,
           );
+    final access = accessOptions == null
+        ? null
+        : LocalPhoneAccessHost(host!, accessOptions, account);
     final phone = !mobile || pairingClient == null
         ? null
         : LocalPairingClient(
@@ -299,6 +312,7 @@ class V3AppServices {
       settings,
       account,
       host,
+      access,
       phone,
       models,
       capabilities,
@@ -455,8 +469,12 @@ class V3AppServices {
         try {
           if (localSchedules case final schedules?) await schedules.close();
         } finally {
-          if (pairingHost case final host?) await host.close();
-          if (pairingClient case final phone?) await phone.close();
+          try {
+            if (phoneAccessHost case final access?) await access.close();
+          } finally {
+            if (pairingHost case final host?) await host.close();
+            if (pairingClient case final phone?) await phone.close();
+          }
         }
       } finally {
         await Future.wait([
