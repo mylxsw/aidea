@@ -335,6 +335,10 @@ void main() {
         f.phone.accept(next.address, code: offer.code, offerId: offer.id),
         _fails(PairingError.expired),
       );
+      await expectLater(
+        f.phone.accept(next.address, code: offer.code),
+        _fails(PairingError.wrongCode),
+      );
       final received = await f.phone.accept(
         next.address,
         code: next.code,

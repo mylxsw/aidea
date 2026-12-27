@@ -210,6 +210,7 @@ final class LocalPairingHost extends ChangeNotifier {
   _Invite? _invite;
   PairingInvitation? _terminalInvitation;
   Timer? _inviteTimer;
+  int? _previousCode;
   bool _enabled = false;
   bool _closed = false;
   int _enableRevision = 0;
@@ -233,10 +234,14 @@ final class LocalPairingHost extends ChangeNotifier {
     if (!_validAddress(address) || address.deviceId != deviceId) {
       _reject(PairingError.invalidRequest);
     }
+    final lastCode = _previousCode;
+    final draw = _random.nextInt(lastCode == null ? 1000000 : 999999);
+    final code = lastCode != null && draw >= lastCode ? draw + 1 : draw;
+    _previousCode = code;
     final offer = PairingOffer._(
       newId(),
       address,
-      _random.nextInt(1000000).toString().padLeft(6, '0'),
+      code.toString().padLeft(6, '0'),
       _options.now().toUtc().add(_offerLifetime),
     );
     _clearInvitation();
