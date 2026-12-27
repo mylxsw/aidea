@@ -748,20 +748,51 @@ class _PairFailure {
   final PhonePairDisplay display;
 }
 
+class _PairOperation {
+  _PairOperation(this.action, this.display, {this.selectedDevice});
+
+  final _PairAction action;
+  final String? selectedDevice;
+  PhonePairDisplay display;
+
+  bool advance(PhonePairDisplay next) {
+    // Only the initial scan and connect transitions belong to this operation.
+    // A decision, a reported problem, or a different peer supersedes it.
+    if (next.problem != null || display.phase != PhonePairPhase.entry) {
+      return false;
+    }
+    final progress = switch (action) {
+      _PairAction.scan => next.phase == PhonePairPhase.scanning,
+      _PairAction.accept =>
+        next.phase == PhonePairPhase.connecting &&
+            (selectedDevice == null ||
+                next.deviceId == null ||
+                next.deviceId == selectedDevice),
+      _PairAction.stopScan || _PairAction.confirm => false,
+    };
+    if (progress) display = next;
+    return progress;
+  }
+}
+
 class _PairComputerState extends State<_PairComputer> {
   final _address = TextEditingController(), _code = TextEditingController();
   PhoneAccessPeer? _nearby;
-  bool _form = false, _scanPending = false;
-  _PairAction? _pending;
+  bool _form = false;
+  _PairOperation? _operation;
   _PairFailure? _failed;
+  late PhonePairDisplay _display;
+  int _viewRevision = 0;
   PhonePairDisplay? _dismissedProblem;
   String? _validation;
 
-  bool get _busy => _pending != null;
+  bool get _scanPending => _operation?.action == _PairAction.scan;
+  bool get _busy => _operation != null && !_scanPending;
 
   @override
   void initState() {
     super.initState();
+    _display = widget.pairing.display.value;
     widget.pairing.display.addListener(_displayChanged);
   }
 
@@ -774,50 +805,52 @@ class _PairComputerState extends State<_PairComputer> {
   }
 
   void _displayChanged() {
-    final failure = _failed;
-    if (failure == null || widget.pairing.display.value == failure.display) {
-      return;
-    }
+    final display = widget.pairing.display.value;
+    if (display == _display) return;
     // Invalidate synchronously, including a state change that returns to the
     // same value before the sheet gets another frame.
     setState(() {
+      _display = display;
+      _viewRevision++;
+      if (_operation?.advance(display) == false) _operation = null;
       _failed = null;
       _validation = null;
       _dismissedProblem = null;
     });
   }
 
-  Future<void> _perform(
-    _PairAction action,
-    Future<void> Function() operation,
-  ) async {
-    final scanning = action == _PairAction.scan;
-    if (_busy || (scanning && _scanPending) || widget.isInvalidated()) return;
+  Future<void> _perform(_PairAction action, Future<void> Function() run) async {
+    if (_busy ||
+        (_scanPending && action != _PairAction.stopScan) ||
+        widget.isInvalidated()) {
+      return;
+    }
+    final operation = _PairOperation(
+      action,
+      _display,
+      selectedDevice: action == _PairAction.accept ? _nearby?.id : null,
+    );
     setState(() {
       _failed = null;
-      if (scanning) {
-        _scanPending = true;
-      } else {
-        _pending = action;
-      }
+      _operation = operation;
+      _viewRevision++;
     });
     var failed = false;
     try {
-      await operation();
+      await run();
     } catch (_) {
       failed = true;
     }
-    if (!mounted || widget.isInvalidated()) return;
+    if (!mounted ||
+        !identical(_operation, operation) ||
+        widget.isInvalidated()) {
+      return;
+    }
     setState(() {
-      if (scanning) {
-        _scanPending = false;
-        if (_form) return;
-      } else {
-        _pending = null;
-      }
-      final display = widget.pairing.display.value;
-      if (failed && action.canRetry(display)) {
-        _failed = _PairFailure(action, display);
+      _operation = null;
+      _viewRevision++;
+      if (failed && action.canRetry(operation.display)) {
+        _failed = _PairFailure(action, operation.display);
       }
     });
   }
@@ -830,10 +863,23 @@ class _PairComputerState extends State<_PairComputer> {
     await _perform(_PairAction.confirm, widget.pairing.confirm);
   }
 
-  void _edited(String _) => setState(() {
+  void _edited() => setState(() {
     _validation = null;
     _dismissedProblem = widget.pairing.display.value;
   });
+
+  VoidCallback _stateAction(VoidCallback run) {
+    final revision = _viewRevision;
+    final display = _display;
+    return () {
+      if (mounted &&
+          revision == _viewRevision &&
+          widget.pairing.display.value == display &&
+          !widget.isInvalidated()) {
+        run();
+      }
+    };
+  }
 
   void _submit() {
     if (_busy || widget.isInvalidated()) return;
@@ -868,6 +914,7 @@ class _PairComputerState extends State<_PairComputer> {
     setState(() {
       _nearby = peer;
       _form = true;
+      _viewRevision++;
       _failed = null;
       _validation = null;
       _dismissedProblem = widget.pairing.display.value;
@@ -903,92 +950,73 @@ class _PairComputerState extends State<_PairComputer> {
       if (widget.isInvalidated()) {
         return const _AccessStatus('账户或设备访问已变更，请关闭后重试');
       }
-      if (_pending case final action?) {
+      if (_operation case _PairOperation(:final action) when _busy) {
         return _AccessStatus(action.progress);
       }
-      return ValueListenableBuilder(
-        valueListenable: widget.pairing.display,
-        builder: (context, value, _) {
-          if (_failed case final failure?) return _retry(failure);
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            spacing: 8,
-            children: [
-              if (_message(value) case final message?)
-                _AccessStatus(message, error: true),
-              switch (value.phase) {
-                PhonePairPhase.scanning => Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const _AccessStatus(
-                      '对准电脑上的二维码',
-                      icon: LucideIcons.scanLine,
-                    ),
-                    AideaButton(
-                      '输入地址',
-                      onPressed: _busy ? null : () => _formFor(),
-                    ),
-                  ],
-                ),
-                PhonePairPhase.connecting => const _AccessStatus('正在连接电脑…'),
-                PhonePairPhase.awaitingComputer => const _AccessStatus(
-                  '等待电脑确认…',
-                ),
-                PhonePairPhase.readyToConfirm => AideaButton(
-                  '确认配对',
+      final value = _display;
+      if (_failed case final failure?) return _retry(failure);
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 8,
+        children: [
+          if (_message(value) case final message?)
+            _AccessStatus(message, error: true),
+          switch (value.phase) {
+            PhonePairPhase.scanning => Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const _AccessStatus('对准电脑上的二维码', icon: LucideIcons.scanLine),
+                AideaButton('输入地址', onPressed: _stateAction(_formFor)),
+              ],
+            ),
+            PhonePairPhase.connecting => const _AccessStatus('正在连接电脑…'),
+            PhonePairPhase.awaitingComputer => const _AccessStatus('等待电脑确认…'),
+            PhonePairPhase.readyToConfirm => AideaButton(
+              '确认配对',
+              key: ValueKey(_viewRevision),
+              role: AideaButtonRole.primary,
+              onPressed: _PairAction.confirm.canRetry(value)
+                  ? _stateAction(_confirm)
+                  : null,
+            ),
+            PhonePairPhase.paired => Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: 8,
+              children: [
+                const _AccessStatus('已配对', icon: LucideIcons.check),
+                AideaButton(
+                  '查看已授权项目',
                   role: AideaButtonRole.primary,
-                  onPressed: _PairAction.confirm.canRetry(value)
-                      ? _confirm
+                  onPressed:
+                      overview.devices.any(
+                        (peer) => peer.id == value.deviceId && peer.online,
+                      )
+                      ? _stateAction(
+                          () => Navigator.pop(context, value.deviceId),
+                        )
                       : null,
                 ),
-                PhonePairPhase.paired => Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  spacing: 8,
-                  children: [
-                    const _AccessStatus('已配对', icon: LucideIcons.check),
-                    AideaButton(
-                      '查看已授权项目',
-                      role: AideaButtonRole.primary,
-                      onPressed:
-                          overview.devices.any(
-                            (peer) => peer.id == value.deviceId && peer.online,
-                          )
-                          ? () {
-                              if (!widget.isInvalidated()) {
-                                Navigator.pop(context, value.deviceId);
-                              }
-                            }
-                          : null,
-                    ),
-                  ],
-                ),
-                PhonePairPhase.entry =>
-                  _form ? _manual() : _sources(overview.nearby),
-              },
-            ],
-          );
-        },
+              ],
+            ),
+            PhonePairPhase.entry =>
+              _form ? _manual() : _sources(overview.nearby),
+          },
+        ],
       );
     },
   );
 
-  VoidCallback _retryAction(_PairFailure failure, VoidCallback run) => () {
-    if (!identical(_failed, failure) ||
-        widget.pairing.display.value != failure.display ||
-        widget.isInvalidated()) {
-      return;
-    }
-    run();
-  };
-
   Widget _retry(_PairFailure failure) {
     final action = failure.action;
-    final retry = _retryAction(failure, switch (action) {
+    final run = switch (action) {
       _PairAction.scan => _scan,
       _PairAction.stopScan => _stopScan,
       _PairAction.accept => _submit,
       _PairAction.confirm => _confirm,
+    };
+    final retry = _stateAction(() {
+      if (identical(_failed, failure) && _display == failure.display) run();
     });
     if (action == _PairAction.accept) return _manual(retry: retry);
     return Column(
@@ -997,9 +1025,9 @@ class _PairComputerState extends State<_PairComputer> {
       spacing: 8,
       children: [
         _AccessStatus(action.error, error: true),
-        AideaButton('重试', onPressed: retry),
+        AideaButton('重试', key: ObjectKey(failure), onPressed: retry),
         if (action == _PairAction.scan)
-          AideaButton('输入地址', onPressed: () => _formFor()),
+          AideaButton('输入地址', onPressed: _stateAction(_formFor)),
       ],
     );
   }
@@ -1017,7 +1045,7 @@ class _PairComputerState extends State<_PairComputer> {
             leading: const Icon(LucideIcons.camera),
             subtitle: '在电脑上打开 设置 › 手机访问',
             chevron: true,
-            onPressed: _busy || _scanPending ? null : _scan,
+            onPressed: _busy || _scanPending ? null : _stateAction(_scan),
           ),
         ],
       ),
@@ -1032,7 +1060,7 @@ class _PairComputerState extends State<_PairComputer> {
                   leading: const Icon(LucideIcons.monitor),
                   subtitle: peer.status,
                   chevron: true,
-                  onPressed: _busy ? null : () => _formFor(peer),
+                  onPressed: _busy ? null : _stateAction(() => _formFor(peer)),
                 ),
             ],
           ),
@@ -1044,56 +1072,61 @@ class _PairComputerState extends State<_PairComputer> {
             leading: const Icon(LucideIcons.plus),
             subtitle: '局域网 IP 或 Tailscale 名称',
             chevron: true,
-            onPressed: _busy ? null : () => _formFor(),
+            onPressed: _busy ? null : _stateAction(_formFor),
           ),
         ],
       ),
     ],
   );
 
-  Widget _manual({VoidCallback? retry}) => Column(
-    mainAxisSize: MainAxisSize.min,
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    spacing: 8,
-    children: [
-      if (_nearby case final peer?)
-        Text(peer.name, style: context.type.control)
-      else
+  Widget _manual({VoidCallback? retry}) {
+    final submit = retry ?? _stateAction(_submit);
+    final edited = _stateAction(_edited);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 8,
+      children: [
+        if (_nearby case final peer?)
+          Text(peer.name, style: context.type.control)
+        else
+          AideaTextField(
+            controller: _address,
+            label: '设备地址',
+            placeholder: 'Tailscale 名称或 IP',
+            enabled: !_busy,
+            onChanged: (_) => edited(),
+          ),
+        Text(
+          '电脑端 · 设置 › 手机访问',
+          style: context.type.caption.copyWith(
+            color: context.colors.labelSecondary,
+          ),
+        ),
         AideaTextField(
-          controller: _address,
-          label: '设备地址',
-          placeholder: 'Tailscale 名称或 IP',
+          controller: _code,
+          label: '配对码',
+          placeholder: '六位配对码',
           enabled: !_busy,
-          onChanged: _edited,
+          keyboardType: TextInputType.number,
+          inputFormatters: [
+            FilteringTextInputFormatter.digitsOnly,
+            LengthLimitingTextInputFormatter(6),
+          ],
+          onChanged: (_) => edited(),
+          onSubmitted: (_) => submit(),
         ),
-      Text(
-        '电脑端 · 设置 › 手机访问',
-        style: context.type.caption.copyWith(
-          color: context.colors.labelSecondary,
+        if (retry != null)
+          _AccessStatus(_validation ?? _PairAction.accept.error, error: true),
+        AideaButton(
+          retry == null ? '配对' : '重试',
+          key: ValueKey(_viewRevision),
+          role: AideaButtonRole.primary,
+          onPressed: _busy ? null : submit,
         ),
-      ),
-      AideaTextField(
-        controller: _code,
-        label: '配对码',
-        placeholder: '六位配对码',
-        enabled: !_busy,
-        keyboardType: TextInputType.number,
-        inputFormatters: [
-          FilteringTextInputFormatter.digitsOnly,
-          LengthLimitingTextInputFormatter(6),
-        ],
-        onChanged: _edited,
-        onSubmitted: (_) => (retry ?? _submit)(),
-      ),
-      if (retry != null)
-        _AccessStatus(_validation ?? _PairAction.accept.error, error: true),
-      AideaButton(
-        retry == null ? '配对' : '重试',
-        role: AideaButtonRole.primary,
-        onPressed: _busy ? null : retry ?? _submit,
-      ),
-    ],
-  );
+      ],
+    );
+  }
 }
 
 class _AuthorizedProjects extends StatefulWidget {

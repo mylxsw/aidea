@@ -504,6 +504,56 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('old confirmation failure leaves a new confirmation pending', (
+    tester,
+  ) async {
+    final oldReply = Completer<void>();
+    final access = ControlledPhoneAccess(mobile: true)..confirmGate = oldReply;
+    await _open(tester, mobile: true, access: access);
+    await _tap(tester, '添加电脑');
+    final attempt = access.lastAttempt!;
+    attempt.show(PhonePairPhase.readyToConfirm, deviceId: 'A');
+    await tester.pumpAndSettle();
+    await _tap(tester, '确认配对');
+
+    final currentReply = Completer<void>();
+    access.confirmGate = currentReply;
+    attempt.show(PhonePairPhase.readyToConfirm, deviceId: 'B');
+    await tester.pumpAndSettle();
+    await _tap(tester, '确认配对');
+    oldReply.completeError(StateError('The old confirmation failed'));
+    await tester.pumpAndSettle();
+    expect(find.text('正在确认配对…'), findsOneWidget);
+    expect(find.text('重试'), findsNothing);
+
+    currentReply.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('已配对'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a rebuilt confirmation button cancels the old gesture', (
+    tester,
+  ) async {
+    final access = ControlledPhoneAccess(mobile: true)..confirmError = true;
+    await _open(tester, mobile: true, access: access);
+    await _tap(tester, '添加电脑');
+    final attempt = access.lastAttempt!;
+    final confirm = find.text('确认配对');
+    attempt.show(PhonePairPhase.readyToConfirm, deviceId: 'A');
+    await tester.pumpAndSettle();
+    final oldGesture = await tester.startGesture(tester.getCenter(confirm));
+    attempt.show(PhonePairPhase.readyToConfirm, deviceId: 'B');
+    await tester.pumpAndSettle();
+    await oldGesture.up();
+    await tester.pumpAndSettle();
+    expect(confirm, findsOneWidget);
+    expect(find.text('重试'), findsNothing);
+    await _tap(tester, '确认配对');
+    expect(find.text('重试'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('a stopped scan cannot cover the form with a late error', (
     tester,
   ) async {
