@@ -239,6 +239,9 @@ class _PhoneAccessPreferencesState extends State<_PhoneAccessPreferences> {
     String peer,
     Object scope,
   ) async {
+    if (_selection case final selection? when selection.deviceId != peer) {
+      setState(() => _selection = null);
+    }
     final project = await showAideaSheet<PhoneAccessProject>(
       context,
       title: '选择项目',

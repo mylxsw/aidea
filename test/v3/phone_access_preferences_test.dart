@@ -217,6 +217,19 @@ void main() {
       await _tap(tester, qaComputer.name);
       await _tap(tester, qaProject.name);
       expect(find.text('在线 · 局域网 · QA 晨报'), findsOneWidget);
+      const other = (
+        id: 'second',
+        name: 'QA 第二台电脑',
+        status: '在线 · 局域网',
+        online: true,
+      );
+      access.publish(devices: [qaComputer, qaOffline, other]);
+      await tester.pumpAndSettle();
+      await _tap(tester, other.name);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.text('在线 · 局域网 · QA 晨报'), findsNothing);
+
       await tester.tap(_peerButton(qaOffline.name));
       await tester.pumpAndSettle();
       await _tap(tester, '移除');
