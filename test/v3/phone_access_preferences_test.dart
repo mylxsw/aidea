@@ -376,6 +376,92 @@ void main() {
   }
 
   for (final brightness in Brightness.values) {
+    for (final (action, message, result) in [
+      ('扫码添加电脑', '无法启动扫码，请重试', '对准电脑上的二维码'),
+      ('配对', '无法提交配对，请重试', '等待电脑确认…'),
+      ('确认配对', '无法确认配对，请重试', '查看已授权项目'),
+    ]) {
+      testWidgets('unexpected $action error stays in the sheet, $brightness', (
+        tester,
+      ) async {
+        final access = ControlledPhoneAccess(mobile: true);
+        await _open(
+          tester,
+          mobile: true,
+          access: access,
+          size: const Size(320, 568),
+          brightness: brightness,
+          scale: 1.6,
+        );
+        await _tap(tester, '添加电脑');
+        final attempt = access.lastAttempt!;
+        final sheet = find.byType(AideaSheet);
+        final field = find.descendant(
+          of: sheet,
+          matching: find.byType(TextField),
+        );
+        if (action == '配对') {
+          await _tap(tester, qaComputer.name);
+          await tester.enterText(field, '123456');
+          access.acceptError = true;
+        } else if (action == '确认配对') {
+          attempt.show(PhonePairPhase.readyToConfirm);
+          access.confirmError = true;
+          await tester.pumpAndSettle();
+        } else {
+          access.scanError = true;
+        }
+        await _tap(tester, action);
+        final error = find.descendant(of: sheet, matching: find.text(message));
+        expect(error.hitTestable(), findsOneWidget);
+        expect(find.text('Unexpected fixture failure'), findsNothing);
+        if (action == '配对') {
+          expect(tester.widget<TextField>(field).controller!.text, '123456');
+        }
+        access.scanError = access.acceptError = access.confirmError = false;
+        final gate = Completer<void>();
+        if (action == '配对') access.acceptGate = gate;
+        if (action == '确认配对') access.confirmGate = gate;
+        await _tap(tester, '重试');
+        if (action != '扫码添加电脑') {
+          expect(
+            find.text(action == '配对' ? '正在连接电脑…' : '正在确认配对…'),
+            findsOneWidget,
+          );
+          expect(find.text('重试'), findsNothing);
+          gate.complete();
+          await tester.pumpAndSettle();
+        }
+        expect(error, findsNothing);
+        expect(find.text(result), findsOneWidget);
+        expect(tester.takeException(), isNull);
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        expect(attempt.cancellations, action == '确认配对' ? 0 : 1);
+        await tester.pumpWidget(const SizedBox());
+      });
+    }
+  }
+
+  testWidgets('a stopped scan cannot cover the form with a late error', (
+    tester,
+  ) async {
+    final access = ControlledPhoneAccess(mobile: true)
+      ..scanGate = Completer<void>();
+    await _open(tester, mobile: true, access: access);
+    await _tap(tester, '添加电脑');
+    await _tap(tester, '扫码添加电脑');
+    await _tap(tester, '输入地址');
+    access.scanGate!.completeError(StateError('Unexpected fixture failure'));
+    await tester.pumpAndSettle();
+    expect(find.text('设备地址'), findsOneWidget);
+    expect(find.text('无法启动扫码，请重试'), findsNothing);
+    expect(find.text('Unexpected fixture failure'), findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  for (final brightness in Brightness.values) {
     testWidgets('scan stop failure stays in the sheet at 320 pt, $brightness', (
       tester,
     ) async {

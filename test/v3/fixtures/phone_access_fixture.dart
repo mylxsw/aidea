@@ -48,11 +48,12 @@ class ControlledPhoneAccess implements PhoneAccessPresentation {
   bool desktopPrompt = false, waitingForPhone = false;
   bool projectError = false, projectEmpty = false;
   bool stopScanError = false;
+  bool scanError = false, acceptError = false, confirmError = false;
   Object scope = 1;
   PhoneAccessInvite? invite;
   DateTime? inviteExpiry;
   ControlledPhonePairing? lastAttempt;
-  Completer<void>? acceptGate, scanGate;
+  Completer<void>? acceptGate, scanGate, confirmGate;
   Completer<void>? stopScanGate;
   Completer<List<PhoneAccessProject>>? projectGate;
   int loads = 0;
@@ -165,6 +166,7 @@ class ControlledPhonePairing implements PhonePairingPresentation {
     show(PhonePairPhase.connecting);
     await owner.acceptGate?.future;
     if (cancellations != 0) return;
+    if (owner.acceptError) throw StateError('Unexpected fixture failure');
     if (deviceId == null && address != 'qa-mac') {
       show(PhonePairPhase.entry, problem: PhonePairProblem.unreachable);
     } else if (code != '123456') {
@@ -177,6 +179,7 @@ class ControlledPhonePairing implements PhonePairingPresentation {
   @override
   Future<void> scan() async {
     final generation = ++_scanGeneration;
+    if (owner.scanError) throw StateError('Unexpected fixture failure');
     if (owner.denyCamera) {
       show(PhonePairPhase.entry, problem: PhonePairProblem.cameraDenied);
       return;
@@ -200,7 +203,12 @@ class ControlledPhonePairing implements PhonePairingPresentation {
   }
 
   @override
-  Future<void> confirm() async => show(PhonePairPhase.paired, deviceId: 'mac');
+  Future<void> confirm() async {
+    await owner.confirmGate?.future;
+    if (cancellations != 0) return;
+    if (owner.confirmError) throw StateError('Unexpected fixture failure');
+    show(PhonePairPhase.paired, deviceId: 'mac');
+  }
 
   @override
   Future<void> cancel() async {
