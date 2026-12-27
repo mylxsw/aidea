@@ -49,11 +49,12 @@ class PhoneAccessOverview {
     this.devices = const [],
     this.nearby = const [],
     this.revocationPending = false,
+    this.waitingForPhone = false,
   });
 
   // The adapter changes this when the account or device authority changes.
   final Object scope;
-  final bool sharing, revocationPending;
+  final bool sharing, revocationPending, waitingForPhone;
   final PhoneAccessInvite? invite;
   final PhoneAccessRequest? request;
   final String? lan, tailscale;
@@ -102,6 +103,9 @@ typedef PhonePairDisplay = ({
 abstract interface class PhonePairingPresentation {
   ValueListenable<PhonePairDisplay> get display;
   Future<void> scan();
+
+  /// Stops capture and discards its late results before returning to entry.
+  Future<void> stopScan();
   Future<void> accept({
     String? deviceId,
     required String address,
@@ -123,26 +127,31 @@ class _PhoneAccessPreferences extends StatefulWidget {
 }
 
 class _PhoneAccessPreferencesState extends State<_PhoneAccessPreferences> {
-  bool _busy = false, _creatingInvite = false;
+  bool _busy = false, _creatingInvite = false, _inviteExpired = false;
+  DateTime? _inviteDeadline;
+  Timer? _inviteTimer;
   ({Object scope, String deviceId, PhoneAccessProject project})? _selection;
 
   @override
   void initState() {
     super.initState();
-    widget.access?.overview.addListener(_checkSelection);
+    widget.access?.overview.addListener(_overviewChanged);
+    _overviewChanged();
   }
 
   @override
   void didUpdateWidget(_PhoneAccessPreferences oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.access, widget.access)) {
-      oldWidget.access?.overview.removeListener(_checkSelection);
+      oldWidget.access?.overview.removeListener(_overviewChanged);
       _selection = null;
-      widget.access?.overview.addListener(_checkSelection);
+      widget.access?.overview.addListener(_overviewChanged);
+      _overviewChanged();
     }
   }
 
-  void _checkSelection() {
+  void _overviewChanged() {
+    _watchInviteExpiry();
     final access = widget.access;
     final selected = _selection;
     if (access != null &&
@@ -152,10 +161,47 @@ class _PhoneAccessPreferencesState extends State<_PhoneAccessPreferences> {
     }
   }
 
+  void _watchInviteExpiry() {
+    final deadline = widget.access?.overview.value.invite?.expiresAt;
+    if (deadline == _inviteDeadline) return;
+    _inviteDeadline = deadline;
+    _inviteTimer?.cancel();
+    final remaining = deadline?.difference(DateTime.now());
+    _inviteExpired = remaining != null && remaining <= Duration.zero;
+    if (remaining != null && remaining > Duration.zero) {
+      _inviteTimer = Timer(
+        remaining,
+        () => setState(() => _inviteExpired = true),
+      );
+    }
+  }
+
+  bool _inviteIsLive(PhoneAccessInvite? invite) =>
+      !_inviteExpired &&
+      invite != null &&
+      invite.expiresAt.isAfter(DateTime.now());
+
+  Future<void> _confirmInvite(
+    PhoneAccessPresentation access,
+    PhoneAccessOverview view,
+    String request,
+    Set<String> projects,
+  ) async {
+    if (!identical(widget.access, access)) return;
+    final current = access.overview.value;
+    if (current.scope != view.scope || current.request?.id != request) return;
+    if (!_inviteIsLive(current.invite)) {
+      setState(() => _inviteExpired = true);
+      return;
+    }
+    await access.confirmRequest(request, projects);
+  }
+
   @override
   void dispose() {
     final access = widget.access;
-    access?.overview.removeListener(_checkSelection);
+    access?.overview.removeListener(_overviewChanged);
+    _inviteTimer?.cancel();
     final view = access?.overview.value;
     if (!widget.client &&
         view != null &&
@@ -364,6 +410,10 @@ class _PhoneAccessPreferencesState extends State<_PhoneAccessPreferences> {
                         ),
                       AideaButtonListItem(
                         '添加电脑',
+                        titleSpan: TextSpan(
+                          text: '添加电脑',
+                          style: TextStyle(color: context.colors.accent),
+                        ),
                         leading: Icon(
                           LucideIcons.plus,
                           color: context.colors.accent,
@@ -409,6 +459,8 @@ class _PhoneAccessPreferencesState extends State<_PhoneAccessPreferences> {
         if (view.sharing)
           _InviteRow(
             invite: view.invite,
+            expired: !_inviteIsLive(view.invite),
+            waitingForPhone: view.waitingForPhone,
             onCreate: _busy
                 ? null
                 : () => _perform(() => _createInvite(access)),
@@ -417,36 +469,34 @@ class _PhoneAccessPreferencesState extends State<_PhoneAccessPreferences> {
       ],
     ),
     if (view.sharing) ...[
-      if (view.request case final request?)
+      if (view.request case final request? when _inviteIsLive(view.invite))
         _PairRequest(
           key: ValueKey((view.scope, request.id)),
           request: request,
           confirm: _busy
               ? null
-              : (ids) => _perform(() => access.confirmRequest(request.id, ids)),
+              : (ids) => _perform(
+                  () => _confirmInvite(access, view, request.id, ids),
+                ),
         ),
       AideaSection(
         title: '连接方式',
-        trailing: const Text('自动选择'),
+        trailing: Text(
+          '自动选择',
+          style: context.type.caption.copyWith(
+            fontSize: 12,
+            color: context.colors.labelTertiary,
+          ),
+        ),
         child: AideaGroupedSurface(
           children: [
-            AideaButtonListItem(
-              '局域网直连',
-              leading: const Icon(LucideIcons.wifi),
-              subtitle: view.lan,
-              value: view.lan == null ? '不可用' : '可用',
-            ),
-            AideaButtonListItem(
+            _connection('局域网直连', LucideIcons.wifi, address: view.lan),
+            _connection(
               'Tailscale 直连',
-              leading: const Icon(LucideIcons.link),
-              subtitle: view.tailscale,
-              value: view.tailscale == null ? '不可用' : '可用',
+              LucideIcons.link,
+              address: view.tailscale,
             ),
-            const AideaButtonListItem(
-              'AIdea 中继',
-              leading: Icon(LucideIcons.server),
-              value: '暂不可用',
-            ),
+            _connection('AIdea 中继', LucideIcons.server, unavailable: '暂不可用'),
           ],
         ),
       ),
@@ -477,6 +527,21 @@ class _PhoneAccessPreferencesState extends State<_PhoneAccessPreferences> {
       ),
     ],
   ];
+
+  Widget _connection(
+    String title,
+    IconData icon, {
+    String? address,
+    String unavailable = '不可用',
+  }) => AideaButtonListItem(
+    title,
+    leading: AideaSettingIcon(icon, color: const Color(0xff636366)),
+    subtitle: address,
+    value: address == null ? unavailable : null,
+    trailing: address == null
+        ? null
+        : const AideaStatusBadge('可用', status: AideaStatus.ok),
+  );
 
   Widget _peer(
     PhoneAccessPeer peer, {
@@ -557,84 +622,68 @@ class _PairRequestState extends State<_PairRequest> {
   );
 }
 
-class _InviteRow extends StatefulWidget {
-  const _InviteRow({this.invite, this.onCreate, this.onCancel});
+class _InviteRow extends StatelessWidget {
+  const _InviteRow({
+    required this.invite,
+    required this.expired,
+    required this.waitingForPhone,
+    this.onCreate,
+    this.onCancel,
+  });
 
   final PhoneAccessInvite? invite;
+  final bool expired, waitingForPhone;
   final VoidCallback? onCreate, onCancel;
 
   @override
-  State<_InviteRow> createState() => _InviteRowState();
-}
-
-class _InviteRowState extends State<_InviteRow> {
-  Timer? _expiry;
-
-  @override
-  void initState() {
-    super.initState();
-    _arm();
-  }
-
-  @override
-  void didUpdateWidget(_InviteRow oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.invite?.expiresAt != widget.invite?.expiresAt) _arm();
-  }
-
-  void _arm() {
-    _expiry?.cancel();
-    final remaining = widget.invite?.expiresAt.difference(DateTime.now());
-    if (remaining != null && remaining > Duration.zero) {
-      _expiry = Timer(remaining, () => setState(() {}));
-    }
-  }
-
-  @override
-  void dispose() {
-    _expiry?.cancel();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final invite = widget.invite;
-    if (invite == null || !invite.expiresAt.isAfter(DateTime.now())) {
+    final invite = this.invite;
+    if (invite == null || expired) {
       return AideaButtonListItem(
         '扫码配对',
         subtitle: invite == null ? '在手机上打开 设置 › 电脑 › 添加电脑' : '配对二维码已过期',
         trailing: AideaButton(
           invite == null ? '生成配对码' : '重新生成',
-          onPressed: widget.onCreate,
+          onPressed: onCreate,
         ),
       );
     }
+    final hint = context.type.caption.copyWith(
+      fontSize: 12,
+      color: context.colors.labelSecondary,
+    );
     return Padding(
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 14),
       child: Row(
-        spacing: 12,
-        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: 14,
+        crossAxisAlignment: CrossAxisAlignment.center,
         children: [
-          Image(
-            image: invite.qr,
-            width: 92,
-            height: 92,
-            semanticLabel: '配对二维码',
+          Container(
+            width: 96,
+            height: 96,
+            padding: const EdgeInsets.all(6),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Image(image: invite.qr, semanticLabel: '配对二维码'),
           ),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
-              spacing: 4,
+              spacing: 3,
               children: [
-                Text('扫码配对', style: context.type.control),
-                const Text('手机端 · 设置 › 电脑 › 添加电脑'),
-                const Text('二维码 5 分钟内有效'),
-                Text('配对码 ${invite.code}'),
-                AideaButton(
-                  '取消配对',
-                  size: AideaSize.small,
-                  onPressed: widget.onCancel,
-                ),
+                if (waitingForPhone)
+                  Semantics(
+                    liveRegion: true,
+                    child: Text('等待手机确认…', style: context.type.control),
+                  )
+                else
+                  Text('扫码配对', style: context.type.control),
+                Text('手机端 · 设置 › 电脑 › 添加电脑', style: hint),
+                Text('二维码 5 分钟内有效', style: hint),
+                Text('配对码 ${invite.code}', style: hint),
+                AideaButton('取消配对', size: AideaSize.small, onPressed: onCancel),
               ],
             ),
           ),
@@ -662,7 +711,8 @@ class _PairComputer extends StatefulWidget {
 class _PairComputerState extends State<_PairComputer> {
   final _address = TextEditingController(), _code = TextEditingController();
   PhoneAccessPeer? _nearby;
-  bool _form = false, _busy = false;
+  bool _form = false, _busy = false, _scanPending = false;
+  PhonePairDisplay? _dismissedProblem;
   String? _validation;
 
   @override
@@ -682,7 +732,23 @@ class _PairComputerState extends State<_PairComputer> {
     }
   }
 
+  Future<void> _scan() async {
+    if (_scanPending) return;
+    setState(() => _scanPending = true);
+    try {
+      await guard(context, widget.pairing.scan);
+    } finally {
+      if (mounted) setState(() => _scanPending = false);
+    }
+  }
+
+  void _edited(String _) => setState(() {
+    _validation = null;
+    _dismissedProblem = widget.pairing.display.value;
+  });
+
   void _submit() {
+    if (_busy) return;
     final address = _address.text.trim();
     final code = _code.text.trim();
     final problem = switch ((
@@ -693,7 +759,10 @@ class _PairComputerState extends State<_PairComputer> {
       (_, false) => '请输入六位配对码',
       _ => null,
     };
-    setState(() => _validation = problem);
+    setState(() {
+      _validation = problem;
+      _dismissedProblem = null;
+    });
     if (problem == null) {
       _perform(
         () => widget.pairing.accept(
@@ -705,11 +774,26 @@ class _PairComputerState extends State<_PairComputer> {
     }
   }
 
-  void _formFor([PhoneAccessPeer? peer]) => setState(() {
-    _nearby = peer;
-    _form = true;
-    _validation = null;
-  });
+  void _formFor([PhoneAccessPeer? peer]) {
+    setState(() {
+      _nearby = peer;
+      _form = true;
+      _validation = null;
+      _dismissedProblem = widget.pairing.display.value;
+    });
+    if (_scanPending ||
+        widget.pairing.display.value.phase == PhonePairPhase.scanning) {
+      _perform(widget.pairing.stopScan);
+    }
+  }
+
+  String? _message(PhonePairDisplay value) {
+    if (_validation != null) return _validation;
+    final problem = value.problem;
+    return problem == null || value == _dismissedProblem
+        ? null
+        : _problem(problem);
+  }
 
   String _problem(PhonePairProblem problem) => switch (problem) {
     PhonePairProblem.wrongCode => '配对码不正确，请重试',
@@ -735,8 +819,8 @@ class _PairComputerState extends State<_PairComputer> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           spacing: 8,
           children: [
-            if (value.problem case final problem?)
-              _AccessStatus(_problem(problem), error: true),
+            if (_message(value) case final message?)
+              _AccessStatus(message, error: true),
             switch (value.phase) {
               PhonePairPhase.scanning => Column(
                 mainAxisSize: MainAxisSize.min,
@@ -775,43 +859,58 @@ class _PairComputerState extends State<_PairComputer> {
                 ],
               ),
               PhonePairPhase.entry =>
-                _form
-                    ? _manual()
-                    : AideaGroupedSurface(
-                        children: [
-                          AideaButtonListItem(
-                            '扫码添加电脑',
-                            leading: const Icon(LucideIcons.camera),
-                            subtitle: '在电脑上打开 设置 › 手机访问',
-                            chevron: true,
-                            onPressed: _busy
-                                ? null
-                                : () => _perform(widget.pairing.scan),
-                          ),
-                          if (overview.nearby.isNotEmpty)
-                            const AideaButtonListItem('附近的电脑'),
-                          for (final peer in overview.nearby)
-                            AideaButtonListItem(
-                              peer.name,
-                              leading: const Icon(LucideIcons.monitor),
-                              subtitle: peer.status,
-                              chevron: true,
-                              onPressed: _busy ? null : () => _formFor(peer),
-                            ),
-                          AideaButtonListItem(
-                            '输入地址',
-                            leading: const Icon(LucideIcons.plus),
-                            subtitle: '局域网 IP 或 Tailscale 名称',
-                            chevron: true,
-                            onPressed: _busy ? null : () => _formFor(),
-                          ),
-                        ],
-                      ),
+                _form ? _manual() : _sources(overview.nearby),
             },
           ],
         ),
       );
     },
+  );
+
+  Widget _sources(List<PhoneAccessPeer> nearby) => Column(
+    mainAxisSize: MainAxisSize.min,
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    spacing: 8,
+    children: [
+      AideaGroupedSurface(
+        children: [
+          AideaButtonListItem(
+            '扫码添加电脑',
+            leading: const Icon(LucideIcons.camera),
+            subtitle: '在电脑上打开 设置 › 手机访问',
+            chevron: true,
+            onPressed: _busy || _scanPending ? null : _scan,
+          ),
+        ],
+      ),
+      if (nearby.isNotEmpty)
+        AideaSection(
+          title: '附近的电脑',
+          child: AideaGroupedSurface(
+            children: [
+              for (final peer in nearby)
+                AideaButtonListItem(
+                  peer.name,
+                  leading: const Icon(LucideIcons.monitor),
+                  subtitle: peer.status,
+                  chevron: true,
+                  onPressed: _busy ? null : () => _formFor(peer),
+                ),
+            ],
+          ),
+        ),
+      AideaGroupedSurface(
+        children: [
+          AideaButtonListItem(
+            '输入地址',
+            leading: const Icon(LucideIcons.plus),
+            subtitle: '局域网 IP 或 Tailscale 名称',
+            chevron: true,
+            onPressed: _busy ? null : () => _formFor(),
+          ),
+        ],
+      ),
+    ],
   );
 
   Widget _manual() => Column(
@@ -827,15 +926,27 @@ class _PairComputerState extends State<_PairComputer> {
           label: '设备地址',
           placeholder: 'Tailscale 名称或 IP',
           enabled: !_busy,
+          onChanged: _edited,
         ),
+      Text(
+        '电脑端 · 设置 › 手机访问',
+        style: context.type.caption.copyWith(
+          color: context.colors.labelSecondary,
+        ),
+      ),
       AideaTextField(
         controller: _code,
         label: '配对码',
         placeholder: '六位配对码',
         enabled: !_busy,
+        keyboardType: TextInputType.number,
+        inputFormatters: [
+          FilteringTextInputFormatter.digitsOnly,
+          LengthLimitingTextInputFormatter(6),
+        ],
+        onChanged: _edited,
         onSubmitted: (_) => _submit(),
       ),
-      if (_validation case final message?) _AccessStatus(message, error: true),
       AideaButton(
         '配对',
         role: AideaButtonRole.primary,

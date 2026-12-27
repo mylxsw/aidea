@@ -196,8 +196,17 @@ void main() {
       await _tap(tester, '确认配对');
       expect(access.confirmed, ['request']);
       expect(access.approvedProjects, {qaProject.id});
+      expect(find.text('等待手机确认…'), findsOneWidget);
+      expect(
+        find.byWidgetPredicate(
+          (widget) =>
+              widget is AideaStatusBadge && widget.status == AideaStatus.ok,
+        ),
+        findsOneWidget,
+      );
       await _tap(tester, '取消配对');
       expect(access.invite, isNull);
+      expect(find.text('等待手机确认…'), findsNothing);
       await _tap(tester, '生成配对码');
       expect(access.invite, isNotNull);
       await tester.tap(_sharing());
@@ -269,6 +278,129 @@ void main() {
       await _tap(tester, '重试');
       expect(find.text('没有已授权的项目'), findsOneWidget);
       expect(access.lastAttempt!.cancellations, 0);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets('phone computers have their own settings group and count', (
+    tester,
+  ) async {
+    final access = ControlledPhoneAccess(mobile: true);
+    await _open(tester, mobile: true, access: access);
+    await tester.tap(find.byTooltip('返回').hitTestable());
+    await tester.pumpAndSettle();
+    final row = find.widgetWithText(AideaButtonListItem, '电脑');
+    await tester.scrollUntilVisible(
+      row,
+      180,
+      scrollable: find.descendant(
+        of: find.byKey(const ValueKey('phone-preferences-overview')),
+        matching: find.byType(Scrollable),
+      ),
+    );
+    final group = find.ancestor(
+      of: row,
+      matching: find.byType(AideaGroupedSurface),
+    );
+    expect(
+      tester.widget<AideaGroupedSurface>(group.first).children,
+      hasLength(1),
+    );
+    expect(tester.widget<AideaButtonListItem>(row).value, '2 台');
+    access.publish(devices: [qaComputer]);
+    await tester.pumpAndSettle();
+    expect(tester.widget<AideaButtonListItem>(row).value, '1 台');
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('an expired invite cannot confirm a pending phone', (
+    tester,
+  ) async {
+    final access = ControlledPhoneAccess()
+      ..desktopPrompt = true
+      ..inviteExpiry = DateTime.now().add(const Duration(seconds: 30));
+    await _open(tester, mobile: false, access: access);
+    await tester.tap(_sharing());
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(AideaCheckbox));
+    await tester.pumpAndSettle();
+    expect(find.text('确认配对'), findsOneWidget);
+
+    await tester.pump(const Duration(seconds: 31));
+    expect(find.text('确认配对'), findsNothing);
+    expect(find.text('配对二维码已过期'), findsOneWidget);
+    expect(access.confirmed, isEmpty);
+    access.inviteExpiry = null;
+    await _tap(tester, '重新生成');
+    expect(find.text('配对二维码已过期'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  for (final (viewport, scale) in [
+    (const Size(393, 852), 1.0),
+    (const Size(320, 568), 1.0),
+    (const Size(820, 1180), 1.6),
+  ]) {
+    testWidgets('a pending scan can switch to address entry at $viewport', (
+      tester,
+    ) async {
+      final access = ControlledPhoneAccess(mobile: true)
+        ..scanGate = Completer<void>();
+      await _open(
+        tester,
+        mobile: true,
+        access: access,
+        size: viewport,
+        scale: scale,
+        brightness: Brightness.dark,
+      );
+      await _tap(tester, '添加电脑');
+      await _tap(tester, '扫码添加电脑');
+      expect(find.text('对准电脑上的二维码'), findsOneWidget);
+      await _tap(tester, '输入地址');
+      expect(access.lastAttempt!.scanStops, 1);
+      expect(find.text('电脑端 · 设置 › 手机访问'), findsOneWidget);
+      expect(find.text('设备地址'), findsOneWidget);
+      access.scanGate!.complete();
+      await tester.pumpAndSettle();
+      expect(find.text('设备地址'), findsOneWidget);
+      expect(find.text('等待电脑确认…'), findsNothing);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+
+  testWidgets(
+    'six-digit numeric input shows only the current validation error',
+    (tester) async {
+      final access = ControlledPhoneAccess(mobile: true);
+      await _open(tester, mobile: true, access: access);
+      await _tap(tester, '添加电脑');
+      await _tap(tester, qaComputer.name);
+      final field = find.descendant(
+        of: find.byType(AideaSheet),
+        matching: find.byType(TextField),
+      );
+      expect(
+        tester.widget<TextField>(field).keyboardType,
+        TextInputType.number,
+      );
+      await tester.enterText(field, '12a345678');
+      expect(tester.widget<TextField>(field).controller!.text, '123456');
+      await tester.enterText(field, '000000');
+      await _tap(tester, '配对');
+      expect(find.text('配对码不正确，请重试'), findsOneWidget);
+      await tester.enterText(field, '12345');
+      await tester.pumpAndSettle();
+      expect(find.text('配对码不正确，请重试'), findsNothing);
+      await _tap(tester, '配对');
+      expect(find.text('请输入六位配对码'), findsOneWidget);
+      expect(find.text('配对码不正确，请重试'), findsNothing);
+      await tester.enterText(field, '123456');
+      await tester.pumpAndSettle();
+      expect(find.text('请输入六位配对码'), findsNothing);
+      await _tap(tester, '配对');
+      expect(find.text('等待电脑确认…'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     },
   );

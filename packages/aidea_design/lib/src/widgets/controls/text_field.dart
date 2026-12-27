@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show TextInputFormatter;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../theme/aidea_theme.dart';
@@ -23,6 +24,8 @@ class AideaTextField extends StatefulWidget {
     this.translucent = false,
     this.onChanged,
     this.onSubmitted,
+    this.keyboardType,
+    this.inputFormatters,
   });
   final TextEditingController? controller;
   final FocusNode? focusNode;
@@ -34,6 +37,8 @@ class AideaTextField extends StatefulWidget {
   /// field. Form fields keep the opaque fill so entry stays legible on cards.
   final bool translucent;
   final ValueChanged<String>? onChanged, onSubmitted;
+  final TextInputType? keyboardType;
+  final List<TextInputFormatter>? inputFormatters;
   @override
   State<AideaTextField> createState() => _FieldState();
 }
@@ -147,6 +152,8 @@ class _FieldState extends State<AideaTextField> {
                           focusNode: widget.focusNode,
                           onChanged: widget.onChanged,
                           onSubmitted: widget.onSubmitted,
+                          keyboardType: widget.keyboardType,
+                          inputFormatters: widget.inputFormatters,
                           style: style,
                           enabled: widget.enabled,
                           obscureText: widget.obscureText && !revealed,

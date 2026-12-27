@@ -45,12 +45,13 @@ class ControlledPhoneAccess implements PhoneAccessPresentation {
   final revoked = <String>[], confirmed = <String>[];
   Set<String>? approvedProjects;
   bool sharing = false, pending = false, denyCamera = false;
-  bool desktopPrompt = false, projectError = false, projectEmpty = false;
+  bool desktopPrompt = false, waitingForPhone = false;
+  bool projectError = false, projectEmpty = false;
   Object scope = 1;
   PhoneAccessInvite? invite;
   DateTime? inviteExpiry;
   ControlledPhonePairing? lastAttempt;
-  Completer<void>? acceptGate;
+  Completer<void>? acceptGate, scanGate;
   Completer<List<PhoneAccessProject>>? projectGate;
   int loads = 0;
   void publish({List<PhoneAccessPeer>? devices}) {
@@ -58,6 +59,7 @@ class ControlledPhoneAccess implements PhoneAccessPresentation {
       scope: scope,
       sharing: sharing,
       invite: invite,
+      waitingForPhone: waitingForPhone,
       request: desktopPrompt
           ? (id: 'request', name: 'QA 请求', projects: [qaProject])
           : null,
@@ -78,6 +80,7 @@ class ControlledPhoneAccess implements PhoneAccessPresentation {
     if (!enabled) {
       invite = null;
       desktopPrompt = false;
+      waitingForPhone = false;
     }
     publish();
   }
@@ -85,6 +88,7 @@ class ControlledPhoneAccess implements PhoneAccessPresentation {
   @override
   Future<void> createInvite() async {
     if (!sharing) throw StateError('共享未开启');
+    waitingForPhone = false;
     invite = (
       qr: qr,
       code: '123456',
@@ -97,6 +101,7 @@ class ControlledPhoneAccess implements PhoneAccessPresentation {
   Future<void> cancelInvite() async {
     invite = null;
     desktopPrompt = false;
+    waitingForPhone = false;
     publish();
   }
 
@@ -105,6 +110,7 @@ class ControlledPhoneAccess implements PhoneAccessPresentation {
     approvedProjects = projects;
     confirmed.add(id);
     desktopPrompt = false;
+    waitingForPhone = true;
     publish();
   }
 
@@ -138,7 +144,7 @@ class ControlledPhonePairing implements PhonePairingPresentation {
     problem: null,
     deviceId: null,
   ));
-  int cancellations = 0;
+  int cancellations = 0, scanStops = 0, _scanGeneration = 0;
 
   void show(
     PhonePairPhase phase, {
@@ -167,10 +173,27 @@ class ControlledPhonePairing implements PhonePairingPresentation {
   }
 
   @override
-  Future<void> scan() async => show(
-    owner.denyCamera ? PhonePairPhase.entry : PhonePairPhase.scanning,
-    problem: owner.denyCamera ? PhonePairProblem.cameraDenied : null,
-  );
+  Future<void> scan() async {
+    final generation = ++_scanGeneration;
+    if (owner.denyCamera) {
+      show(PhonePairPhase.entry, problem: PhonePairProblem.cameraDenied);
+      return;
+    }
+    show(PhonePairPhase.scanning);
+    if (owner.scanGate case final gate?) {
+      await gate.future;
+      if (generation == _scanGeneration) {
+        show(PhonePairPhase.awaitingComputer);
+      }
+    }
+  }
+
+  @override
+  Future<void> stopScan() async {
+    scanStops++;
+    _scanGeneration++;
+    show(PhonePairPhase.entry);
+  }
 
   @override
   Future<void> confirm() async => show(PhonePairPhase.paired, deviceId: 'mac');
@@ -178,6 +201,7 @@ class ControlledPhonePairing implements PhonePairingPresentation {
   @override
   Future<void> cancel() async {
     cancellations++;
+    _scanGeneration++;
     show(PhonePairPhase.entry, problem: PhonePairProblem.cancelled);
   }
 }

@@ -279,22 +279,19 @@ class _PreferencesState extends State<_Preferences> {
   String? get workspace => widget.workspace ?? s.workspace;
   static const phoneAccessTab = 10;
   Map<int, (String, IconData)> get tabs => {
-    ..._tabs,
-    phoneAccessTab: app.capabilities.mobile
-        ? ('电脑', LucideIcons.monitor)
-        : ('手机访问', LucideIcons.smartphone),
-    9: ('关于', LucideIcons.info),
-  };
-  static const _tabs = <int, (String, IconData)>{
     5: ('账户与安全', LucideIcons.userRound),
     6: ('智慧果与邀请', LucideIcons.gift),
     1: ('模型与服务商', LucideIcons.network),
     2: ('工具与审批', LucideIcons.wrench),
     3: ('Skills', LucideIcons.sparkles),
     4: ('MCP 服务器', LucideIcons.server),
+    phoneAccessTab: app.capabilities.mobile
+        ? ('电脑', LucideIcons.monitor)
+        : ('手机访问', LucideIcons.smartphone),
     0: ('通用', LucideIcons.slidersHorizontal),
     7: ('AIdea API Key', LucideIcons.keyRound),
     8: ('系统与诊断', LucideIcons.activity),
+    9: ('关于', LucideIcons.info),
   };
   List<SkillInfo>? skills;
   ProbeResult? resultFor(McpServer server) =>
@@ -883,12 +880,24 @@ class _PreferencesState extends State<_Preferences> {
                   '${s.servers.where((server) => server.enabled).length} 个已启用',
             ),
           ]),
+          const SizedBox(height: 12),
+          if (PhoneAccessScope.maybeOf(context) case final access?)
+            ValueListenableBuilder(
+              valueListenable: access.overview,
+              builder: (context, view, _) => AideaGroupedSurface(
+                children: [
+                  row(phoneAccessTab, value: '${view.devices.length} 台'),
+                ],
+              ),
+            )
+          else
+            AideaGroupedSurface(children: [row(phoneAccessTab)]),
           group('通用', [
             ...appearanceRows(inline: true),
             row(0, label: '对话与默认设置'),
           ]),
           group('开发者', [row(7)]),
-          group('系统', [row(8), row(phoneAccessTab)]),
+          group('系统', [row(8)]),
           const SizedBox(height: 12),
           AideaGroupedSurface(
             children: [row(9, label: '关于 AIdea', value: account.api.version)],
