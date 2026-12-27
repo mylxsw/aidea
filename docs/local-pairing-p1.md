@@ -37,4 +37,6 @@ flutter test --no-pub --reporter expanded test/v3/pairing_test.dart
 
 配置了受信任的 `PairingClientOptions` 时，移动端 `V3AppServices.bootstrap` 同时装配 `phoneAccessClient`。它订阅账户变化，并在 `display` 发布当前设备、尝试 ID、阶段、错误和进行中状态。页面可通过 `accept` 提交已验证地址，`resume` 读取该电脑的持久化尝试，`confirm` 确认观察到的尝试，或 `cancel` 关闭未完成操作。选中不同电脑或读取更新的状态会使之前的显示操作失效。已授权的另一台电脑仍按自己的尝试处理回执。断连时保留已确认的阶段，可用原尝试重试；终态不再发送确认。
 
+退出或切换账号会立即清空配对显示。关闭该流程时，`cancel` 仍按原身份和尝试 ID 记录撤销。原身份恢复后，`resume` 先同步待撤销记录。重复提交被拒或手输查询失败后，仍可撤回已存在的待确认请求。
+
 本轮验证从应用服务入口接入，使用隔离账户、预置证书及真实双向 TLS 回环。正常手机设置的页面绑定、发现、扫码、正式信任与真机环境仍分别接入或验收。

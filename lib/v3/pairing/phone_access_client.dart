@@ -33,6 +33,7 @@ final class LocalPhoneAccessClient {
   PairingProfile? _owner;
   PairingAddress? _address;
   PairingAttempt? _handle;
+  Future<void> Function()? _cancelSelection;
   Object _operation = Object();
   bool _closed = false;
 
@@ -45,7 +46,40 @@ final class LocalPhoneAccessClient {
     _operation = Object();
     _address = null;
     _handle = null;
+    // The view is invalid immediately, but closing it may still request
+    // cancellation of the original owner's unfinished attempt.
     _display.value = _entry;
+  }
+
+  PairedComputer? _select(PairingAddress address) {
+    if (_closed) throw const PairingException(PairingError.disabled);
+    _authorityChanged();
+    final saved = _client
+        .listDevices()
+        .where((device) => device.address.deviceId == address.deviceId)
+        .firstOrNull;
+    _retainCancellation(
+      _address?.deviceId == address.deviceId ? _handle : null,
+      saved,
+    );
+    return saved;
+  }
+
+  void _retainCancellation(PairingAttempt? handle, PairedComputer? saved) {
+    _handle = handle;
+    final cancelSaved = saved != null && saved.phase != PairingPhase.paired
+        ? _client.captureCancellation(saved.address.deviceId, saved.pairingId)
+        : null;
+    _cancelSelection = handle == null
+        ? cancelSaved
+        : () async {
+            await handle.cancel();
+            // Manual lookup can fail while the new handle still has a
+            // provisional ID. The previously selected request may be live.
+            if (cancelSaved != null && handle.id != saved!.pairingId) {
+              await cancelSaved();
+            }
+          };
   }
 
   /// Address and optional invitation were obtained from the trusted
@@ -54,26 +88,20 @@ final class LocalPhoneAccessClient {
     PairingAddress address, {
     required String code,
     String? offerId,
-  }) {
-    _handle = null;
-    return _run(address, () {
-      _handle = _client.beginAccept(address, code: code, offerId: offerId);
-      return _handle!.result;
+  }) async {
+    final saved = _select(address);
+    await _run(address, () {
+      final handle = _client.beginAccept(address, code: code, offerId: offerId);
+      _retainCancellation(handle, saved);
+      return handle.result;
     });
   }
 
   /// Read the selected computer's persisted attempt, including after reopen.
   /// A fresh status observation supersedes an earlier in-flight response.
-  Future<void> resume(PairingAddress address) {
-    final saved = _client
-        .listDevices()
-        .where((device) => device.address.deviceId == address.deviceId)
-        .firstOrNull;
-    if (_address?.deviceId != address.deviceId ||
-        _handle?.id != saved?.pairingId) {
-      _handle = null;
-    }
-    return _run(
+  Future<void> resume(PairingAddress address) async {
+    final saved = _select(address);
+    await _run(
       address,
       () => _client.refresh(address, expectedAttempt: saved?.pairingId),
       previous: saved,
@@ -81,6 +109,7 @@ final class LocalPhoneAccessClient {
   }
 
   Future<void> confirm() {
+    _authorityChanged();
     final address = _address;
     final state = _display.value;
     final attemptId = state.attemptId;
@@ -106,12 +135,12 @@ final class LocalPhoneAccessClient {
   Future<void> cancel() async {
     if (_closed) return;
     _authorityChanged();
-    final address = _address;
-    final handle = _handle;
+    final cancelSelection = _cancelSelection;
     final state = _display.value;
     _operation = Object();
     _address = null;
     _handle = null;
+    _cancelSelection = null;
     _display.value = (
       deviceId: state.deviceId,
       attemptId: null,
@@ -119,12 +148,7 @@ final class LocalPhoneAccessClient {
       problem: PairingError.cancelled,
       busy: false,
     );
-    if (state.phase == PairingPhase.paired || address == null) return;
-    if (handle != null) {
-      await handle.cancel();
-    } else if (state.attemptId case final id?) {
-      await _client.cancel(address.deviceId, expectedAttempt: id);
-    }
+    if (state.phase != PairingPhase.paired) await cancelSelection?.call();
   }
 
   Future<void> _run(
