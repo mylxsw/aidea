@@ -119,11 +119,10 @@ void main() {
 
   for (final density in [AideaDensity.touch, AideaDensity.pointer]) {
     for (final brightness in Brightness.values) {
-      testWidgets('text field keeps translucent fill and caption hint size in $density $brightness', (
-        tester,
-      ) async {
+      testWidgets('text field focus changes only the outline in $density $brightness', (tester) async {
         const translucent = Key('translucent');
         const opaque = Key('opaque');
+        const invalid = Key('invalid');
         await tester.pumpWidget(
           _host(
             const SizedBox(
@@ -133,6 +132,7 @@ void main() {
                 children: [
                   AideaTextField(key: translucent, translucent: true, hint: 'search hint'),
                   AideaTextField(key: opaque, hint: 'form hint'),
+                  AideaTextField(key: invalid, translucent: true, error: 'invalid value'),
                 ],
               ),
             ),
@@ -141,14 +141,26 @@ void main() {
           ),
         );
         final colors = AideaThemeData(density: density, brightness: brightness).colors;
-        for (final (key, fill) in [
-          (translucent, colors.fillSecondary),
-          (opaque, Color.alphaBlend(colors.fillSecondary, colors.card)),
+        for (final (key, fill, error) in [
+          (translucent, colors.fillSecondary, false),
+          (opaque, Color.alphaBlend(colors.fillSecondary, colors.card), false),
+          (invalid, colors.fillSecondary, true),
         ]) {
-          final container = tester.widget<AnimatedContainer>(
-            find.descendant(of: find.byKey(key), matching: find.byType(AnimatedContainer)),
+          final field = find.byKey(key);
+          final capsule = find.descendant(of: field, matching: find.byType(AnimatedContainer));
+          final idle = tester.widget<AnimatedContainer>(capsule);
+          expect((idle.decoration as BoxDecoration).color, fill);
+
+          await tester.tap(find.descendant(of: field, matching: find.byType(TextField)));
+          await tester.pumpAndSettle();
+          final focused = tester.widget<AnimatedContainer>(capsule);
+          expect(focused.decoration, idle.decoration);
+          expect((focused.decoration as BoxDecoration).boxShadow, isNull);
+          final outline = focused.foregroundDecoration! as BoxDecoration;
+          expect(
+            outline.border,
+            Border.all(width: error ? 1.5 : 2, color: error ? colors.critical : colors.accent),
           );
-          expect((container.decoration as BoxDecoration).color, fill);
         }
         for (final hint in ['search hint', 'form hint']) {
           final style = tester.widget<Text>(find.text(hint)).style!;
