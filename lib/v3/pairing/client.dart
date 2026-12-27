@@ -14,9 +14,13 @@ final class PairingClientOptions {
 
 /// The UI can cancel this exact attempt before the first socket reply.
 final class PairingAttempt {
-  const PairingAttempt._(this.id, this.result, this._cancel);
+  const PairingAttempt._(this._state, this.result, this._cancel);
 
-  final String id;
+  final _ClientAttempt _state;
+
+  /// The request ID. For manual entry it is provisional until the desktop
+  /// identifies the invitation. Hold this handle itself for cancellation.
+  String get id => _state.id;
   final Future<PairedComputer> result;
   final Future<void> Function() _cancel;
 
@@ -24,14 +28,11 @@ final class PairingAttempt {
 }
 
 final class _ClientAttempt {
-  _ClientAttempt(this.address, this.owner, String? previous)
-    : id = previous ?? newId(),
-      mayHaveSent = previous != null;
+  _ClientAttempt(this.address, this.owner, this.id);
 
   final PairingAddress address;
   final PairingProfile owner;
-  final String id;
-  final bool mayHaveSent;
+  String id;
   Future<void>? cancellation;
   bool get cancelled => cancellation != null;
 }
@@ -98,7 +99,9 @@ final class LocalPairingClient extends ChangeNotifier {
     required String code,
     String? offerId,
   }) {
-    if (!_validAddress(address) || !_codePattern.hasMatch(code)) {
+    if (!_validAddress(address) ||
+        !_codePattern.hasMatch(code) ||
+        (offerId != null && !_idPattern.hasMatch(offerId))) {
       _reject(PairingError.invalidRequest);
     }
     final owner = _owner();
@@ -109,14 +112,19 @@ final class LocalPairingClient extends ChangeNotifier {
             _view(previous).phase != PairingPhase.awaitingComputer)) {
       _reject(PairingError.occupied);
     }
-    final attempt = _starting[key] = _ClientAttempt(
-      address,
-      owner,
-      previous?['attempt'] as String?,
-    );
+    final previousId = previous?['attempt'] as String?;
+    final previousOffer = previous?['offer'] as String?;
+    final nonce = newId();
+    var id = nonce;
+    if (offerId != null) {
+      id = previousOffer == offerId
+          ? previousId!
+          : _scopedAttempt(offerId, nonce);
+    }
+    final attempt = _starting[key] = _ClientAttempt(address, owner, id);
     return PairingAttempt._(
-      attempt.id,
-      _accept(key, attempt, code, offerId),
+      attempt,
+      _accept(key, attempt, code, offerId, previous, nonce),
       () => _cancelStart(key, attempt),
     );
   }
@@ -126,34 +134,65 @@ final class LocalPairingClient extends ChangeNotifier {
     _ClientAttempt state,
     String code,
     String? offerId,
+    Json? previous,
+    String nonce,
   ) async {
     final address = state.address;
     final owner = state.owner;
-    final attempt = state.id;
-    var sent = state.mayHaveSent;
+    final previousId = previous?['attempt'] as String?;
+    final previousOffer = previous?['offer'] as String?;
+    var sent = state.id == previousId;
     try {
+      // Give callers a chance to cancel before any request is sent.
+      await Future<void>.value();
+      if (state.cancelled) _reject(PairingError.cancelled);
+      if (offerId == null || (previousId != null && previousOffer != offerId)) {
+        final response = await _request(address, owner, 'invitation', state.id);
+        if (state.cancelled) _reject(PairingError.cancelled);
+        final current = response['offer'];
+        if (current is! String || !_idPattern.hasMatch(current)) {
+          _reject(PairingError.invalidRequest);
+        }
+        if (offerId != null && offerId != current) {
+          _reject(PairingError.expired);
+        }
+        offerId = current;
+        // For older rows, a matching request observed on the host is the
+        // only evidence that this device already accepted this invitation.
+        final sameOffer =
+            previousOffer == current ||
+            (previousOffer == null && response['attempt'] == previousId);
+        state.id = previousId != null && sameOffer
+            ? previousId
+            : _scopedAttempt(current, nonce);
+        sent = state.id == previousId;
+      }
+      final attempt = state.id;
+      final replacing = previousId != null && previousId != attempt;
+      bool canCommit() =>
+          !_closed &&
+          !state.cancelled &&
+          _options.identity() == owner &&
+          (!replacing || !_removing.containsKey((key, previousId)));
       final row = {
         'owner': _profile(owner),
         'host': address.host,
         'port': address.port,
         'device': address.deviceId,
         'attempt': attempt,
+        'offer': offerId,
         'phase': PairingPhase.awaitingComputer.name,
       };
       // Record before sending so the same device can cancel on a lost reply.
-      await _store.update(
-        (data) {
-          final existing = data[key] as Json?;
-          if (existing != null &&
-              (existing['attempt'] != attempt ||
-                  existing['phase'] != PairingPhase.awaitingComputer.name)) {
-            _reject(PairingError.occupied);
-          }
-          data[key] = row;
-        },
-        canCommit: () =>
-            !_closed && !state.cancelled && _options.identity() == owner,
-      );
+      await _store.update((data) {
+        final existing = data[key] as Json?;
+        if (existing?['attempt'] != previousId ||
+            (existing != null &&
+                existing['phase'] != PairingPhase.awaitingComputer.name)) {
+          _reject(PairingError.occupied);
+        }
+        data[key] = row;
+      }, canCommit: canCommit);
       if (state.cancelled) _reject(PairingError.cancelled);
       final ticket = _view(_entry(address.deviceId, owner));
       if (ticket.pairingId != attempt ||
@@ -164,13 +203,16 @@ final class LocalPairingClient extends ChangeNotifier {
         sent = true;
         final response = await _request(address, owner, 'accept', attempt, {
           'code': code,
-          'offer': ?offerId,
+          'offer': offerId,
         });
         return await _savePhase(address, owner, attempt, _phase(response));
       } on PairingException catch (error) {
         if (!state.cancelled &&
             _options.identity() == owner &&
-            error.reason != PairingError.unavailable) {
+            error.reason != PairingError.unavailable &&
+            (previousId != attempt ||
+                error.reason == PairingError.expired ||
+                error.reason == PairingError.cancelled)) {
           await _forget(key, attempt, ifPhase: PairingPhase.awaitingComputer);
         }
         rethrow;
@@ -179,6 +221,7 @@ final class LocalPairingClient extends ChangeNotifier {
       try {
         await state.cancellation;
         if (state.cancelled && !_closed) {
+          final attempt = state.id;
           final current = _store.readLatest()[key] as Json?;
           if (current?['attempt'] == attempt &&
               current?['phase'] == PairingPhase.revocationPending.name) {

@@ -57,6 +57,8 @@ final _idPattern = RegExp(r'^[a-zA-Z0-9_-]{1,96}$');
 final _offerLifetime = const Duration(minutes: 5);
 final _random = Random.secure();
 
+String _scopedAttempt(String offerId, String nonce) => '$offerId-$nonce';
+
 bool _validAddress(PairingAddress address) =>
     address.host.isNotEmpty &&
     address.host.length <= 253 &&
@@ -458,18 +460,19 @@ final class LocalPairingHost extends ChangeNotifier {
     return invite;
   }
 
-  PairingPhase _accept(String device, String id, String? offerId, String code) {
+  PairingPhase _accept(String device, String id, String offerId, String code) {
     final owner = _readyOwner();
     final identity = _peer(device, owner);
     final invite = _currentInvite();
-    if (offerId != null && offerId != invite.offer.id) {
+    if (offerId != invite.offer.id) {
       _reject(PairingError.expired);
     }
-    if (invite.attempt != null) {
-      if (invite.attempt != id || invite.device != device) {
-        _reject(PairingError.occupied);
-      }
-      return _phase(invite);
+    if (invite.attempt == null && !id.startsWith(_scopedAttempt(offerId, ''))) {
+      _reject(PairingError.invalidRequest);
+    }
+    if (invite.attempt != null &&
+        (invite.attempt != id || invite.device != device)) {
+      _reject(PairingError.occupied);
     }
     if (_store.readLatest().containsKey(id)) _reject(PairingError.occupied);
     if (invite.guesses >= 5) _reject(PairingError.attemptsExhausted);
@@ -481,6 +484,7 @@ final class LocalPairingHost extends ChangeNotifier {
             : PairingError.wrongCode,
       );
     }
+    if (invite.attempt == id) return _phase(invite);
     invite
       ..attempt = id
       ..device = device
@@ -650,16 +654,23 @@ final class LocalPairingHost extends ChangeNotifier {
       _reject(PairingError.invalidRequest);
     }
     switch (method) {
+      case 'invitation':
+        _peer(device, _readyOwner());
+        final invite = _currentInvite();
+        return {
+          'offer': invite.offer.id,
+          if (invite.device == device) 'attempt': ?invite.attempt,
+        };
       case 'accept':
         final code = request['code'];
         final offer = request['offer'];
         if (code is! String ||
             !_codePattern.hasMatch(code) ||
-            (offer != null &&
-                (offer is! String || !_idPattern.hasMatch(offer)))) {
+            offer is! String ||
+            !_idPattern.hasMatch(offer)) {
           _reject(PairingError.invalidRequest);
         }
-        return {'phase': _accept(device, id, offer as String?, code).name};
+        return {'phase': _accept(device, id, offer, code).name};
       case 'status':
         if (_grant(id, device) != null) {
           return {'phase': PairingPhase.paired.name};
