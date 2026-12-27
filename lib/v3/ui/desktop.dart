@@ -391,7 +391,12 @@ class _DesktopState extends State<Desktop> {
   // Pin ownership on the first edit, not when navigating away. The live
   // picker path may disappear or point elsewhere while a draft is open.
   String? _editorRoot;
+  // A text edit promotes the prefill even if the user later restores its text.
+  bool _untouchedSchedulePrefill = false;
   void _trackEditor() {
+    if (_untouchedSchedulePrefill && input.text != _schedulePrefill) {
+      _untouchedSchedulePrefill = false;
+    }
     if (!_hasDraft) {
       _editorRoot = null;
     } else {
@@ -429,6 +434,7 @@ class _DesktopState extends State<Desktop> {
   int _editorRevision = 0;
   void _load(_Draft? draft) {
     _editorRevision++;
+    _untouchedSchedulePrefill = false;
     _editorRoot = draft?.root;
     quote = draft?.quote;
     attachments
@@ -441,7 +447,9 @@ class _DesktopState extends State<Desktop> {
   }
 
   bool get _hasDraft =>
-      quote != null || input.text.isNotEmpty || attachments.isNotEmpty;
+      quote != null ||
+      attachments.isNotEmpty ||
+      (input.text.isNotEmpty && !_untouchedSchedulePrefill);
 
   bool _canLeaveEditor() {
     if (!_hasDraft) return true;
@@ -588,6 +596,7 @@ class _DesktopState extends State<Desktop> {
       archived = false;
       search.clear();
       if (scheduled) {
+        _untouchedSchedulePrefill = true;
         input.value = const TextEditingValue(
           text: _schedulePrefill,
           selection: TextSelection.collapsed(offset: _schedulePrefill.length),

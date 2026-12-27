@@ -1,12 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show ContentType, Directory;
+import 'dart:io' show ContentType, Directory, File;
 
 import 'package:aidea_design/aidea_design.dart';
 import 'package:askaide/v3/app/bootstrap.dart' as product;
 import 'package:askaide/v3/models/config.dart';
 import 'package:askaide/v3/security/secret_store.dart';
 import 'package:askaide/v3/settings/store.dart';
+import 'package:askaide/v3/ui/desktop.dart';
 import 'package:askaide/v3/ui/schedule_labels.dart';
 import 'package:askaide/v3/ui/schedule_service.dart';
 import 'package:flutter/material.dart';
@@ -783,6 +784,106 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     },
   );
+
+  testWidgets('SC-03 repeated untouched prefills do not queue drafts', (
+    tester,
+  ) async {
+    await mountScheduleHost(tester, ControlledSchedules());
+    final composer = find.descendant(
+      of: find.byType(AideaComposer),
+      matching: find.byType(EditableText),
+    );
+    for (var attempt = 0; attempt < 4; attempt++) {
+      await openSchedulePage(tester);
+      await tester.tap(find.widgetWithText(AideaButton, '新建'));
+      await tester.pumpAndSettle();
+      final editor = tester.widget<EditableText>(composer);
+      expect(editor.controller.text, '每个工作日 9:00 ');
+      expect(editor.focusNode.hasPrimaryFocus, isTrue);
+      editor.controller.selection = const TextSelection.collapsed(offset: 0);
+      await tester.pump();
+      expect(find.text('切换草稿'), findsNothing);
+    }
+    await openSchedulePage(tester);
+    await tester.tap(find.widgetWithText(AideaNavItem, '新对话'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<EditableText>(composer).controller.text, isEmpty);
+    expect(find.text('切换草稿'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  for (final change in ['edited', 'retyped', 'quoted', 'attached']) {
+    testWidgets('SC-03 preserves the $change prefill as a draft', (
+      tester,
+    ) async {
+      final fixture = await mountScheduleHost(tester, ControlledSchedules());
+      final composer = find.byType(AideaComposer);
+      final input = find.descendant(
+        of: composer,
+        matching: find.byType(EditableText),
+      );
+      const prefill = '每个工作日 9:00 ';
+      const edited =
+          '$prefill'
+          '整理晨报';
+      const excerpt = '报告摘录';
+      const attachment = 'report.txt';
+
+      await openSchedulePage(tester);
+      await tester.tap(find.widgetWithText(AideaButton, '新建'));
+      await tester.pumpAndSettle();
+      switch (change) {
+        case 'edited':
+          await tester.enterText(input, edited);
+        case 'retyped':
+          await tester.enterText(input, '暂时改写');
+          await tester.enterText(input, prefill);
+        case 'quoted':
+          // The same callback used by the reply and artifact quote actions.
+          final dynamic desktop = tester.state(find.byType(Desktop));
+          desktop.setQuote(excerpt);
+        case 'attached':
+          final file = File('${fixture.work.path}/$attachment');
+          await io(tester, () async {
+            await file.writeAsString('QA report');
+          });
+          final messenger =
+              TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+          messenger.setMockMethodCallHandler(
+            MacSecretStore.channel,
+            (call) async => call.method == 'file' ? file.path : null,
+          );
+          addTearDown(
+            () => messenger.setMockMethodCallHandler(
+              MacSecretStore.channel,
+              null,
+            ),
+          );
+          tester.widget<AideaComposer>(composer).onAttach!();
+      }
+      await tester.pumpAndSettle();
+
+      await openSchedulePage(tester);
+      await tester.tap(find.widgetWithText(AideaNavItem, '新对话'));
+      await tester.pumpAndSettle();
+      final switcher = find.text('切换草稿');
+      expect(switcher, findsOneWidget);
+      await tester.tap(switcher);
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<EditableText>(input).controller.text,
+        change == 'edited' ? edited : prefill,
+      );
+      final restored = tester.widget<AideaComposer>(composer);
+      expect(restored.quote, change == 'quoted' ? excerpt : null);
+      expect(
+        restored.attachments,
+        change == 'attached' ? [attachment] : isEmpty,
+      );
+      expect(switcher, findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+  }
 
   testWidgets(
     'SC-01 compact touch adjusts the switch hit area and closes the drawer',
