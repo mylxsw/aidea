@@ -47,11 +47,13 @@ class ControlledPhoneAccess implements PhoneAccessPresentation {
   bool sharing = false, pending = false, denyCamera = false;
   bool desktopPrompt = false, waitingForPhone = false;
   bool projectError = false, projectEmpty = false;
+  bool stopScanError = false;
   Object scope = 1;
   PhoneAccessInvite? invite;
   DateTime? inviteExpiry;
   ControlledPhonePairing? lastAttempt;
   Completer<void>? acceptGate, scanGate;
+  Completer<void>? stopScanGate;
   Completer<List<PhoneAccessProject>>? projectGate;
   int loads = 0;
   void publish({List<PhoneAccessPeer>? devices}) {
@@ -191,6 +193,8 @@ class ControlledPhonePairing implements PhonePairingPresentation {
   @override
   Future<void> stopScan() async {
     scanStops++;
+    await owner.stopScanGate?.future;
+    if (owner.stopScanError) throw StateError('Fixture camera stop failed');
     _scanGeneration++;
     show(PhonePairPhase.entry);
   }

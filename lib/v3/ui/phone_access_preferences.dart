@@ -713,10 +713,13 @@ class _PairComputer extends StatefulWidget {
   State<_PairComputer> createState() => _PairComputerState();
 }
 
+enum _ScanStop { stopping, failed }
+
 class _PairComputerState extends State<_PairComputer> {
   final _address = TextEditingController(), _code = TextEditingController();
   PhoneAccessPeer? _nearby;
   bool _form = false, _busy = false, _scanPending = false;
+  _ScanStop? _scanStop;
   PhonePairDisplay? _dismissedProblem;
   String? _validation;
 
@@ -780,7 +783,7 @@ class _PairComputerState extends State<_PairComputer> {
   }
 
   void _formFor([PhoneAccessPeer? peer]) {
-    if (widget.isInvalidated()) return;
+    if (_busy || widget.isInvalidated()) return;
     setState(() {
       _nearby = peer;
       _form = true;
@@ -789,7 +792,27 @@ class _PairComputerState extends State<_PairComputer> {
     });
     if (_scanPending ||
         widget.pairing.display.value.phase == PhonePairPhase.scanning) {
-      _perform(widget.pairing.stopScan);
+      _stopScan();
+    }
+  }
+
+  Future<void> _stopScan() async {
+    if (_busy || widget.isInvalidated()) return;
+    setState(() {
+      _busy = true;
+      _scanStop = _ScanStop.stopping;
+    });
+    _ScanStop? result;
+    try {
+      await widget.pairing.stopScan();
+    } catch (_) {
+      result = _ScanStop.failed;
+    }
+    if (mounted) {
+      setState(() {
+        _busy = false;
+        _scanStop = result;
+      });
     }
   }
 
@@ -817,6 +840,22 @@ class _PairComputerState extends State<_PairComputer> {
     builder: (context, overview, _) {
       if (widget.isInvalidated()) {
         return const _AccessStatus('账户或设备访问已变更，请关闭后重试');
+      }
+      switch (_scanStop) {
+        case _ScanStop.stopping:
+          return const _AccessStatus('正在停止扫码…');
+        case _ScanStop.failed:
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: 8,
+            children: [
+              const _AccessStatus('无法停止扫码，请重试', error: true),
+              AideaButton('重试', onPressed: _stopScan),
+            ],
+          );
+        case null:
+          break;
       }
       return ValueListenableBuilder(
         valueListenable: widget.pairing.display,

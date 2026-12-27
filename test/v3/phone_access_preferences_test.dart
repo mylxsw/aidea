@@ -41,11 +41,16 @@ Future<void> _open(
     access == null ? app : PhoneAccessScope(access: access, child: app),
   );
   await tester.pumpAndSettle();
-  if (find.byTooltip('设置').hitTestable().evaluate().isEmpty) {
+  final settings = find.byTooltip('设置');
+  if (settings.hitTestable().evaluate().isEmpty) {
     await tester.tap(find.byTooltip('打开侧栏').hitTestable().first);
     await tester.pumpAndSettle();
   }
-  await tester.tap(find.byTooltip('设置').hitTestable().first);
+  if (settings.hitTestable().evaluate().isEmpty) {
+    await Scrollable.ensureVisible(tester.element(settings.first));
+    await tester.pumpAndSettle();
+  }
+  await tester.tap(settings.hitTestable().first);
   await tester.pumpAndSettle();
   await _tap(tester, mobile ? '电脑' : '手机访问');
 }
@@ -369,6 +374,86 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
   }
+
+  for (final brightness in Brightness.values) {
+    testWidgets('scan stop failure stays in the sheet at 320 pt, $brightness', (
+      tester,
+    ) async {
+      final access = ControlledPhoneAccess(mobile: true)
+        ..scanGate = Completer<void>()
+        ..stopScanError = true;
+      await _open(
+        tester,
+        mobile: true,
+        access: access,
+        size: const Size(320, 568),
+        brightness: brightness,
+        scale: 1.6,
+      );
+      await _tap(tester, '添加电脑');
+      await _tap(tester, '扫码添加电脑');
+      await _tap(tester, '输入地址');
+      final attempt = access.lastAttempt!;
+      final failure = find.descendant(
+        of: find.byType(AideaSheet),
+        matching: find.text('无法停止扫码，请重试'),
+      );
+      final retry = find.descendant(
+        of: find.byType(AideaSheet),
+        matching: find.text('重试'),
+      );
+
+      expect(failure.hitTestable(), findsOneWidget);
+      expect(retry.hitTestable(), findsOneWidget);
+      expect(find.text('Fixture camera stop failed'), findsNothing);
+      expect(attempt.scanStops, 1);
+
+      access.stopScanGate = Completer<void>();
+      await _tap(tester, '重试');
+      expect(find.text('正在停止扫码…'), findsOneWidget);
+      expect(retry, findsNothing);
+      expect(attempt.scanStops, 2);
+      access.stopScanError = false;
+      access.stopScanGate!.complete();
+      await tester.pumpAndSettle();
+      expect(failure, findsNothing);
+      expect(find.text('设备地址'), findsOneWidget);
+      access.scanGate!.complete();
+      await tester.pumpAndSettle();
+      expect(find.text('设备地址'), findsOneWidget);
+      expect(find.text('等待电脑确认…'), findsNothing);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+
+  testWidgets('closing the sheet during a scan stop retry cancels once', (
+    tester,
+  ) async {
+    final access = ControlledPhoneAccess(mobile: true)
+      ..scanGate = Completer<void>()
+      ..stopScanError = true;
+    await _open(tester, mobile: true, access: access);
+    await _tap(tester, '添加电脑');
+    await _tap(tester, '扫码添加电脑');
+    await _tap(tester, '输入地址');
+
+    access.stopScanGate = Completer<void>();
+    await _tap(tester, '重试');
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byType(AideaSheet), findsNothing);
+    final attempt = access.lastAttempt!;
+    expect(attempt.cancellations, 1);
+    access.stopScanGate!.complete();
+    access.scanGate!.complete();
+    await tester.pumpAndSettle();
+    expect(attempt.cancellations, 1);
+    expect(find.text('无法停止扫码，请重试'), findsNothing);
+    expect(find.text('Fixture camera stop failed'), findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
 
   testWidgets(
     'six-digit numeric input shows only the current validation error',
