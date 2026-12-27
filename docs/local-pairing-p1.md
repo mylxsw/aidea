@@ -5,7 +5,7 @@
 | 页面动作 | 服务调用和状态 |
 | --- | --- |
 | 桌面开启访问、展示配对码 | `pairingHost.setEnabled(true)` 后 `offer(address)` 返回五分钟的 `PairingOffer`。窗体按 `expiresAt` 展示到期。二维码为 `offer.qr`，包含候选地址、设备证书指纹、一次性邀约 ID、六位码和到期时间。关开关用 `setEnabled(false)`，清掉未完成邀约，历史配对保留，所有远程查询暂停。 |
-| 扫码或手输 | 扫码用 `PairingOffer.fromQr`。手输地址须由可信宿主先确认设备身份。用 `pairingClient.beginAccept(address, code: ..., offerId: ...)`。在等待 `result` 之前保留返回的 `PairingAttempt.id` 及 `cancel`；关闭、返回或 Esc 时立即取消该次尝试。 |
+| 扫码或手输 | 扫码用 `PairingOffer.fromQr`，把邀约 ID 传给 `pairingClient.beginAccept(address, code: ..., offerId: ...)`。手输先验证设备身份，再由客户端向桌面查询当次邀约 ID。同次重试复用尝试 ID，换邀约则创建新请求。手机记录两个 ID，配对码仅用于当次提交。等待 `result` 时保留 `PairingAttempt` 句柄供关闭、返回或 Esc 取消。手输请求 ID 从 `await attempt.result` 返回的 `pairingId` 读取。 |
 | 确认范围 | 桌面以 `incomingAttempt` 读取等待中的尝试和设备，显式选择允许的项目 ID 后 `confirm(attemptId, ids)`。手机 `refresh(address)` 从 `awaitingComputer` 读到 `ready`，再用 `confirm(address)` 完成并得到 `paired`。只在 `paired` 时读取 `listProjects(address)`，返回项目 ID 和显示名称。关闭已完成的项目选择器只关闭界面。 |
 | 退出未完成尝试 | 桌面调用 `cancel(offer.id)`。手机调用 `PairingAttempt.cancel()`，已恢复的未完成尝试调用 `pairingClient.cancel(deviceId)`。尝试句柄按创建时的身份和尝试 ID 落盘取消，即使界面已换号也有效。原身份恢复后，`refresh(address)` 先同步取消，迟到的确认回包无法恢复本地配对。电脑须等手机最终确认才落盘。最终确认回包丢失时，重试读取同一尝试，不生成第二条授权。 |
 | 撤销与重新连接 | 二次确认后桌面调用 `revoke(pairingId)`，手机调用 `revoke(deviceId)`。取消确认框时不调用服务。离线撤销本端立即禁用访问，保留 `revocationPending` 来说明等待同步。重连调用 `refresh(address)`，待撤销记录先同步，再允许新配对。已配对后重连必须使用同一设备证书身份，端口可变化。 |
