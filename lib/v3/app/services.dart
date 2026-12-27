@@ -24,6 +24,7 @@ import '../models/router.dart';
 import '../scheduling/local_schedule_service.dart';
 import '../security/secret_store.dart';
 import '../settings/store.dart';
+import '../pairing/pairing.dart';
 
 class _DurableReplyHistoryWriter implements ReplyHistoryWriter {
   const _DurableReplyHistoryWriter();
@@ -82,6 +83,8 @@ class V3AppServices {
     this._http,
     this.settings,
     this.account,
+    this.pairingHost,
+    this.pairingClient,
     this.models,
     this.capabilities,
     this.agent,
@@ -94,6 +97,8 @@ class V3AppServices {
   final http.Client _http;
   final V3SettingsStore settings;
   final AccountController account;
+  final LocalPairingHost? pairingHost;
+  final LocalPairingClient? pairingClient;
   final ModelRouter models;
   final CapabilityService capabilities;
   final AgentService agent;
@@ -199,6 +204,8 @@ class V3AppServices {
     Directory? directory,
     Directory? mobileBase,
     Directory? home,
+    PairingHostOptions Function(AccountController, AgentService)? pairingHost,
+    PairingClientOptions Function(AccountController)? pairingClient,
     http.Client? client,
     SecretStore? secrets,
     LocalScheduleHost Function(AgentService, AccountController)?
@@ -259,6 +266,19 @@ class V3AppServices {
       mobile: mobile,
     );
     final agent = AgentService(root, models, capabilities);
+    final pairings = Directory(p.join(root.path, 'pairing'));
+    final host = mobile || pairingHost == null
+        ? null
+        : LocalPairingHost(
+            File(p.join(pairings.path, 'phones.json')),
+            pairingHost(account, agent),
+          );
+    final phone = !mobile || pairingClient == null
+        ? null
+        : LocalPairingClient(
+            File(p.join(pairings.path, 'computers.json')),
+            pairingClient(account),
+          );
     if (mobile) {
       final workspace = agent.validateWorkspace(home!);
       if (settings.workspace != workspace) {
@@ -278,6 +298,8 @@ class V3AppServices {
       transport,
       settings,
       account,
+      host,
+      phone,
       models,
       capabilities,
       agent,
@@ -430,7 +452,12 @@ class V3AppServices {
     failedDirectories.dispose();
     try {
       try {
-        if (localSchedules case final schedules?) await schedules.close();
+        try {
+          if (localSchedules case final schedules?) await schedules.close();
+        } finally {
+          if (pairingHost case final host?) await host.close();
+          if (pairingClient case final phone?) await phone.close();
+        }
       } finally {
         await Future.wait([
           agent.close(),
