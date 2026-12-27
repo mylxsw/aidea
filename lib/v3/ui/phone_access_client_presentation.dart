@@ -11,7 +11,7 @@ class _MobilePhoneAccessPresentation implements PhoneAccessPresentation {
     ledger.addListener(_updateOverview);
     service.display.addListener(_updatePairing);
     _updateOverview();
-    _syncRestoredRevocations();
+    _syncPendingRevocations();
   }
 
   final LocalPhoneAccessClient service;
@@ -24,6 +24,7 @@ class _MobilePhoneAccessPresentation implements PhoneAccessPresentation {
       _profile != null && configuration.identity() == _profile;
   final _overview = ValueNotifier(const PhoneAccessOverview(scope: 0));
   _MobilePairingPresentation? _active;
+  Timer? _revocationRetry;
 
   @override
   ValueListenable<PhoneAccessOverview> get overview => _overview;
@@ -59,10 +60,24 @@ class _MobilePhoneAccessPresentation implements PhoneAccessPresentation {
         (device) => device.phase == PairingPhase.revocationPending,
       ),
     );
-    if (authorityChanged) _syncRestoredRevocations();
+    if (authorityChanged) _syncPendingRevocations();
+    _scheduleRevocationRetry();
   }
 
-  void _syncRestoredRevocations() {
+  void _scheduleRevocationRetry() {
+    if (!_overview.value.revocationPending) {
+      _revocationRetry?.cancel();
+      _revocationRetry = null;
+      return;
+    }
+    _revocationRetry ??= Timer(const Duration(seconds: 3), () {
+      _revocationRetry = null;
+      _syncPendingRevocations();
+      _scheduleRevocationRetry();
+    });
+  }
+
+  void _syncPendingRevocations() {
     final pending = ledger.listDevices().where(
       (device) =>
           device.phase == PairingPhase.revocationPending &&
@@ -81,10 +96,22 @@ class _MobilePhoneAccessPresentation implements PhoneAccessPresentation {
   final _revocations = <(Object, String, String), Future<void>>{};
 
   Future<void> _syncRevocation(PairingAddress address, String attempt) {
-    final key = (_scope, address.deviceId, attempt);
+    return _trackRevocation(
+      address.deviceId,
+      attempt,
+      () => _retryRevocation(address, attempt),
+    );
+  }
+
+  Future<void> _trackRevocation(
+    String deviceId,
+    String attempt,
+    Future<void> Function() revoke,
+  ) {
+    final key = (_scope, deviceId, attempt);
     return _revocations.putIfAbsent(
       key,
-      () => _retryRevocation(address, attempt).whenComplete(() {
+      () => revoke().whenComplete(() {
         _revocations.remove(key);
       }),
     );
@@ -141,7 +168,18 @@ class _MobilePhoneAccessPresentation implements PhoneAccessPresentation {
   }
 
   @override
-  Future<void> revoke(String deviceId) => ledger.revoke(deviceId);
+  Future<void> revoke(String deviceId) {
+    final device = ledger
+        .listDevices()
+        .where((device) => device.address.deviceId == deviceId)
+        .firstOrNull;
+    if (device == null) return ledger.revoke(deviceId);
+    return _trackRevocation(
+      deviceId,
+      device.pairingId,
+      () => ledger.revoke(deviceId),
+    );
+  }
 
   @override
   Future<void> setSharing(bool enabled) =>
@@ -157,14 +195,15 @@ class _MobilePhoneAccessPresentation implements PhoneAccessPresentation {
       throw UnsupportedError('Project access is approved by the desktop');
 
   void dispose() {
+    authorityChanges.removeListener(_updateOverview);
+    ledger.removeListener(_updateOverview);
+    _revocationRetry?.cancel();
     if (_active case final attempt?
         when attempt.display.value.phase != PhonePairPhase.paired) {
       unawaited(attempt.cancel().catchError((Object _) {}));
     }
     _active = null;
     service.display.removeListener(_updatePairing);
-    authorityChanges.removeListener(_updateOverview);
-    ledger.removeListener(_updateOverview);
     _overview.dispose();
   }
 }
@@ -181,6 +220,7 @@ class _MobilePairingPresentation implements PhonePairingPresentation {
   ));
   PairingAddress? _address;
   Timer? _poll;
+  Future<void>? _statusCheck;
   bool _confirming = false;
 
   @override
@@ -243,19 +283,25 @@ class _MobilePairingPresentation implements PhonePairingPresentation {
     }
     _poll = Timer(const Duration(seconds: 1), () async {
       if (!_current) return;
-      try {
-        await _service.resume(address);
-      } catch (_) {
-        if (_current && _waitingOnInvitation) {
-          _display.value = (
-            phase: _display.value.phase,
-            problem: PhonePairProblem.unreachable,
-            deviceId: address.deviceId,
-          );
-        }
-      }
+      final check = _statusCheck = _refreshStatus(address);
+      await check;
+      _statusCheck = null;
       _schedulePoll();
     });
+  }
+
+  Future<void> _refreshStatus(PairingAddress address) async {
+    try {
+      await _service.resume(address);
+    } catch (_) {
+      if (_current && !_confirming && _waitingOnInvitation) {
+        _display.value = (
+          phase: _display.value.phase,
+          problem: PhonePairProblem.unreachable,
+          deviceId: address.deviceId,
+        );
+      }
+    }
   }
 
   void update(PhoneAccessClientDisplay source) {
@@ -284,6 +330,14 @@ class _MobilePairingPresentation implements PhonePairingPresentation {
     if (source.busy &&
         phase == current.phase &&
         source.deviceId == current.deviceId) {
+      return;
+    }
+    // A recoverable status result must not end a queued confirmation.
+    // Terminal results still take precedence and are shown immediately.
+    if (_confirming &&
+        _statusCheck != null &&
+        phase == PhonePairPhase.readyToConfirm &&
+        phase == current.phase) {
       return;
     }
     // If an unexpected confirmation error restores the service's previous
@@ -316,10 +370,19 @@ class _MobilePairingPresentation implements PhonePairingPresentation {
 
   @override
   Future<void> confirm() async {
-    if (!_current) return;
+    if (!_current || _confirming) return;
+    final selected = _service.display.value;
     stopPolling();
     _confirming = true;
     try {
+      await _statusCheck;
+      final latest = _service.display.value;
+      if (!_current ||
+          latest.deviceId != selected.deviceId ||
+          latest.attemptId != selected.attemptId ||
+          latest.phase != PairingPhase.ready) {
+        return;
+      }
       await _service.confirm();
     } finally {
       _confirming = false;
