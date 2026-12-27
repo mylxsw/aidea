@@ -4,7 +4,7 @@ import 'package:askaide/v3/pairing/pairing.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  const _desktop = (subject: 'desktop', generation: '1', account: 'alice');
+  const desktop = (subject: 'desktop', generation: '1', account: 'alice');
   testWidgets('the host publishes expiry without another request', (
     tester,
   ) async {
@@ -14,7 +14,7 @@ void main() {
       File('${directory.path}/phones.json'),
       PairingHostOptions(
         deviceId: device,
-        identity: () => _desktop,
+        identity: () => desktop,
         peerIdentity: (_) => null,
         directory: (_) => null,
         now: tester.binding.clock.now,
