@@ -271,11 +271,13 @@ class _PhoneAccessPreferencesState extends State<_PhoneAccessPreferences> {
     await _perform(() async {
       final scope = access.overview.value.scope;
       final pairing = access.startPairing();
+      var invalidated = false;
       Future<void>? cancellation;
       Future<void> cancel() => cancellation ??= pairing.cancel();
       void scopeChanged() {
-        if (access.overview.value.scope != scope &&
-            pairing.display.value.phase != PhonePairPhase.paired) {
+        if (invalidated || access.overview.value.scope == scope) return;
+        invalidated = true;
+        if (pairing.display.value.phase != PhonePairPhase.paired) {
           unawaited(cancel().catchError((Object _) {}));
         }
       }
@@ -289,7 +291,7 @@ class _PhoneAccessPreferencesState extends State<_PhoneAccessPreferences> {
             title: '添加电脑',
             child: _PairComputer(
               access: access,
-              scope: scope,
+              isInvalidated: () => invalidated,
               pairing: pairing,
             ),
           ),
@@ -301,7 +303,10 @@ class _PhoneAccessPreferencesState extends State<_PhoneAccessPreferences> {
           await cancel();
         }
       }
-      if (mounted && peer != null && _available(access, scope, peer)) {
+      if (mounted &&
+          !invalidated &&
+          peer != null &&
+          _available(access, scope, peer)) {
         await _showProjects(access, peer, scope);
       }
     });
@@ -696,12 +701,12 @@ class _InviteRow extends StatelessWidget {
 class _PairComputer extends StatefulWidget {
   const _PairComputer({
     required this.access,
-    required this.scope,
+    required this.isInvalidated,
     required this.pairing,
   });
 
   final PhoneAccessPresentation access;
-  final Object scope;
+  final bool Function() isInvalidated;
   final PhonePairingPresentation pairing;
 
   @override
@@ -723,7 +728,7 @@ class _PairComputerState extends State<_PairComputer> {
   }
 
   Future<void> _perform(Future<void> Function() operation) async {
-    if (_busy) return;
+    if (_busy || widget.isInvalidated()) return;
     setState(() => _busy = true);
     try {
       await guard(context, operation);
@@ -733,7 +738,7 @@ class _PairComputerState extends State<_PairComputer> {
   }
 
   Future<void> _scan() async {
-    if (_scanPending) return;
+    if (_scanPending || widget.isInvalidated()) return;
     setState(() => _scanPending = true);
     try {
       await guard(context, widget.pairing.scan);
@@ -748,7 +753,7 @@ class _PairComputerState extends State<_PairComputer> {
   });
 
   void _submit() {
-    if (_busy) return;
+    if (_busy || widget.isInvalidated()) return;
     final address = _address.text.trim();
     final code = _code.text.trim();
     final problem = switch ((
@@ -775,6 +780,7 @@ class _PairComputerState extends State<_PairComputer> {
   }
 
   void _formFor([PhoneAccessPeer? peer]) {
+    if (widget.isInvalidated()) return;
     setState(() {
       _nearby = peer;
       _form = true;
@@ -809,7 +815,7 @@ class _PairComputerState extends State<_PairComputer> {
   Widget build(BuildContext context) => ValueListenableBuilder(
     valueListenable: widget.access.overview,
     builder: (context, overview, _) {
-      if (overview.scope != widget.scope) {
+      if (widget.isInvalidated()) {
         return const _AccessStatus('账户或设备访问已变更，请关闭后重试');
       }
       return ValueListenableBuilder(
@@ -853,7 +859,11 @@ class _PairComputerState extends State<_PairComputer> {
                         overview.devices.any(
                           (peer) => peer.id == value.deviceId && peer.online,
                         )
-                        ? () => Navigator.pop(context, value.deviceId)
+                        ? () {
+                            if (!widget.isInvalidated()) {
+                              Navigator.pop(context, value.deviceId);
+                            }
+                          }
                         : null,
                   ),
                 ],

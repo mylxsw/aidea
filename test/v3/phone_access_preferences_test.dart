@@ -429,6 +429,47 @@ void main() {
   });
 
   testWidgets(
+    'account change invalidates pairing until the sheet is reopened',
+    (tester) async {
+      final access = ControlledPhoneAccess(mobile: true);
+      await _open(tester, mobile: true, access: access);
+      await _tap(tester, '添加电脑');
+      await _tap(tester, qaComputer.name);
+      final code = find.descendant(
+        of: find.byType(AideaSheet),
+        matching: find.byType(EditableText),
+      );
+      await tester.enterText(code, '123456');
+      final previous = access.lastAttempt!;
+
+      // Report both identity changes before the route has a chance to rebuild.
+      access.scope = 2;
+      access.publish(devices: []);
+      access.scope = 1;
+      access.publish();
+      await tester.pumpAndSettle();
+
+      expect(find.text('账户或设备访问已变更，请关闭后重试'), findsOneWidget);
+      expect(find.text('配对').hitTestable(), findsNothing);
+      expect(previous.cancellations, 1);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(previous.cancellations, 1);
+
+      await _tap(tester, '添加电脑');
+      expect(access.lastAttempt, isNot(same(previous)));
+      await _tap(tester, qaComputer.name);
+      await tester.enterText(code, '123456');
+      await _tap(tester, '配对');
+      expect(find.text('等待电脑确认…'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(access.lastAttempt!.cancellations, 1);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
     'RM-08 offline removal and invalidation ignore late project data',
     (tester) async {
       final access = ControlledPhoneAccess(mobile: true);
