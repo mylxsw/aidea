@@ -44,7 +44,7 @@ final class LocalPairingClient extends ChangeNotifier {
   final AtomicJson _store;
   final PairingClientOptions _options;
   final _starting = <String, _ClientAttempt>{};
-  final _removing = <String>{};
+  final _removing = <(String, String), Object>{};
   bool _closed = false;
   Future<void>? _closing;
 
@@ -168,7 +168,9 @@ final class LocalPairingClient extends ChangeNotifier {
         });
         return await _savePhase(address, owner, attempt, _phase(response));
       } on PairingException catch (error) {
-        if (!state.cancelled && error.reason != PairingError.unavailable) {
+        if (!state.cancelled &&
+            _options.identity() == owner &&
+            error.reason != PairingError.unavailable) {
           await _forget(key, attempt, ifPhase: PairingPhase.awaitingComputer);
         }
         rethrow;
@@ -176,9 +178,10 @@ final class LocalPairingClient extends ChangeNotifier {
     } finally {
       try {
         await state.cancellation;
-        if (state.cancelled && !_closed && _options.identity() == owner) {
+        if (state.cancelled && !_closed) {
           final current = _store.readLatest()[key] as Json?;
-          if (current?['phase'] == PairingPhase.revocationPending.name) {
+          if (current?['attempt'] == attempt &&
+              current?['phase'] == PairingPhase.revocationPending.name) {
             if (sent) {
               await _syncRemoval(_view(current!), owner);
             } else {
@@ -198,10 +201,17 @@ final class LocalPairingClient extends ChangeNotifier {
 
   Future<PairedComputer> refresh(PairingAddress address) async {
     final owner = _owner();
+    final key = _key(address.deviceId, owner);
     final ticket = _view(_entry(address.deviceId, owner));
     if (ticket.phase == PairingPhase.revocationPending) {
-      await _syncRemoval(ticket, owner, override: address);
+      // Let an in-flight accept settle before synchronizing its cancellation.
+      if (!_starting.containsKey(key)) {
+        await _syncRemoval(ticket, owner, override: address);
+      }
       _reject(PairingError.revoked);
+    }
+    if (_removing.containsKey((key, ticket.pairingId))) {
+      _reject(PairingError.cancelled);
     }
     try {
       final phase = _phase(
@@ -218,8 +228,10 @@ final class LocalPairingClient extends ChangeNotifier {
 
   Future<PairedComputer> confirm(PairingAddress address) async {
     final owner = _owner();
+    final key = _key(address.deviceId, owner);
     final ticket = _view(_entry(address.deviceId, owner));
-    if (ticket.phase == PairingPhase.revocationPending) {
+    if (ticket.phase == PairingPhase.revocationPending ||
+        _removing.containsKey((key, ticket.pairingId))) {
       _reject(PairingError.cancelled);
     }
     if (ticket.phase == PairingPhase.awaitingComputer) {
@@ -247,34 +259,48 @@ final class LocalPairingClient extends ChangeNotifier {
       return _cancelStart(key, state);
     }
     final ticket = _view(_entry(deviceId, owner));
-    await _markRemoval(key, ticket.pairingId);
-    await _syncRemoval(ticket, owner);
+    final removal = await _markRemoval(key, ticket.pairingId);
+    if (removal != null) await _syncRemoval(removal, owner);
   }
 
   Future<void> _cancelStart(String key, _ClientAttempt state) async {
-    if (_closed || _options.identity() != state.owner) return;
-    if (identical(_starting[key], state)) {
-      await (state.cancellation ??= _markRemoval(key, state.id));
-    } else if (_store.readLatest()[key] case final Json row
-        when row['attempt'] == state.id &&
-            row['phase'] != PairingPhase.paired.name) {
-      await revoke(state.address.deviceId);
+    if (_closed) return;
+    // The handle belongs to the original identity even if the UI has already
+    // switched accounts. Persist that intent before attempting remote cleanup.
+    final active = _starting[key];
+    if (active != null && active.id == state.id) {
+      await (active.cancellation ??= _markRemoval(key, active.id));
+      return;
     }
+    final removal = await _markRemoval(key, state.id, unfinishedOnly: true);
+    if (removal != null) await _syncRemoval(removal, state.owner);
   }
 
-  Future<void> _markRemoval(String key, String attempt) async {
-    _removing.add(key);
+  Future<PairedComputer?> _markRemoval(
+    String key,
+    String attempt, {
+    bool unfinishedOnly = false,
+  }) async {
+    final target = (key, attempt);
+    final marker = _removing[target] = Object();
     try {
+      PairedComputer? removal;
       await _store.update((data) {
         final row = data[key] as Json?;
-        if (row?['attempt'] == attempt) {
-          data[key] = Json.of(row!)
-            ..['phase'] = PairingPhase.revocationPending.name;
+        if (row == null ||
+            row['attempt'] != attempt ||
+            (unfinishedOnly && row['phase'] == PairingPhase.paired.name)) {
+          return;
         }
+        final pending = Json.of(row)
+          ..['phase'] = PairingPhase.revocationPending.name;
+        data[key] = pending;
+        removal = _view(pending);
       });
-      if (!_closed) notifyListeners();
+      if (removal != null && !_closed) notifyListeners();
+      return removal;
     } finally {
-      _removing.remove(key);
+      if (identical(_removing[target], marker)) _removing.remove(target);
     }
   }
 
@@ -283,6 +309,7 @@ final class LocalPairingClient extends ChangeNotifier {
     PairingProfile owner, {
     PairingAddress? override,
   }) async {
+    if (_closed || _options.identity() != owner) return;
     try {
       await _request(
         override ?? ticket.address,
@@ -305,7 +332,8 @@ final class LocalPairingClient extends ChangeNotifier {
     final owner = _owner();
     final key = _key(address.deviceId, owner);
     final ticket = _view(_entry(address.deviceId, owner));
-    if (_removing.contains(key) || ticket.phase != PairingPhase.paired) {
+    final target = (key, ticket.pairingId);
+    if (_removing.containsKey(target) || ticket.phase != PairingPhase.paired) {
       _reject(PairingError.unauthorized);
     }
     final Json response;
@@ -316,7 +344,7 @@ final class LocalPairingClient extends ChangeNotifier {
       rethrow;
     }
     final current = _view(_entry(address.deviceId, owner));
-    if (_removing.contains(key) ||
+    if (_removing.containsKey(target) ||
         current.pairingId != ticket.pairingId ||
         current.phase != PairingPhase.paired) {
       _reject(PairingError.revoked);
@@ -377,7 +405,9 @@ final class LocalPairingClient extends ChangeNotifier {
   ) async {
     final key = _key(address.deviceId, owner);
     bool current() {
-      if (_closed || _options.identity() != owner || _removing.contains(key)) {
+      if (_closed ||
+          _options.identity() != owner ||
+          _removing.containsKey((key, id))) {
         return false;
       }
       final row = _store.readLatest()[key] as Json?;

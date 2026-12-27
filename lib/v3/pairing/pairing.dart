@@ -502,12 +502,21 @@ final class LocalPairingHost extends ChangeNotifier {
     final owner = _readyOwner();
     final peer = _peer(device, owner);
     final invite = _invite;
-    if (invite?.attempt == id && invite?.device == device) {
+    if (invite != null && invite.attempt == id) {
+      if (invite.device != device ||
+          invite.owner != owner ||
+          invite.identity != peer) {
+        _reject(PairingError.unauthorized);
+      }
       _invite = null;
       notifyListeners();
     }
     final row = _store.readLatest()[id];
-    if (row is Json && _belongs(row, device, owner, peer)) {
+    if (row is Json) {
+      // A different identity must not acknowledge a grant it cannot remove.
+      if (!_belongs(row, device, owner, peer)) {
+        _reject(PairingError.unauthorized);
+      }
       await _delete(id);
     }
   }

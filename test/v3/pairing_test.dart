@@ -256,6 +256,179 @@ void main() {
     await fixture.start();
   });
 
+  for (final restart in [false, true]) {
+    test(
+      restart
+          ? 'account-switch cancellation survives reopening and retries until the original peer returns'
+          : 'account-switch cancellation rejects a finish delivered after the original owner returns',
+      () async {
+        final f = fixture;
+        f.host.setEnabled(true);
+        final offer = f.host.offer(f.address);
+        final attempt = f.phone.beginAccept(f.address, code: offer.code);
+        await attempt.result;
+        f.host.confirm(attempt.id, ['public-project']);
+        await f.phone.refresh(f.address);
+
+        final arrived = Completer<void>();
+        final release = Completer<void>();
+        final replies = <String>[];
+        f.afterResponse = (method) async {
+          replies.add(method);
+          if (method == 'finish') {
+            arrived.complete();
+            await release.future;
+          }
+        };
+        addTearDown(() {
+          if (!release.isCompleted) release.complete();
+        });
+        final result = expectLater(
+          f.phone.confirm(f.address),
+          _fails(restart ? PairingError.unauthorized : PairingError.cancelled),
+        );
+        await arrived.future;
+        expect(f.host.listDevices().single.pairingId, attempt.id);
+        final requests = f.requests;
+        f.phoneIdentity = _otherPhone;
+        f.peers[f.certificates.id('phone')] = _otherPhone;
+        await attempt.cancel();
+        await attempt.cancel();
+        expect(f.requests, requests);
+        expect(f.phone.listDevices(), isEmpty);
+
+        if (restart) {
+          release.complete();
+          await result;
+          await f.mobile.dispose();
+          f.mobile = await f.bootPhone();
+          expect(f.phone.listDevices(), isEmpty);
+          await f.server.close();
+          await f.desktop.dispose();
+          await f.bootHost();
+          f.host.setEnabled(true);
+        }
+
+        f.phoneIdentity = _phone;
+        expect(f.phone.listDevices().single.pairingId, attempt.id);
+        expect(
+          f.phone.listDevices().single.phase,
+          PairingPhase.revocationPending,
+        );
+        if (!restart) {
+          release.complete();
+          await result;
+        }
+        await expectLater(
+          f.phone.confirm(f.address),
+          _fails(PairingError.cancelled),
+        );
+        await expectLater(
+          f.phone.listProjects(f.address),
+          _fails(PairingError.unauthorized),
+        );
+
+        if (restart) {
+          f.offline = true;
+          await expectLater(
+            f.phone.refresh(f.address),
+            _fails(PairingError.revoked),
+          );
+          f.offline = false;
+          // The server still sees a different generation of the same account.
+          // It cannot acknowledge removal of the original grant.
+          f.peers[f.certificates.id('phone')] = (
+            subject: 'phone',
+            generation: '2',
+            account: 'alice',
+          );
+          await expectLater(
+            f.phone.refresh(f.address),
+            _fails(PairingError.revoked),
+          );
+          expect(
+            f.phone.listDevices().single.phase,
+            PairingPhase.revocationPending,
+          );
+          expect(f.host.listDevices().single.pairingId, attempt.id);
+        }
+
+        f.peers[f.certificates.id('phone')] = _phone;
+        await expectLater(
+          f.phone.refresh(f.address),
+          _fails(PairingError.revoked),
+        );
+        expect(replies, ['finish', 'cancel']);
+        expect(f.host.listDevices(), isEmpty);
+        expect(f.phone.listDevices(), isEmpty);
+        await expectLater(
+          f.phone.listProjects(f.address),
+          _fails(PairingError.revoked),
+        );
+
+        f.afterResponse = null;
+        final fresh = await f.pair(f.phone);
+        await attempt.cancel();
+        expect(f.host.listDevices().single.pairingId, fresh.pairingId);
+        expect(f.phone.listDevices().single, fresh);
+      },
+    );
+  }
+
+  test(
+    'the original handle cancels an in-flight retry after switching identities',
+    () async {
+      final f = fixture;
+      f.host.setEnabled(true);
+      final offer = f.host.offer(f.address);
+      f.offline = true;
+      final original = f.phone.beginAccept(f.address, code: offer.code);
+      await expectLater(original.result, _fails(PairingError.unavailable));
+      f.offline = false;
+      final arrived = Completer<void>();
+      final release = Completer<void>();
+      f.afterResponse = (method) async {
+        if (method == 'accept') {
+          arrived.complete();
+          await release.future;
+        }
+      };
+      addTearDown(() {
+        if (!release.isCompleted) release.complete();
+      });
+      final attempt = f.phone.beginAccept(f.address, code: offer.code);
+      expect(attempt.id, original.id);
+      final result = expectLater(
+        attempt.result,
+        _fails(PairingError.cancelled),
+      );
+      await arrived.future;
+      final requests = f.requests;
+      f.phoneIdentity = _otherPhone;
+      f.peers[f.certificates.id('phone')] = _otherPhone;
+      await original.cancel();
+      expect(f.requests, requests);
+      expect(f.phone.listDevices(), isEmpty);
+      f.phoneIdentity = _phone;
+      f.peers[f.certificates.id('phone')] = _phone;
+      expect(
+        f.phone.listDevices().single.phase,
+        PairingPhase.revocationPending,
+      );
+      await expectLater(
+        f.phone.refresh(f.address),
+        _fails(PairingError.revoked),
+      );
+      expect(f.requests, requests);
+      expect(f.host.pendingAttempt, attempt.id);
+      release.complete();
+      await result;
+      expect(f.host.pendingAttempt, isNull);
+      expect(f.host.listDevices(), isEmpty);
+      expect(f.phone.listDevices(), isEmpty);
+    },
+  );
+
   test(
     'QR and explicit desktop approval reach only selected projects, including after reopening both apps',
     () async {
@@ -269,11 +442,12 @@ void main() {
       final scanned = PairingOffer.fromQr(offer.qr);
       expect(scanned.address, f.address);
       expect(scanned.expiresAt, f.now.add(const Duration(minutes: 5)));
-      final pending = await f.phone.accept(
+      final attempt = f.phone.beginAccept(
         scanned.address,
         code: scanned.code,
         offerId: scanned.id,
       );
+      final pending = await attempt.result;
       expect(pending.phase, PairingPhase.awaitingComputer);
       expect(f.host.pendingAttempt, pending.pairingId);
       expect(f.host.listDevices(), isEmpty);
@@ -298,6 +472,7 @@ void main() {
       expect(await f.phone.listProjects(f.address), [
         (id: 'public-project', name: 'public-project'),
       ]);
+      await attempt.cancel();
       expect((await f.phone.confirm(f.address)).pairingId, paired.pairingId);
       await f.server.close();
       await f.desktop.dispose();
