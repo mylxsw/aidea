@@ -29,6 +29,7 @@ part 'artifacts.dart';
 part 'preferences.dart';
 part 'account.dart';
 part 'editors.dart';
+part 'phone_access_preferences.dart';
 
 const gap = AideaSpacing.s3;
 const inset = EdgeInsets.all(AideaSpacing.s4);

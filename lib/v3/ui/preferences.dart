@@ -277,7 +277,15 @@ class _PreferencesState extends State<_Preferences> {
   V3AppServices get app => widget.app;
   V3SettingsStore get s => app.settings;
   String? get workspace => widget.workspace ?? s.workspace;
-  static const tabs = <int, (String, IconData)>{
+  static const phoneAccessTab = 10;
+  Map<int, (String, IconData)> get tabs => {
+    ..._tabs,
+    phoneAccessTab: app.capabilities.mobile
+        ? ('电脑', LucideIcons.monitor)
+        : ('手机访问', LucideIcons.smartphone),
+    9: ('关于', LucideIcons.info),
+  };
+  static const _tabs = <int, (String, IconData)>{
     5: ('账户与安全', LucideIcons.userRound),
     6: ('智慧果与邀请', LucideIcons.gift),
     1: ('模型与服务商', LucideIcons.network),
@@ -287,7 +295,6 @@ class _PreferencesState extends State<_Preferences> {
     0: ('通用', LucideIcons.slidersHorizontal),
     7: ('AIdea API Key', LucideIcons.keyRound),
     8: ('系统与诊断', LucideIcons.activity),
-    9: ('关于', LucideIcons.info),
   };
   List<SkillInfo>? skills;
   ProbeResult? resultFor(McpServer server) =>
@@ -519,7 +526,8 @@ class _PreferencesState extends State<_Preferences> {
                                       iconColor: switch (t.key) {
                                         0 || 5 => context.colors.labelSecondary,
                                         3 || 9 => context.colors.purple,
-                                        1 => context.colors.blue,
+                                        1 ||
+                                        phoneAccessTab => context.colors.blue,
                                         4 || 8 => context.colors.positive,
                                         7 => const Color(0xffc9962b),
                                         _ => context.colors.accentFill,
@@ -737,7 +745,7 @@ class _PreferencesState extends State<_Preferences> {
               tabs[index]!.$2,
               color: switch (index) {
                 0 || 5 => context.colors.labelSecondary,
-                1 => const Color(0xff4c7bb5),
+                1 || phoneAccessTab => const Color(0xff4c7bb5),
                 3 || 9 => const Color(0xff8a64b0),
                 4 || 8 => const Color(0xff3e8e6e),
                 7 => const Color(0xffc9962b),
@@ -880,7 +888,7 @@ class _PreferencesState extends State<_Preferences> {
             row(0, label: '对话与默认设置'),
           ]),
           group('开发者', [row(7)]),
-          group('系统', [row(8)]),
+          group('系统', [row(8), row(phoneAccessTab)]),
           const SizedBox(height: 12),
           AideaGroupedSurface(
             children: [row(9, label: '关于 AIdea', value: account.api.version)],
@@ -918,6 +926,12 @@ class _PreferencesState extends State<_Preferences> {
     2 => tools(),
     3 => skillPage(),
     4 => mcp(),
+    phoneAccessTab => [
+      _PhoneAccessPreferences(
+        client: app.capabilities.mobile,
+        access: PhoneAccessScope.maybeOf(context),
+      ),
+    ],
     _ => [
       _AccountSettings(
         app,
