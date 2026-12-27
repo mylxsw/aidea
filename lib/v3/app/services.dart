@@ -26,6 +26,7 @@ import '../security/secret_store.dart';
 import '../settings/store.dart';
 import '../pairing/pairing.dart';
 import '../pairing/phone_access_host.dart';
+import '../pairing/phone_access_client.dart';
 
 class _DurableReplyHistoryWriter implements ReplyHistoryWriter {
   const _DurableReplyHistoryWriter();
@@ -87,6 +88,7 @@ class V3AppServices {
     this.pairingHost,
     this.phoneAccessHost,
     this.pairingClient,
+    this.phoneAccessClient,
     this.models,
     this.capabilities,
     this.agent,
@@ -102,6 +104,7 @@ class V3AppServices {
   final LocalPairingHost? pairingHost;
   final LocalPhoneAccessHost? phoneAccessHost;
   final LocalPairingClient? pairingClient;
+  final LocalPhoneAccessClient? phoneAccessClient;
   final ModelRouter models;
   final CapabilityService capabilities;
   final AgentService agent;
@@ -286,12 +289,16 @@ class V3AppServices {
     final access = accessOptions == null
         ? null
         : LocalPhoneAccessHost(host!, accessOptions, account);
-    final phone = !mobile || pairingClient == null
+    final clientOptions = mobile ? pairingClient?.call(account) : null;
+    final phone = clientOptions == null
         ? null
         : LocalPairingClient(
             File(p.join(pairings.path, 'computers.json')),
-            pairingClient(account),
+            clientOptions,
           );
+    final phoneAccess = clientOptions == null
+        ? null
+        : LocalPhoneAccessClient(phone!, clientOptions.identity, account);
     if (mobile) {
       final workspace = agent.validateWorkspace(home!);
       if (settings.workspace != workspace) {
@@ -314,6 +321,7 @@ class V3AppServices {
       host,
       access,
       phone,
+      phoneAccess,
       models,
       capabilities,
       agent,
@@ -473,6 +481,7 @@ class V3AppServices {
             if (phoneAccessHost case final access?) await access.close();
           } finally {
             if (pairingHost case final host?) await host.close();
+            phoneAccessClient?.close();
             if (pairingClient case final phone?) await phone.close();
           }
         }

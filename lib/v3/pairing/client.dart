@@ -242,10 +242,16 @@ final class LocalPairingClient extends ChangeNotifier {
     }
   }
 
-  Future<PairedComputer> refresh(PairingAddress address) async {
+  Future<PairedComputer> refresh(
+    PairingAddress address, {
+    String? expectedAttempt,
+  }) async {
     final owner = _owner();
     final key = _key(address.deviceId, owner);
     final ticket = _view(_entry(address.deviceId, owner));
+    if (expectedAttempt != null && ticket.pairingId != expectedAttempt) {
+      _reject(PairingError.cancelled);
+    }
     if (ticket.phase == PairingPhase.revocationPending) {
       // Let an in-flight accept settle before synchronizing its cancellation.
       if (!_starting.containsKey(key)) {
@@ -269,10 +275,16 @@ final class LocalPairingClient extends ChangeNotifier {
     }
   }
 
-  Future<PairedComputer> confirm(PairingAddress address) async {
+  Future<PairedComputer> confirm(
+    PairingAddress address, {
+    String? expectedAttempt,
+  }) async {
     final owner = _owner();
     final key = _key(address.deviceId, owner);
     final ticket = _view(_entry(address.deviceId, owner));
+    if (expectedAttempt != null && ticket.pairingId != expectedAttempt) {
+      _reject(PairingError.cancelled);
+    }
     if (ticket.phase == PairingPhase.revocationPending ||
         _removing.containsKey((key, ticket.pairingId))) {
       _reject(PairingError.cancelled);
@@ -293,7 +305,20 @@ final class LocalPairingClient extends ChangeNotifier {
 
   /// Immediately removes local access. An offline removal remains visible as
   /// pending and is retried ahead of any new pairing with the same computer.
-  Future<void> cancel(String deviceId) => revoke(deviceId);
+  Future<void> cancel(String deviceId, {String? expectedAttempt}) async {
+    if (expectedAttempt == null) return revoke(deviceId);
+    final owner = _owner();
+    final key = _key(deviceId, owner);
+    if (_starting[key] case final state? when state.id == expectedAttempt) {
+      return _cancelStart(key, state);
+    }
+    final removal = await _markRemoval(
+      key,
+      expectedAttempt,
+      unfinishedOnly: true,
+    );
+    if (removal != null) await _syncRemoval(removal, owner);
+  }
 
   Future<void> revoke(String deviceId) async {
     final owner = _owner();
