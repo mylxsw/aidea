@@ -546,6 +546,63 @@ void main() {
     return attempt;
   }
 
+  for (final losesReply in [false, true]) {
+    test('pairing cancellation shares its in-flight request with refresh '
+        '(lost reply: $losesReply)', () async {
+      final f = fixture;
+      final service = f.mobile.phoneAccessClient!;
+      final attempt = await ready(service, f.host, f.address);
+      final arrived = Completer<void>(), release = Completer<void>();
+      var cancels = 0;
+      f.beforeRequest = (method) async {
+        if (method == 'cancel') cancels++;
+      };
+      f.afterResponse = (method) async {
+        if (method != 'cancel' || arrived.isCompleted) return;
+        arrived.complete();
+        await release.future;
+        if (losesReply) throw const PairingException(PairingError.unavailable);
+      };
+
+      final first = service.cancel();
+      try {
+        await arrived.future.timeout(const Duration(seconds: 5));
+        expect(
+          f.phone.listDevices().single.phase,
+          PairingPhase.revocationPending,
+        );
+        final refresh = expectLater(
+          f.phone.refresh(f.address, expectedAttempt: attempt),
+          _fails(PairingError.revoked),
+        );
+        await Future<void>.delayed(Duration.zero);
+        final beforeReply = cancels;
+        release.complete();
+        await Future.wait([first, refresh]);
+        expect(beforeReply, 1);
+        expect(cancels, 1);
+
+        if (losesReply) {
+          expect(
+            f.phone.listDevices().single.phase,
+            PairingPhase.revocationPending,
+          );
+          await expectLater(
+            f.phone.refresh(f.address, expectedAttempt: attempt),
+            _fails(PairingError.revoked),
+          );
+          expect(cancels, 2);
+        }
+        expect(f.phone.listDevices(), isEmpty);
+        expect(f.host.pendingAttempt, isNull);
+        expect(f.host.listDevices(), isEmpty);
+      } finally {
+        if (!release.isCompleted) release.complete();
+        await first;
+      }
+    });
+  }
+
   Future<LocalPhoneAccessClient> reopenMobileAccess() async {
     final f = fixture;
     await f.mobile.dispose();

@@ -46,6 +46,7 @@ final class LocalPairingClient extends ChangeNotifier {
   final PairingClientOptions _options;
   final _starting = <String, _ClientAttempt>{};
   final _removing = <(String, String), Object>{};
+  final _removalRequests = <(String, String), Future<void>>{};
   bool _closed = false;
   Future<void>? _closing;
 
@@ -384,23 +385,42 @@ final class LocalPairingClient extends ChangeNotifier {
     PairedComputer ticket,
     PairingProfile owner, {
     PairingAddress? override,
-  }) async {
-    if (_closed || _options.identity() != owner) return;
-    try {
-      await _request(
-        override ?? ticket.address,
-        owner,
-        'cancel',
-        ticket.pairingId,
-      );
-    } on PairingException {
-      // A failed remote acknowledgement cannot restore local access.
-      return;
-    }
-    await _forget(
-      _key(ticket.address.deviceId, owner),
-      ticket.pairingId,
-      ifPhase: PairingPhase.revocationPending,
+  }) {
+    if (_closed || _options.identity() != owner) return Future.value();
+    final key = _key(ticket.address.deviceId, owner);
+    final attempt = ticket.pairingId;
+    final target = (key, attempt);
+    // Register before dispatch so cancellation and refresh share a request,
+    // even across view reopen or when the same owner signs back in.
+    return _removalRequests.putIfAbsent(
+      target,
+      () =>
+          Future<void>.microtask(() async {
+            if (_closed || _options.identity() != owner) return;
+            final row = _store.readLatest()[key] as Json?;
+            if (row?['attempt'] != attempt ||
+                row?['phase'] != PairingPhase.revocationPending.name) {
+              return;
+            }
+            try {
+              await _request(
+                override ?? ticket.address,
+                owner,
+                'cancel',
+                attempt,
+              );
+            } on PairingException {
+              // Failure leaves the durable removal pending for the next refresh.
+              return;
+            }
+            await _forget(
+              key,
+              attempt,
+              ifPhase: PairingPhase.revocationPending,
+            );
+          }).whenComplete(() {
+            _removalRequests.remove(target);
+          }),
     );
   }
 
