@@ -32,3 +32,9 @@ flutter test --no-pub --reporter expanded test/v3/pairing_test.dart
 桌面通过 `V3AppServices.bootstrap(phoneAccessHost: ...)` 装配 `PhoneAccessHostOptions`，提供经授权的 TLS 上下文、账户代次、已校验设备和目录及可展示项目 ID。未配置时 `app.phoneAccessHost` 为空。设置页从应用服务读取 `LocalPhoneAccessHost`，无需从外层注入取证适配器。显式开启后才绑定回环，关闭共享或应用退出释放监听。启用只对这个应用进程有效。
 
 `invitation` 是宿主权威状态，阶段为 `available`、`awaitingComputer`、`awaitingPhone`、`cancelled`、`expired` 和 `completed`。观察服务通知后投影有效二维码、可确认项目或等待提示。终态只带时间，邀约凭据和待确认请求均为空。远端撤回、计时器到期与账户代次切换会更新状态，取消或过期后可立即重建。单独的 `pairingHost` 注入仍用于直接调用底层事务的测试，设置页使用 `phoneAccessHost` 装配。
+
+## 手机端应用服务的当前操作
+
+配置了受信任的 `PairingClientOptions` 时，移动端 `V3AppServices.bootstrap` 同时装配 `phoneAccessClient`。它订阅账户变化，并在 `display` 发布当前设备、尝试 ID、阶段、错误和进行中状态。页面可通过 `accept` 提交已验证地址，`resume` 读取该电脑的持久化尝试，`confirm` 确认观察到的尝试，或 `cancel` 关闭未完成操作。选中不同电脑或读取更新的状态会使之前的显示操作失效。已授权的另一台电脑仍按自己的尝试处理回执。断连时保留已确认的阶段，可用原尝试重试；终态不再发送确认。
+
+本轮验证从应用服务入口接入，使用隔离账户、预置证书及真实双向 TLS 回环。正常手机设置的页面绑定、发现、扫码、正式信任与真机环境仍分别接入或验收。
