@@ -307,41 +307,49 @@ final class LocalPairingClient extends ChangeNotifier {
   /// pending and is retried ahead of any new pairing with the same computer.
   Future<void> cancel(String deviceId, {String? expectedAttempt}) async {
     if (expectedAttempt == null) return revoke(deviceId);
+    await captureCancellation(deviceId, expectedAttempt)();
+  }
+
+  /// Capture the verified owner now so cancellation can still be recorded
+  /// if that owner signs out before the caller closes the pairing flow.
+  Future<void> Function() captureCancellation(String deviceId, String id) {
     final owner = _owner();
     final key = _key(deviceId, owner);
-    if (_starting[key] case final state? when state.id == expectedAttempt) {
-      return _cancelStart(key, state);
-    }
-    final removal = await _markRemoval(
-      key,
-      expectedAttempt,
-      unfinishedOnly: true,
-    );
-    if (removal != null) await _syncRemoval(removal, owner);
+    return () => _cancelAttempt(key, owner, id);
   }
 
   Future<void> revoke(String deviceId) async {
     final owner = _owner();
     final key = _key(deviceId, owner);
     if (_starting[key] case final state?) {
-      return _cancelStart(key, state);
+      return _cancelAttempt(key, owner, state.id, unfinishedOnly: false);
     }
     final ticket = _view(_entry(deviceId, owner));
     final removal = await _markRemoval(key, ticket.pairingId);
     if (removal != null) await _syncRemoval(removal, owner);
   }
 
-  Future<void> _cancelStart(String key, _ClientAttempt state) async {
+  Future<void> _cancelStart(String key, _ClientAttempt state) =>
+      _cancelAttempt(key, state.owner, state.id);
+
+  Future<void> _cancelAttempt(
+    String key,
+    PairingProfile owner,
+    String id, {
+    bool unfinishedOnly = true,
+  }) async {
     if (_closed) return;
-    // The handle belongs to the original identity even if the UI has already
-    // switched accounts. Persist that intent before attempting remote cleanup.
     final active = _starting[key];
-    if (active != null && active.id == state.id) {
-      await (active.cancellation ??= _markRemoval(key, active.id));
+    if (active != null && active.id == id) {
+      await (active.cancellation ??= _markRemoval(
+        key,
+        id,
+        unfinishedOnly: unfinishedOnly,
+      ));
       return;
     }
-    final removal = await _markRemoval(key, state.id, unfinishedOnly: true);
-    if (removal != null) await _syncRemoval(removal, state.owner);
+    final removal = await _markRemoval(key, id, unfinishedOnly: unfinishedOnly);
+    if (removal != null) await _syncRemoval(removal, owner);
   }
 
   Future<PairedComputer?> _markRemoval(

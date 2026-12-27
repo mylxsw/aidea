@@ -297,6 +297,132 @@ void main() {
     return attempt;
   }
 
+  Future<LocalPhoneAccessClient> reopenMobileAccess() async {
+    final f = fixture;
+    await f.mobile.dispose();
+    f.mobile = await f.bootPhone(verifyAppAccount: true);
+    expect(f.mobile.account.user?.user.id, 7);
+    return f.mobile.phoneAccessClient!;
+  }
+
+  for (final restoredAttempt in [false, true]) {
+    test(
+      'mobile app cancels a held finish after signing out (restored: $restoredAttempt)',
+      () async {
+        final f = fixture;
+        var access = await reopenMobileAccess();
+        final id = await ready(access, f.host, f.address);
+        if (restoredAttempt) {
+          access = await reopenMobileAccess();
+          await access.resume(f.address);
+        }
+        final arrived = Completer<void>(), release = Completer<void>();
+        f.afterResponse = (method) async {
+          if (method != 'finish') return;
+          arrived.complete();
+          await release.future;
+        };
+        final finish = access.confirm();
+        try {
+          await arrived.future.timeout(const Duration(seconds: 5));
+          expect(f.host.listDevices().single.pairingId, id);
+          await f.mobile.account.logout();
+          expect(access.display.value.attemptId, isNull);
+          final before = f.requests;
+          await access.cancel();
+          release.complete();
+          await finish;
+          expect(access.display.value.problem, PairingError.cancelled);
+          expect(f.requests, before);
+          expect(f.phone.listDevices(), isEmpty);
+          expect(f.host.listDevices().single.pairingId, id);
+
+          final reopened = await reopenMobileAccess();
+          final pending = f.phone.listDevices().single;
+          expect(pending.pairingId, id);
+          expect(pending.phase, PairingPhase.revocationPending);
+          final methods = <String>[];
+          f.afterResponse = (method) async => methods.add(method);
+          await reopened.resume(f.address);
+          expect(methods, ['cancel']);
+          expect(reopened.display.value.phase, isNull);
+          expect(f.phone.listDevices(), isEmpty);
+          expect(f.host.listDevices(), isEmpty);
+        } finally {
+          if (!release.isCompleted) release.complete();
+          await finish;
+        }
+      },
+    );
+  }
+
+  for (final qr in [false, true]) {
+    test(
+      'mobile app can cancel after a duplicate submission (QR: $qr)',
+      () async {
+        final f = fixture;
+        final access = await reopenMobileAccess();
+        f.host.setEnabled(true);
+        final offer = f.host.offer(f.address);
+        Future<void> submit() => access.accept(
+          f.address,
+          code: offer.code,
+          offerId: qr ? offer.id : null,
+        );
+        final arrived = Completer<void>(), release = Completer<void>();
+        f.afterResponse = (method) async {
+          if (method != 'accept') return;
+          arrived.complete();
+          await release.future;
+        };
+        final first = submit();
+        try {
+          await arrived.future.timeout(const Duration(seconds: 5));
+          expect(f.host.pendingAttempt, isNotNull);
+          await submit();
+          expect(access.display.value.problem, PairingError.occupied);
+          final before = f.requests;
+          await access.cancel();
+          release.complete();
+          await first;
+          expect(f.requests, before + 1);
+          expect(access.display.value.problem, PairingError.cancelled);
+          expect(f.host.pendingAttempt, isNull);
+          expect(f.phone.listDevices(), isEmpty);
+        } finally {
+          if (!release.isCompleted) release.complete();
+          await first;
+        }
+      },
+    );
+  }
+
+  test('mobile app can cancel after an offline manual retry', () async {
+    final f = fixture;
+    final access = await reopenMobileAccess();
+    f.host.setEnabled(true);
+    final offer = f.host.offer(f.address);
+    f.afterResponse = (method) async {
+      if (method == 'accept') {
+        throw const PairingException(PairingError.unavailable);
+      }
+    };
+    await access.accept(f.address, code: offer.code);
+    expect(access.display.value.problem, PairingError.unavailable);
+    expect(f.host.pendingAttempt, f.phone.listDevices().single.pairingId);
+    f.offline = true;
+    await access.accept(f.address, code: offer.code);
+    expect(access.display.value.problem, PairingError.unavailable);
+    f.offline = false;
+    final methods = <String>[];
+    f.afterResponse = (method) async => methods.add(method);
+    await access.cancel();
+    expect(methods, ['cancel']);
+    expect(access.display.value.problem, PairingError.cancelled);
+    expect(f.host.pendingAttempt, isNull);
+    expect(f.phone.listDevices(), isEmpty);
+  });
+
   for (final expires in [false, true]) {
     test(
       expires
