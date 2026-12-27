@@ -728,15 +728,20 @@ enum _PairAction {
   final String progress, error;
 
   bool canRetry(PhonePairDisplay display) {
-    if (display.problem != null) return false;
     return switch (this) {
       scan || stopScan =>
-        display.phase == PhonePairPhase.entry ||
-            display.phase == PhonePairPhase.scanning,
+        display.problem == null &&
+            (display.phase == PhonePairPhase.entry ||
+                display.phase == PhonePairPhase.scanning),
+      // An active submission may still hold the previous form problem.
+      // A newly reported problem supersedes the operation.
       accept =>
         display.phase == PhonePairPhase.entry ||
             display.phase == PhonePairPhase.connecting,
-      confirm => display.phase == PhonePairPhase.readyToConfirm,
+      confirm =>
+        display.phase == PhonePairPhase.readyToConfirm &&
+            (display.problem == null ||
+                display.problem == PhonePairProblem.unreachable),
     };
   }
 }

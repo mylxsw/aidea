@@ -554,6 +554,88 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('an unreachable computer leaves confirmation retryable', (
+    tester,
+  ) async {
+    final access = ControlledPhoneAccess(mobile: true);
+    await _open(tester, mobile: true, access: access);
+    await _tap(tester, '添加电脑');
+    final attempt = access.lastAttempt!;
+    final confirm = find.widgetWithText(AideaButton, '确认配对');
+    for (final problem in [
+      PhonePairProblem.expired,
+      PhonePairProblem.cancelled,
+      PhonePairProblem.unauthorized,
+    ]) {
+      attempt.show(PhonePairPhase.readyToConfirm, problem: problem);
+      await tester.pumpAndSettle();
+      expect(tester.widget<AideaButton>(confirm).onPressed, isNull);
+    }
+    attempt.show(
+      PhonePairPhase.readyToConfirm,
+      problem: PhonePairProblem.unreachable,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('找不到设备，请检查地址和连接后重试'), findsOneWidget);
+    await _tap(tester, '确认配对');
+    expect(find.text('查看已授权项目'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('an early failure replaces the previous code error', (
+    tester,
+  ) async {
+    final access = _EarlyFailureAccess();
+    await _open(tester, mobile: true, access: access);
+    await _tap(tester, '添加电脑');
+    await _tap(tester, qaComputer.name);
+    final field = find.descendant(
+      of: find.byType(AideaSheet),
+      matching: find.byType(TextField),
+    );
+    await tester.enterText(field, '654321');
+    await _tap(tester, '配对');
+    expect(find.text('配对码不正确，请重试'), findsOneWidget);
+    access.failEarly = true;
+    await tester.enterText(field, '123456');
+    await _tap(tester, '配对');
+    expect(find.text('无法提交配对，请重试'), findsOneWidget);
+    expect(find.text('配对码不正确，请重试'), findsNothing);
+    expect(tester.widget<TextField>(field).controller!.text, '123456');
+    access.failEarly = false;
+    await _tap(tester, '重试');
+    expect(find.text('等待电脑确认…'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('an early failure replaces the previous connection error', (
+    tester,
+  ) async {
+    final access = _EarlyFailureAccess();
+    await _open(tester, mobile: true, access: access);
+    await _tap(tester, '添加电脑');
+    await _tap(tester, '输入地址');
+    final fields = find.descendant(
+      of: find.byType(AideaSheet),
+      matching: find.byType(TextField),
+    );
+    await tester.enterText(fields.first, 'unknown-computer');
+    await tester.enterText(fields.last, '123456');
+    await _tap(tester, '配对');
+    expect(find.text('找不到设备，请检查地址和连接后重试'), findsOneWidget);
+
+    access.failEarly = true;
+    await tester.enterText(fields.first, 'qa-mac');
+    await _tap(tester, '配对');
+    expect(find.text('无法提交配对，请重试'), findsOneWidget);
+    expect(find.text('找不到设备，请检查地址和连接后重试'), findsNothing);
+    expect(tester.widget<TextField>(fields.first).controller!.text, 'qa-mac');
+    access.failEarly = false;
+    await _tap(tester, '重试');
+    expect(find.text('等待电脑确认…'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('a stopped scan cannot cover the form with a late error', (
     tester,
   ) async {
@@ -791,4 +873,30 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     },
   );
+}
+
+class _EarlyFailureAccess extends ControlledPhoneAccess {
+  _EarlyFailureAccess() : super(mobile: true);
+
+  bool failEarly = false;
+
+  @override
+  ControlledPhonePairing startPairing() =>
+      lastAttempt = _EarlyFailurePairing(this);
+}
+
+class _EarlyFailurePairing extends ControlledPhonePairing {
+  _EarlyFailurePairing(_EarlyFailureAccess super.owner);
+
+  @override
+  Future<void> accept({
+    String? deviceId,
+    required String address,
+    required String code,
+  }) async {
+    if ((owner as _EarlyFailureAccess).failEarly) {
+      throw StateError('Unexpected fixture failure');
+    }
+    await super.accept(deviceId: deviceId, address: address, code: code);
+  }
 }
