@@ -5,12 +5,69 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-Widget host(Widget child, {AideaDensity density = AideaDensity.pointer}) => MaterialApp(
-  theme: AideaThemeData(density: density, reducedMotion: true).toMaterialTheme(),
+Widget host(
+  Widget child, {
+  AideaDensity density = AideaDensity.pointer,
+  Brightness brightness = Brightness.light,
+}) => MaterialApp(
+  theme: AideaThemeData(density: density, brightness: brightness, reducedMotion: true).toMaterialTheme(),
   home: Scaffold(body: Center(child: child)),
 );
 
 void main() {
+  for (final (brightness, scale) in [
+    (Brightness.light, 1.0),
+    (Brightness.dark, 1.0),
+    (Brightness.light, 1.6),
+  ]) {
+    testWidgets('shared buttons use an inset focus border without a tint in $brightness at ${scale}x', (
+      tester,
+    ) async {
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final presses = <String>[];
+      final controls = [
+        AideaButton('主按钮', role: AideaButtonRole.primary, onPressed: () => presses.add('primary')),
+        AideaButton('次按钮', onPressed: () => presses.add('secondary')),
+        AideaIconButton(Icons.search, tooltip: '图标按钮', onPressed: () => presses.add('icon')),
+        AideaNavItem('侧栏入口', icon: Icons.list, selected: true, onPressed: () => presses.add('sidebar')),
+      ];
+      await tester.pumpWidget(
+        host(
+          Column(mainAxisSize: MainAxisSize.min, children: controls),
+          brightness: brightness,
+        ),
+      );
+      final accent = AideaThemeData(brightness: brightness).colors.accent;
+      final containers = controls
+          .map(
+            (control) =>
+                find.descendant(of: find.byWidget(control), matching: find.byType(AnimatedContainer)),
+          )
+          .toList();
+
+      for (final (index, container) in containers.indexed) {
+        final idleSize = tester.getSize(container);
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pumpAndSettle();
+        final focused = tester.widget<AnimatedContainer>(container);
+        final outline = focused.foregroundDecoration! as BoxDecoration;
+        expect(outline.border, Border.all(color: accent, width: 2));
+        expect(outline.color, Colors.transparent);
+        expect((focused.decoration as BoxDecoration?)?.boxShadow, isNull);
+        expect(tester.getSize(container), idleSize);
+        if (index > 0) {
+          final previous = tester.widget<AnimatedContainer>(containers[index - 1]);
+          expect((previous.foregroundDecoration! as BoxDecoration).border, isNull);
+        }
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+      }
+      expect(presses, ['primary', 'secondary', 'icon', 'sidebar']);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets('disabled rows block child actions, static rows keep their switch focusable', (tester) async {
     final changes = <String>[];
     await tester.pumpWidget(
