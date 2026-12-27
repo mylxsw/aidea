@@ -12,7 +12,7 @@ AppLifecycleListener? _lifecycle;
 
 void bootstrap() {
   if (!Platform.isMacOS && !Platform.isAndroid && !Platform.isIOS) return;
-  services = V3AppServices.bootstrap();
+  services = Future<V3AppServices>.microtask(V3AppServices.bootstrap);
   services!.then<void>(
     (_) {},
     onError: (Object error, StackTrace stack) {
@@ -53,24 +53,47 @@ class AideaApp extends StatefulWidget {
 
 class _AppState extends State<AideaApp> {
   @override
-  Widget build(BuildContext context) => FutureBuilder<V3AppServices>(
-    future: services,
+  Widget build(BuildContext context) => _buildAttempt(services);
+
+  Widget _buildAttempt(
+    Future<V3AppServices>? attempt,
+  ) => FutureBuilder<V3AppServices>(
+    future: attempt,
     builder: (context, snapshot) {
       final app = snapshot.data;
       if (app == null) {
+        // FutureBuilder retains the previous error while a new future waits.
+        final failed =
+            snapshot.hasError &&
+            snapshot.connectionState == ConnectionState.done;
+        final retrying = snapshot.hasError && !failed;
+        ThemeData launchTheme(Brightness brightness) => AideaThemeData(
+          brightness: brightness,
+          density: AideaDensity.auto,
+        ).toMaterialTheme();
         return MaterialApp(
           debugShowCheckedModeBanner: false,
+          theme: snapshot.hasError ? launchTheme(Brightness.light) : null,
+          darkTheme: snapshot.hasError ? launchTheme(Brightness.dark) : null,
           home: Scaffold(
-            body: Center(
-              child: snapshot.hasError
-                  ? AideaButton(
-                      '初始化失败，重试',
-                      onPressed: () => setState(bootstrap),
-                    )
-                  : services == null
-                  ? const Text('请使用 AIdea macOS 客户端')
-                  : const AideaProgressRing(),
-            ),
+            body: failed || retrying
+                ? _LaunchRecovery(
+                    onRetry: failed
+                        ? () {
+                            // Stale pointer, keyboard and semantics actions
+                            // must not start another request before repaint.
+                            if (!mounted || !identical(services, attempt)) {
+                              return;
+                            }
+                            setState(bootstrap);
+                          }
+                        : null,
+                  )
+                : Center(
+                    child: attempt == null
+                        ? const Text('请使用 AIdea macOS 客户端')
+                        : const AideaProgressRing(),
+                  ),
           ),
         );
       }
@@ -102,5 +125,43 @@ class _AppState extends State<AideaApp> {
         },
       );
     },
+  );
+}
+
+class _LaunchRecovery extends StatelessWidget {
+  const _LaunchRecovery({required this.onRetry});
+
+  final VoidCallback? onRetry;
+
+  @override
+  Widget build(BuildContext context) => SafeArea(
+    child: Padding(
+      padding: const EdgeInsets.all(AideaSpacing.s5),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 360),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            spacing: AideaSpacing.s3,
+            children: [
+              if (onRetry == null) const AideaProgressRing(),
+              Flexible(
+                child: SingleChildScrollView(
+                  child: Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      onRetry == null ? '正在重试…' : 'AIdea 初始化失败，请重试。',
+                      textAlign: TextAlign.center,
+                      style: context.type.heading,
+                    ),
+                  ),
+                ),
+              ),
+              if (onRetry != null) AideaButton('重试', onPressed: onRetry),
+            ],
+          ),
+        ),
+      ),
+    ),
   );
 }
