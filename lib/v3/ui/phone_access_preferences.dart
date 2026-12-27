@@ -726,23 +726,65 @@ enum _PairAction {
   const _PairAction(this.progress, this.error);
 
   final String progress, error;
+
+  bool canRetry(PhonePairDisplay display) {
+    if (display.problem != null) return false;
+    return switch (this) {
+      scan || stopScan =>
+        display.phase == PhonePairPhase.entry ||
+            display.phase == PhonePairPhase.scanning,
+      accept =>
+        display.phase == PhonePairPhase.entry ||
+            display.phase == PhonePairPhase.connecting,
+      confirm => display.phase == PhonePairPhase.readyToConfirm,
+    };
+  }
+}
+
+class _PairFailure {
+  const _PairFailure(this.action, this.display);
+
+  final _PairAction action;
+  final PhonePairDisplay display;
 }
 
 class _PairComputerState extends State<_PairComputer> {
   final _address = TextEditingController(), _code = TextEditingController();
   PhoneAccessPeer? _nearby;
   bool _form = false, _scanPending = false;
-  _PairAction? _pending, _failed;
+  _PairAction? _pending;
+  _PairFailure? _failed;
   PhonePairDisplay? _dismissedProblem;
   String? _validation;
 
   bool get _busy => _pending != null;
 
   @override
+  void initState() {
+    super.initState();
+    widget.pairing.display.addListener(_displayChanged);
+  }
+
+  @override
   void dispose() {
+    widget.pairing.display.removeListener(_displayChanged);
     _address.dispose();
     _code.dispose();
     super.dispose();
+  }
+
+  void _displayChanged() {
+    final failure = _failed;
+    if (failure == null || widget.pairing.display.value == failure.display) {
+      return;
+    }
+    // Invalidate synchronously, including a state change that returns to the
+    // same value before the sheet gets another frame.
+    setState(() {
+      _failed = null;
+      _validation = null;
+      _dismissedProblem = null;
+    });
   }
 
   Future<void> _perform(
@@ -773,15 +815,20 @@ class _PairComputerState extends State<_PairComputer> {
       } else {
         _pending = null;
       }
-      if (failed) _failed = action;
+      final display = widget.pairing.display.value;
+      if (failed && action.canRetry(display)) {
+        _failed = _PairFailure(action, display);
+      }
     });
   }
 
   Future<void> _scan() => _perform(_PairAction.scan, widget.pairing.scan);
   Future<void> _stopScan() =>
       _perform(_PairAction.stopScan, widget.pairing.stopScan);
-  Future<void> _confirm() =>
-      _perform(_PairAction.confirm, widget.pairing.confirm);
+  Future<void> _confirm() async {
+    if (!_PairAction.confirm.canRetry(widget.pairing.display.value)) return;
+    await _perform(_PairAction.confirm, widget.pairing.confirm);
+  }
 
   void _edited(String _) => setState(() {
     _validation = null;
@@ -862,10 +909,7 @@ class _PairComputerState extends State<_PairComputer> {
       return ValueListenableBuilder(
         valueListenable: widget.pairing.display,
         builder: (context, value, _) {
-          if (_failed case final action?
-              when value.phase != PhonePairPhase.paired) {
-            return _retry(action);
-          }
+          if (_failed case final failure?) return _retry(failure);
           return Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -894,7 +938,9 @@ class _PairComputerState extends State<_PairComputer> {
                 PhonePairPhase.readyToConfirm => AideaButton(
                   '确认配对',
                   role: AideaButtonRole.primary,
-                  onPressed: _confirm,
+                  onPressed: _PairAction.confirm.canRetry(value)
+                      ? _confirm
+                      : null,
                 ),
                 PhonePairPhase.paired => Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -927,23 +973,31 @@ class _PairComputerState extends State<_PairComputer> {
     },
   );
 
-  Widget _retry(_PairAction action) {
-    if (action == _PairAction.accept) return _manual(retry: true);
+  VoidCallback _retryAction(_PairFailure failure, VoidCallback run) => () {
+    if (!identical(_failed, failure) ||
+        widget.pairing.display.value != failure.display ||
+        widget.isInvalidated()) {
+      return;
+    }
+    run();
+  };
+
+  Widget _retry(_PairFailure failure) {
+    final action = failure.action;
+    final retry = _retryAction(failure, switch (action) {
+      _PairAction.scan => _scan,
+      _PairAction.stopScan => _stopScan,
+      _PairAction.accept => _submit,
+      _PairAction.confirm => _confirm,
+    });
+    if (action == _PairAction.accept) return _manual(retry: retry);
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: 8,
       children: [
         _AccessStatus(action.error, error: true),
-        AideaButton(
-          '重试',
-          onPressed: switch (action) {
-            _PairAction.scan => _scan,
-            _PairAction.stopScan => _stopScan,
-            _PairAction.confirm => _confirm,
-            _PairAction.accept => _submit,
-          },
-        ),
+        AideaButton('重试', onPressed: retry),
         if (action == _PairAction.scan)
           AideaButton('输入地址', onPressed: () => _formFor()),
       ],
@@ -997,7 +1051,7 @@ class _PairComputerState extends State<_PairComputer> {
     ],
   );
 
-  Widget _manual({bool retry = false}) => Column(
+  Widget _manual({VoidCallback? retry}) => Column(
     mainAxisSize: MainAxisSize.min,
     crossAxisAlignment: CrossAxisAlignment.stretch,
     spacing: 8,
@@ -1029,14 +1083,14 @@ class _PairComputerState extends State<_PairComputer> {
           LengthLimitingTextInputFormatter(6),
         ],
         onChanged: _edited,
-        onSubmitted: (_) => _submit(),
+        onSubmitted: (_) => (retry ?? _submit)(),
       ),
-      if (retry)
+      if (retry != null)
         _AccessStatus(_validation ?? _PairAction.accept.error, error: true),
       AideaButton(
-        retry ? '重试' : '配对',
+        retry == null ? '配对' : '重试',
         role: AideaButtonRole.primary,
-        onPressed: _busy ? null : _submit,
+        onPressed: _busy ? null : retry ?? _submit,
       ),
     ],
   );

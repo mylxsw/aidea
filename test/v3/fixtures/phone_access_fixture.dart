@@ -148,6 +148,7 @@ class ControlledPhonePairing implements PhonePairingPresentation {
     deviceId: null,
   ));
   int cancellations = 0, scanStops = 0, _scanGeneration = 0;
+  int acceptCalls = 0;
 
   void show(
     PhonePairPhase phase, {
@@ -163,6 +164,7 @@ class ControlledPhonePairing implements PhonePairingPresentation {
     required String address,
     required String code,
   }) async {
+    acceptCalls++;
     show(PhonePairPhase.connecting);
     await owner.acceptGate?.future;
     if (cancellations != 0) return;

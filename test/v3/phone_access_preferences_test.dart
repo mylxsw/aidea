@@ -443,6 +443,67 @@ void main() {
     }
   }
 
+  testWidgets(
+    'pairing rejects stale retry and keyboard callbacks before rebuild',
+    (tester) async {
+      final access = ControlledPhoneAccess(mobile: true)..acceptError = true;
+      await _open(tester, mobile: true, access: access);
+      await _tap(tester, '添加电脑');
+      await _tap(tester, qaComputer.name);
+      final attempt = access.lastAttempt!;
+      final field = find.descendant(
+        of: find.byType(AideaSheet),
+        matching: find.byType(TextField),
+      );
+      await tester.enterText(field, '123456');
+      await _tap(tester, '配对');
+      final retry = tester
+          .widget<AideaButton>(find.widgetWithText(AideaButton, '重试'))
+          .onPressed!;
+      final submit = tester.widget<TextField>(field).onSubmitted!;
+
+      attempt.show(PhonePairPhase.awaitingComputer);
+      retry();
+      submit('123456');
+      // Even a return to the original display in the same frame invalidates it.
+      attempt.show(PhonePairPhase.connecting);
+      retry();
+      submit('123456');
+      await tester.pumpAndSettle();
+      expect(attempt.acceptCalls, 1);
+      expect(find.text('重试'), findsNothing);
+
+      attempt.show(PhonePairPhase.entry, problem: PhonePairProblem.limited);
+      await tester.pumpAndSettle();
+      expect(find.text('尝试次数已达上限，请在电脑上生成新配对码'), findsOneWidget);
+      expect(tester.widget<TextField>(field).controller!.text, '123456');
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets('late confirmation failure yields to invitation expiry', (
+    tester,
+  ) async {
+    final access = ControlledPhoneAccess(mobile: true)
+      ..confirmError = true
+      ..confirmGate = Completer<void>();
+    await _open(tester, mobile: true, access: access);
+    await _tap(tester, '添加电脑');
+    final attempt = access.lastAttempt!;
+    attempt.show(PhonePairPhase.readyToConfirm);
+    await tester.pumpAndSettle();
+    await _tap(tester, '确认配对');
+    expect(find.text('正在确认配对…'), findsOneWidget);
+
+    attempt.show(PhonePairPhase.entry, problem: PhonePairProblem.expired);
+    access.confirmGate!.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('配对码已过期，请在电脑上生成新配对码'), findsOneWidget);
+    expect(find.text('重试'), findsNothing);
+    expect(find.text('确认配对'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('a stopped scan cannot cover the form with a late error', (
     tester,
   ) async {
