@@ -1,0 +1,416 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:aidea_design/aidea_design.dart';
+import 'package:askaide/v3/app/bootstrap.dart';
+import 'package:askaide/v3/models/config.dart';
+import 'package:askaide/v3/security/secret_store.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_agent_harness/harness.dart' show FileSessionRepository;
+import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
+
+import 'fixture.dart';
+
+void main() {
+  final input = find.descendant(
+    of: find.byType(AideaComposer),
+    matching: find.byType(EditableText),
+  );
+  final model = find.byType(AideaModelPickerPill);
+  final composer = find.byType(AideaComposer);
+
+  Future<void> boot(
+    WidgetTester tester,
+    Fixture fixture,
+    Size size, {
+    Future<void> Function()? seed,
+  }) async {
+    addTearDown(() {
+      services = null;
+      tester.view.reset();
+    });
+    await tester.runAsync(() async {
+      fixture.modelResponse = [
+        for (final (id, name) in [
+          ('qa-chat', 'QA Chat'),
+          ('qa-work', 'QA Work'),
+        ])
+          {'id': id, 'name': name, 'category': 'chat', 'is_chat': true},
+      ];
+      await fixture.start(login: false);
+      const chat = ModelDescriptor('aidea', 'qa-chat', name: 'QA Chat');
+      const work = ModelDescriptor('aidea', 'qa-work', name: 'QA Work');
+      await fixture.app.settings.save(
+        workspace: fixture.mobile ? null : fixture.work.path,
+        model: chat,
+        catalog: [chat, work],
+      );
+      await seed?.call();
+    });
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = size;
+    services = Future.value(fixture.app);
+    await tester.pumpWidget(const AideaApp());
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> waitFor(WidgetTester tester, bool Function() ready) async {
+    for (var attempt = 0; attempt < 200; attempt++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await tester.pump(const Duration(milliseconds: 25));
+      if (ready()) return;
+    }
+    fail('The interaction did not settle');
+  }
+
+  Future<void> bootSavedThread(
+    WidgetTester tester,
+    Fixture fixture,
+    Size size,
+  ) async {
+    await boot(
+      tester,
+      fixture,
+      size,
+      seed: () async {
+        final id = await fixture.app.agent.create(
+          'Earlier thread',
+          workspace: fixture.work,
+        );
+        final journal = await FileSessionRepository(
+          Directory('${fixture.support.path}/sessions/$id'),
+        ).open();
+        try {
+          journal.record({
+            'type': 'runStarted',
+            'runId': 'earlier',
+            'message': 'Earlier question',
+          });
+          journal.record({
+            'type': 'runFinished',
+            'runId': 'earlier',
+            'status': 'completed',
+            'answer': 'hello',
+          });
+        } finally {
+          journal.close();
+        }
+      },
+    );
+
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox());
+      var disposed = false;
+      await tester.runAsync(() async {
+        unawaited(fixture.app.dispose().then((_) => disposed = true));
+      });
+      // Drain writes started when the saved conversation was opened.
+      await waitFor(tester, () => disposed);
+    });
+  }
+
+  for (final (device, portrait, landscape, keyboard, scale) in [
+    for (final scale in [1.0, 1.94, 2.0, 2.01, 3.1]) ...[
+      ('iPad Air', const Size(820, 1180), const Size(1180, 820), 422.0, scale),
+      ('iPhone 16', const Size(393, 852), const Size(852, 393), 0.0, scale),
+      ('iPhone SE', const Size(375, 667), const Size(667, 375), 0.0, scale),
+    ],
+  ]) {
+    testWidgets(
+      '$device existing chat keeps a reply line above a large draft at ${scale}x',
+      (tester) async {
+        final fixture = Fixture(
+          mobile: true,
+          disposeTimeout: const Duration(seconds: 3),
+        );
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        await bootSavedThread(tester, fixture, portrait);
+        final renderer = find.byWidgetPredicate(
+          (widget) => widget is AideaMarkdownBody && widget.source == 'hello',
+        );
+        await waitFor(tester, () => renderer.evaluate().isNotEmpty);
+        final line = find
+            .descendant(of: renderer, matching: find.byType(RichText))
+            .first;
+        final viewport = find
+            .ancestor(of: renderer, matching: find.byType(ListView))
+            .first;
+        final threadScroll = tester.widget<ListView>(viewport).controller;
+        const draft = 'First\nSecond\nThird';
+        await tester.enterText(input, scale == 1.94 ? 'First' : draft);
+        await tester.pumpAndSettle();
+        final editor = tester.state<EditableTextState>(input);
+        final controller = editor.widget.controller;
+
+        tester.view.physicalSize = landscape;
+        tester.view.viewInsets = FakeViewPadding(bottom: keyboard);
+        await tester.pumpAndSettle();
+        if (scale == 1.94) {
+          expect(editor.widget.maxLines, 6);
+          // Draft growth can change the measured dock without a viewport resize.
+          tester.testTextInput.enterText(draft);
+          await tester.pumpAndSettle();
+        }
+        expect(
+          tester.widget<ListView>(viewport).controller,
+          same(threadScroll),
+        );
+        if (scale == 1) {
+          expect(editor.widget.maxLines, 6);
+        } else {
+          final top = tester.getRect(model).bottom;
+          final bottom = tester.getRect(composer).top;
+          final messageArea = tester.getRect(viewport);
+          final fullLine = tester.getRect(line).height;
+          expect(messageArea.height, greaterThanOrEqualTo(fullLine));
+          expect(messageArea.top, greaterThanOrEqualTo(top));
+          expect(messageArea.bottom, lessThanOrEqualTo(bottom));
+          // A message behind the toolbar or dock cannot count as a full line.
+          await tester.dragFrom(
+            Offset(messageArea.right - 24, messageArea.center.dy),
+            const Offset(0, 80),
+          );
+          await tester.pumpAndSettle();
+          final position = threadScroll!.position;
+          position.jumpTo(
+            (position.pixels + tester.getRect(line).top - messageArea.top)
+                .clamp(0.0, position.maxScrollExtent),
+          );
+          await tester.pumpAndSettle();
+          expect(
+            tester.getRect(line).top,
+            greaterThanOrEqualTo(messageArea.top - 1),
+          );
+          expect(
+            tester.getRect(line).bottom,
+            lessThanOrEqualTo(messageArea.bottom + 1),
+          );
+        }
+        expect(
+          tester.getRect(composer).bottom,
+          lessThanOrEqualTo(landscape.height - keyboard),
+        );
+        expect(tester.state<EditableTextState>(input), same(editor));
+
+        final render = editor.renderEditable;
+        Rect firstCaret() =>
+            render.getLocalRectForCaret(const TextPosition(offset: 0));
+        for (var move = 0; move < 5 && firstCaret().top < -1; move++) {
+          await tester.dragFrom(
+            tester.getRect(input).center,
+            const Offset(0, 120),
+          );
+          await tester.pumpAndSettle();
+        }
+        final first = firstCaret();
+        expect(first.top, greaterThanOrEqualTo(-1));
+        expect(first.bottom, lessThanOrEqualTo(render.size.height + 1));
+        controller.selection = const TextSelection.collapsed(offset: 0);
+        await tester.pumpAndSettle();
+        tester.testTextInput.enterText('More: $draft');
+        await tester.pumpAndSettle();
+
+        if ((scale == 1.94 || scale == 3.1) && device != 'iPhone SE') {
+          const longDraft = 'First\nSecond\nThird\nFourth';
+          tester.testTextInput.enterText(longDraft);
+          final keyboardHeight = keyboard == 0 ? 208.0 : keyboard;
+          tester.view.viewInsets = const FakeViewPadding();
+          await tester.pumpAndSettle();
+
+          for (final opening in [true, false]) {
+            if (!opening) editor.widget.focusNode.unfocus();
+            final heights = <int>[];
+            void recordHeight() {
+              final height = tester.getSize(composer).height.round();
+              if (heights.isEmpty || heights.last != height) {
+                heights.add(height);
+              }
+            }
+
+            for (var step = 0; step <= 24; step++) {
+              final progress = (opening ? step : 24 - step) / 24;
+              tester.view.viewInsets = FakeViewPadding(
+                bottom: keyboardHeight * progress,
+              );
+              await tester.pump(const Duration(milliseconds: 16));
+              recordHeight();
+              expect(
+                tester.getRect(composer).top,
+                greaterThanOrEqualTo(tester.getRect(model).bottom - 1),
+                reason: 'composer must clear the toolbar at $progress',
+              );
+              expect(tester.state<EditableTextState>(input), same(editor));
+            }
+            await tester.pumpAndSettle();
+            recordHeight();
+            expect(
+              heights.length,
+              lessThanOrEqualTo(2),
+              reason: '$opening: $heights',
+            );
+            final last = render.getLocalRectForCaret(
+              const TextPosition(offset: longDraft.length),
+            );
+            expect(last.top, greaterThanOrEqualTo(-1));
+            expect(last.bottom, lessThanOrEqualTo(render.size.height + 1));
+          }
+
+          editor.widget.focusNode.requestFocus();
+          await tester.pumpAndSettle();
+          tester.testTextInput.enterText('More: $draft');
+          await tester.pumpAndSettle();
+        }
+
+        for (final (size, inset) in [
+          (landscape, keyboard == 0 ? 208.0 : 0.0),
+          (landscape, keyboard),
+          (portrait, 320.0),
+          (portrait, 0.0),
+        ]) {
+          tester.view.physicalSize = size;
+          tester.view.viewInsets = FakeViewPadding(bottom: inset);
+          await tester.pumpAndSettle();
+          expect(tester.state<EditableTextState>(input), same(editor));
+          expect(editor.widget.focusNode.hasPrimaryFocus, isTrue);
+          expect(controller.text, 'More: $draft');
+        }
+        expect(tester.takeException(), isNull);
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+    );
+  }
+
+  for (final (device, size, keyboard) in [
+    ('iPhone 16', const Size(852, 393), 208.0),
+    ('iPhone SE', const Size(667, 375), 208.0),
+    ('iPad Air', const Size(1180, 820), 422.0),
+  ]) {
+    for (final scale in [1.24, 1.35, 1.65, 1.94, 2.35, 3.1]) {
+      testWidgets(
+        '$device at ${scale}x keeps the keyboard transition stable after editing',
+        (tester) async {
+          final fixture = Fixture(
+            mobile: true,
+            disposeTimeout: const Duration(seconds: 3),
+          );
+          tester.platformDispatcher.textScaleFactorTestValue = scale;
+          addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+          await bootSavedThread(tester, fixture, size);
+          final reply = find.byWidgetPredicate(
+            (widget) => widget is AideaMarkdownBody && widget.source == 'hello',
+          );
+          await waitFor(tester, () => reply.evaluate().isNotEmpty);
+          final state = tester.state<EditableTextState>(input);
+          double height() => tester.getSize(composer).height;
+
+          const shortDraft = 'First';
+          const longDraft = 'First\nSecond\nThird\nFourth';
+          await tester.enterText(input, shortDraft);
+          await tester.pumpAndSettle();
+          final oneLineHeight = height();
+
+          Future<void> animateKeyboard({
+            required bool opening,
+            required String content,
+          }) async {
+            if (opening) {
+              state.widget.focusNode.requestFocus();
+            } else {
+              state.widget.focusNode.unfocus();
+            }
+            final heights = <int>[height().round()];
+            void record() {
+              final next = height().round();
+              if (heights.last != next) heights.add(next);
+            }
+
+            for (var frame = 1; frame <= 24; frame++) {
+              final fraction = (opening ? frame : 24 - frame) / 24;
+              tester.view.viewInsets = FakeViewPadding(
+                bottom: keyboard * fraction,
+              );
+              await tester.pump(const Duration(milliseconds: 16));
+              record();
+              expect(tester.state<EditableTextState>(input), same(state));
+            }
+            await tester.pumpAndSettle();
+            record();
+            expect(
+              heights.length,
+              lessThanOrEqualTo(2),
+              reason: '$content, opening=$opening: $heights',
+            );
+          }
+
+          await animateKeyboard(opening: true, content: 'before typing');
+          tester.testTextInput.enterText(longDraft);
+          await tester.pumpAndSettle();
+          await animateKeyboard(
+            opening: false,
+            content: 'four lines typed with keyboard open',
+          );
+          expect(state.widget.controller.text, longDraft);
+
+          await animateKeyboard(opening: true, content: 'with four lines');
+          tester.testTextInput.enterText(shortDraft);
+          await tester.pumpAndSettle();
+          await animateKeyboard(
+            opening: false,
+            content: 'shortened while keyboard open',
+          );
+          expect(height(), oneLineHeight);
+          expect(state.widget.controller.text, shortDraft);
+
+          await animateKeyboard(opening: true, content: 'before importing');
+          final messenger =
+              TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+          messenger.setMockMethodCallHandler(MacSecretStore.channel, (
+            call,
+          ) async {
+            if (call.method != 'importFile') return null;
+            final root = (call.arguments as Map)['root'] as String;
+            return (await File(
+              p.join(root, 'sample.txt'),
+            ).writeAsString('local attachment')).path;
+          });
+          addTearDown(
+            () => messenger.setMockMethodCallHandler(
+              MacSecretStore.channel,
+              null,
+            ),
+          );
+          await tester.runAsync(
+            () async => tester.widget<AideaComposer>(composer).onAttach!(),
+          );
+          await waitFor(
+            tester,
+            () => tester.widget<AideaComposer>(composer).attachments.isNotEmpty,
+          );
+          await tester.pumpAndSettle();
+          await animateKeyboard(
+            opening: false,
+            content: 'file imported with keyboard open',
+          );
+          expect(find.text('sample.txt'), findsOneWidget);
+          await animateKeyboard(opening: true, content: 'with attachment');
+          final dock = tester.widget<AideaComposer>(composer);
+          dock.onRemove!(dock.attachments.single);
+          tester.testTextInput.enterText('');
+          await tester.pumpAndSettle();
+          await animateKeyboard(
+            opening: false,
+            content: 'file removed and draft cleared',
+          );
+          expect(tester.widget<AideaComposer>(composer).attachments, isEmpty);
+          expect(height(), oneLineHeight);
+          expect(tester.takeException(), isNull);
+        },
+        variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+      );
+    }
+  }
+}
