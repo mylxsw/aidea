@@ -138,7 +138,8 @@ class _PhoneAccessPreferencesState extends State<_PhoneAccessPreferences> {
   bool _busy = false, _creatingInvite = false, _inviteExpired = false;
   DateTime? _inviteDeadline;
   Timer? _inviteTimer;
-  ModalRoute<dynamic>? _accessSheet;
+  ModalRoute<dynamic>? _accessOverlay;
+  Object? _accessOverlayScope;
   ({Object scope, String deviceId, PhoneAccessProject project})? _selection;
 
   @override
@@ -152,7 +153,7 @@ class _PhoneAccessPreferencesState extends State<_PhoneAccessPreferences> {
   void didUpdateWidget(_PhoneAccessPreferences oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.access, widget.access)) {
-      _dismissAccessSheet();
+      _dismissAccessOverlay();
       oldWidget.access?.overview.removeListener(_overviewChanged);
       _selection = null;
       widget.access?.overview.addListener(_overviewChanged);
@@ -163,6 +164,10 @@ class _PhoneAccessPreferencesState extends State<_PhoneAccessPreferences> {
   void _overviewChanged() {
     _watchInviteExpiry();
     final access = widget.access;
+    if (_accessOverlayScope case final scope?
+        when access?.overview.value.scope != scope) {
+      _dismissAccessOverlay();
+    }
     final selected = _selection;
     if (access != null &&
         selected != null &&
@@ -209,7 +214,7 @@ class _PhoneAccessPreferencesState extends State<_PhoneAccessPreferences> {
 
   @override
   void dispose() {
-    _dismissAccessSheet();
+    _dismissAccessOverlay();
     final access = widget.access;
     access?.overview.removeListener(_overviewChanged);
     _inviteTimer?.cancel();
@@ -276,12 +281,16 @@ class _PhoneAccessPreferencesState extends State<_PhoneAccessPreferences> {
   ) async {
     final scope = access.overview.value.scope;
     await _perform(() async {
-      final confirmed = await showAideaDialog(
-        context,
-        title: '移除这台设备？',
-        message: '需要重新扫码配对才能再次访问。',
-        confirm: '移除',
-        danger: true,
+      final confirmed = await _showAccessOverlay(
+        access,
+        showAideaDialogBuilder,
+        (_) => const AideaDialog(
+          title: '移除这台设备？',
+          message: '需要重新扫码配对才能再次访问。',
+          confirm: '移除',
+          danger: true,
+        ),
+        scope: scope,
       );
       if (confirmed != true ||
           !mounted ||
@@ -297,39 +306,48 @@ class _PhoneAccessPreferencesState extends State<_PhoneAccessPreferences> {
     });
   }
 
-  void _removeSheet(ModalRoute<dynamic> route) {
+  void _removeOverlay(ModalRoute<dynamic> route) {
     // The page can be removed during a navigator or widget update.
     scheduleMicrotask(() {
       if (route.isActive) route.navigator?.removeRoute(route);
     });
   }
 
-  void _dismissAccessSheet() {
-    final route = _accessSheet;
-    _accessSheet = null;
-    if (route != null) _removeSheet(route);
+  void _dismissAccessOverlay() {
+    final route = _accessOverlay;
+    _accessOverlay = null;
+    _accessOverlayScope = null;
+    if (route != null) _removeOverlay(route);
   }
 
-  Future<T?> _showAccessSheet<T>(
+  Future<T?> _showAccessOverlay<T>(
     PhoneAccessPresentation access,
-    WidgetBuilder builder,
-  ) {
+    Future<T?> Function(BuildContext, WidgetBuilder) present,
+    WidgetBuilder builder, {
+    Object? scope,
+  }) {
     ModalRoute<dynamic>? route;
-    return showAideaSheetBuilder<T>(context, (context) {
+    return present(context, (context) {
       final current = route ?? ModalRoute.of(context);
-      if (!mounted || !identical(widget.access, access)) {
-        if (current != null) _removeSheet(current);
+      if (!mounted ||
+          !identical(widget.access, access) ||
+          (scope != null && access.overview.value.scope != scope)) {
+        if (current != null) _removeOverlay(current);
         return const SizedBox.shrink();
       }
       // The previous sheet can rebuild during its exit animation while the
       // next sheet is already open. Register each active route only once.
       if (route == null && current?.isActive == true) {
         route = current;
-        _accessSheet = current;
+        _accessOverlay = current;
+        _accessOverlayScope = scope;
       }
       return builder(context);
     }).whenComplete(() {
-      if (identical(_accessSheet, route)) _accessSheet = null;
+      if (identical(_accessOverlay, route)) {
+        _accessOverlay = null;
+        _accessOverlayScope = null;
+      }
     });
   }
 
@@ -353,10 +371,12 @@ class _PhoneAccessPreferencesState extends State<_PhoneAccessPreferences> {
       final formKey = GlobalKey<_PairComputerState>();
       String? peer;
       try {
-        peer = await _showAccessSheet<String>(
+        peer = await _showAccessOverlay<String>(
           access,
+          showAideaSheetBuilder<String>,
           (context) => AideaSheet(
             title: '添加电脑',
+            compactWithKeyboard: true,
             child: _PairComputer(
               key: formKey,
               access: access,
@@ -390,8 +410,9 @@ class _PhoneAccessPreferencesState extends State<_PhoneAccessPreferences> {
       setState(() => _selection = null);
     }
     final projectsKey = GlobalKey<_AuthorizedProjectsState>();
-    await _showAccessSheet<void>(
+    await _showAccessOverlay<void>(
       access,
+      showAideaSheetBuilder<void>,
       (context) => AideaSheet(
         title: '选择项目',
         child: _AuthorizedProjects(
@@ -859,6 +880,9 @@ class _PairOperation {
 
 class _PairComputerState extends State<_PairComputer> {
   final _address = TextEditingController(), _code = TextEditingController();
+  final _addressFocus = FocusNode(), _codeFocus = FocusNode();
+  final _addressField = GlobalKey(), _codeField = GlobalKey();
+  bool _revealScheduled = false;
   PhoneAccessPeer? _nearby;
   bool _form = false;
   _PairOperation? _operation;
@@ -877,6 +901,35 @@ class _PairComputerState extends State<_PairComputer> {
     super.initState();
     _display = widget.pairing.display.value;
     widget.pairing.display.addListener(_displayChanged);
+    _addressFocus.addListener(_revealFocusedField);
+    _codeFocus.addListener(_revealFocusedField);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.of(context).viewInsets.bottom > 0) _revealFocusedField();
+  }
+
+  void _revealFocusedField() {
+    if (_revealScheduled) return;
+    _revealScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _revealScheduled = false;
+      if (!mounted ||
+          MediaQuery.viewInsetsOf(context).bottom <= 0 ||
+          ModalRoute.isCurrentOf(context) != true) {
+        return;
+      }
+      final field = _addressFocus.hasPrimaryFocus
+          ? _addressField.currentContext
+          : _codeFocus.hasPrimaryFocus
+          ? _codeField.currentContext
+          : null;
+      if (field != null) {
+        unawaited(Scrollable.ensureVisible(field, alignment: .5));
+      }
+    });
   }
 
   @override
@@ -884,6 +937,8 @@ class _PairComputerState extends State<_PairComputer> {
     widget.pairing.display.removeListener(_displayChanged);
     _address.dispose();
     _code.dispose();
+    _addressFocus.dispose();
+    _codeFocus.dispose();
     super.dispose();
   }
 
@@ -1190,7 +1245,9 @@ class _PairComputerState extends State<_PairComputer> {
           Text(peer.name, style: context.type.control)
         else
           AideaTextField(
+            key: _addressField,
             controller: _address,
+            focusNode: _addressFocus,
             label: '设备地址',
             placeholder: 'Tailscale 名称或 IP',
             enabled: !_busy,
@@ -1203,7 +1260,9 @@ class _PairComputerState extends State<_PairComputer> {
           ),
         ),
         AideaTextField(
+          key: _codeField,
           controller: _code,
+          focusNode: _codeFocus,
           label: '配对码',
           placeholder: '六位配对码',
           enabled: !_busy,

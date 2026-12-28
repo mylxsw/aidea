@@ -87,6 +87,76 @@ Finder _sharing() => find.byWidgetPredicate(
 );
 
 void main() {
+  for (final leaveSettings in [false, true]) {
+    testWidgets(
+      'device removal closes on ${leaveSettings ? 'leaving settings' : 'account change'} without revoking',
+      (tester) async {
+        final access = ControlledPhoneAccess(mobile: true);
+        await _open(tester, mobile: true, access: access);
+        final row = find.widgetWithText(AideaButtonListItem, qaComputer.name);
+        final settings = ModalRoute.of(tester.element(row))!;
+        await tester.tap(_peerButton(qaComputer.name));
+        await tester.pumpAndSettle();
+        final confirmation = find.text('移除这台设备？');
+        expect(confirmation, findsOneWidget);
+        if (leaveSettings) {
+          settings.navigator!.removeRoute(settings);
+        } else {
+          access.scope = 2;
+          access.publish();
+        }
+        await tester.pumpAndSettle();
+        expect(confirmation, findsNothing);
+        expect(access.revoked, isEmpty);
+        expect(access.overview.value.devices, contains(qaComputer));
+        await tester.pumpWidget(const SizedBox());
+      },
+    );
+  }
+
+  for (final scale in [1.6, 1.94]) {
+    testWidgets(
+      'landscape keyboard keeps each focused pairing field editable at $scale',
+      (tester) async {
+        final access = ControlledPhoneAccess(mobile: true);
+        addTearDown(tester.view.resetViewInsets);
+        await _open(
+          tester,
+          mobile: true,
+          access: access,
+          size: const Size(393, 852),
+          scale: scale,
+        );
+        await _tap(tester, '添加电脑');
+        await _tap(tester, '输入地址');
+        tester.view.physicalSize = const Size(852, 393);
+        await tester.pumpAndSettle();
+        final fields = find.descendant(
+          of: find.byType(AideaSheet),
+          matching: find.byType(EditableText),
+        );
+        await tester.showKeyboard(fields.first);
+        tester.view.viewInsets = const FakeViewPadding(bottom: 208);
+        await tester.pumpAndSettle();
+        for (final (field, value) in [
+          (fields.first, '127.0.0.1'),
+          (fields.last, '123456'),
+        ]) {
+          await tester.showKeyboard(field);
+          await tester.pumpAndSettle();
+          final editor = tester.widget<EditableText>(field);
+          expect(editor.focusNode.hasPrimaryFocus, isTrue);
+          await tester.tap(field.hitTestable(at: const Alignment(0, .8)));
+          tester.testTextInput.enterText(value);
+          await tester.pump();
+          expect(editor.controller.text, value);
+        }
+        await tester.pumpWidget(const SizedBox());
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+    );
+  }
+
   for (final mode in ['empty', 'retryEmpty', 'scopeBounce', 'offlineBounce']) {
     testWidgets('review: selection must clear on $mode', (tester) async {
       final access = ControlledPhoneAccess(mobile: true);
