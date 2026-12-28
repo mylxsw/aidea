@@ -11,6 +11,26 @@ Widget host(Widget child, {AideaDensity density = AideaDensity.pointer}) => Mate
 );
 
 void main() {
+  testWidgets('Tab and Enter activate each shared button in order', (tester) async {
+    final presses = <String>[];
+    final controls = [
+      AideaButton('主按钮', role: AideaButtonRole.primary, onPressed: () => presses.add('primary')),
+      AideaButton('次按钮', onPressed: () => presses.add('secondary')),
+      AideaIconButton(Icons.search, tooltip: '图标按钮', onPressed: () => presses.add('icon')),
+      AideaNavItem('侧栏入口', icon: Icons.list, selected: true, onPressed: () => presses.add('sidebar')),
+    ];
+    await tester.pumpWidget(host(Column(mainAxisSize: MainAxisSize.min, children: controls)));
+
+    for (var i = 0; i < controls.length; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(presses, ['primary', 'secondary', 'icon', 'sidebar'].take(i + 1));
+    }
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('disabled rows block child actions, static rows keep their switch focusable', (tester) async {
     final changes = <String>[];
     await tester.pumpWidget(

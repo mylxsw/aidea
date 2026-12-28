@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:askaide/v3/agent/session.dart';
+import 'package:askaide/v3/agent/session_lock.dart';
 import 'package:askaide/v3/app/services.dart';
 import 'package:askaide/v3/models/config.dart';
 import 'package:flutter_agent_harness/harness.dart';
@@ -209,17 +210,21 @@ void main() {
     final dir = Directory('${f.support.path}/sessions/$id');
     final deletion = second.agent
         .delete(id)
-        .then(
-          (_) => 'deleted',
-          onError: (Object e) => e.runtimeType.toString(),
-        );
+        .then<Object>((_) => 'deleted', onError: (Object e) => e);
     final early = await deletion.timeout(wait, onTimeout: () => 'pending');
     final exists = dir.existsSync();
     final pending = owner.approvals.isNotEmpty;
     owner.decide(turn.item, Decision.once);
     final outcome = await turn.result;
     final finalState = await deletion;
-    expect(finalState, 'StateError');
+    expect(
+      finalState,
+      isA<SessionLockBusy>().having(
+        (error) => error.message,
+        'message',
+        '会话正被占用，请稍后重试',
+      ),
+    );
     expect(second.agent.info(id).id, id);
     expect(outcome, 'completed');
     final wrote = File('${f.work.path}/approved.txt').existsSync();

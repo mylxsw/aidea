@@ -36,6 +36,9 @@ class AtomicJson extends ChangeNotifier {
   Json _read() =>
       _file.existsSync() ? jsonDecode(_file.readAsStringSync()) as Json : {};
 
+  /// Read the latest committed snapshot without publishing a listener event.
+  Json readLatest() => _read();
+
   // Atomic replacement also lets readers discover a newly created row
   // without acquiring a write lock or holding it while opening a session.
   void refresh() {

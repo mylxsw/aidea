@@ -7,6 +7,7 @@ import 'package:flutter_agent_harness/harness.dart';
 import '../models/router.dart';
 import 'reply_text_filter.dart';
 import 'retry.dart';
+import 'script_proposal.dart';
 
 // Use Harness's recovery plan for both the read-only task preview and the
 // locked session recovery. A pending proposal alone is not a checkpoint.
@@ -15,7 +16,10 @@ List<Json> interruptedApprovalRecovery(Transcript history) {
     return const [];
   }
   final records = history.recoveryRecords().toList();
-  return records.lastOrNull?['reason'] == 'awaitingApproval'
+  return const {
+        'awaitingApproval',
+        'pendingToolCalls',
+      }.contains(records.lastOrNull?['reason'])
       ? records
       : const [];
 }
@@ -73,6 +77,80 @@ class TimelineEntry {
   int? get inputTokens => data['usage']?['inputTokens'];
   int? get outputTokens => data['usage']?['outputTokens'];
   DateTime? get at => DateTime.tryParse(data['at'] ?? '');
+}
+
+/// Show only locally bound, exact proposals that reached file approval.
+/// This projection never reads the target file or mints an ArtifactVersion.
+Iterable<ScriptDraft> scriptDrafts(List<TimelineEntry> batch) sync* {
+  final response = batch.firstOrNull;
+  if (response == null ||
+      response.kind != TimelineKind.modelResponded ||
+      response.runId == null ||
+      response.data['sessionId'] is! String) {
+    return;
+  }
+  final edges = response.data['successDependencies'];
+  final calls = response.data['calls'];
+  if (edges is! Map || edges.isEmpty || calls is! List) return;
+  final views = <String, ScriptCall>{};
+  for (final row in calls) {
+    if (row is! Json ||
+        row['toolCallId'] is! String ||
+        row['name'] is! String ||
+        row['arguments'] is! Json) {
+      return;
+    }
+    final String id = row['toolCallId'];
+    if (id.isEmpty || views.containsKey(id)) return;
+    final content = row['arguments']['content'];
+    views[id] = (
+      toolCallId: id,
+      name: row['name'],
+      arguments: row['arguments'],
+      argumentsRedacted:
+          row['argumentsRedacted'] == true ||
+          row['argumentsError'] != null ||
+          row['name'] == 'write_file' && row['localFile'] != true ||
+          content is String && content.length > previewLimit,
+    );
+  }
+  final shown = <String>{};
+  final plan = ScriptPlan.validate(views.values.toList());
+  for (final input in plan.inputs.entries) {
+    final draft = input.value;
+    if (edges[input.key] case [final source] when source == draft.callId) {
+      if (!shown.add(draft.callId) ||
+          utf8.encode(draft.content).length > previewLimit) {
+        continue;
+      }
+      final events = batch.where(
+        (e) =>
+            e.runId == response.runId &&
+            e.data['sessionId'] == response.data['sessionId'] &&
+            e.toolCallId == draft.callId,
+      );
+      final approval = events
+          .where((e) => e.kind == TimelineKind.approvalRequested)
+          .lastOrNull;
+      final mayHaveWritten = events.any(
+        (e) =>
+            e.kind == TimelineKind.toolStarted ||
+            e.kind == TimelineKind.toolFinished &&
+                e.data['result']?['status'] != 'denied',
+      );
+      if (!mayHaveWritten &&
+          approval != null &&
+          approval.tool == 'write_file' &&
+          approval.data['argumentsRedacted'] != true &&
+          approval.data['arguments'] is Json &&
+          mapEquals(
+            approval.data['arguments'] as Json,
+            views[draft.callId]!.arguments,
+          )) {
+        yield draft;
+      }
+    }
+  }
 }
 
 typedef TaskRun = ({
@@ -157,6 +235,7 @@ String toolDisplayName(String? name) => switch (name) {
   'mcp_discover' => '获取工具列表',
   'mcp_call' => '调用外部工具',
   'ask_user' => '询问用户',
+  'schedule_create' => '创建本机定时任务',
   _ => '调用工具',
 };
 

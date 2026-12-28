@@ -111,13 +111,6 @@ class _FieldState extends State<AideaTextField> {
                 decoration: BoxDecoration(
                   borderRadius: t.radii.pill,
                   color: widget.translucent ? c.fillSecondary : Color.alphaBlend(c.fillSecondary, c.card),
-                  boxShadow: focused && widget.enabled
-                      ? [
-                          err
-                              ? BoxShadow(color: c.critical.withValues(alpha: .12), spreadRadius: 3)
-                              : c.focusHalo,
-                        ]
-                      : null,
                 ),
                 foregroundDecoration: BoxDecoration(
                   borderRadius: t.radii.pill,

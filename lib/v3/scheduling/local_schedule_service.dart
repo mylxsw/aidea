@@ -5,6 +5,9 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_agent_harness/harness.dart'
     show Cancellation, Json, newId;
+import 'package:flutter_agent_harness/harness.dart'
+    show CapabilityResource, SideEffect, Tool, ToolFailure, ToolMeta;
+import 'package:intl/intl.dart';
 import 'package:path/path.dart' as p;
 
 import '../agent/session_lock.dart';
@@ -14,6 +17,7 @@ import 'calendar.dart';
 export 'calendar.dart';
 
 part 'models.dart';
+part 'create_tool.dart';
 
 /// Local calendar scheduler. The host owns account, conversation and tool
 /// authorization. The ledger owns when an occurrence can be submitted.
@@ -71,6 +75,14 @@ final class LocalScheduleService extends ChangeNotifier {
   Future<LocalSchedulePlan> create(
     ScheduleDraft draft, {
     required String creationKey,
+  }) async => _create(draft, creationKey, _requireAuthority());
+
+  Future<LocalSchedulePlan> _create(
+    ScheduleDraft draft,
+    String creationKey,
+    ScheduleAuthority authority, {
+    bool Function()? permitted,
+    ScheduleConversationBinding? binding,
   }) async {
     if ([
       creationKey,
@@ -82,19 +94,34 @@ final class LocalScheduleService extends ChangeNotifier {
         'Schedule creation requires a key, title, conversation and instruction',
       );
     }
-    final authority = _requireAuthority();
+    _ensureCurrent(authority);
+    if (permitted?.call() == false) {
+      throw const ScheduleException(ScheduleError.superseded);
+    }
     _store.refresh();
+    LocalSchedulePlan existingPlan(Json row) {
+      final plan = LocalSchedulePlan._read(row);
+      if (binding != null &&
+          (plan.target.workspace != binding.workspace ||
+              (plan.journalId != null &&
+                  plan.journalId != binding.journalId))) {
+        throw const ScheduleException(ScheduleError.targetUnavailable);
+      }
+      return plan;
+    }
+
     final existing = _existingDraft(_store.data, authority, creationKey, draft);
     if (existing != null) {
       _ensureCurrent(authority);
-      return LocalSchedulePlan._read(existing);
+      return existingPlan(existing);
     }
     final target = await _host.resolveTarget(draft.conversationId);
     return _withAuthority(authority, (data) {
       final previous = _existingDraft(data, authority, creationKey, draft);
-      if (previous != null) return LocalSchedulePlan._read(previous);
+      if (previous != null) return existingPlan(previous);
       if (target == null ||
           !p.isAbsolute(target.workspace) ||
+          (binding != null && target.workspace != binding.workspace) ||
           target.providerId.isEmpty ||
           target.modelId.isEmpty) {
         throw const ScheduleException(ScheduleError.targetUnavailable);
@@ -109,6 +136,7 @@ final class LocalScheduleService extends ChangeNotifier {
         'creationKey': creationKey,
         'draft': draft._json(),
         'workspace': target.workspace,
+        if (binding != null) 'journalId': binding.journalId,
         'providerId': target.providerId,
         'modelId': target.modelId,
         'reasoningId': target.reasoningId,
@@ -119,7 +147,7 @@ final class LocalScheduleService extends ChangeNotifier {
       };
       data[id] = row;
       return LocalSchedulePlan._read(row);
-    });
+    }, permitted: permitted);
   }
 
   Future<LocalSchedulePlan> setEnabled(
@@ -234,18 +262,35 @@ final class LocalScheduleService extends ChangeNotifier {
     LocalSchedulePlan plan,
     ScheduleAuthority authority,
   ) async {
+    final host = _host;
+    var enteredClaim = false;
     final ScheduleReadiness readiness;
     try {
-      readiness = await _host.check(plan);
+      if (host case LocalScheduleAdmission admission) {
+        readiness = await admission.admit(plan, (execute) {
+          enteredClaim = true;
+          return _claimAndExecute(plan, authority, execute);
+        });
+      } else {
+        readiness = await host.check(plan);
+      }
     } catch (_) {
+      if (enteredClaim) rethrow;
       await _wait(plan, authority, ScheduleReadiness.unavailable);
       return;
     }
     if (readiness != ScheduleReadiness.ready) {
       await _wait(plan, authority, readiness);
-      return;
+    } else if (host is! LocalScheduleAdmission) {
+      await _claimAndExecute(plan, authority, host.execute);
     }
+  }
 
+  Future<void> _claimAndExecute(
+    LocalSchedulePlan plan,
+    ScheduleAuthority authority,
+    ScheduleExecutor execute,
+  ) async {
     if (!_isCurrent(authority)) return;
     ScheduleRun? claimed;
     var published = false;
@@ -280,7 +325,7 @@ final class LocalScheduleService extends ChangeNotifier {
     );
     final run = claimed;
     if (!published || run == null) return;
-    await _execute(plan, run, authority);
+    await _execute(plan, run, authority, execute);
   }
 
   Future<void> _wait(
@@ -305,12 +350,13 @@ final class LocalScheduleService extends ChangeNotifier {
     LocalSchedulePlan plan,
     ScheduleRun run,
     ScheduleAuthority authority,
+    ScheduleExecutor execute,
   ) async {
     final invocation = _active = _invocation(plan, run, authority);
     ScheduleResult result;
     try {
       invocation.requireAuthority();
-      result = await _host.execute(invocation);
+      result = await execute(invocation);
     } catch (_) {
       // The executor may already have submitted before it lost its reply.
       result = _isCurrent(authority)
@@ -469,8 +515,9 @@ final class LocalScheduleService extends ChangeNotifier {
 
   Future<T> _withAuthority<T>(
     ScheduleAuthority authority,
-    T Function(Json) update,
-  ) async {
+    T Function(Json) update, {
+    bool Function()? permitted,
+  }) async {
     late T result;
     var committed = false;
     await _store.update(
@@ -478,7 +525,7 @@ final class LocalScheduleService extends ChangeNotifier {
         _ensureCurrent(authority);
         result = update(data);
       },
-      canCommit: () => _isCurrent(authority),
+      canCommit: () => _isCurrent(authority) && (permitted?.call() ?? true),
       onCommitted: () => committed = true,
     );
     if (!committed) throw const ScheduleException(ScheduleError.superseded);

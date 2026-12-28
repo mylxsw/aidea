@@ -19,6 +19,7 @@ export 'src/widgets/controls/buttons.dart';
 export 'src/widgets/controls/indicators.dart';
 export 'src/widgets/controls/lists.dart';
 export 'src/widgets/controls/selection.dart';
+export 'src/widgets/controls/search_result.dart';
 export 'src/widgets/controls/text_field.dart';
 export 'src/widgets/layout/layout.dart';
 export 'src/widgets/overlays/hud.dart';

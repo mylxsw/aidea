@@ -189,18 +189,10 @@ void main() {
             .map((w) => w.source)
             .join();
         bool hit(String text) => text.replaceAll(r'\u0068', 'h').contains(tag);
-        String snippets() => phone
-            ? t
-                  .widgetList<RichText>(find.byType(RichText))
-                  .map((w) => w.text.toPlainText())
-                  .where((t) => t.contains(neighbour))
-                  .join()
-            : t
-                  .widgetList<AideaConversationRow>(
-                    find.byType(AideaConversationRow),
-                  )
-                  .map((w) => w.subtitle ?? '')
-                  .join();
+        String snippets() => t
+            .widgetList<AideaSearchResult>(find.byType(AideaSearchResult))
+            .map((row) => row.subtitle ?? '')
+            .join();
 
         await send('seed turn');
         await host.flush(
@@ -215,42 +207,28 @@ void main() {
         expect(hit(body()), isTrue);
         expect(hit(original), isTrue);
 
-        if (phone) {
-          await openDrawer(t);
-          if (mode == 'phone race') {
-            f.memory.readToPause = V3SettingsStore.providerSlot(endpoint);
-          }
-          await io(t, () async {
-            await t.tap(
-              find
-                  .byWidgetPredicate(
-                    (widget) =>
-                        widget is Semantics &&
-                        widget.properties.label == '搜索对话',
-                  )
-                  .first,
-            );
-            await t.pump();
-          });
-          await t.pump(const Duration(milliseconds: 550));
+        if (phone) await openDrawer(t);
+        final pauseSearch = mode == 'phone race' || mode == 'desktop race';
+        if (pauseSearch) {
+          f.memory.readToPause = V3SettingsStore.providerSlot(endpoint);
         }
+        await tap(
+          find.byWidgetPredicate(
+            (widget) => widget is AideaAction && widget.label == '搜索对话',
+          ),
+        );
+        await t.pump(const Duration(milliseconds: 550));
         final field = find.descendant(
           of: find.byWidgetPredicate(
-            (w) =>
-                w is AideaTextField &&
-                w.placeholder == (phone ? '搜索对话、任务和成果物' : '搜索对话'),
+            (w) => w is AideaTextField && w.placeholder == '搜索对话、任务和成果物',
           ),
           matching: find.byType(EditableText),
         );
         await t.enterText(field, neighbour);
         await t.pump(const Duration(milliseconds: 240));
-        if (mode != 'phone race') {
+        if (!pauseSearch) {
           await host.flush(t, () => hit(snippets()));
-          if (mode == 'desktop race') {
-            f.memory.readToPause = V3SettingsStore.providerSlot(endpoint);
-            await t.enterText(field, 'locato');
-            await t.pump(const Duration(milliseconds: 240));
-          } else if (mode == 'session race') {
+          if (mode == 'session race') {
             f.memory.readToPause = V3SettingsStore.providerSlot(endpoint);
             await io(t, () async {
               unawaited(agent.loaded(id)!.withCurrentHistory(() async {}));
@@ -262,9 +240,7 @@ void main() {
         }
 
         if (mode == 'route') {
-          await tap(find.byType(AideaModelPickerPill));
-          await t.pumpAndSettle();
-          await tap(find.text('alt'));
+          await io(t, () => agent.edit(id, model: host.custom));
         } else {
           var ready = false;
           await io(t, () async {
@@ -314,13 +290,10 @@ void main() {
           }
         }
         expect(hit(snippets()), isFalse);
-        if (phone) {
-          // Selecting a search result would reload the chat. Dismiss the
-          // sheet instead so the original open mobile projection is tested.
-          FocusManager.instance.primaryFocus?.unfocus();
-          Navigator.of(t.element(field)).pop();
-          await t.pumpAndSettle();
-        }
+        // Dismissing search preserves the open conversation being checked.
+        FocusManager.instance.primaryFocus?.unfocus();
+        Navigator.of(t.element(field)).pop();
+        await t.pumpAndSettle();
         await host.flush(t, () => body().contains('$neighbour [redacted]'));
         expect(hit(body()), isFalse);
         expect(agent.selected, id);
