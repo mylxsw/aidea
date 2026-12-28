@@ -13,12 +13,24 @@ import 'fixture.dart';
 
 class _Loopback extends HttpOverrides {}
 
-void checkButtons(List<String> labels) {
+void checkFailureActions(
+  WidgetTester tester,
+  Finder reason,
+  List<String> labels,
+) {
+  final list = find.ancestor(of: reason, matching: find.byType(ListView)).first;
+  final viewport = tester.getRect(list);
+  final keyboardTop =
+      (tester.view.physicalSize.height - tester.view.viewInsets.bottom) /
+      tester.view.devicePixelRatio;
+  final body = tester.getRect(reason);
+  expect(viewport.intersect(body), body);
+  expect(body.bottom, lessThanOrEqualTo(keyboardTop));
   for (final label in labels) {
-    expect(
-      find.widgetWithText(AideaButton, label).hitTestable(),
-      findsOneWidget,
-    );
+    final button = find.widgetWithText(AideaButton, label);
+    expect(viewport.contains(tester.getCenter(button)), isTrue);
+    expect(tester.getCenter(button).dy, lessThan(keyboardTop));
+    expect(button.hitTestable(), findsOneWidget);
   }
 }
 
@@ -97,7 +109,7 @@ void main() {
       final reason = find.text((session.error ?? session.conversation.error)!);
       void checkFailure() {
         expect(reason, findsOneWidget);
-        checkButtons(['重试', action, '切换模型']);
+        checkFailureActions(t, reason, ['重试', action, '切换模型']);
       }
 
       checkFailure();
@@ -141,6 +153,11 @@ void main() {
       }
       void checkInputConnection() {
         final state = t.state<EditableTextState>(field);
+        final render = state.renderEditable;
+        final caret = render.getLocalRectForCaret(
+          state.widget.controller.selection.extent,
+        );
+        expect(render.paintBounds.contains(caret.center), isTrue);
         expect(state.widget.focusNode.hasFocus, isTrue);
         expect(t.testTextInput.hasAnyClients, isTrue);
       }
@@ -282,7 +299,7 @@ void main() {
       final reason = find.textContaining('请求失败');
       final scroll = Scrollable.of(tester.element(reason));
       final viewport = tester.getRect(find.byWidget(scroll.widget));
-      checkButtons(['重试', '切换模型']);
+      checkFailureActions(tester, reason, ['重试', '切换模型']);
       final gesture = await tester.startGesture(tester.getCenter(reason));
       for (var i = 0; i < 16; i++) {
         await gesture.moveBy(const Offset(0, 6));
@@ -300,7 +317,7 @@ void main() {
         tester.view.viewInsets = FakeViewPadding(bottom: inset);
         await tester.pumpAndSettle();
         expect(scroll.position.extentAfter, lessThan(1));
-        expect(find.text('切换模型').hitTestable(), findsOneWidget);
+        checkFailureActions(tester, reason, ['重试', '切换模型']);
       }
       await tester.pumpWidget(const SizedBox());
       await tester.runAsync(

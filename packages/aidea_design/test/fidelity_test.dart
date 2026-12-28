@@ -31,15 +31,20 @@ Future<void> _sendWithKeyboard(WidgetTester tester) async {
   final composer = find.byType(AideaComposer);
   final field = find.descendant(of: composer, matching: find.byType(TextField));
   final send = find.descendant(of: composer, matching: find.byIcon(LucideIcons.arrowUp));
+  final restingBottom = tester.getRect(composer).bottom;
   await tester.tap(field);
   await tester.pumpAndSettle();
   expect(tester.testTextInput.isVisible, isTrue);
   addTearDown(tester.view.resetViewInsets);
   tester.view.viewInsets = FakeViewPadding(bottom: 300 * tester.view.devicePixelRatio);
   await tester.pumpAndSettle();
+  expect(tester.getRect(composer).bottom, closeTo(restingBottom - 300, .001));
+  expect(MediaQuery.viewInsetsOf(tester.element(field)).bottom, 0);
+  expect(tester.getRect(field).bottom, lessThanOrEqualTo(restingBottom - 300));
   tester.testTextInput.enterText('Kyoto');
   await tester.pumpAndSettle();
   expect(tester.widget<TextField>(field).controller!.text, 'Kyoto');
+  expect(tester.getRect(send).bottom, lessThanOrEqualTo(restingBottom - 300));
   expect(send.hitTestable(), findsOneWidget);
   await tester.tap(send);
   await tester.pumpAndSettle();
@@ -113,6 +118,34 @@ void main() {
     expect(taps, 2);
   });
 
+  testWidgets('page content remains readable after the dock grows', (tester) async {
+    final scroll = ScrollController();
+    addTearDown(scroll.dispose);
+    Widget page(double height) => _host(
+      AideaAppShell(
+        toolbar: const Text('tools'),
+        dock: SizedBox(key: const Key('dock'), height: height),
+        child: AideaPageContainer(
+          controller: scroll,
+          child: const Column(children: [Text('first'), SizedBox(height: 1050), Text('last')]),
+        ),
+      ),
+    );
+    await tester.pumpWidget(page(50));
+    await tester.pumpAndSettle();
+    final toolbar = tester.getRect(find.byType(AideaFloatingToolbar));
+    expect(tester.getRect(find.text('first')).top, greaterThanOrEqualTo(toolbar.bottom));
+    final original = scroll.position.maxScrollExtent;
+    await tester.pumpWidget(page(180));
+    await tester.pumpAndSettle();
+    expect(scroll.position.maxScrollExtent, greaterThan(original));
+    scroll.jumpTo(scroll.position.maxScrollExtent);
+    await tester.pumpAndSettle();
+    final last = tester.getRect(find.text('last'));
+    expect(last.top, greaterThanOrEqualTo(toolbar.bottom));
+    expect(last.bottom, lessThanOrEqualTo(tester.getRect(find.byKey(const Key('dock'))).top));
+  });
+
   for (final (host, resize) in [('Material', null), ('resizing Scaffold', true), ('fixed Scaffold', false)]) {
     testWidgets('send and scroll to the final row with the keyboard open in $host', (tester) async {
       await tester.binding.setSurfaceSize(const Size(393, 852));
@@ -137,11 +170,19 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      final composer = find.byType(AideaComposer);
+      final restingBottom = tester.getRect(composer).bottom;
       await _sendWithKeyboard(tester);
       expect(sent, ['Kyoto']);
       await tester.drag(find.byType(ListView), const Offset(0, -1100));
       await tester.pumpAndSettle();
       expect(scroll.position.extentAfter, closeTo(0, .01));
+      final last = tester.getRect(find.text('row 24'));
+      expect(last.top, greaterThanOrEqualTo(tester.getRect(find.byType(ListView)).top));
+      expect(last.bottom, lessThanOrEqualTo(tester.getRect(composer).top));
+      tester.view.resetViewInsets();
+      await tester.pumpAndSettle();
+      expect(tester.getRect(composer).bottom, closeTo(restingBottom, .001));
       expect(tester.takeException(), isNull);
     });
   }
@@ -153,6 +194,7 @@ void main() {
     await _sendWithKeyboard(tester);
     final sent = find.byWidgetPredicate((w) => w is AideaMessageBubble && w.user && w.text == 'Kyoto');
     expect(sent, findsOneWidget);
+    expect(tester.getRect(sent).bottom, lessThanOrEqualTo(tester.getRect(find.byType(AideaComposer)).top));
     expect(tester.takeException(), isNull);
   });
 

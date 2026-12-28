@@ -47,6 +47,16 @@ void main() {
     await tester.pump();
     expect(copied, contains('AideaButtonRole.danger'));
     expect(find.text('已复制代码'), findsOneWidget);
+    await tester.tap(find.text('状态'));
+    // The states tab contains a loading indicator that never settles.
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('带图标'), findsWidgets);
+    expect(find.text('参数 · API'), findsNothing);
+    await tester.tap(find.text('预览'));
+    await tester.pumpAndSettle();
+    expect(find.text('带图标'), findsNothing);
+    expect(find.text('删除对话'), findsOneWidget);
     await tester.pump(const Duration(seconds: 3));
   });
   testWidgets('appearance, transparency, density, mobile simulation and drawer', (tester) async {

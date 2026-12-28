@@ -382,4 +382,45 @@ void main() {
       await t.pumpWidget(const SizedBox());
     },
   );
+
+  testWidgets(
+    'a narrow table scrolls from the recommendation to the final column',
+    (t) async {
+      const model = '高性能便携设备 · 长名称型号 Pro Max';
+      final body =
+          '| 型号 | 参考价 (¥) | 接口 |\n'
+          '| --- | ---: | --- |\n'
+          '| $model | 5299 | 雷电 4 + HDMI + USB-C |\n'
+          '| 普通型号 | 7999 | USB-A |';
+      await t.pumpWidget(
+        MaterialApp(
+          theme: const AideaThemeData(
+            density: AideaDensity.pointer,
+          ).toMaterialTheme(),
+          home: Scaffold(
+            body: Align(
+              alignment: Alignment.topLeft,
+              child: SizedBox(
+                width: 220,
+                child: AideaDataTable(
+                  data: AideaTableData.fromMarkdown(body)!,
+                  highlightedRows: const {0},
+                  highlightLabel: '推荐',
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(find.text('推荐'), findsOneWidget);
+      final table = find.byType(AideaDataTable);
+      final cell = find.text('USB-A');
+      final viewport = t.getRect(table);
+      expect(t.getRect(cell).right, greaterThan(viewport.right));
+      await t.drag(table, Offset(-t.getSize(find.byType(Table)).width, 0));
+      await t.pumpAndSettle();
+      expect(viewport.contains(t.getCenter(cell)), isTrue);
+      expect(t.getRect(cell).right, lessThanOrEqualTo(viewport.right));
+    },
+  );
 }

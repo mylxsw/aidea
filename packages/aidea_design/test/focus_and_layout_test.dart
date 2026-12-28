@@ -250,10 +250,13 @@ void main() {
     await resize(400);
     expect(panel, findsNothing);
     await resize(610);
+    expect(panel, findsOneWidget);
     await resize(800);
+    final initialWidth = tester.getSize(panel).width;
     await tester.drag(find.byType(VerticalDivider), const Offset(350, 0));
     await tester.pumpAndSettle();
     final draggedWidth = tester.getSize(panel).width;
+    expect(draggedWidth, lessThan(initialWidth));
     await resize(609);
     expect(panel, findsNothing);
     await resize(800);
@@ -277,11 +280,18 @@ void main() {
       );
       await tester.pumpAndSettle();
       for (final target in [find.byType(AideaCheckbox), find.byType(AideaRadio)]) {
-        if (density == AideaDensity.touch) {
-          await tester.tapAt(tester.getTopLeft(target) + const Offset(3, 3));
-        }
+        // Touch must also respond outside the visible glyph.
+        final glyph = find.descendant(
+          of: target,
+          matching: find.byWidgetPredicate(
+            (w) => w is AnimatedContainer && (w.decoration as BoxDecoration?)?.shape == BoxShape.circle,
+          ),
+        );
+        final rect = tester.getRect(glyph);
+        final point = density == AideaDensity.touch ? rect.centerLeft - const Offset(3, 0) : rect.center;
+        await tester.tapAt(point);
       }
     }
-    expect(actions, ['check', 'radio']);
+    expect(actions, ['check', 'radio', 'check', 'radio']);
   });
 }

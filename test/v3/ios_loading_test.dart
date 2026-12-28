@@ -59,6 +59,78 @@ void main() {
     );
   });
 
+  double captionScale(WidgetTester tester) =>
+      tester
+          .widget<AideaLaunchCaption>(find.byType(AideaLaunchCaption))
+          .fontSize /
+      AideaLaunchCaption.initialFontSize;
+
+  for (final (name, flags) in const [
+    ('default', FakeAccessibilityFeatures()),
+    ('disableAnimations', FakeAccessibilityFeatures(disableAnimations: true)),
+    ('reduceMotion', FakeAccessibilityFeatures(reduceMotion: true)),
+  ]) {
+    testWidgets('caption handoff respects $name', (tester) async {
+      binding.rasterized = Completer<void>();
+      final dispatcher = tester.platformDispatcher;
+      dispatcher.textScaleFactorTestValue = 2;
+      dispatcher.accessibilityFeaturesTestValue = flags;
+      addTearDown(dispatcher.clearTextScaleFactorTestValue);
+      addTearDown(dispatcher.clearAccessibilityFeaturesTestValue);
+      binding.resetFirstFrameSent();
+      await tester.pumpWidget(createLaunchApp());
+      await _waitForArtwork(tester);
+      expect(binding.sendFramesToEngine, isTrue);
+      expect(captionScale(tester), 1);
+      binding.rasterized.complete();
+      await tester.pump();
+      await tester.pump();
+      // Allow the native splash to leave, then check the first Flutter update.
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump();
+      if (flags.disableAnimations || flags.reduceMotion) {
+        expect(captionScale(tester), 2);
+      } else {
+        expect(captionScale(tester), lessThan(2));
+      }
+      await tester.pumpAndSettle();
+      expect(captionScale(tester), 2);
+      await tester.pumpWidget(const SizedBox());
+    }, variant: ios);
+  }
+
+  testWidgets('reduceMotion changes while loading stop active size animation', (
+    tester,
+  ) async {
+    final dispatcher = tester.platformDispatcher;
+    dispatcher.textScaleFactorTestValue = 2;
+    dispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures();
+    addTearDown(dispatcher.clearTextScaleFactorTestValue);
+    addTearDown(dispatcher.clearAccessibilityFeaturesTestValue);
+    await tester.pumpWidget(const AideaApp());
+    await _waitForArtwork(tester);
+    dispatcher.textScaleFactorTestValue = 3;
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(captionScale(tester), inExclusiveRange(2, 3));
+    dispatcher.accessibilityFeaturesTestValue = const FakeAccessibilityFeatures(
+      reduceMotion: true,
+    );
+    await tester.pump();
+    expect(captionScale(tester), 3);
+    dispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures();
+    await tester.pump();
+    dispatcher.textScaleFactorTestValue = 2;
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(captionScale(tester), inExclusiveRange(2, 3));
+    await tester.pumpAndSettle();
+    expect(captionScale(tester), 2);
+    await tester.pumpWidget(const SizedBox());
+  }, variant: ios);
+
   testWidgets('first frame waits for the launch image to decode', (
     tester,
   ) async {

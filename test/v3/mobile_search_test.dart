@@ -293,6 +293,12 @@ Future<void> _focusWithKeyboard(WidgetTester tester, String query) async {
   tester.view.viewInsets = const FakeViewPadding(bottom: 300);
   tester.view.padding = const FakeViewPadding(top: 59);
   await _settle(tester);
+  expect(
+    tester.getRect(_editable).bottom,
+    lessThanOrEqualTo(
+      tester.view.physicalSize.height - tester.view.viewInsets.bottom,
+    ),
+  );
   expect(tester.takeException(), isNull);
 }
 

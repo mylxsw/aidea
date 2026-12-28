@@ -13,6 +13,46 @@ Widget host(Widget child, {Brightness brightness = Brightness.light}) => Materia
 );
 
 void main() {
+  testWidgets('the model picker leaves reasoning level changes to the composer', (t) async {
+    var opened = false;
+    await t.pumpWidget(
+      host(
+        AideaModelPickerPill(
+          provider: AideaProvider.deepSeek,
+          model: 'DeepSeek R1',
+          thinking: '思考 中',
+          onPressed: () => opened = true,
+        ),
+      ),
+    );
+    expect(find.text('思考 中'), findsNothing);
+    await t.tap(find.text('DeepSeek R1'));
+    expect(opened, isTrue);
+  });
+
+  testWidgets('a narrow chat table scrolls to the last column', (t) async {
+    await t.pumpWidget(
+      host(
+        const AideaMarkdownBody('''
+| 地点与接口 | 重量 | 价格 | 兼容的扩展与转接设备 |
+| --- | --- | --- | --- |
+| 便携款 | 1.24 kg | ¥8,000 | 外接显示器和两个雷电接口 |
+| 经济款 | 1.32 kg | ¥7,100 | 高清多媒体接口 |
+'''),
+      ),
+    );
+    final horizontal = find.byWidgetPredicate(
+      (w) => w is Scrollable && w.axisDirection == AxisDirection.right,
+    );
+    final last = find.text('高清多媒体接口');
+    final viewport = t.getRect(horizontal);
+    expect(t.getRect(last).right, greaterThan(viewport.right));
+    await t.drag(horizontal, Offset(-t.getSize(find.byType(Table)).width, 0));
+    await t.pumpAndSettle();
+    expect(viewport.contains(t.getCenter(last)), isTrue);
+    expect(t.getRect(last).right, lessThanOrEqualTo(viewport.right));
+  });
+
   testWidgets('approval folds exact content and an explicit checked grant', (t) async {
     final content = List.generate(8, (i) => 'line ${i + 1}').join('\n');
     final command = 'python3 tool.py ${List.filled(12, 'example argument').join(' ')}';

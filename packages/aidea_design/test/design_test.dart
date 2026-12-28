@@ -9,6 +9,34 @@ Widget host(Widget child, {AideaThemeData data = const AideaThemeData(density: A
       home: Scaffold(body: Center(child: child)),
     );
 void main() {
+  test('viewport breakpoints and platform density respect explicit overrides', () {
+    expect([639.99, 640.0, 1023.99, 1024.0].map(AideaViewportClass.fromWidth), [
+      AideaViewportClass.compact,
+      AideaViewportClass.medium,
+      AideaViewportClass.medium,
+      AideaViewportClass.expanded,
+    ]);
+    for (final platform in TargetPlatform.values) {
+      final mobile = [TargetPlatform.iOS, TargetPlatform.android, TargetPlatform.fuchsia].contains(platform);
+      expect(AideaDensity.auto.resolve(platform), mobile ? AideaDensity.touch : AideaDensity.pointer);
+      for (final density in [AideaDensity.touch, AideaDensity.pointer]) {
+        expect(density.resolve(platform), density);
+      }
+    }
+  });
+
+  testWidgets('controls follow changes to the system animation preference', (tester) async {
+    final dispatcher = tester.platformDispatcher;
+    addTearDown(dispatcher.clearAccessibilityFeaturesTestValue);
+    await tester.pumpWidget(host(AideaButton('发送', onPressed: () {})));
+    for (final disabled in [false, true, false]) {
+      dispatcher.accessibilityFeaturesTestValue = FakeAccessibilityFeatures(disableAnimations: disabled);
+      await tester.pump();
+      final duration = tester.element(find.text('发送')).aidea.motion.lens;
+      expect(duration == Duration.zero, disabled);
+    }
+  });
+
   testWidgets('mouse, keyboard, disabled and loading buttons', (tester) async {
     var count = 0;
     await tester.pumpWidget(
@@ -80,6 +108,7 @@ void main() {
         host(
           AideaResponsiveBuilder(
             builder: (context, view, density) {
+              expect(view, AideaViewportClass.fromWidth(width));
               return AideaAppShell(
                 key: shell,
                 sidebar: const AideaSidebar(child: Text('导航')),

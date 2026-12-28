@@ -127,7 +127,7 @@ Widget buildChat({
 
 在 MaterialApp 内挂载 `const AideaDesignGallery()`，或用 `initialComponent: 'AideaAppShell'` 直达布局沙盒。可用名称由 `AideaDesignGallery.components` 提供。⌘K / Ctrl+K 打开搜索。Full 跟随宿主，Desktop、Tablet、Mobile 分别模拟 1400×900、820×1100、393×852 逻辑尺寸，空间不足时等比缩小。
 
-从仓库根目录进入独立包运行下列命令。运行示例时可用 `flutter run -d macos` 或 `flutter run -d chrome`。
+从仓库根目录进入独立包运行下列命令。示例包没有测试用例，在该目录用 `flutter analyze` 做静态检查。运行示例时可用 `flutter run -d macos` 或 `flutter run -d chrome`。
 
 ```sh
 cd packages/aidea_design

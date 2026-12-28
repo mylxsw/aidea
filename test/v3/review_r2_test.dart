@@ -520,6 +520,25 @@ void main() {
       final thoughts = find.byType(AideaThinkingBlock);
       final tool = find.byType(AideaTaskCard);
       expect(thoughts, findsNWidgets(2));
+      // The task card summarizes the run. The file receipt belongs between
+      // the two model responses in the conversation itself.
+      final receipt = find.byType(AideaArtifactCard);
+      expect(t.widget<AideaArtifactCard>(receipt).title, 'old body');
+      final attempts = s.conversation.timeline.where(
+        (e) => e.type == 'modelResponded',
+      );
+      expect(
+        t.widgetList<AideaThinkingBlock>(thoughts).map((w) => w.key),
+        attempts.map((e) => ValueKey(e.attemptId)),
+      );
+      expect(
+        t.getRect(thoughts.first).bottom,
+        lessThanOrEqualTo(t.getRect(receipt).top),
+      );
+      expect(
+        t.getRect(receipt).bottom,
+        lessThanOrEqualTo(t.getRect(thoughts.last).top),
+      );
       expect(
         s.conversation.timeline.map((entry) => entry.type),
         containsAllInOrder([
@@ -530,7 +549,24 @@ void main() {
       );
       expect(find.textContaining('已思考 0 秒'), findsNothing);
       expect(find.textContaining('秒 · 关闭'), findsNWidgets(2));
-      expect(t.widget<AideaTaskCard>(tool).steps.first.tool, 'write_file');
+      final task = t.widget<AideaTaskCard>(tool);
+      expect(task.steps.first.tool, 'write_file');
+      final toggle = find.descendant(of: tool, matching: find.text(task.title));
+      final replyStep = find.descendant(of: tool, matching: find.text('生成回复'));
+      expect(replyStep, findsNothing);
+      await t.tap(toggle);
+      await t.pumpAndSettle();
+      final writeStep = find.descendant(
+        of: tool,
+        matching: find.text(task.steps.first.title),
+      );
+      expect(
+        t.getRect(writeStep).bottom,
+        lessThanOrEqualTo(t.getRect(replyStep).top),
+      );
+      await t.tap(toggle);
+      await t.pumpAndSettle();
+      expect(replyStep, findsNothing);
       final pane = t.widget<AideaSplitPane>(find.byType(AideaSplitPane));
       final panel = find.byWidget(pane.panel);
       final before = t.getRect(panel);

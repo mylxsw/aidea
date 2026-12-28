@@ -151,7 +151,10 @@ void main() {
         if (hud.value?.message == '任务已完成') alerts++;
       });
       await io(t, () => t.tap(find.text('批准')));
-      await ui.flush(t, () => f.app.agent.loaded(id)?.busy == false);
+      await ui.flush(
+        t,
+        () => f.app.agent.loaded(id)?.busy == false && alerts > 0,
+      );
       expect(artifact.readAsStringSync(), 'once');
       // The HUD times out while flush pumps under load, so count it instead.
       expect(alerts, 1);
@@ -203,13 +206,15 @@ void main() {
     await t.ensureVisible(find.text('重试'));
     await t.pumpAndSettle();
     await io(t, () => t.tap(find.text('重试')));
+    // completedTurns delivers the transient HUD separately from the busy flag.
+    final notice = find.text('任务已完成');
+    await ui.flush(t, () => notice.evaluate().isNotEmpty);
+    expect(notice, findsOneWidget);
     await ui.flush(
       t,
       () => session.conversation.status == 'completed' && !session.busy,
     );
     expect(session.failedRequestId, isNull);
-    await t.pump();
-    expect(find.text('任务已完成'), findsOneWidget);
     expect(attempts, 2);
     await t.pumpWidget(const SizedBox());
   });
@@ -318,7 +323,9 @@ void main() {
         final id = await fixture.app.agent.create('成果预览');
         conversation = (await fixture.app.agent.open(id)).conversation;
         File('${fixture.app.capabilities.home.path}/比较.md').writeAsStringSync(
-          parseArtifactTable('比较.csv', dataset)!.toMarkdown(),
+          '| 型号 | 续航 | 重量 | 价格 | 扩展接口与兼容设备 |\n'
+          '| --- | --- | --- | --- | --- |\n'
+          '| 轻巧款 | 18 小时 | 1.24 kg | ¥8000 | 外接显示器和两个雷电接口 |',
         );
         final outside = File('${fixture.root.path}/outside.md')
           ..writeAsStringSync('outside workspace');
@@ -378,7 +385,12 @@ void main() {
       }
 
       await open('比较.csv');
-      expect(find.byType(AideaDataTable), findsOneWidget);
+      final table = find.byType(AideaDataTable);
+      final last = find.descendant(of: table, matching: find.text('重量'));
+      await t.drag(table, Offset(-t.getSize(table).width, 0));
+      await t.pumpAndSettle();
+      expect(t.getRect(table).contains(t.getCenter(last)), isTrue);
+      expect(t.getRect(last).right, lessThanOrEqualTo(t.getRect(table).right));
       await tap(find.text('图表'));
       for (final size in [const Size(812, 375), const Size(375, 812)]) {
         t.view.physicalSize = size;
@@ -410,7 +422,14 @@ void main() {
       expect(copied, source);
       await tap(close);
       await open('比较.md');
-      expect(find.byType(AideaDataTable), findsOneWidget);
+      final tail = find.descendant(of: table, matching: find.text('扩展接口与兼容设备'));
+      final viewport = t.getRect(table);
+      expect(t.getRect(tail).right, greaterThan(viewport.right));
+      final content = find.descendant(of: table, matching: find.byType(Table));
+      await t.drag(table, Offset(-t.getSize(content).width, 0));
+      await t.pumpAndSettle();
+      expect(viewport.contains(t.getCenter(tail)), isTrue);
+      expect(t.getRect(tail).right, lessThanOrEqualTo(viewport.right));
       await tap(close);
       await open('link.md');
       expect(find.text('无法打开文件，请检查路径与权限'), findsWidgets);

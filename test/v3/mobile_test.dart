@@ -83,6 +83,19 @@ void main() {
       if (line.isNotEmpty) draft += '\n$line';
       await tester.enterText(input, draft);
       await tester.pumpAndSettle();
+      final dock = tester.getRect(find.byType(AideaComposer));
+      expect(dock.top, greaterThanOrEqualTo(tester.getRect(model).bottom));
+      expect(
+        dock.bottom,
+        lessThanOrEqualTo(
+          tester.view.physicalSize.height - tester.view.viewInsets.bottom,
+        ),
+      );
+      final render = tester.state<EditableTextState>(input).renderEditable;
+      final caret = render.getLocalRectForCaret(
+        TextPosition(offset: draft.length),
+      );
+      expect(render.paintBounds.contains(caret.center), isTrue);
     }
     await tester.tap(find.byTooltip('收起键盘'));
     await tester.pumpAndSettle();
@@ -141,6 +154,10 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('草稿'), findsOneWidget);
+      expect(
+        tester.getRect(input).bottom,
+        lessThanOrEqualTo(size.height - tester.view.viewInsets.bottom),
+      );
       tester.view.resetViewInsets();
       await tester.pumpAndSettle();
     }

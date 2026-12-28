@@ -4,6 +4,38 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('system reduced motion skips menu, sheet, and custom dialog transitions', (tester) async {
+    final anchor = GlobalKey();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: const AideaThemeData().toMaterialTheme(),
+        builder: (context, child) =>
+            MediaQuery(data: MediaQuery.of(context).copyWith(disableAnimations: true), child: child!),
+        home: Center(child: SizedBox.square(key: anchor, dimension: 30)),
+      ),
+    );
+    final context = anchor.currentContext!;
+    for (final (show, type) in <(VoidCallback, Type)>[
+      (() => showAideaMenu<int>(context, items: const [AideaMenuEntry('项目', value: 1)]), AideaMenu<int>),
+      (() => showAideaSheet<void>(context, title: '设置', builder: (_) => const Text('内容')), AideaSheet),
+      (
+        () => showAideaGlassDialog<void>(
+          context: context,
+          builder: (_) => const Dialog(child: AideaOverlaySurface(child: Text('设置'))),
+        ),
+        Dialog,
+      ),
+    ]) {
+      show();
+      await tester.pump();
+      final route = ModalRoute.of(tester.element(find.byType(type)))!;
+      expect(route.animation!.value, 1);
+      Navigator.pop(context);
+      await tester.pump();
+      expect(find.byType(type), findsNothing);
+    }
+  });
+
   testWidgets('confirmation closes explicitly or with Esc, even over a sheet', (tester) async {
     bool? result = true;
     await tester.pumpWidget(
@@ -129,6 +161,7 @@ void main() {
       }
 
       await open();
+      expect(find.text('⌘O'), theme.touch ? findsNothing : findsOneWidget);
       await tester.tap(find.text('暂不可用'), warnIfMissed: false);
       expect(menu, findsOneWidget);
 

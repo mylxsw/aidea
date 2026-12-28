@@ -206,7 +206,8 @@ void main() {
     expect(find.text('工具与审批'), findsOneWidget);
     await tap(t, 'OpenAI');
     await t.enterText(find.byKey(const ValueKey('API Key')), 'draft');
-    await t.binding.setSurfaceSize(const Size(390, 800));
+    const phone = Size(390, 800);
+    await t.binding.setSurfaceSize(phone);
     await t.pumpAndSettle();
     t.view.viewInsets = FakeViewPadding(bottom: 560 * t.view.devicePixelRatio);
     addTearDown(t.view.resetViewInsets);
@@ -217,6 +218,13 @@ void main() {
           .controller!
           .text,
       'draft',
+    );
+    final hud = find.byType(AideaHudOverlay).last;
+    expect(
+      t.getRect(hud).bottom,
+      lessThanOrEqualTo(
+        phone.height - t.view.viewInsets.bottom / t.view.devicePixelRatio,
+      ),
     );
     t.view.resetViewInsets();
     await t.pumpAndSettle();

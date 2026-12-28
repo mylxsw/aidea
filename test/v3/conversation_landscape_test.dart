@@ -20,6 +20,17 @@ void main() {
   final model = find.byType(AideaModelPickerPill);
   final composer = find.byType(AideaComposer);
 
+  // Simulated insets don't prevent Flutter hit tests behind the keyboard.
+  void checkComposer(WidgetTester tester) {
+    final view = tester.view;
+    final keyboardTop =
+        (view.physicalSize.height - view.viewInsets.bottom) /
+        view.devicePixelRatio;
+    final dock = tester.getRect(composer);
+    expect(dock.bottom, lessThanOrEqualTo(keyboardTop));
+    expect(dock.top, greaterThanOrEqualTo(tester.getRect(model).bottom));
+  }
+
   Future<void> boot(
     WidgetTester tester,
     Fixture fixture,
@@ -155,6 +166,39 @@ void main() {
           tester.widget<ListView>(viewport).controller,
           same(threadScroll),
         );
+        checkComposer(tester);
+        if (scale > 1) {
+          final line = find
+              .descendant(of: renderer, matching: find.byType(RichText))
+              .first;
+          final top = tester.getRect(model).bottom;
+          final bottom = tester.getRect(composer).top;
+          final messageArea = tester.getRect(viewport);
+          final fullLine = tester.getRect(line).height;
+          expect(messageArea.height, greaterThanOrEqualTo(fullLine));
+          expect(messageArea.top, greaterThanOrEqualTo(top));
+          expect(messageArea.bottom, lessThanOrEqualTo(bottom));
+          // A message behind the toolbar or dock cannot count as a full line.
+          await tester.dragFrom(
+            Offset(messageArea.right - 24, messageArea.center.dy),
+            const Offset(0, 80),
+          );
+          await tester.pumpAndSettle();
+          final position = threadScroll!.position;
+          position.jumpTo(
+            (position.pixels + tester.getRect(line).top - messageArea.top)
+                .clamp(0.0, position.maxScrollExtent),
+          );
+          await tester.pumpAndSettle();
+          expect(
+            tester.getRect(line).top,
+            greaterThanOrEqualTo(messageArea.top - 1),
+          );
+          expect(
+            tester.getRect(line).bottom,
+            lessThanOrEqualTo(messageArea.bottom + 1),
+          );
+        }
         expect(tester.state<EditableTextState>(input), same(editor));
 
         controller.selection = const TextSelection.collapsed(offset: 0);
@@ -171,15 +215,12 @@ void main() {
 
           for (final opening in [true, false]) {
             if (!opening) editor.widget.focusNode.unfocus();
-            for (var step = 0; step <= 24; step++) {
-              final progress = (opening ? step : 24 - step) / 24;
-              tester.view.viewInsets = FakeViewPadding(
-                bottom: keyboardHeight * progress,
-              );
-              await tester.pump(const Duration(milliseconds: 16));
-              expect(tester.state<EditableTextState>(input), same(editor));
-            }
+            tester.view.viewInsets = FakeViewPadding(
+              bottom: opening ? keyboardHeight : 0,
+            );
             await tester.pumpAndSettle();
+            checkComposer(tester);
+            expect(tester.state<EditableTextState>(input), same(editor));
           }
 
           editor.widget.focusNode.requestFocus();
@@ -234,36 +275,33 @@ void main() {
           await tester.enterText(input, shortDraft);
           await tester.pumpAndSettle();
 
-          Future<void> animateKeyboard({required bool opening}) async {
+          Future<void> setKeyboard({required bool opening}) async {
             if (opening) {
               state.widget.focusNode.requestFocus();
             } else {
               state.widget.focusNode.unfocus();
             }
-            for (var frame = 1; frame <= 24; frame++) {
-              final fraction = (opening ? frame : 24 - frame) / 24;
-              tester.view.viewInsets = FakeViewPadding(
-                bottom: keyboard * fraction,
-              );
-              await tester.pump(const Duration(milliseconds: 16));
-              expect(tester.state<EditableTextState>(input), same(state));
-            }
+            tester.view.viewInsets = FakeViewPadding(
+              bottom: opening ? keyboard : 0,
+            );
             await tester.pumpAndSettle();
+            checkComposer(tester);
+            expect(tester.state<EditableTextState>(input), same(state));
           }
 
-          await animateKeyboard(opening: true);
+          await setKeyboard(opening: true);
           tester.testTextInput.enterText(longDraft);
           await tester.pumpAndSettle();
-          await animateKeyboard(opening: false);
+          await setKeyboard(opening: false);
           expect(state.widget.controller.text, longDraft);
 
-          await animateKeyboard(opening: true);
+          await setKeyboard(opening: true);
           tester.testTextInput.enterText(shortDraft);
           await tester.pumpAndSettle();
-          await animateKeyboard(opening: false);
+          await setKeyboard(opening: false);
           expect(state.widget.controller.text, shortDraft);
 
-          await animateKeyboard(opening: true);
+          await setKeyboard(opening: true);
           final messenger =
               TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
           messenger.setMockMethodCallHandler(MacSecretStore.channel, (
@@ -289,18 +327,18 @@ void main() {
             () => tester.widget<AideaComposer>(composer).attachments.isNotEmpty,
           );
           await tester.pumpAndSettle();
-          await animateKeyboard(opening: false);
+          await setKeyboard(opening: false);
           expect(
             find.text('sample.txt').evaluate().isNotEmpty ||
                 find.byTooltip('附件 · 1').evaluate().isNotEmpty,
             isTrue,
           );
-          await animateKeyboard(opening: true);
+          await setKeyboard(opening: true);
           final dock = tester.widget<AideaComposer>(composer);
           dock.onRemove!(dock.attachments.single);
           tester.testTextInput.enterText('');
           await tester.pumpAndSettle();
-          await animateKeyboard(opening: false);
+          await setKeyboard(opening: false);
           expect(tester.widget<AideaComposer>(composer).attachments, isEmpty);
           expect(tester.takeException(), isNull);
         },
@@ -413,7 +451,16 @@ void main() {
           Future<void> expectUsable(int count) async {
             expect(find.byTooltip('附件 · $count').hitTestable(), findsOneWidget);
             expect(model.hitTestable(), findsOneWidget);
+            checkComposer(tester);
             final bounds = tester.getRect(thread);
+            expect(
+              bounds.top,
+              greaterThanOrEqualTo(tester.getRect(model).bottom),
+            );
+            expect(
+              bounds.bottom,
+              lessThanOrEqualTo(tester.getRect(composer).top),
+            );
             final startOffset = scroll.offset;
             await tester.dragFrom(
               Offset(bounds.right - 24, bounds.center.dy),

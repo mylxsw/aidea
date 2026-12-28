@@ -26,6 +26,12 @@ Finder _actionFor(IconData icon) =>
     find.ancestor(of: find.byIcon(icon), matching: find.byType(GestureDetector)).first;
 
 void main() {
+  testWidgets('the decorative app mark adds no duplicate accessibility label', (tester) async {
+    await tester.pumpWidget(_host(const AideaAppIcon(size: 56)));
+    final image = find.descendant(of: find.byType(AideaAppIcon), matching: find.byType(Image));
+    expect(tester.widget<Image>(image).excludeFromSemantics, isTrue);
+  });
+
   testWidgets('tools panel rows toggle their tool and dispatch the settings callback', (tester) async {
     _viewport(tester, 390);
     final enabled = {'search': true, 'calendar': false};
@@ -192,6 +198,7 @@ void main() {
         );
         if (width == 320) {
           expect(find.byTooltip('思考 · 高'), findsOneWidget);
+          expect(find.text('思考 · 高'), findsNothing);
         } else if (count == 5) {
           expect(find.text('思考 · 高'), findsOneWidget);
         }
@@ -240,4 +247,33 @@ void main() {
       }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
     }
   }
+  testWidgets('phone signup scrolls the submit action above the keyboard', (tester) async {
+    _viewport(tester, 393);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 420);
+    await tester.pumpWidget(
+      _host(
+        Builder(
+          builder: (context) => Padding(
+            padding: MediaQuery.viewInsetsOf(context),
+            child: SingleChildScrollView(
+              child: AideaAuthCard(
+                initialMode: AideaAuthMode.signup,
+                phoneMinHeight: 432,
+                onSubmit: (_) {},
+                onSendCode: (_, _) {},
+              ),
+            ),
+          ),
+        ),
+        padding: const EdgeInsets.only(top: 59, bottom: 34),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.widgetWithText(AideaButton, '创建账号'));
+    await tester.pumpAndSettle();
+    final submit = tester.getRect(find.widgetWithText(AideaButton, '创建账号'));
+    expect(submit.bottom, lessThanOrEqualTo(tester.view.physicalSize.height - tester.view.viewInsets.bottom));
+    expect(submit.top, greaterThanOrEqualTo(0));
+    expect(tester.takeException(), isNull);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 }
