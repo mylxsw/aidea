@@ -46,6 +46,9 @@ final class LocalScheduleService extends ChangeNotifier {
   Stream<ScheduleRun> get completed => _completed.stream;
   ValueListenable<ScheduleError?> get diagnostics => _diagnostics;
 
+  /// Whether a list is currently readable for an authorized owner.
+  bool get hasListAuthority => _authority != null;
+
   List<LocalSchedulePlan> list() {
     final authority = _authority;
     if (authority == null) return const [];
