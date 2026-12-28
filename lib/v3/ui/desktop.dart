@@ -568,17 +568,19 @@ class _DesktopState extends State<Desktop> {
     });
   }
 
-  Future<void> select(String id, {bool reveal = false}) =>
+  Future<void> select(String id, {bool reveal = false, String? approvalRun}) =>
       guard(hudContext, () async {
         if (!_canLeaveEditor()) return;
         final ticket = ++selection;
         final previousRoot = workspace;
+        var selected = false;
         try {
           await agent.select(
             id,
             canCommit: () =>
                 mounted && selection == ticket && _canLeaveEditor(),
             onSelected: (next) => setState(() {
+              selected = true;
               // No await since canCommit. Include edits made during the flush.
               _saveEditor();
               opened[id] = next;
@@ -599,6 +601,13 @@ class _DesktopState extends State<Desktop> {
               _load(queue == null || queue.isEmpty ? null : queue.removeAt(0));
             }),
           );
+          if (approvalRun != null &&
+              selected &&
+              mounted &&
+              selection == ticket &&
+              current == id) {
+            await agent.resumeApproval(id, approvalRun);
+          }
         } catch (_) {
           if (mounted && selection == ticket) rethrow;
         }
@@ -761,10 +770,7 @@ class _DesktopState extends State<Desktop> {
   });
   Future<void> send(String text) => guard(hudContext, () async {
     if (creating || switching || session?.busy == true) return;
-    if (session?.acceptsText == false) {
-      input.text = text;
-      return;
-    }
+    if (session?.acceptsText == false) return;
     final root = _resolvedRoot;
     if (attachments.isNotEmpty) {
       try {
@@ -883,7 +889,7 @@ class _DesktopState extends State<Desktop> {
     } on StateError {
       // Admission can fail after another window switches the journal.
       // Keep the original root even if the index was refreshed meanwhile.
-      _restore(recovery, draft);
+      _restore(recovery, draft, keepEditor: true);
       rethrow;
     }
   });
@@ -1008,20 +1014,21 @@ class _DesktopState extends State<Desktop> {
   }
 
   Future<void> tasks() async {
-    final result = await showAideaPopover<({String? id})>(
+    final result = await showAideaPopover<({String? id, String? approvalRun})>(
       tasksKey.currentContext!,
       alignRight: true,
       width: 380,
       builder: (c) => _Tasks(
         agent,
-        (id) => Navigator.pop(c, (id: id)),
-        onViewAll: () => Navigator.pop(c, (id: null)),
+        (id, {approvalRun}) =>
+            Navigator.pop(c, (id: id, approvalRun: approvalRun)),
+        onViewAll: () => Navigator.pop(c, (id: null, approvalRun: null)),
       ),
     );
     if (!mounted || result == null) return;
     final id = result.id;
     if (id == null) return showTasks();
-    await select(id, reveal: true);
+    await select(id, reveal: true, approvalRun: result.approvalRun);
   }
 
   final _matches = <String, String>{};
@@ -1457,9 +1464,19 @@ class _DesktopState extends State<Desktop> {
             onVoice: s?.acceptsText == false ? null : voice,
             clearOnSend: false,
             onSend: send,
-            enabled: s?.acceptsText ?? true,
+            enabled:
+                s?.pausedApprovalRun != null ||
+                s?.effectNeedsReview == true ||
+                (s?.acceptsText ?? true),
+            sendEnabled: s?.acceptsText ?? true,
             busy: busy,
-            placeholder: busy ? '任务进行中，可以先写下一条' : '给 AIdea 发消息',
+            placeholder: s?.effectNeedsReview == true
+                ? '请先核对操作结果，草稿可保留'
+                : s?.pausedApprovalRun != null
+                ? '请先处理待审批任务，草稿可保留'
+                : busy
+                ? '任务进行中，可以先写下一条'
+                : '给 AIdea 发消息',
             onStop: s == null ? null : () => guard(hudContext, s.cancelAsync),
             attachments: attachments.toList(),
             attachmentName: app.capabilities.mobile ? p.basename : null,
@@ -1626,7 +1643,11 @@ class _DesktopState extends State<Desktop> {
             normalDock: minimumBodyHeight > 0 ? dock(measuring: true) : null,
             dock: allTasks ? null : dock(),
             child: allTasks
-                ? _Tasks(agent, (id) => select(id, reveal: true))
+                ? _Tasks(
+                    agent,
+                    (id, {approvalRun}) =>
+                        select(id, reveal: true, approvalRun: approvalRun),
+                  )
                 : s == null || meta == null
                 ? Builder(builder: welcome)
                 : _Thread(

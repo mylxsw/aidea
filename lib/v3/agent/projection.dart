@@ -8,6 +8,18 @@ import '../models/router.dart';
 import 'reply_text_filter.dart';
 import 'retry.dart';
 
+// Use Harness's recovery plan for both the read-only task preview and the
+// locked session recovery. A pending proposal alone is not a checkpoint.
+List<Json> interruptedApprovalRecovery(Transcript history) {
+  if (history.interrupted.isEmpty || history.unresolved.isNotEmpty) {
+    return const [];
+  }
+  final records = history.recoveryRecords().toList();
+  return records.lastOrNull?['reason'] == 'awaitingApproval'
+      ? records
+      : const [];
+}
+
 typedef Message = ({String runId, String role, String text});
 typedef Artifact = ({String path, String operation, String summary});
 typedef ArtifactVersion = ({
@@ -61,6 +73,64 @@ class TimelineEntry {
   int? get inputTokens => data['usage']?['inputTokens'];
   int? get outputTokens => data['usage']?['outputTokens'];
   DateTime? get at => DateTime.tryParse(data['at'] ?? '');
+}
+
+typedef TaskRun = ({
+  String? runId,
+  String? inputId,
+  String? request,
+  String prompt,
+  String phase,
+  bool awaitingApproval,
+  List<TimelineEntry> tools,
+});
+
+/// Group model batches under the journal run. Retries share the input identity,
+/// but keep their own lifecycle and tool receipts.
+List<TaskRun> projectTaskRuns(Iterable<TimelineEntry> events) {
+  final runs = <String, TaskRun>{};
+  for (final event in events) {
+    final run = event.runId;
+    if (run == null) continue;
+    final prior = runs[run];
+    if (event.kind == TimelineKind.modelResponded) {
+      final calls = event.data['calls'];
+      if (calls is List && calls.isNotEmpty) prior?.tools.add(event);
+    } else if (event.toolCallId != null) {
+      prior?.tools.add(event);
+    }
+    final phase = switch (event.kind) {
+      TimelineKind.runStarted || TimelineKind.runResumed => 'running',
+      TimelineKind.runPaused => 'paused',
+      TimelineKind.runFinished => event.data['status'] as String? ?? 'failed',
+      _ => null,
+    };
+    if (phase == null) continue;
+    final request = event.data['requestId'] as String?;
+    final parent = retryParent(request);
+    runs[run] = (
+      runId: run,
+      inputId: prior?.inputId ?? runs[parent]?.inputId ?? parent ?? run,
+      request: prior?.request ?? request,
+      prompt: prior?.prompt ?? event.data['message'] as String? ?? '',
+      phase: phase,
+      awaitingApproval:
+          phase == 'paused' && event.data['reason'] == 'awaitingApproval',
+      tools: prior?.tools ?? [],
+    );
+  }
+  return List.unmodifiable([
+    for (final run in runs.values)
+      (
+        runId: run.runId,
+        inputId: run.inputId,
+        request: run.request,
+        prompt: run.prompt,
+        phase: run.phase,
+        awaitingApproval: run.awaitingApproval,
+        tools: List<TimelineEntry>.unmodifiable(run.tools),
+      ),
+  ]);
 }
 
 String taskIntentSummary(String prompt) {
@@ -162,7 +232,8 @@ class Conversation extends ChangeNotifier {
 
   final _attempts = <String, Attempt>{};
   // Deltas never enter the journal. Retain completed thinking in this session only.
-  final _started = <String, DateTime>{};
+  final _started = <String, Stopwatch>{};
+  bool _thinkingPaused = false;
   final _levels = <String, AideaReasoning>{};
   AideaReasoning? levelOf(TimelineEntry e) => _levels[e.attemptId];
   final _thoughts = <String, Thought>{};
@@ -172,8 +243,20 @@ class Conversation extends ChangeNotifier {
   final _inputs = <String, String>{};
   String inputRun(String run) => _inputs[run] ?? run;
   DateTime? runTime(String run) => _runTimes[inputRun(run)];
-  Duration elapsed(String id) =>
-      DateTime.now().difference(_started[id] ?? DateTime.now());
+  Duration elapsed(String id) => _started[id]?.elapsed ?? Duration.zero;
+
+  void pauseThinking(bool paused) {
+    if (_thinkingPaused == paused) return;
+    _thinkingPaused = paused;
+    for (final clock in _started.values) {
+      if (paused) {
+        clock.stop();
+      } else {
+        clock.start();
+      }
+    }
+  }
+
   Thought? thought(TimelineEntry event) {
     final thought = _thoughts[event.attemptId];
     return thought == null
@@ -472,10 +555,11 @@ class Conversation extends ChangeNotifier {
     if (type == 'thinkingDelta' || type == 'textDelta') {
       if (id == null) return;
       if (type == 'thinkingDelta') {
-        _started.putIfAbsent(
-          id,
-          () => DateTime.tryParse(e['at'] ?? '') ?? DateTime.now(),
-        );
+        _started.putIfAbsent(id, () {
+          final clock = Stopwatch();
+          if (!_thinkingPaused) clock.start();
+          return clock;
+        });
       }
       final old = _attempts[id] ?? (thinking: '', text: '');
       final String text = e['text'];
@@ -534,9 +618,11 @@ class Conversation extends ChangeNotifier {
       case 'runPaused':
         _status = 'paused';
         _attempts.clear();
+        _started.clear();
       case 'runFinished':
         _status = e['status'];
         _attempts.clear();
+        _started.clear();
         if (e['answer'] case final String answer) {
           _messages.add((runId: e['runId'], role: 'assistant', text: answer));
         }

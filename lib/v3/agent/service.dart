@@ -11,6 +11,7 @@ import '../models/config.dart';
 import '../models/reasoning.dart';
 import '../models/router.dart';
 import '../settings/store.dart';
+import 'projection.dart';
 import 'reply_redaction.dart';
 import 'retry.dart';
 import 'session.dart';
@@ -300,15 +301,15 @@ class AgentService extends ChangeNotifier {
     final rows = await FileSessionRepository(_journal(id).$2).history();
     // Preview the same recovery that open() will commit, without acquiring
     // a writer or executing tools for sessions the user hasn't selected.
-    final history = capabilities.mobile && loaded(id) == null
-        ? Transcript.fold(rows)
-        : null;
-    final events =
-        history != null &&
-            history.unresolved.isEmpty &&
-            history.interrupted.isNotEmpty
-        ? rows.followedBy(history.recoveryRecords())
-        : rows;
+    final history = loaded(id) == null ? Transcript.fold(rows) : null;
+    final preview = history == null
+        ? const <Json>[]
+        : capabilities.mobile &&
+              history.unresolved.isEmpty &&
+              history.interrupted.isNotEmpty
+        ? history.recoveryRecords()
+        : interruptedApprovalRecovery(history);
+    final events = rows.followedBy(preview);
     return events
         .where(
           (row) =>
@@ -765,10 +766,25 @@ class AgentService extends ChangeNotifier {
     Future<TurnOutcome?> Function() submit,
   ) async {
     final watch = Stopwatch()..start();
-    final result = await submit();
-    watch.stop();
+    void synchronizeClock() {
+      if (session.held) {
+        watch.stop();
+      } else {
+        watch.start();
+      }
+    }
+
+    session.addListener(synchronizeClock);
+    final TurnOutcome? result;
+    try {
+      result = await submit();
+    } finally {
+      session.removeListener(synchronizeClock);
+      watch.stop();
+    }
     if (result == null || result.duplicate || _closed) return result;
-    if (result.status == 'completed') _completed.add((session, result.turnId));
+    final runId = result.turnId;
+    if (result.status == 'completed') _completed.add((session, runId));
     try {
       await _index.update((index) {
         final row = index[info.id];
@@ -776,8 +792,8 @@ class AgentService extends ChangeNotifier {
         final measurements = Map<String, dynamic>.of(
           row['taskMeasurements'] ?? <String, dynamic>{},
         );
-        final previous = measurements[result.turnId]?['ms'];
-        measurements[result.turnId] = {
+        final previous = measurements[runId]?['ms'];
+        measurements[runId] = {
           'ms': watch.elapsedMilliseconds + (previous is int ? previous : 0),
           'provider': info.model.provider,
           'id': info.model.id,
@@ -814,7 +830,7 @@ class AgentService extends ChangeNotifier {
     );
   }
 
-  /// Bind a retry button to the failedRequestId it was rendered for.
+  /// Bind a retry button to the failure or stopped reply it was rendered for.
   Future<TurnOutcome?> retry(String id, {String? expectedRequestId}) async {
     final session = await open(id);
     final meta = info(id);
@@ -831,6 +847,17 @@ class AgentService extends ChangeNotifier {
 
   Future<TurnOutcome?> resume(String id, [String answer = '']) =>
       send(id, answer, resume: true);
+
+  Future<TurnOutcome?> resumeApproval(String id, String runId) async {
+    final session = await open(id);
+    final meta = info(id);
+    return _measure(session, meta, () {
+      if (session.pausedApprovalRun != runId) {
+        throw StateError('待审批任务已变更，请重新选择');
+      }
+      return session.send(meta.model, meta.thinking, '', resume: true);
+    });
+  }
 
   Future<TurnOutcome?> resumeWithAnswer(
     String id,
