@@ -1,18 +1,24 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:aidea_design/aidea_design.dart';
 import 'package:askaide/v3/agent/service.dart' show SessionInfo;
 import 'package:askaide/v3/app/bootstrap.dart';
+import 'package:askaide/v3/capabilities/config.dart';
 import 'package:askaide/v3/models/config.dart';
 import 'package:askaide/v3/security/secret_store.dart';
 import 'package:askaide/v3/settings/store.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_agent_harness/harness.dart' show Workspace;
+import 'package:flutter_agent_harness/policy_host.dart' show createPolicy;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
 import 'fixture.dart';
+import 'mobile_settings_test.dart' as touch_settings show tap;
+import 'review_r2_test.dart' show press;
 import 'session_test.dart' show reply;
 
 class _LoopbackHttp extends HttpOverrides {}
@@ -105,6 +111,154 @@ void main() {
               .evaluate()
               .isNotEmpty;
     });
+  }
+
+  for (final mobile in [false, true]) {
+    testWidgets(
+      'Chat settings share editable Skills between conversations on ${mobile ? 'phone' : 'desktop'}',
+      (tester) async {
+        final fixture = Fixture(
+          mobile: mobile,
+          managedChat: true,
+          disposeTimeout: const Duration(seconds: 8),
+        );
+        await boot(
+          tester,
+          fixture,
+          mobile ? const Size(393, 852) : const Size(1200, 820),
+          login: true,
+        );
+        final project = mobile ? fixture.app.capabilities.home : fixture.work;
+        await tester.runAsync(() async {
+          await serve(fixture);
+          await fixture.app.capabilities.createSkill(
+            project,
+            SkillDraft('legacy-skill', ['旧 Skill'], ['检查清单'], {}),
+          );
+        });
+        final projectFile = File(p.join(project.path, 'project.txt'))
+          ..writeAsStringSync('outside the Chat workspace');
+
+        Future<void> openSkills() async {
+          if (mobile) await tap(tester, find.byTooltip('打开侧栏'));
+          await tap(tester, find.byTooltip('设置'));
+          if (mobile) {
+            await touch_settings.tap(tester, 'Skills');
+          } else {
+            await tap(tester, find.text('Skills'));
+          }
+        }
+
+        Future<void> openSkill(String name) async {
+          final row = find.widgetWithText(AideaButtonListItem, name);
+          await waitFor(tester, () => row.evaluate().isNotEmpty);
+          await tester.ensureVisible(row);
+          await tester.pumpAndSettle();
+          await tester.runAsync(() => tester.tap(row));
+          await waitFor(
+            tester,
+            () =>
+                find.text('编辑 Skill').evaluate().isNotEmpty ||
+                find.text('复制并修改').evaluate().isNotEmpty,
+          );
+          expect(find.text('编辑 Skill'), findsOneWidget);
+        }
+
+        await tester.enterText(input, '第一个 Chat');
+        await tester.pumpAndSettle();
+        await send(tester, fixture, 1);
+        final first = fixture.app.agent.sessions.single;
+        await openSkills();
+        expect(find.textContaining(p.basename(first.workspace)), findsNothing);
+        await openSkill('legacy-skill');
+        await tap(tester, find.widgetWithText(AideaButton, '取消'));
+        await tap(tester, find.widgetWithText(AideaButton, '新建 Skill'));
+        await press(tester, '保存');
+        await waitFor(
+          tester,
+          () => find.text('weekly-report').evaluate().isNotEmpty,
+        );
+        final settingsContent = find.byKey(const ValueKey('preference-detail'));
+        Navigator.of(tester.element(settingsContent)).pop();
+        await waitFor(tester, () => settingsContent.evaluate().isEmpty);
+
+        await tap(tester, mobile ? find.byTooltip('新对话') : newChat);
+        await tester.enterText(input, '第二个 Chat');
+        await tester.pumpAndSettle();
+        await send(tester, fixture, 2);
+        final second = fixture.app.agent.sessions.singleWhere(
+          (s) => s.id != first.id,
+        );
+        await openSkills();
+        await openSkill('weekly-report');
+        await tap(tester, find.widgetWithText(AideaButton, '添加步骤'));
+        await tester.enterText(find.byType(EditableText).last, '跨对话编辑');
+        await press(tester, '保存');
+        await waitFor(
+          tester,
+          () => find.text('weekly-report').evaluate().isNotEmpty,
+        );
+
+        final chat = Directory(second.workspace);
+        final capabilities = fixture.app.capabilities;
+        await tester.runAsync(() async {
+          final local = await capabilities.open(chat);
+          try {
+            final gate = createPolicy(
+              capabilities.policy(local, (_) async => 'deny', {}),
+              Workspace(chat),
+              null,
+              fixture.support,
+              [],
+              (_) {},
+            );
+            expect(
+              (await local.catalog(gate)).map((row) => row['name']),
+              containsAll(['legacy-skill', 'weekly-report']),
+            );
+            expect(
+              utf8.decode(
+                (await local.skillSource!.load('skills:weekly-report')).bytes,
+              ),
+              contains('跨对话编辑'),
+            );
+            expect(
+              utf8.decode(
+                (await local.skillSource!.load('skills:legacy-skill')).bytes,
+              ),
+              contains('检查清单'),
+            );
+            final read = gate.tools['read_file']!;
+            expect(read.workspaceRoot, chat.path);
+            File(
+              p.join(chat.path, 'project.txt'),
+            ).writeAsStringSync('inside Chat');
+            expect(
+              read.execute({'path': 'project.txt'}).toString(),
+              contains('inside Chat'),
+            );
+            await expectLater(
+              Future.sync(() => read.execute({'path': projectFile.path})),
+              throwsArgumentError,
+            );
+            await expectLater(
+              Future.sync(
+                () => read.execute({
+                  'path': p.relative(projectFile.path, from: chat.path),
+                }),
+              ),
+              throwsArgumentError,
+            );
+          } finally {
+            await capabilities.release(local);
+          }
+        });
+        await tester.pumpWidget(const SizedBox());
+      },
+      variant: TargetPlatformVariant.only(
+        mobile ? TargetPlatform.iOS : TargetPlatform.macOS,
+      ),
+    );
   }
 
   for (final (remove, bounce) in [(false, true), (true, true), (true, false)]) {

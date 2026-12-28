@@ -135,13 +135,9 @@ class SessionInfo {
 }
 
 class AgentService extends ChangeNotifier {
-  AgentService(
-    Directory root,
-    this.router,
-    this.capabilities, {
-    this.chatWorkspace,
-  }) : _store = SessionStore(Directory(p.join(root.path, 'sessions'))),
-       _index = AtomicJson(File(p.join(root.path, 'index.json'))) {
+  AgentService(Directory root, this.router, this.capabilities)
+    : _store = SessionStore(Directory(p.join(root.path, 'sessions'))),
+      _index = AtomicJson(File(p.join(root.path, 'index.json'))) {
     _bindings = _bindingSnapshot();
     _settings = _settingsSnapshot();
     _account = _accountSnapshot();
@@ -234,10 +230,7 @@ class AgentService extends ChangeNotifier {
     bool Function() currentJournal,
   )?
   scheduleCreationTool;
-  final String? chatWorkspace;
-
-  bool isChatWorkspace(String path) =>
-      p.dirname(path) == chatWorkspace && p.basename(path).startsWith('chat-');
+  bool isChatWorkspace(String path) => capabilities.isChatWorkspace(path);
   final _sessions = <String, ({AgentSession session, Future<void> ready})>{};
   final _deleting = <String, Future<void>>{};
   bool _closed = false;
@@ -517,7 +510,7 @@ class AgentService extends ChangeNotifier {
   String validateWorkspace(Directory root) {
     if (!root.existsSync()) throw StateError('工作区不可用，请重新选择文件夹');
     final canonical = root.resolveSymbolicLinksSync();
-    final chatRoot = chatWorkspace;
+    final chatRoot = capabilities.chatWorkspace;
     if (chatRoot != null &&
         (canonical == chatRoot ||
             (p.isWithin(chatRoot, canonical) && !isChatWorkspace(canonical)))) {

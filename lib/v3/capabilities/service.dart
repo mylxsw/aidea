@@ -223,6 +223,7 @@ class CapabilityService {
     this.home,
     this.support, {
     this.mobile = false,
+    this.chatWorkspace,
   }) {
     _syncConnections();
     settings.addListener(_syncConnections);
@@ -231,6 +232,27 @@ class CapabilityService {
   final SecretStore _store;
   final Directory home, support;
   final bool mobile;
+  final String? chatWorkspace;
+
+  bool isChatWorkspace(String path) =>
+      p.dirname(path) == chatWorkspace && p.basename(path).startsWith('chat-');
+
+  Directory get chatSkillWorkspace {
+    final path = settings.workspace;
+    if (mobile || path == null) return home;
+    try {
+      final root = Directory(path).resolveSymbolicLinksSync();
+      final chatRoot = chatWorkspace;
+      if (chatRoot == null ||
+          (root != chatRoot && !p.isWithin(chatRoot, root))) {
+        return Directory(root);
+      }
+    } on FileSystemException {
+      // Keep user Skills available when the default folder is disconnected.
+    }
+    return home;
+  }
+
   bool supports(McpType type) => !mobile || type != McpType.stdio;
 
   void _checkTransport(McpServer server) {
@@ -271,8 +293,13 @@ class CapabilityService {
   final _probes = <Cancellation, Future<ProbeResult>>{};
   bool _closed = false;
   List<SkillDirectory> _dirs(Directory workspace) {
+    // Only Skill discovery uses the default project for a managed Chat.
+    // The session and its tools continue to use the conversation's own root.
+    final local = isChatWorkspace(workspace.path)
+        ? chatSkillWorkspace
+        : workspace;
     final roots = {
-      workspace.resolveSymbolicLinksSync(),
+      local.resolveSymbolicLinksSync(),
       home.resolveSymbolicLinksSync(),
     };
     return [

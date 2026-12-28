@@ -843,15 +843,25 @@ class _DesktopState extends State<Desktop> {
     }
   });
   void preferences([int tab = 0]) {
+    final workspace = info?.workspace;
+    final managedChat = workspace == null
+        ? _managedWelcomeChat
+        : agent.isChatWorkspace(workspace);
     if (app.capabilities.mobile) {
       shell.currentState?.closeDrawer();
-      showTouchPreferences(context, app, tab, info?.workspace);
+      showTouchPreferences(
+        context,
+        app,
+        tab,
+        workspace,
+        managedChat: managedChat,
+      );
       return;
     }
     app.settings.refresh();
     modal<void>(
       context,
-      _Preferences(app, tab, info?.workspace),
+      _Preferences(app, tab, workspace, managedChat: managedChat),
       width: 800,
       padding: EdgeInsets.zero,
     );
