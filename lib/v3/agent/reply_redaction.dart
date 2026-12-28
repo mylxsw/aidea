@@ -54,13 +54,28 @@ Future<ReplyTextFilter> replyContextFilter(
       // A model configured in historical metadata may no longer be usable.
     }
   }
-  credentials.addAll((await capabilities.replyCredentials(workspace)).values);
-  if (epoch != router.account.credentialRevision ||
+  final mcp = await capabilities.replyCredentials(workspace);
+  if (!mcp.complete ||
+      epoch != router.account.credentialRevision ||
       login != router.account.api.sessionToken()) {
-    return ReplyTextFilter([?router.account.api.sessionToken()]);
+    return ReplyTextFilter.withheld();
   }
+  credentials.addAll(mcp.values);
   return ReplyTextFilter(credentials);
 }
+
+const replyHistoryUnavailable = '暂无法确认历史内容中的凭据，请恢复凭据访问后重试。';
+
+bool _needsCredentialSnapshot(Json message) =>
+    message['role'] != 'user' ||
+    !const {null, 'steer', 'queue'}.contains(message['origin']);
+
+bool historyNeedsCredentialSnapshot(Transcript history, {String? beforeRun}) =>
+    history
+        .modelHistory(beforeRunId: beforeRun, includeTools: beforeRun == null)
+        .any(_needsCredentialSnapshot) ||
+    beforeRun == null &&
+        history.effectiveEvents.any((e) => e['type'] == 'compactionCommitted');
 
 /// A single turn's authorized credentials. The adapter exposes them as
 /// evidence filters only and never includes them in the wire request.
@@ -101,6 +116,9 @@ class ReplyRedaction {
   // The Harness keeps live tool results and preambles in the current turn
   // before they go through journal projection. Sanitize only the wire copy.
   Json requestHistory(Json message) {
+    if (!complete && _needsCredentialSnapshot(message)) {
+      throw const ModelError('credentialRedactionUnavailable');
+    }
     final safe = Json.of(message);
     for (final field in const [
       'text',

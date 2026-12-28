@@ -1,13 +1,20 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:askaide/v3/agent/projection.dart';
+import 'package:askaide/v3/agent/reply_redaction.dart';
+import 'package:askaide/v3/agent/retry.dart';
+import 'package:askaide/v3/agent/session.dart';
 import 'package:askaide/v3/capabilities/config.dart';
 import 'package:askaide/v3/models/config.dart';
+import 'package:flutter_agent_harness/harness.dart'
+    show Cancellation, Json, ModelError, ThinkingLevel, Transcript;
 import 'package:flutter_test/flutter_test.dart';
 
 import 'fixture.dart';
 import 'review_regression_test.dart' as host;
+import 'session_test.dart' show reply;
 
 const _login = 'test-login-secret';
 const _modelKey = 'fixture-ms03-provider-key';
@@ -439,17 +446,203 @@ void main() {
       expect(_containsMarker(f.contents), isFalse);
 
       await f.memory.delete(slot);
-      expect((await agent.send(id, 'check tool'))?.status, 'failed');
-      expect(session.conversation.error, contains('已停止工具请求'));
-      expect(session.approvals, isEmpty);
+      expect(await agent.send(id, 'continue old reply'), isNull);
+      expect(requests, 3);
+      final fresh = await agent.create('新对话');
+      final freshSession = await agent.open(fresh);
+      expect((await agent.send(fresh, 'check tool'))?.status, 'failed');
+      expect(freshSession.conversation.error, contains('已停止工具请求'));
+      expect(freshSession.approvals, isEmpty);
       expect(
-        session.conversation.timeline.any(
+        freshSession.conversation.timeline.any(
           (event) => event.kind == TimelineKind.toolStarted,
         ),
         isFalse,
       );
       expect(_containsMarker(f.contents), isFalse);
       expect(requests, 4);
+    },
+  );
+
+  test(
+    'unreadable MCP credentials hold retry and regeneration history',
+    () async {
+      final f = Fixture();
+      await host.start(f);
+      final agent = f.app.agent;
+      final id = await agent.create('历史失败恢复');
+      final session = await agent.open(id);
+      final requests = <String>[];
+      f.server.listen((r) async {
+        requests.add(await utf8.decoder.bind(r).join());
+        if (requests.length == 3) {
+          r.response.statusCode = 400;
+          await r.response.close();
+        } else {
+          await _respond(
+            r.response,
+            thinking: [],
+            text: [requests.length < 3 ? 'earlier $_mcp' : 'done'],
+          );
+        }
+      });
+      await agent.send(id, 'first');
+      final second = (await agent.send(id, 'second'))!.turnId;
+      expect((await agent.send(id, 'third'))?.status, 'failed');
+      final failed = session.failedRequestId;
+      expect(failed, isNotNull);
+      expect(requests, hasLength(3));
+      final mcp = await _addMcp(f);
+      final slot = mcp.slot(
+        'TOKEN',
+        f.app.capabilities.settings.connectionVersion(mcp.id),
+      );
+      await f.memory.delete(slot);
+      final journal = File('${f.support.path}/sessions/$id/events.jsonl');
+      final original = journal.readAsStringSync();
+
+      Future<bool> regenerate() => f.app.regenerateReply(
+        id,
+        session.replyHistoryRevision!,
+        second,
+        host.chat,
+      );
+      expect(await agent.retry(id, expectedRequestId: failed), isNull);
+      expect(session.failedRequestId, failed);
+      await expectLater(regenerate(), throwsStateError);
+      expect(requests, hasLength(3));
+      expect(journal.readAsStringSync() == original, isTrue);
+
+      await f.memory.write(slot, _mcp);
+      await f.app.capabilities.refreshCredentials();
+      expect(requests, hasLength(3));
+      expect(
+        (await agent.retry(id, expectedRequestId: failed))?.status,
+        'completed',
+      );
+      expect(await regenerate(), isTrue);
+      expect(requests, hasLength(5));
+      expect(
+        requests.skip(3).any((body) => body.contains(_escaped(_mcp))),
+        isFalse,
+      );
+      expect(journal.readAsStringSync().startsWith(original), isTrue);
+    },
+  );
+
+  test(
+    'unverified generated context never reaches counting or streaming',
+    () async {
+      final f = Fixture();
+      await host.start(f);
+      final wire = await f.app.models.client(host.chat, ThinkingLevel.off);
+      final client = retryClient(
+        wire,
+        Transcript.fold([]),
+        ReplyRedaction(wire, null, const [], complete: false),
+      );
+      var calls = 0;
+      f.server.listen((r) async {
+        calls++;
+        await r.drain<void>();
+        await reply(r.response);
+      });
+      final failure = throwsA(
+        isA<ModelError>().having(
+          (e) => e.kind,
+          'kind',
+          'credentialRedactionUnavailable',
+        ),
+      );
+      for (final evidence in <Json>[
+        {'role': 'assistant', 'text': _mcp},
+        {
+          'role': 'tool',
+          'result': {'content': _mcp},
+        },
+        for (final origin in ['summary', 'compaction', 'context'])
+          {'role': 'user', 'origin': origin, 'text': _mcp},
+      ]) {
+        final messages = [
+          {'role': 'user', 'text': 'question'},
+          evidence,
+        ];
+        expect(() => client.countInput(messages, {}, Cancellation()), failure);
+        expect(() => client.stream(messages, {}, Cancellation()), failure);
+      }
+      expect(calls, 0);
+    },
+  );
+
+  test(
+    'unreadable MCP credentials preserve a recovered tool checkpoint',
+    () async {
+      final f = Fixture(mobile: true);
+      await host.start(f);
+      final id = await f.app.agent.create('审批恢复');
+      var requests = 0;
+      f.server.listen((r) async {
+        await r.drain<void>();
+        await reply(
+          r.response,
+          tool: ++requests == 1 ? 'write_file' : null,
+          args: {'path': 'only-once.txt', 'content': 'approved'},
+        );
+      });
+      Future<Approval> nextApproval(AgentSession session) {
+        final pending = Completer<Approval>();
+        void check() {
+          if (session.approvals.isEmpty) return;
+          session.removeListener(check);
+          pending.complete(session.approvals.single);
+        }
+
+        session.addListener(check);
+        check();
+        return pending.future.timeout(const Duration(seconds: 5));
+      }
+
+      final initial = await f.app.agent.open(id);
+      final effect = File('${initial.workspace.path}/only-once.txt');
+      final journal = File('${f.support.path}/sessions/$id/events.jsonl');
+      final initialApproval = nextApproval(initial);
+      final sending = f.app.agent.send(id, 'write');
+      await initialApproval;
+      final checkpoint = journal.readAsBytesSync();
+      await initial.cancelAsync();
+      await sending;
+      final mcp = await _addMcp(f);
+      final slot = mcp.slot(
+        'TOKEN',
+        f.app.capabilities.settings.connectionVersion(mcp.id),
+      );
+      await f.app.dispose();
+      journal.writeAsBytesSync(checkpoint);
+      await f.memory.delete(slot);
+      await f.boot();
+      final agent = f.app.agent;
+      final recovered = await agent.open(id);
+      final paused = journal.readAsBytesSync();
+      expect(recovered.conversation.status, 'paused');
+      expect(await agent.resume(id), isNull);
+      expect(recovered.conversation.status, 'paused');
+      expect(recovered.approvals, isEmpty);
+      expect(effect.existsSync(), isFalse);
+      expect(journal.readAsBytesSync(), paused);
+      expect(requests, 1);
+
+      await f.memory.write(slot, _mcp);
+      await f.app.capabilities.refreshCredentials();
+      expect(requests, 1);
+      expect(effect.existsSync(), isFalse);
+      final approval = nextApproval(recovered);
+      final resuming = agent.resume(id);
+      final item = await approval;
+      expect(effect.existsSync(), isFalse);
+      recovered.decide(item, Decision.once);
+      expect((await resuming)?.status, 'completed');
+      expect(effect.readAsStringSync(), 'approved');
+      expect(requests, 2);
     },
   );
 }

@@ -539,6 +539,13 @@ class AgentSession extends ChangeNotifier {
               complete:
                   mcp.complete && login == router.account.api.sessionToken(),
             );
+            if (!redaction.complete &&
+                historyNeedsCredentialSnapshot(
+                  history,
+                  beforeRun: edit.target,
+                )) {
+              throw StateError(replyHistoryUnavailable);
+            }
             _turnReplyFilter = redaction.textFilter;
             client = retryClient(
               wire,
@@ -1144,6 +1151,15 @@ class AgentSession extends ChangeNotifier {
       }
       if (token.cancelled) return null;
       router.requireAvailable(model, expected: provider);
+
+      // Stop before superseding a failed request or resuming a checkpoint.
+      // A fresh prompt can still run with output and tool requests withheld.
+      if (local?.credentialsComplete == false &&
+          (resume || historyNeedsCredentialSnapshot(history))) {
+        error = replyHistoryUnavailable;
+        if (!resume && previous == null) targetRequest = request;
+        return null;
+      }
 
       if (previous != null && previous.stage == FailureStage.failedTurn) {
         try {
