@@ -25,6 +25,8 @@ dev_dependencies:
   msix: ^3.9.1
 flutter:
   uses-material-design: true
+  assets:
+    - assets/app-256-transparent.png
 msix_config:
   display_name: AIdea
   publisher_display_name: Shenzhen Gulu Artificial Intelligence Technology Co., Ltd.

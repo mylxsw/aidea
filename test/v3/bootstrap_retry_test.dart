@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:aidea_design/aidea_design.dart';
 import 'package:askaide/main.dart' as product;
 import 'package:askaide/v3/app/bootstrap.dart' as launch;
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -12,6 +13,11 @@ import 'package:flutter_test/flutter_test.dart';
 const _native = MethodChannel('cc.aicode.aidea/v3');
 final _retry = find.widgetWithText(AideaButton, '重试');
 final _failure = find.text('AIdea 初始化失败，请重试。');
+
+class _RetryTestBinding extends AutomatedTestWidgetsFlutterBinding {
+  @override
+  Future<void> get waitUntilFirstFrameRasterized => Future<void>.value();
+}
 
 List<Completer<String>> _startMain(WidgetTester tester) {
   final root = Directory.systemTemp.createTempSync('aidea-startup-test-');
@@ -23,6 +29,8 @@ List<Completer<String>> _startMain(WidgetTester tester) {
         final attempt = Completer<String>();
         attempts.add(attempt);
         return attempt.future;
+      case 'waitForLaunchHandoff':
+        return true;
       case 'support':
         return root.path;
       case 'directories':
@@ -69,6 +77,7 @@ Future<void> _closeApp(WidgetTester tester) async {
 }
 
 void main() {
+  _RetryTestBinding();
   const platforms = TargetPlatformVariant({
     TargetPlatform.iOS,
     TargetPlatform.macOS,
@@ -85,7 +94,17 @@ void main() {
       expect(attempts, hasLength(1));
       expect(_retry, findsNothing);
       expect(find.byType(AideaAppShell), findsNothing);
-      expect(find.byType(AideaProgressRing), findsOneWidget);
+      if (defaultTargetPlatform == TargetPlatform.iOS) {
+        expect(
+          find.byWidgetPredicate(
+            (widget) =>
+                widget is Semantics && widget.properties.label == '正在加载 AIdea',
+          ),
+          findsOneWidget,
+        );
+      } else {
+        expect(find.byType(AideaProgressRing), findsOneWidget);
+      }
       attempts.single.complete('2.0.0');
       await _reachHome(tester);
       expect(attempts, hasLength(1));
