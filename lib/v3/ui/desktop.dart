@@ -27,8 +27,12 @@ import '../models/config.dart';
 import '../models/reasoning.dart';
 import '../security/secret_store.dart';
 import '../settings/store.dart';
+import 'local_schedule_page_service.dart';
+import 'schedule_labels.dart';
+import 'schedule_service.dart';
 part 'thread.dart';
 part 'tasks.dart';
+part 'schedules.dart';
 part 'artifacts.dart';
 part 'preferences.dart';
 part 'account.dart';
@@ -129,8 +133,9 @@ class _KeychainNotice extends StatelessWidget {
 }
 
 class Desktop extends StatefulWidget {
-  const Desktop(this.app, {super.key});
+  const Desktop(this.app, {super.key, this.schedules});
   final V3AppServices app;
+  final SchedulePageService? schedules;
   @override
   State<Desktop> createState() => _DesktopState();
 }
@@ -147,8 +152,11 @@ class _DesktopState extends State<Desktop> {
   V3AppServices get app => widget.app;
   AgentService get agent => app.agent;
   V3SettingsStore get settings => app.settings;
+  late _Schedules schedules;
+  late final AppLifecycleListener scheduleLifecycle;
   final input = TextEditingController(), search = TextEditingController();
   final hud = AideaHudController();
+  AideaHud? _scheduleTitleNotice;
   late final StreamSubscription<(AgentSession, String)> completions;
   final focus = FocusNode(), editorFocus = FocusNode();
   final shell = GlobalKey<AideaAppShellState>();
@@ -407,7 +415,12 @@ class _DesktopState extends State<Desktop> {
   // Pin ownership on the first edit, not when navigating away. The live
   // picker path may disappear or point elsewhere while a draft is open.
   String? _editorRoot;
+  // A text edit promotes the prefill even if the user later restores its text.
+  bool _untouchedSchedulePrefill = false;
   void _trackEditor() {
+    if (_untouchedSchedulePrefill && input.text != _schedulePrefill) {
+      _untouchedSchedulePrefill = false;
+    }
     if (!_hasDraft) {
       _editorRoot = null;
     } else {
@@ -445,6 +458,7 @@ class _DesktopState extends State<Desktop> {
   int _editorRevision = 0;
   void _load(_Draft? draft) {
     _editorRevision++;
+    _untouchedSchedulePrefill = false;
     _editorRoot = draft?.root;
     quote = draft?.quote;
     attachments
@@ -457,7 +471,9 @@ class _DesktopState extends State<Desktop> {
   }
 
   bool get _hasDraft =>
-      quote != null || input.text.isNotEmpty || attachments.isNotEmpty;
+      quote != null ||
+      attachments.isNotEmpty ||
+      (input.text.isNotEmpty && !_untouchedSchedulePrefill);
 
   bool _canLeaveEditor() {
     if (!_hasDraft) return true;
@@ -508,16 +524,27 @@ class _DesktopState extends State<Desktop> {
   }
 
   String? current;
+  String? scheduledResult;
   AgentSession? get session => opened[current];
   SessionInfo? get info =>
       agent.sessions.where((s) => s.id == current).firstOrNull;
   String? get workspace =>
       session?.workspace.path ?? info?.workspace ?? settings.workspace;
   bool archived = false, creating = false, allTasks = false;
+  bool showSchedulePage = false;
+  bool get showingList => allTasks || showSchedulePage;
   int selection = 0, accessRevision = 0;
   @override
   void initState() {
     super.initState();
+    schedules = _Schedules(
+      _scheduleSource(),
+      app.account,
+      _dismissScheduleTitleNotice,
+    );
+    scheduleLifecycle = AppLifecycleListener(
+      onResume: () => schedules.refresh(),
+    );
     completions = agent.completedTurns.listen((receipt) {
       final (source, runId) = receipt;
       if (mounted &&
@@ -540,8 +567,34 @@ class _DesktopState extends State<Desktop> {
     }).ignore();
   }
 
+  SchedulePageService? _scheduleSource() {
+    if (widget.schedules case final source?) return source;
+    final runtime = app.localSchedules;
+    return runtime == null
+        ? null
+        : LocalSchedulePageService(
+            runtime,
+            () => [...settings.catalog, ...settings.customModels],
+          );
+  }
+
+  @override
+  void didUpdateWidget(covariant Desktop oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.schedules != widget.schedules) {
+      schedules.dispose();
+      schedules = _Schedules(
+        _scheduleSource(),
+        app.account,
+        _dismissScheduleTitleNotice,
+      );
+    }
+  }
+
   @override
   void dispose() {
+    scheduleLifecycle.dispose();
+    schedules.dispose();
     settings.removeListener(syncWorkspace);
     agent.searchContext.removeListener(_searchContextChanged);
     app.showSession(null);
@@ -554,64 +607,109 @@ class _DesktopState extends State<Desktop> {
     super.dispose();
   }
 
-  void start() {
+  void start({bool scheduled = false}) {
+    if (!_saveEditor()) return;
+    _dismissScheduleTitleNotice();
     selection++;
     setState(() {
-      if (!_saveEditor()) return;
       resetPanel();
       allTasks = false;
+      showSchedulePage = false;
       current = null;
+      scheduledResult = null;
       app.showSession(null);
       _load(null);
       archived = false;
       search.clear();
+      if (scheduled) {
+        _untouchedSchedulePrefill = true;
+        input.value = const TextEditingValue(
+          text: _schedulePrefill,
+          selection: TextSelection.collapsed(offset: _schedulePrefill.length),
+        );
+      }
     });
+    if (scheduled) editorFocus.requestFocus();
   }
 
-  Future<void> select(String id, {bool reveal = false, String? approvalRun}) =>
-      guard(hudContext, () async {
-        if (!_canLeaveEditor()) return;
-        final ticket = ++selection;
-        final previousRoot = workspace;
-        var selected = false;
-        try {
-          await agent.select(
-            id,
-            canCommit: () =>
-                mounted && selection == ticket && _canLeaveEditor(),
-            onSelected: (next) => setState(() {
-              selected = true;
-              // No await since canCommit. Include edits made during the flush.
-              _saveEditor();
-              opened[id] = next;
-              if (app.capabilities.mobile ||
-                  current != id ||
-                  previousRoot != next.workspace.path) {
-                resetPanel();
-              }
-              allTasks = false;
-              current = id;
-              app.showSession(next);
-              if (reveal) {
-                final target = agent.info(id);
-                archived = target.archived;
-                if (!_matchesSearch(target)) search.clear();
-              }
-              final queue = _drafts[_scope];
-              _load(queue == null || queue.isEmpty ? null : queue.removeAt(0));
-            }),
-          );
-          if (approvalRun != null &&
-              selected &&
-              mounted &&
-              selection == ticket &&
-              current == id) {
-            await agent.resumeApproval(id, approvalRun);
+  Future<void> select(
+    String id, {
+    bool reveal = false,
+    String? approvalRun,
+    String? resultRun,
+  }) => guard(hudContext, () async {
+    if (!_canLeaveEditor()) return;
+    final ticket = ++selection;
+    final previousRoot = workspace;
+    var selected = false;
+    final epoch = app.account.sessionEpoch;
+    try {
+      await agent.select(
+        id,
+        canCommit: () {
+          if (!mounted || selection != ticket || !_canLeaveEditor()) {
+            return false;
           }
-        } catch (_) {
-          if (mounted && selection == ticket) rethrow;
-        }
-      });
+          if (resultRun != null) {
+            if (app.account.sessionEpoch != epoch || !schedules.canRead) {
+              return false;
+            }
+            final target = agent.loaded(id);
+            if (target == null ||
+                target.workspace.path != agent.info(id).workspace ||
+                target.visibleReply(resultRun) == null) {
+              throw const _ScheduleResultUnavailable();
+            }
+          }
+          return true;
+        },
+        onSelected: (next) => setState(() {
+          selected = true;
+          // No await since canCommit. Include edits made during the flush.
+          _saveEditor();
+          opened[id] = next;
+          if (app.capabilities.mobile ||
+              current != id ||
+              previousRoot != next.workspace.path) {
+            resetPanel();
+          }
+          allTasks = false;
+          showSchedulePage = false;
+          _dismissScheduleTitleNotice();
+          current = id;
+          scheduledResult = resultRun;
+          app.showSession(next);
+          if (reveal) {
+            final target = agent.info(id);
+            archived = target.archived;
+            if (!_matchesSearch(target)) search.clear();
+          }
+          final queue = _drafts[_scope];
+          _load(queue == null || queue.isEmpty ? null : queue.removeAt(0));
+        }),
+      );
+      if (approvalRun != null &&
+          selected &&
+          mounted &&
+          selection == ticket &&
+          current == id) {
+        await agent.resumeApproval(id, approvalRun);
+      }
+    } on _ScheduleResultUnavailable {
+      if (mounted &&
+          selection == ticket &&
+          app.account.sessionEpoch == epoch &&
+          schedules.canRead) {
+        _showScheduleTitleNotice('这次运行的结果已不可用', warning: true);
+      }
+    } catch (_) {
+      if (mounted &&
+          selection == ticket &&
+          (resultRun == null || app.account.sessionEpoch == epoch)) {
+        rethrow;
+      }
+    }
+  });
   void preferences([int tab = 0]) {
     if (app.capabilities.mobile) {
       shell.currentState?.closeDrawer();
@@ -636,9 +734,12 @@ class _DesktopState extends State<Desktop> {
     }
   }
 
+  void reauthenticate() =>
+      showAccount(context, app, () => preferences(1), reauth: true);
+
   Future<void> directory([String? recent]) => guard(hudContext, () async {
     if (app.capabilities.mobile) return mobileNotice('当前仅可访问应用内的 Workspace');
-    if (allTasks || switching) return;
+    if (showingList || switching) return;
     final ticket = selection;
     final id = current, old = workspace;
     final dir = recent ?? await choose();
@@ -768,6 +869,11 @@ class _DesktopState extends State<Desktop> {
       }
     }
   });
+
+  void _followLatestReply() {
+    if (scheduledResult != null) setState(() => scheduledResult = null);
+  }
+
   Future<void> send(String text) => guard(hudContext, () async {
     if (creating || switching || session?.busy == true) return;
     if (session?.acceptsText == false) return;
@@ -832,6 +938,7 @@ class _DesktopState extends State<Desktop> {
       if (files.isNotEmpty) '工作区附件：${jsonEncode(files)}',
     ].join('\n').trim();
     if (app.capabilities.mobile) FocusScope.of(context).unfocus();
+    _followLatestReply();
     setState(() => _load(null));
     var id = current;
     _DraftScope recovery = (id, root);
@@ -912,7 +1019,7 @@ class _DesktopState extends State<Desktop> {
               value: 'export',
               icon: LucideIcons.download,
             ),
-            if (s.id == current && !allTasks)
+            if (s.id == current && !showingList)
               const AideaMenuEntry(
                 '任务详情',
                 value: '任务详情',
@@ -1004,13 +1111,122 @@ class _DesktopState extends State<Desktop> {
         }
       });
   void showTasks() {
+    _dismissScheduleTitleNotice();
     selection++;
     setState(() {
       resetPanel();
       allTasks = true;
+      showSchedulePage = false;
       // Keep the editor bound to its draft, but the chat is no longer visible.
       app.showSession(null);
     });
+  }
+
+  void openSchedules() {
+    _dismissScheduleTitleNotice();
+    selection++;
+    setState(() {
+      resetPanel();
+      allTasks = false;
+      showSchedulePage = true;
+      app.showSession(null);
+    });
+    unawaited(schedules.refresh());
+  }
+
+  void _showScheduleTitleNotice(
+    String message, {
+    required bool warning,
+    bool wrapMessage = false,
+  }) {
+    hud.show(message, warning: warning, wrapMessage: wrapMessage);
+    _scheduleTitleNotice = hud.value;
+  }
+
+  void _dismissScheduleTitleNotice() {
+    final notice = _scheduleTitleNotice;
+    _scheduleTitleNotice = null;
+    if (notice != null && identical(notice, hud.value)) hud.dismiss();
+  }
+
+  Future<void> openScheduledConversation(SchedulePlan plan) async {
+    final state = schedules;
+    final source = state.service;
+    if (source == null || !state.canRead) return;
+    _dismissScheduleTitleNotice();
+    final ticket = ++selection;
+    final epoch = app.account.sessionEpoch;
+    bool stillOnPage() =>
+        showSchedulePage &&
+        schedules == state &&
+        state.canRead &&
+        selection == ticket &&
+        app.account.sessionEpoch == epoch;
+    final List<ScheduleRun> runs;
+    try {
+      runs = await source.runs(plan.id);
+    } catch (_) {
+      if (mounted && stillOnPage()) {
+        _showScheduleTitleNotice('无法读取运行结果，请重试', warning: true);
+      }
+      return;
+    }
+    if (!mounted || !stillOnPage() || state.listFailed) return;
+    final latestPlan = state.plans
+        ?.where((item) => item.id == plan.id)
+        .firstOrNull;
+    if (latestPlan == null) return;
+    final result = runs.fold<ScheduleRun?>(null, (latest, run) {
+      if (run.status != ScheduleRunStatus.completed ||
+          run.turnId?.trim().isNotEmpty != true) {
+        return latest;
+      }
+      return latest == null || run.dueAt.isAfter(latest.dueAt) ? run : latest;
+    });
+    if (result == null) {
+      final latest = runs.fold<ScheduleRun?>(null, _newerScheduleRun);
+      final message = switch (latest?.status) {
+        null => '还没有运行过',
+        ScheduleRunStatus.failed => '上次运行失败',
+        ScheduleRunStatus.interrupted => '上次运行已中断',
+        ScheduleRunStatus.reconciling => '正在确认运行结果',
+        _ => '还没有可查看的运行结果',
+      };
+      _showScheduleTitleNotice(
+        '$message · ${scheduleNextLabel(latestPlan)}',
+        warning:
+            latest != null && latest.status != ScheduleRunStatus.reconciling,
+        wrapMessage: true,
+      );
+    } else {
+      final id = latestPlan.conversationId;
+      if (id == null || !agent.sessions.any((item) => item.id == id)) {
+        _showScheduleTitleNotice('关联对话已不可用', warning: true);
+        return;
+      }
+      await select(id, reveal: true, resultRun: result.turnId);
+    }
+  }
+
+  Future<void> toggleSchedule(SchedulePlan plan, bool enabled) async {
+    final state = schedules;
+    final epoch = app.account.sessionEpoch;
+    String? message;
+    var warning = false;
+    try {
+      message = await state.toggle(plan, enabled);
+    } on StateError catch (error) {
+      message = error.message;
+      warning = true;
+    }
+    if (!mounted ||
+        !showSchedulePage ||
+        schedules != state ||
+        app.account.sessionEpoch != epoch ||
+        message == null) {
+      return;
+    }
+    hud.show(message, warning: warning, wrapMessage: true);
   }
 
   Future<void> tasks() async {
@@ -1233,7 +1449,7 @@ class _DesktopState extends State<Desktop> {
           ),
           AideaNavItem(
             '新对话',
-            selected: !allTasks && current == null && !archived,
+            selected: !showingList && current == null && !archived,
             icon: LucideIcons.squarePen,
             onPressed: start,
             trailing: context.aidea.touch ? null : const AideaKeycap('⌘N'),
@@ -1269,6 +1485,20 @@ class _DesktopState extends State<Desktop> {
                   ),
             selected: allTasks,
             onPressed: showTasks,
+          ),
+          AideaNavItem(
+            '定时任务',
+            icon: LucideIcons.clock,
+            selected: showSchedulePage,
+            onPressed: openSchedules,
+            trailing: switch (schedules.enabledCount) {
+              final count when count > 0 => Text(
+                '$count',
+                style: context.type.caption,
+                key: const ValueKey('enabled-schedule-count'),
+              ),
+              _ => null,
+            },
           ),
         ],
       ),
@@ -1321,7 +1551,7 @@ class _DesktopState extends State<Desktop> {
                             ? null
                             : _matches[s.id],
                         session: opened[s.id],
-                        selected: !allTasks && s.id == current,
+                        selected: !showingList && s.id == current,
                         onSelect: () => select(s.id),
                         onMenu: (anchor) => menu(s, anchor),
                       ),
@@ -1341,12 +1571,13 @@ class _DesktopState extends State<Desktop> {
 
   @override
   Widget build(BuildContext context) => PopScope(
-    canPop: !app.capabilities.mobile || !allTasks,
+    canPop: !app.capabilities.mobile || !showingList,
     onPopInvokedWithResult: (didPop, _) {
-      if (didPop || !allTasks || !app.capabilities.mobile) return;
+      if (didPop || !showingList || !app.capabilities.mobile) return;
       if (shell.currentState?.drawerOpen == true) return;
       setState(() {
         allTasks = false;
+        showSchedulePage = false;
         app.showSession(session);
       });
     },
@@ -1358,16 +1589,18 @@ class _DesktopState extends State<Desktop> {
       agent,
       agent.searchContext,
       app.account,
+      if (showSchedulePage) app.account.identityChanges,
       app.failedDirectories,
       ?app.keychain,
       settings,
+      schedules,
       ...opened.values,
       if (session != null) session!.conversation,
     ]),
     builder: (context, _) {
       final s = session, meta = info;
       final canInspect =
-          !allTasks &&
+          !showingList &&
           s != null &&
           meta != null &&
           (preview != null || hasPreviewFiles(s.conversation));
@@ -1537,10 +1770,11 @@ class _DesktopState extends State<Desktop> {
 
             WidgetsBinding.instance.addPostFrameCallback(focusSearch);
           },
-          if (!allTasks && desktopPlatform)
+          if (!showingList && desktopPlatform)
             const SingleActivator(LogicalKeyboardKey.keyO, meta: true):
                 directory,
-          if (!allTasks && Theme.of(context).platform == TargetPlatform.windows)
+          if (!showingList &&
+              Theme.of(context).platform == TargetPlatform.windows)
             const SingleActivator(LogicalKeyboardKey.keyO, control: true):
                 directory,
           const SingleActivator(LogicalKeyboardKey.comma, meta: true):
@@ -1558,7 +1792,7 @@ class _DesktopState extends State<Desktop> {
                 ? null
                 : running.map(taskProgress).reduce((a, b) => a + b) /
                       running.length,
-            onMore: allTasks
+            onMore: showingList
                 ? null
                 : meta != null
                 ? () => menu(meta)
@@ -1579,10 +1813,11 @@ class _DesktopState extends State<Desktop> {
                   )
                 : null,
             extendBody:
+                showSchedulePage ||
                 AideaAppShell.edgeToEdge(context) ||
-                (!allTasks && (s == null || meta == null)),
+                (!showingList && (s == null || meta == null)),
             dockFade: s != null && meta != null,
-            toolbar: allTasks
+            toolbar: showingList
                 ? null
                 : LayoutBuilder(
                     builder: (context, box) {
@@ -1641,8 +1876,19 @@ class _DesktopState extends State<Desktop> {
             useInlineAttachments: compactAttachments,
             hasDockAttachments: attachments.isNotEmpty,
             normalDock: minimumBodyHeight > 0 ? dock(measuring: true) : null,
-            dock: allTasks ? null : dock(),
-            child: allTasks
+            dock: showingList ? null : dock(),
+            child: showSchedulePage
+                ? _SchedulePage(
+                    state: schedules,
+                    systemTop: AideaAppShell.edgeToEdge(context)
+                        ? 0
+                        : MediaQuery.paddingOf(context).top,
+                    onNew: () => start(scheduled: true),
+                    onLogin: reauthenticate,
+                    onOpen: openScheduledConversation,
+                    onToggle: toggleSchedule,
+                  )
+                : allTasks
                 ? _Tasks(
                     agent,
                     (id, {approvalRun}) =>
@@ -1653,6 +1899,8 @@ class _DesktopState extends State<Desktop> {
                 : _Thread(
                     key: ValueKey(meta.id),
                     session: s,
+                    scheduledResult: scheduledResult,
+                    onContinueReply: _followLatestReply,
                     model: meta.model,
                     onPreview: showPreview,
                     preview: preview,
@@ -1664,12 +1912,7 @@ class _DesktopState extends State<Desktop> {
                         ? () =>
                               app.account.signedIn ? preferences(6) : account()
                         : account,
-                    reauthenticate: () => showAccount(
-                      context,
-                      app,
-                      () => preferences(1),
-                      reauth: true,
-                    ),
+                    reauthenticate: reauthenticate,
                     models: _Models(
                       app,
                       meta,

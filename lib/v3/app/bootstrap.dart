@@ -13,6 +13,7 @@ import 'package:flutter/services.dart'
 import 'package:aidea_design/aidea_design.dart';
 
 import '../ui/desktop.dart';
+import '../ui/schedule_service.dart';
 import 'services.dart';
 
 Future<V3AppServices>? services;
@@ -105,10 +106,11 @@ class _IosLaunchHandoff {
 }
 
 class AideaApp extends StatefulWidget {
-  const AideaApp({super.key}) : _handoff = null;
-  const AideaApp._withHandoff(this._handoff);
+  const AideaApp({super.key, this.schedules}) : _handoff = null;
+  const AideaApp._withHandoff(this._handoff) : schedules = null;
 
   final _IosLaunchHandoff? _handoff;
+  final SchedulePageService? schedules;
   @override
   State<AideaApp> createState() => _AppState();
 }
@@ -221,7 +223,7 @@ class _AppState extends State<AideaApp> {
                   : SystemUiOverlayStyle.dark,
               child: child!,
             ),
-            home: Desktop(app),
+            home: Desktop(app, schedules: widget.schedules),
           );
         },
       );
