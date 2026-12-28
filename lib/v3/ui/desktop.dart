@@ -1949,73 +1949,87 @@ class _DesktopState extends State<Desktop> {
 
   Widget welcome(BuildContext context) {
     final chrome = MediaQuery.paddingOf(context);
-    final phone = context.aidea.touch && MediaQuery.sizeOf(context).width < 640;
-    // The phone shell is edge to edge; these offsets are measured from the
-    // screen rather than from a SafeArea-shrunken body.
+    final theme = context.aidea;
+    final phone = theme.touch && MediaQuery.sizeOf(context).width < 640;
     final hour = DateTime.now().hour;
     final greeting = hour < 12
         ? '早上好'
         : hour < 18
         ? '下午好'
         : '晚上好';
-    // The prototype centers the greeting above a 120 pt bottom reserve.
-    // Respect taller docks as well, e.g. when a draft has attachments.
-    // Phones pad 112 / 20 / 128 from the screen edges instead, which clears
-    // the toolbar by 8 and the 100 pt composer by 4 points.
-    return Padding(
-      padding: phone
-          ? EdgeInsets.fromLTRB(
-              AideaSpacing.s5,
-              math.max(chrome.top, 112),
-              AideaSpacing.s5,
-              math.max(chrome.bottom - 4, 128),
-            )
-          : EdgeInsets.only(
-              top: chrome.top,
-              left: context.aidea.touch ? AideaSpacing.s4 : 0,
-              right: context.aidea.touch ? AideaSpacing.s4 : AideaSpacing.s6,
-              bottom: chrome.bottom.clamp(chrome.top + 120, double.infinity),
+    // Retain the prototype's welcome margins where the viewport can fit them.
+    final preferred = phone
+        ? EdgeInsets.fromLTRB(
+            AideaSpacing.s5,
+            math.max(chrome.top, 112),
+            AideaSpacing.s5,
+            math.max(chrome.bottom - 4, 128),
+          )
+        : EdgeInsets.only(
+            top: chrome.top,
+            left: theme.touch ? AideaSpacing.s4 : 0,
+            right: theme.touch ? AideaSpacing.s4 : AideaSpacing.s6,
+            bottom: chrome.bottom.clamp(chrome.top + 120, double.infinity),
+          );
+    return LayoutBuilder(
+      builder: (context, box) {
+        // On short touch screens, use the area measured between the toolbar
+        // and dock before reserving decorative space around the welcome content.
+        final short =
+            theme.touch &&
+            box.maxHeight - preferred.vertical <
+                2 * (theme.metrics.control + AideaSpacing.s1);
+        return Padding(
+          padding: short
+              ? preferred.copyWith(top: chrome.top, bottom: chrome.bottom)
+              : preferred,
+          child: Center(
+            child: SingleChildScrollView(
+              padding: EdgeInsets.symmetric(
+                vertical: short ? AideaSpacing.s1 : AideaSpacing.s4,
+              ),
+              child: AideaEmptyState(
+                title: [
+                  greeting,
+                  ?app.account.user?.user.displayName(),
+                ].join('，'),
+                subtitle: '今天想让我帮你做点什么？',
+                starters: const [
+                  AideaStarter(
+                    '整理本周周报',
+                    subtitle: '根据日历和提交记录生成',
+                    icon: LucideIcons.trendingUp,
+                    color: AideaColors.starterReport,
+                    prompt: '根据这周的日历和提交记录，帮我写周报',
+                  ),
+                  AideaStarter(
+                    '规划一次短途旅行',
+                    subtitle: '周末带爸妈去杭州',
+                    icon: LucideIcons.mapPin,
+                    color: AideaColors.starterTravel,
+                    prompt: '周末带爸妈去杭州，两天一夜，少走路，帮我排个行程',
+                  ),
+                  AideaStarter(
+                    '读文件并总结',
+                    subtitle: '找出合同里的付款与违约条款',
+                    icon: LucideIcons.fileText,
+                    color: AideaColors.starterFile,
+                    prompt: '总结这份合同里的付款和违约条款',
+                  ),
+                  AideaStarter(
+                    '比较后给建议',
+                    subtitle: '换一台适合出差的笔记本',
+                    icon: LucideIcons.sparkles,
+                    color: AideaColors.starterCompare,
+                    prompt: '经常出差，预算 8000，笔记本怎么选？',
+                  ),
+                ],
+                onPrompt: (v) => input.text = v,
+              ),
             ),
-      child: Center(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.symmetric(vertical: AideaSpacing.s4),
-          child: AideaEmptyState(
-            title: [greeting, ?app.account.user?.user.displayName()].join('，'),
-            subtitle: '今天想让我帮你做点什么？',
-            starters: const [
-              AideaStarter(
-                '整理本周周报',
-                subtitle: '根据日历和提交记录生成',
-                icon: LucideIcons.trendingUp,
-                color: AideaColors.starterReport,
-                prompt: '根据这周的日历和提交记录，帮我写周报',
-              ),
-              AideaStarter(
-                '规划一次短途旅行',
-                subtitle: '周末带爸妈去杭州',
-                icon: LucideIcons.mapPin,
-                color: AideaColors.starterTravel,
-                prompt: '周末带爸妈去杭州，两天一夜，少走路，帮我排个行程',
-              ),
-              AideaStarter(
-                '读文件并总结',
-                subtitle: '找出合同里的付款与违约条款',
-                icon: LucideIcons.fileText,
-                color: AideaColors.starterFile,
-                prompt: '总结这份合同里的付款和违约条款',
-              ),
-              AideaStarter(
-                '比较后给建议',
-                subtitle: '换一台适合出差的笔记本',
-                icon: LucideIcons.sparkles,
-                color: AideaColors.starterCompare,
-                prompt: '经常出差，预算 8000，笔记本怎么选？',
-              ),
-            ],
-            onPrompt: (v) => input.text = v,
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 }
