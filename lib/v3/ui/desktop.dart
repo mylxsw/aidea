@@ -1628,7 +1628,7 @@ class _DesktopState extends State<Desktop> {
       // Landscape screens and phones have too little height for a growing list
       // of file cards, so the shell may fold them into a counted entry.
       final compactAttachments =
-          !allTasks &&
+          !showingList &&
           app.capabilities.mobile &&
           (landscape || AideaAppShell.edgeToEdge(context));
       // Large text also needs protecting without files, except on the phone

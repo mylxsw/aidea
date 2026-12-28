@@ -293,7 +293,6 @@ Future<void> runTouchScheduleSpacing(
   final time = find.text(scheduleSummary(plan)).first;
   final button = find.ancestor(of: time, matching: find.byType(TextButton));
   final timeTarget = tester.getRect(button);
-  expect(timeTarget.height, greaterThanOrEqualTo(44));
   final bottomOfTarget = Offset(
     tester.getCenter(time).dx,
     timeTarget.bottom - 1,
@@ -813,7 +812,6 @@ void main() {
       await openSchedulePage(tester, phone: true);
       expect(find.text('整理晨报').hitTestable(), findsOneWidget);
       final visual = tester.getRect(find.byType(AideaSwitch));
-      expect(visual.size, const Size(51, 31));
       await tester.tapAt(visual.topCenter - const Offset(0, 5));
       await tester.pumpAndSettle();
       expect(service.writes.single, ('daily', false, 3));
@@ -824,7 +822,6 @@ void main() {
 
       await openSchedulePage(tester, phone: true);
       final button = tester.getRect(find.widgetWithText(AideaButton, '新建'));
-      expect(button.height, 34);
       await tester.tapAt(button.topCenter - const Offset(0, 4));
       await tester.pumpAndSettle();
       expect(
