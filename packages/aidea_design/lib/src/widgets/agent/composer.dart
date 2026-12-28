@@ -307,7 +307,9 @@ class _ComposerState extends State<AideaComposer> {
       constraints: const BoxConstraints(maxWidth: 240),
       child: AideaCard(
         elevated: false,
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        // The 44 pt touch remove button already gives the row its height.
+        // Keep the card at 46 pt so wrapped files do not push the dock upward.
+        padding: EdgeInsets.symmetric(horizontal: 8, vertical: t.touch ? 1 : 6),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           spacing: 6,

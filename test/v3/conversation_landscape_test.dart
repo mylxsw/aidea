@@ -641,6 +641,77 @@ void main() {
     }
   }
 
+  for (final (device, size, keyboard, count, saved) in [
+    ('iPhone SE welcome', const Size(667, 375), 200.0, 1, false),
+    ('iPhone SE welcome', const Size(667, 375), 200.0, 2, false),
+    ('iPhone 16 welcome', const Size(393, 852), 336.0, 6, false),
+    ('iPhone 16 existing chat', const Size(393, 852), 336.0, 6, true),
+  ]) {
+    testWidgets('$device keeps $count file cards clear of the toolbar', (
+      tester,
+    ) async {
+      final fixture = Fixture(
+        mobile: true,
+        disposeTimeout: const Duration(seconds: 3),
+      );
+      if (saved) {
+        await bootSavedThread(tester, fixture, size);
+        final reply = find.byWidgetPredicate(
+          (widget) => widget is AideaMarkdownBody && widget.source == 'hello',
+        );
+        await waitFor(tester, () => reply.evaluate().isNotEmpty);
+      } else {
+        await boot(tester, fixture, size);
+        expect(find.byType(AideaEmptyState), findsOneWidget);
+      }
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      var imported = 0;
+      messenger.setMockMethodCallHandler(MacSecretStore.channel, (call) {
+        if (call.method != 'importFile') return Future.value(null);
+        final root = (call.arguments as Map)['root'] as String;
+        final file = File(
+          p.join(root, 'Attachments', 'Report ${++imported}.pdf'),
+        );
+        file.parent.createSync(recursive: true);
+        file.writeAsStringSync('local fixture');
+        return Future.value(file.path);
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(MacSecretStore.channel, null),
+      );
+
+      await tester.enterText(input, 'Draft');
+      tester.view.viewInsets = FakeViewPadding(bottom: keyboard);
+      await tester.pumpAndSettle();
+      for (var next = 1; next <= count; next++) {
+        tester.widget<AideaComposer>(composer).onAttach!();
+        await waitFor(
+          tester,
+          () =>
+              tester.widget<AideaComposer>(composer).attachments.length == next,
+        );
+        await tester.pumpAndSettle();
+      }
+
+      expect(
+        tester.getRect(composer).top,
+        greaterThanOrEqualTo(tester.getRect(model).bottom),
+      );
+      expect(
+        tester.getRect(composer).bottom,
+        lessThanOrEqualTo(size.height - keyboard),
+      );
+      for (var next = 1; next <= count; next++) {
+        expect(
+          tester.getSize(find.byTooltip('移除 Report $next.pdf')),
+          const Size(44, 44),
+        );
+      }
+      expect(tester.takeException(), isNull);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+  }
+
   for (final (device, size, keyboard) in [
     ('iPad Air 11', const Size(1180, 820), 422.0),
     ('iPad mini', const Size(1133, 744), 406.0),
