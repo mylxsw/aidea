@@ -633,8 +633,11 @@ class V3AppServices {
             if (phoneAccessHost case final access?) await access.close();
           } finally {
             if (pairingHost case final host?) await host.close();
-            phoneAccessClient?.close();
-            if (pairingClient case final phone?) await phone.close();
+            try {
+              phoneAccessClient?.close();
+            } finally {
+              if (pairingClient case final phone?) await phone.close();
+            }
           }
         }
       } finally {
