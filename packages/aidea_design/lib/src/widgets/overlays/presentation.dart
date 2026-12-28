@@ -231,11 +231,15 @@ class AideaSheet extends StatefulWidget {
     this.onClose,
     this.fullScreen = false,
     this.padding,
+    this.compactWithKeyboard = false,
   });
 
   /// Fill the phone sheet's content area (models, search, artifacts).
   /// The child owns scrolling in this mode.
   final bool fullScreen;
+
+  /// Reserve more room for form fields in a short viewport with the keyboard open.
+  final bool compactWithKeyboard;
 
   /// Body padding. Defaults to the prototype's `.sb`: 8 20 20, 28 below on
   /// phones. List panels such as models and tools use 0 10 20.
@@ -294,6 +298,9 @@ class _SheetState extends State<AideaSheet> {
       final t = context.aidea;
       final viewportWidth = MediaQuery.sizeOf(context).width;
       final phone = viewportWidth < 640 && t.touch;
+      final compact = widget.compactWithKeyboard &&
+          MediaQuery.viewInsetsOf(context).bottom > 0 &&
+          box.maxHeight < 280;
       final top = math.max(54.0, MediaQuery.viewPaddingOf(context).top - 5);
       final height = math.max(0.0, box.maxHeight - top - 8);
       final radius = t.radii.sheetBorder(viewportWidth);
@@ -396,7 +403,7 @@ class _SheetState extends State<AideaSheet> {
         child: Padding(
           padding: phone
               ? EdgeInsets.fromLTRB(8, top, 8, 8)
-              : const EdgeInsets.symmetric(horizontal: 8, vertical: 30),
+              : EdgeInsets.symmetric(horizontal: 8, vertical: compact ? 8 : 30),
           child: panel,
         ),
       );
@@ -404,16 +411,18 @@ class _SheetState extends State<AideaSheet> {
   );
 }
 
+Future<bool?> showAideaDialogBuilder(BuildContext context, WidgetBuilder builder) =>
+    _present<bool>(context, builder, transition: _OverlayTransition.dialog);
+
 Future<bool?> showAideaDialog(
   BuildContext context, {
   required String title,
   required String message,
   String confirm = '确定',
   bool danger = false,
-}) => _present<bool>(
+}) => showAideaDialogBuilder(
   context,
   (_) => AideaDialog(title: title, message: message, confirm: confirm, danger: danger),
-  transition: _OverlayTransition.dialog,
 );
 
 class AideaDialog extends StatelessWidget {
