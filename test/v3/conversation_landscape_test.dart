@@ -417,28 +417,37 @@ void main() {
     }
   }
 
-  for (final scale in [1.0, 3.12]) {
-    testWidgets('welcome input keeps its layout at ${scale}x', (tester) async {
-      final fixture = Fixture(mobile: true);
-      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-      tester.platformDispatcher.textScaleFactorTestValue = scale;
-      await boot(tester, fixture, const Size(852, 393));
-      expect(find.byType(AideaEmptyState), findsOneWidget);
-      await tester.enterText(input, 'Welcome draft');
-      final editor = tester.state<EditableTextState>(input);
-      tester.view.viewInsets = const FakeViewPadding(bottom: 208);
-      await tester.pumpAndSettle();
-      expect(
-        tester
-            .widget<AideaAppShell>(find.byType(AideaAppShell))
-            .useInlineAttachments,
-        isFalse,
-      );
-      expect(find.byTooltip('添加附件'), findsNothing);
-      expect(tester.state<EditableTextState>(input), same(editor));
-      expect(editor.widget.controller.text, 'Welcome draft');
-      expect(tester.takeException(), isNull);
-    }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+  for (final (device, size, keyboard) in [
+    ('iPhone 16', const Size(852, 393), 208.0),
+    ('iPhone SE', const Size(667, 375), 200.0),
+  ]) {
+    for (final scale in [1.0, 3.12]) {
+      testWidgets('$device welcome at ${scale}x can add a file while typing', (
+        tester,
+      ) async {
+        final fixture = Fixture(mobile: true);
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        await boot(tester, fixture, size);
+        expect(find.byType(AideaEmptyState), findsOneWidget);
+        await tester.enterText(input, 'Welcome draft');
+        final editor = tester.state<EditableTextState>(input);
+        tester.view.viewInsets = FakeViewPadding(bottom: keyboard);
+        await tester.pumpAndSettle();
+        expect(find.byTooltip('添加附件').hitTestable(), findsOneWidget);
+        expect(
+          editor.renderEditable.size.height,
+          greaterThanOrEqualTo(editor.renderEditable.preferredLineHeight),
+        );
+        expect(
+          tester.getRect(composer).top,
+          greaterThanOrEqualTo(tester.getRect(model).bottom),
+        );
+        expect(tester.state<EditableTextState>(input), same(editor));
+        expect(editor.widget.controller.text, 'Welcome draft');
+        expect(tester.takeException(), isNull);
+      }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+    }
   }
 
   for (final (device, size, keyboard) in [
@@ -617,12 +626,16 @@ void main() {
           await tester.pumpAndSettle();
           expect(find.byTooltip('附件 · 1'), findsOneWidget);
 
+          // Cards return in portrait once there is room for them. With the
+          // keyboard up, a small phone at large text may still fold them.
+          tester.view.viewInsets = const FakeViewPadding();
           tester.view.physicalSize = size.flipped;
           await tester.pumpAndSettle();
           expect(find.byTooltip('附件 · 1'), findsNothing);
           expect(find.text(displayName), findsOneWidget);
           expect(tester.state<EditableTextState>(input), same(editor));
           tester.view.physicalSize = size;
+          tester.view.viewInsets = FakeViewPadding(bottom: keyboard);
           await tester.pumpAndSettle();
           expect(find.byTooltip('附件 · 1'), findsOneWidget);
           expect(tester.state<EditableTextState>(input), same(editor));
@@ -641,76 +654,310 @@ void main() {
     }
   }
 
-  for (final (device, size, keyboard, count, saved) in [
-    ('iPhone SE welcome', const Size(667, 375), 200.0, 1, false),
-    ('iPhone SE welcome', const Size(667, 375), 200.0, 2, false),
-    ('iPhone 16 welcome', const Size(393, 852), 336.0, 6, false),
-    ('iPhone 16 existing chat', const Size(393, 852), 336.0, 6, true),
+  for (final (device, size, safe, keyboard, count, saved) in [
+    (
+      'SE landscape welcome',
+      const Size(667, 375),
+      EdgeInsets.zero,
+      200.0,
+      1,
+      false,
+    ),
+    (
+      'SE landscape welcome',
+      const Size(667, 375),
+      EdgeInsets.zero,
+      200.0,
+      2,
+      false,
+    ),
+    (
+      '16 portrait welcome',
+      const Size(393, 852),
+      const EdgeInsets.only(top: 59, bottom: 34),
+      336.0,
+      6,
+      false,
+    ),
+    (
+      '16 portrait chat',
+      const Size(393, 852),
+      const EdgeInsets.only(top: 59, bottom: 34),
+      336.0,
+      6,
+      true,
+    ),
+    (
+      'SE portrait welcome',
+      const Size(375, 667),
+      const EdgeInsets.only(top: 20),
+      260.0,
+      6,
+      false,
+    ),
+    (
+      'SE portrait chat',
+      const Size(375, 667),
+      const EdgeInsets.only(top: 20),
+      260.0,
+      6,
+      true,
+    ),
   ]) {
-    testWidgets('$device keeps $count file cards clear of the toolbar', (
-      tester,
-    ) async {
-      final fixture = Fixture(
-        mobile: true,
-        disposeTimeout: const Duration(seconds: 3),
-      );
-      if (saved) {
-        await bootSavedThread(tester, fixture, size);
-        final reply = find.byWidgetPredicate(
-          (widget) => widget is AideaMarkdownBody && widget.source == 'hello',
-        );
-        await waitFor(tester, () => reply.evaluate().isNotEmpty);
-      } else {
-        await boot(tester, fixture, size);
-        expect(find.byType(AideaEmptyState), findsOneWidget);
-      }
-      final messenger =
-          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-      var imported = 0;
-      messenger.setMockMethodCallHandler(MacSecretStore.channel, (call) {
-        if (call.method != 'importFile') return Future.value(null);
-        final root = (call.arguments as Map)['root'] as String;
-        final file = File(
-          p.join(root, 'Attachments', 'Report ${++imported}.pdf'),
-        );
-        file.parent.createSync(recursive: true);
-        file.writeAsStringSync('local fixture');
-        return Future.value(file.path);
-      });
-      addTearDown(
-        () => messenger.setMockMethodCallHandler(MacSecretStore.channel, null),
-      );
+    for (final scale in [1.0, 3.12]) {
+      testWidgets(
+        'iPhone $device at ${scale}x manages $count files behind a count',
+        (tester) async {
+          final fixture = Fixture(
+            mobile: true,
+            disposeTimeout: const Duration(seconds: 3),
+          );
+          addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+          tester.platformDispatcher.textScaleFactorTestValue = scale;
+          if (saved) {
+            await bootSavedThread(tester, fixture, size);
+            final reply = find.byWidgetPredicate(
+              (widget) =>
+                  widget is AideaMarkdownBody && widget.source == 'hello',
+            );
+            await waitFor(tester, () => reply.evaluate().isNotEmpty);
+          } else {
+            await boot(tester, fixture, size);
+            expect(find.byType(AideaEmptyState), findsOneWidget);
+          }
 
-      await tester.enterText(input, 'Draft');
-      tester.view.viewInsets = FakeViewPadding(bottom: keyboard);
-      await tester.pumpAndSettle();
-      for (var next = 1; next <= count; next++) {
-        tester.widget<AideaComposer>(composer).onAttach!();
-        await waitFor(
-          tester,
-          () =>
-              tester.widget<AideaComposer>(composer).attachments.length == next,
-        );
-        await tester.pumpAndSettle();
-      }
+          void showKeyboard(bool open) {
+            tester.view.viewInsets = FakeViewPadding(
+              bottom: open ? keyboard : 0,
+            );
+            tester.view.padding = FakeViewPadding(
+              top: safe.top,
+              bottom: open ? 0 : safe.bottom,
+            );
+            tester.view.viewPadding = FakeViewPadding(
+              top: safe.top,
+              bottom: safe.bottom,
+            );
+          }
 
-      expect(
-        tester.getRect(composer).top,
-        greaterThanOrEqualTo(tester.getRect(model).bottom),
+          var imported = 0;
+          var cancelPick = false;
+          final messenger =
+              TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+          messenger.setMockMethodCallHandler(MacSecretStore.channel, (call) {
+            if (call.method != 'importFile' || cancelPick) {
+              return Future.value(null);
+            }
+            final root = (call.arguments as Map)['root'] as String;
+            final file = File(
+              p.join(root, 'Attachments', '季度报告-${++imported}.pdf'),
+            );
+            file.parent.createSync(recursive: true);
+            file.writeAsStringSync('local fixture');
+            return Future.value(file.path);
+          });
+          addTearDown(
+            () => messenger.setMockMethodCallHandler(
+              MacSecretStore.channel,
+              null,
+            ),
+          );
+
+          showKeyboard(false);
+          await tester.pumpAndSettle();
+          await tester.enterText(input, 'Draft');
+          final editor = tester.state<EditableTextState>(input);
+          showKeyboard(true);
+          await tester.pumpAndSettle();
+          List<String> files() =>
+              tester.widget<AideaComposer>(composer).attachments;
+
+          void expectEditing(String draft) {
+            expect(tester.state<EditableTextState>(input), same(editor));
+            expect(editor.widget.focusNode.hasPrimaryFocus, isTrue);
+            expect(tester.testTextInput.hasAnyClients, isTrue);
+            expect(editor.widget.controller.text, draft);
+          }
+
+          void expectClearChrome() {
+            // The phone toolbar normally sits 3 pt into the top inset.
+            expect(
+              tester.getRect(model).top,
+              greaterThanOrEqualTo(safe.top == 0 ? 0 : safe.top - 3),
+            );
+            expect(
+              tester.getRect(composer).top,
+              greaterThanOrEqualTo(tester.getRect(model).bottom),
+            );
+          }
+
+          Future<void> openAddMenu() async {
+            await tester.tap(find.byTooltip('添加附件').hitTestable());
+            await tester.pump();
+            showKeyboard(false);
+            await tester.pumpAndSettle();
+          }
+
+          Future<void> pick(int expected) async {
+            await openAddMenu();
+            await tester.tap(find.text('文件').hitTestable());
+            await waitFor(tester, () => files().length == expected);
+            await tester.pumpAndSettle();
+            showKeyboard(true);
+            await tester.pumpAndSettle();
+          }
+
+          for (var next = 1; next <= count; next++) {
+            await pick(next);
+          }
+          const draft = 'First\nSecond\nThird\nFourth';
+          tester.testTextInput.enterText(draft);
+          await tester.pumpAndSettle();
+
+          void expectFolded(int expected) {
+            expectClearChrome();
+            expect(
+              tester.getRect(composer).bottom,
+              lessThanOrEqualTo(size.height - keyboard),
+            );
+            expect(find.byTooltip('添加附件').hitTestable(), findsOneWidget);
+            expect(
+              find.byTooltip('附件 · $expected').hitTestable(),
+              findsOneWidget,
+            );
+            for (final key in files()) {
+              expect(
+                find.descendant(
+                  of: composer,
+                  matching: find.byKey(ValueKey(key)),
+                ),
+                findsNothing,
+              );
+            }
+            expect(
+              editor.renderEditable.size.height,
+              greaterThanOrEqualTo(editor.renderEditable.preferredLineHeight),
+            );
+          }
+
+          expectFolded(count);
+          expectEditing(draft);
+
+          Future<void> openFiles(int expected) async {
+            await tester.tap(find.byTooltip('附件 · $expected').hitTestable());
+            await tester.pump();
+            showKeyboard(false);
+            await tester.pumpAndSettle();
+          }
+
+          Future<void> closeSheet() async {
+            await tester.tap(find.byTooltip('关闭').hitTestable());
+            await tester.pump();
+            showKeyboard(true);
+            await tester.pumpAndSettle();
+          }
+
+          // Every file is listed by its full name and can be removed.
+          await openFiles(count);
+          final sheet = find.byType(AideaSheet);
+          Finder inSheet(Finder matching) =>
+              find.descendant(of: sheet, matching: matching);
+          for (var next = 1; next <= count; next++) {
+            expect(inSheet(find.text('季度报告-$next.pdf')), findsOneWidget);
+            expect(
+              tester.getSize(inSheet(find.byTooltip('移除 季度报告-$next.pdf'))),
+              const Size(44, 44),
+            );
+          }
+          final removed = inSheet(find.byTooltip('移除 季度报告-1.pdf'));
+          await tester.ensureVisible(removed);
+          await tester.tap(removed);
+          await tester.pumpAndSettle();
+          expect(files(), hasLength(count - 1));
+          await closeSheet();
+          expectEditing(draft);
+          expectClearChrome();
+          if (count > 1) expectFolded(count - 1);
+          await pick(count);
+          expectFolded(count);
+          expectEditing(draft);
+
+          // Dismissing the menu or cancelling the picker returns to the draft.
+          await openAddMenu();
+          await closeSheet();
+          expectEditing(draft);
+          cancelPick = true;
+          await openAddMenu();
+          await tester.tap(find.text('文件').hitTestable());
+          await tester.pumpAndSettle();
+          showKeyboard(true);
+          await tester.pumpAndSettle();
+          expectEditing(draft);
+          expect(files(), hasLength(count));
+
+          tester.testTextInput.enterText('$draft\nContinued');
+          await tester.pumpAndSettle();
+          expectFolded(count);
+          expectEditing('$draft\nContinued');
+
+          editor.widget.focusNode.unfocus();
+          showKeyboard(false);
+          await tester.pumpAndSettle();
+          expectClearChrome();
+          expect(files(), hasLength(count));
+          expect(tester.takeException(), isNull);
+        },
+        variant: TargetPlatformVariant.only(TargetPlatform.iOS),
       );
-      expect(
-        tester.getRect(composer).bottom,
-        lessThanOrEqualTo(size.height - keyboard),
-      );
-      for (var next = 1; next <= count; next++) {
-        expect(
-          tester.getSize(find.byTooltip('移除 Report $next.pdf')),
-          const Size(44, 44),
-        );
-      }
-      expect(tester.takeException(), isNull);
-    }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+    }
   }
+
+  testWidgets('portrait iPhone keeps the file cards while they fit', (
+    tester,
+  ) async {
+    final fixture = Fixture(mobile: true);
+    await boot(tester, fixture, const Size(393, 852));
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    var imported = 0;
+    messenger.setMockMethodCallHandler(MacSecretStore.channel, (call) {
+      if (call.method != 'importFile') return Future.value(null);
+      final root = (call.arguments as Map)['root'] as String;
+      final file = File(
+        p.join(root, 'Attachments', 'Report ${++imported}.pdf'),
+      );
+      file.parent.createSync(recursive: true);
+      file.writeAsStringSync('local fixture');
+      return Future.value(file.path);
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(MacSecretStore.channel, null),
+    );
+    tester.view.padding = const FakeViewPadding(top: 59);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 336);
+    await tester.pumpAndSettle();
+    for (var next = 1; next <= 2; next++) {
+      tester.widget<AideaComposer>(composer).onAttach!();
+      await waitFor(
+        tester,
+        () => tester.widget<AideaComposer>(composer).attachments.length == next,
+      );
+      await tester.pumpAndSettle();
+    }
+    expect(find.byTooltip('附件 · 2'), findsNothing);
+    for (var next = 1; next <= 2; next++) {
+      expect(
+        tester.getSize(find.byTooltip('移除 Report $next.pdf')),
+        const Size(44, 44),
+      );
+    }
+    expect(tester.getRect(model).top, greaterThanOrEqualTo(56));
+    expect(
+      tester.getRect(composer).top,
+      greaterThanOrEqualTo(tester.getRect(model).bottom),
+    );
+    expect(tester.takeException(), isNull);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
   for (final (device, size, keyboard) in [
     ('iPad Air 11', const Size(1180, 820), 422.0),

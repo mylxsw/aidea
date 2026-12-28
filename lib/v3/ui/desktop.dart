@@ -1384,18 +1384,21 @@ class _DesktopState extends State<Desktop> {
       final phone =
           context.aidea.touch && MediaQuery.sizeOf(context).width < 640;
       final viewSize = MediaQuery.sizeOf(context);
-      final hasConversation = s != null && meta != null;
-      // The tablet welcome dock has the same controls as an open conversation.
-      // Keep the existing phone welcome layout in short horizontal viewports.
-      final mobileLandscapeDock =
+      final landscape = viewSize.width > viewSize.height;
+      // Landscape screens and phones have too little height for a growing list
+      // of file cards, so the shell may fold them into a counted entry.
+      final compactAttachments =
           !allTasks &&
           app.capabilities.mobile &&
-          viewSize.width > viewSize.height &&
-          (hasConversation || viewSize.shortestSide >= 600);
+          (landscape || AideaAppShell.edgeToEdge(context));
+      // Large text also needs protecting without files, except on the phone
+      // welcome screen, which has no reply to cover.
+      final largeTextLandscape =
+          landscape &&
+          (s != null && meta != null || viewSize.shortestSide >= 600) &&
+          MediaQuery.textScalerOf(context).scale(14) > 14;
       final minimumBodyHeight =
-          mobileLandscapeDock &&
-              (MediaQuery.textScalerOf(context).scale(14) > 14 ||
-                  attachments.isNotEmpty)
+          compactAttachments && (attachments.isNotEmpty || largeTextLandscape)
           ? AideaMarkdownBody.lineHeightOf(context)
           : 0.0;
       Widget dock({bool measuring = false}) => Column(
@@ -1618,7 +1621,7 @@ class _DesktopState extends State<Desktop> {
                     key: ValueKey(accessRevision),
                   ),
             minimumReadableBodyHeight: minimumBodyHeight,
-            useInlineAttachments: mobileLandscapeDock,
+            useInlineAttachments: compactAttachments,
             hasDockAttachments: attachments.isNotEmpty,
             normalDock: minimumBodyHeight > 0 ? dock(measuring: true) : null,
             dock: allTasks ? null : dock(),
