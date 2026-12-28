@@ -343,6 +343,7 @@ class _DesktopState extends State<Desktop> {
   Future<void> attachmentMenu(BuildContext anchor) async {
     final ticket = selection;
     if (app.capabilities.mobile) {
+      final wasEditing = editorFocus.hasFocus;
       // The prototype's phone attach menu. Picks are copied into the
       // workspace's Attachments folder, so the agent can read them later.
       const options = [
@@ -373,7 +374,7 @@ class _DesktopState extends State<Desktop> {
               items: options,
             );
       if (method != null && mounted && ticket == selection) {
-        await importAttachment(method);
+        await importAttachment(method, restoreEditor: wasEditing);
       }
       return;
     }
@@ -703,39 +704,68 @@ class _DesktopState extends State<Desktop> {
     }
   });
 
+  bool _pickingAttachment = false;
+
   /// Copy a system-picker selection into the app workspace and attach it.
-  Future<void> importAttachment(String method) => guard(hudContext, () async {
+  Future<void> importAttachment(
+    String method, {
+    bool? restoreEditor,
+  }) => guard(hudContext, () async {
+    if (_pickingAttachment) return;
+    final wasEditing = restoreEditor ?? editorFocus.hasFocus;
     final root = _resolvedRoot;
     if (root == null) throw StateError('无法访问工作区');
     final ticket = selection;
     final revision = _editorRevision;
-    String? picked;
+    bool sameEditor() =>
+        mounted &&
+        ticket == selection &&
+        revision == _editorRevision &&
+        root == _resolvedRoot;
+
+    // Close Flutter's input connection before UIKit takes the first responder.
+    // Keep the menu's automatic focus restoration from reopening it mid-pick.
+    setState(() => _pickingAttachment = true);
+    editorFocus.unfocus();
     try {
-      picked = await MacSecretStore.channel.invokeMethod<String>(method, {
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted ||
+          !sameEditor() ||
+          ModalRoute.isCurrentOf(context) == false) {
+        return;
+      }
+      final picked = await MacSecretStore.channel.invokeMethod<String>(method, {
         'root': root,
       });
+      if (picked == null || !sameEditor()) return;
+      // Native paths may drop the /private prefix that Dart's root keeps.
+      final path = File(picked).resolveSymbolicLinksSync();
+      if (!p.isWithin(root, path)) throw StateError('无法导入所选文件');
+      final relative = p.relative(path, from: root);
+      syncWorkspace();
+      if (!attachments.contains(relative)) {
+        _editorRoot = root;
+        setState(() => attachments.add(relative));
+      }
     } on PlatformException catch (e) {
       throw StateError(switch (e.code) {
         'camera_unavailable' => '此设备没有可用的相机',
         'picker_busy' => '请先完成当前的选择',
         _ => '无法导入所选文件',
       });
-    }
-    if (picked == null ||
-        !mounted ||
-        ticket != selection ||
-        revision != _editorRevision ||
-        root != _resolvedRoot) {
-      return;
-    }
-    // Native paths may drop the /private prefix that Dart's root keeps.
-    final path = File(picked).resolveSymbolicLinksSync();
-    if (!p.isWithin(root, path)) throw StateError('无法导入所选文件');
-    final relative = p.relative(path, from: root);
-    syncWorkspace();
-    if (!attachments.contains(relative)) {
-      _editorRoot = root;
-      setState(() => attachments.add(relative));
+    } finally {
+      if (mounted) {
+        setState(() => _pickingAttachment = false);
+        if (wasEditing) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (sameEditor() &&
+                !_pickingAttachment &&
+                ModalRoute.isCurrentOf(context) != false) {
+              editorFocus.requestFocus();
+            }
+          });
+        }
+      }
     }
   });
   Future<void> send(String text) => guard(hudContext, () async {
@@ -1361,18 +1391,21 @@ class _DesktopState extends State<Desktop> {
       final phone =
           context.aidea.touch && MediaQuery.sizeOf(context).width < 640;
       final viewSize = MediaQuery.sizeOf(context);
-      final mobileLandscape =
+      final landscape = viewSize.width > viewSize.height;
+      // Landscape screens and phones have too little height for a growing list
+      // of file cards, so the shell may fold them into a counted entry.
+      final compactAttachments =
           !allTasks &&
-          s != null &&
-          meta != null &&
           app.capabilities.mobile &&
-          viewSize.width > viewSize.height;
-      final inlineAttachmentLayout =
-          mobileLandscape && viewSize.shortestSide < 600;
-      final minimumReplyHeight =
-          mobileLandscape &&
-              (MediaQuery.textScalerOf(context).scale(14) > 14 ||
-                  (inlineAttachmentLayout && attachments.isNotEmpty))
+          (landscape || AideaAppShell.edgeToEdge(context));
+      // Large text also needs protecting without files, except on the phone
+      // welcome screen, which has no reply to cover.
+      final largeTextLandscape =
+          landscape &&
+          (s != null && meta != null || viewSize.shortestSide >= 600) &&
+          MediaQuery.textScalerOf(context).scale(14) > 14;
+      final minimumBodyHeight =
+          compactAttachments && (attachments.isNotEmpty || largeTextLandscape)
           ? AideaMarkdownBody.lineHeightOf(context)
           : 0.0;
       Widget dock({bool measuring = false}) => Column(
@@ -1426,6 +1459,7 @@ class _DesktopState extends State<Desktop> {
             quote: quote,
             onClearQuote: () => setQuote(null),
             focusNode: editorFocus,
+            canRequestFocus: !_pickingAttachment,
             onAttachMenu: s?.acceptsText == false ? null : attachmentMenu,
             onVoice: s?.acceptsText == false ? null : voice,
             clearOnSend: false,
@@ -1445,7 +1479,7 @@ class _DesktopState extends State<Desktop> {
                 : '给 AIdea 发消息',
             onStop: s == null ? null : () => guard(hudContext, s.cancelAsync),
             attachments: attachments.toList(),
-            attachmentListName: p.basename,
+            attachmentName: app.capabilities.mobile ? p.basename : null,
             onAttach: s?.acceptsText == false
                 ? null
                 : app.capabilities.mobile
@@ -1603,10 +1637,10 @@ class _DesktopState extends State<Desktop> {
                     () => setState(resetPanel),
                     key: ValueKey(accessRevision),
                   ),
-            minimumReadableBodyHeight: minimumReplyHeight,
-            useInlineAttachments: inlineAttachmentLayout,
+            minimumReadableBodyHeight: minimumBodyHeight,
+            useInlineAttachments: compactAttachments,
             hasDockAttachments: attachments.isNotEmpty,
-            normalDock: minimumReplyHeight > 0 ? dock(measuring: true) : null,
+            normalDock: minimumBodyHeight > 0 ? dock(measuring: true) : null,
             dock: allTasks ? null : dock(),
             child: allTasks
                 ? _Tasks(

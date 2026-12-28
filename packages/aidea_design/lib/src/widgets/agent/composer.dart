@@ -61,6 +61,10 @@ class _ToolbarPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = context.aidea;
+    // The capsule has a fixed height. Like a system navigation bar, stop
+    // scaling the label once its line box would be cut off.
+    final style = t.typography.control;
+    final maxScale = (t.metrics.control - 4) / ((style.fontSize ?? 16) * (style.height ?? 1.2));
     return AideaAction(
       onPressed: onPressed,
       child: AideaFloatingToolbar(
@@ -82,11 +86,9 @@ class _ToolbarPill extends StatelessWidget {
                 children: [
                   leading,
                   Flexible(
-                    child: Text(
-                      label,
-                      style: t.typography.control,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                    child: MediaQuery.withClampedTextScaling(
+                      maxScaleFactor: math.max(1, maxScale),
+                      child: Text(label, style: style, maxLines: 1, overflow: TextOverflow.ellipsis),
                     ),
                   ),
                   if (dropdown)
@@ -114,6 +116,7 @@ class AideaComposer extends StatefulWidget {
     this.onStop,
     this.busy = false,
     this.enabled = true,
+    this.canRequestFocus = true,
     this.sendEnabled = true,
     this.clearOnSend = true,
     this.dragging = false,
@@ -123,7 +126,7 @@ class AideaComposer extends StatefulWidget {
     this.onVoice,
     this.listening = false,
     this.attachments = const [],
-    this.attachmentListName,
+    this.attachmentName,
     this.onRemove,
     this.measurementOnly = false,
     this.quote,
@@ -146,7 +149,7 @@ class AideaComposer extends StatefulWidget {
   final ValueChanged<String>? onDrop, onRemove;
   final bool listening;
   final VoidCallback? onVoice, onAttach, onStop, onClearQuote;
-  final bool enabled;
+  final bool enabled, canRequestFocus;
 
   /// Supports drafting while a task temporarily blocks submission.
   final bool sendEnabled;
@@ -168,8 +171,8 @@ class AideaComposer extends StatefulWidget {
   final String placeholder;
   final List<String> attachments;
 
-  /// Labels files in the attachment sheet while retaining their original keys.
-  final String Function(String)? attachmentListName;
+  /// Labels attachments while retaining their original keys.
+  final String Function(String)? attachmentName;
 
   /// Mirrors content without sharing the live editor's focus or selection.
   final bool measurementOnly;
@@ -292,9 +295,75 @@ class _ComposerState extends State<AideaComposer> {
     ),
   );
 
+  Widget _attachmentCount() => Builder(
+    builder: (anchor) => _ComposerTool(
+      title: '附件',
+      icon: LucideIcons.paperclip,
+      count: widget.attachments.length,
+      active: false,
+      labels: false,
+      onPressed: () => _showAttachments(anchor),
+    ),
+  );
+
+  static const _cardWidth = 240.0, _cardPadding = 8.0, _cardSpacing = 6.0;
+
+  /// Whether enlarged text leaves a card too narrow to tell its file apart.
+  /// The counted entry lists the full names, so it takes over from the cards.
+  bool _cardsHideNames(BuildContext context) {
+    final t = context.aidea;
+    final scaler = MediaQuery.textScalerOf(context);
+    if (!t.touch || scaler.scale(14) <= 14 || widget.attachments.isEmpty) return false;
+    final remove = widget.onRemove == null ? 0.0 : t.metrics.control + _cardSpacing;
+    final available =
+        _cardWidth - 2 * _cardPadding - (IconTheme.of(context).size ?? 24) - _cardSpacing - remove;
+    var style = DefaultTextStyle.of(context).style.merge(t.typography.caption);
+    if (MediaQuery.boldTextOf(context)) style = style.copyWith(fontWeight: FontWeight.bold);
+    final painter = TextPainter(textDirection: Directionality.of(context), textScaler: scaler, maxLines: 1);
+    final hidden = widget.attachments.any((file) {
+      painter.text = TextSpan(text: widget.attachmentName?.call(file) ?? file, style: style);
+      painter.layout();
+      return painter.width > available;
+    });
+    painter.dispose();
+    return hidden;
+  }
+
+  Widget _attachmentCard(BuildContext context, String file) {
+    final t = context.aidea;
+    final name = widget.attachmentName?.call(file) ?? file;
+    return ConstrainedBox(
+      key: ValueKey(file),
+      constraints: const BoxConstraints(maxWidth: _cardWidth),
+      child: AideaCard(
+        elevated: false,
+        // The 44 pt touch remove button already gives the row its height.
+        // Keep the card at 46 pt so wrapped files do not push the dock upward.
+        padding: EdgeInsets.symmetric(horizontal: _cardPadding, vertical: t.touch ? 1 : 6),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          spacing: _cardSpacing,
+          children: [
+            Icon(LucideIcons.fileText, color: t.colors.blue),
+            Flexible(
+              child: Text(name, style: t.typography.caption, maxLines: 1, overflow: TextOverflow.ellipsis),
+            ),
+            if (widget.onRemove != null)
+              AideaIconButton(
+                LucideIcons.x,
+                tooltip: '移除 $name',
+                size: t.touch ? AideaSize.regular : AideaSize.small,
+                onPressed: () => widget.onRemove!(file),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Future<void> _showAttachments(BuildContext context) {
     final files = widget.attachments.toList();
-    final attachmentListName = widget.attachmentListName;
+    final attachmentName = widget.attachmentName;
     return showAideaSheet<void>(
       context,
       title: '附件',
@@ -306,7 +375,7 @@ class _ComposerState extends State<AideaComposer> {
           children: [
             if (files.isEmpty) const Text('没有附件'),
             ...files.map((file) {
-              final name = attachmentListName?.call(file) ?? file;
+              final name = attachmentName?.call(file) ?? file;
               return Row(
                 key: ValueKey(file),
                 spacing: 8,
@@ -338,6 +407,7 @@ class _ComposerState extends State<AideaComposer> {
     final short = AideaAppShell.shortDockOf(context);
     final compactInput = AideaAppShell.compactEditorOf(context);
     final inlineAttachments = AideaAppShell.inlineAttachmentsOf(context);
+    final countedAttachments = inlineAttachments || _cardsHideNames(context);
     final canAttach = widget.onAttach != null || widget.onAttachMenu != null;
     final send = ValueListenableBuilder(
       valueListenable: controller,
@@ -411,44 +481,13 @@ class _ComposerState extends State<AideaComposer> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             spacing: 2,
             children: [
-              if (!inlineAttachments && widget.attachments.isNotEmpty)
+              if (!countedAttachments && widget.attachments.isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.only(top: 8, bottom: 6),
                   child: Wrap(
                     spacing: 8,
                     runSpacing: 6,
-                    children: [
-                      for (final file in widget.attachments)
-                        ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 240),
-                          child: AideaCard(
-                            elevated: false,
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              spacing: 6,
-                              children: [
-                                Icon(LucideIcons.fileText, color: c.blue),
-                                Flexible(
-                                  child: Text(
-                                    file,
-                                    style: t.typography.caption,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                                if (widget.onRemove != null)
-                                  AideaIconButton(
-                                    LucideIcons.x,
-                                    tooltip: '移除 $file',
-                                    size: AideaSize.small,
-                                    onPressed: () => widget.onRemove!(file),
-                                  ),
-                              ],
-                            ),
-                          ),
-                        ),
-                    ],
+                    children: [for (final file in widget.attachments) _attachmentCard(context, file)],
                   ),
                 ),
               if (!short && widget.quote != null)
@@ -486,7 +525,7 @@ class _ComposerState extends State<AideaComposer> {
                       child: ConstrainedBox(
                         constraints: BoxConstraints(
                           minHeight: minInputHeight,
-                          maxHeight: compactInput
+                          maxHeight: compactInput || (short && inlineAttachments)
                               ? shortInputHeight
                               : short
                               ? t.metrics.control
@@ -497,6 +536,7 @@ class _ComposerState extends State<AideaComposer> {
                           child: SizeChangedLayoutNotifier(
                             child: TextField(
                               enabled: widget.enabled,
+                              canRequestFocus: widget.canRequestFocus,
                               controller: controller,
                               focusNode: widget.measurementOnly ? null : widget.focusNode,
                               readOnly: widget.measurementOnly,
@@ -524,17 +564,7 @@ class _ComposerState extends State<AideaComposer> {
                   ),
                   if (short) ...[
                     if (inlineAttachments && canAttach) _attachButton(),
-                    if (inlineAttachments && widget.attachments.isNotEmpty)
-                      Builder(
-                        builder: (anchor) => _ComposerTool(
-                          title: '附件',
-                          icon: LucideIcons.paperclip,
-                          count: widget.attachments.length,
-                          active: false,
-                          labels: false,
-                          onPressed: () => _showAttachments(anchor),
-                        ),
-                      ),
+                    if (countedAttachments && widget.attachments.isNotEmpty) _attachmentCount(),
                     if (widget.quote != null)
                       AideaIconButton(LucideIcons.quote, tooltip: '取消引用', onPressed: widget.onClearQuote),
                     AideaIconButton(
@@ -600,6 +630,7 @@ class _ComposerState extends State<AideaComposer> {
                     spacing: 2,
                     children: [
                       if (canAttach) _attachButton(),
+                      if (countedAttachments && widget.attachments.isNotEmpty) _attachmentCount(),
                       if (widget.onTools != null || widget.onToolsMenu != null)
                         Builder(
                           builder: (anchor) => _ComposerTool(

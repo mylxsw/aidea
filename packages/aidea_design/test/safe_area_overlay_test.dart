@@ -147,6 +147,41 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('a tall dock keeps toolbar actions clear of the status bar while typing', (tester) async {
+    addTearDown(tester.view.reset);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = size;
+    const padding = EdgeInsets.only(top: 59);
+    var creates = 0;
+    double? normalTop;
+    for (final height in [60.0, 420.0]) {
+      await tester.pumpWidget(
+        phone(
+          Scaffold(
+            body: AideaAppShell(
+              onNewConversation: () => creates++,
+              sidebar: const AideaSidebar(child: Text('侧栏')),
+              dock: SizedBox(height: height, width: double.infinity),
+              child: const SizedBox.expand(),
+            ),
+          ),
+          padding: padding,
+          viewInsets: const EdgeInsets.only(bottom: 336),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final toolbar = tester.getRect(toolbarFor('打开侧栏'));
+      normalTop ??= toolbar.top;
+      expect(toolbar.top, greaterThanOrEqualTo(normalTop));
+      for (final action in ['打开侧栏', '新对话']) {
+        final button = find.byTooltip(action).hitTestable();
+        expect(tester.getCenter(button).dy, greaterThan(padding.top));
+      }
+    }
+    await tester.tap(find.byTooltip('新对话'));
+    expect(creates, 1);
+  });
+
   for (final resize in [null, true, false]) {
     testWidgets('phone dock follows the keyboard once with Scaffold resize $resize', (tester) async {
       addTearDown(tester.view.reset);
