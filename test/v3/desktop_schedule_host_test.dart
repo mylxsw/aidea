@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:askaide/v3/agent/session.dart';
+import 'package:askaide/v3/capabilities/config.dart';
 import 'package:askaide/v3/models/config.dart';
 import 'package:askaide/v3/scheduling/desktop_host.dart';
 import 'package:askaide/v3/scheduling/local_schedule_service.dart';
@@ -10,6 +12,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
 import 'fixture.dart';
+import 'gul943_recovery_test.dart' show nextPrompt;
 import 'session_test.dart' show reply;
 
 void main() {
@@ -311,5 +314,121 @@ with open(sys.argv[1], "a") as lease:
     skip: File('/usr/bin/python3').existsSync()
         ? false
         : 'Requires the POSIX fixture',
+  );
+  test(
+    'a cold unanswered approval defers the same scheduled occurrence',
+    () async {
+      var clock = DateTime.utc(2027, 1, 3, 23);
+      final hosts = <DesktopScheduleHost>[];
+      final fixture = Fixture(
+        localScheduleClock: () => clock,
+        localScheduleHost: (agent, account) {
+          final host = DesktopScheduleHost(
+            agent,
+            account,
+            'schedule-approval-test',
+            <T>(path, action) async => await action(),
+          );
+          hosts.add(host);
+          return host;
+        },
+      );
+      await fixture.start();
+      addTearDown(() async {
+        await fixture.app.dispose();
+        for (final host in hosts) {
+          host.dispose();
+        }
+      });
+      final app = fixture.app;
+      const model = ModelDescriptor('fixture-local', 'gpt-4.1');
+      final provider = ModelProviderConfig(model.provider, '${fixture.url}/v1');
+      await app.settings.save(
+        workspace: fixture.work.path,
+        model: model,
+        customModels: [model],
+        providers: [provider],
+        approval: ApprovalMode.ask,
+      );
+      await app.models.credentials(provider, key: 'fixture-loopback-key');
+      final id = await app.agent.create('Existing approval');
+      final initial = await app.agent.open(id);
+      final journal = File('${fixture.support.path}/sessions/$id/events.jsonl');
+      final output = File('${fixture.work.path}/approved.txt');
+      final plan = await app.localSchedules!.create(
+        ScheduleDraft(
+          title: 'Wait before claiming',
+          conversationId: id,
+          instruction: 'Scheduled follow-up',
+          rule: ScheduleRule.recurring(
+            frequency: ScheduleFrequency.weekdays,
+            timeZone: 'Asia/Singapore',
+            hour: 9,
+            minute: 0,
+          ),
+        ),
+        creationKey: 'approval-collision',
+      );
+
+      final requests = <String>[];
+      fixture.server.listen((request) async {
+        requests.add(await utf8.decoder.bind(request).join());
+        await reply(
+          request.response,
+          tool: requests.length == 1 ? 'write_file' : null,
+          args: {'path': 'approved.txt', 'content': 'Approved once'},
+        );
+      });
+      final prompted = nextPrompt(initial);
+      final sending = app.agent.send(id, 'Prepare a file');
+      await prompted;
+      final prefix = journal.readAsBytesSync();
+      await initial.cancelAsync();
+      await sending;
+      await app.dispose();
+      journal.writeAsBytesSync(prefix);
+      await fixture.boot();
+
+      final reopened = fixture.app;
+      final schedules = reopened.localSchedules!;
+      clock = plan.nextAt!;
+      await schedules.tick();
+      expect(schedules.list().single.nextAt, plan.nextAt);
+      expect(schedules.list().single.readiness, ScheduleReadiness.busy);
+      expect(schedules.runs(plan.id), isEmpty);
+      expect(journal.readAsBytesSync(), prefix);
+      expect(requests, hasLength(1));
+
+      final session = await reopened.agent.open(id);
+      final runId = session.pausedApprovalRun!;
+      final approval = nextPrompt(session);
+      final resumed = reopened.agent.resumeApproval(id, runId);
+      final pending = await approval;
+      expect(output.existsSync(), isFalse);
+      session.decide(pending, Decision.once);
+      expect((await resumed)?.turnId, runId);
+      expect(output.readAsStringSync(), 'Approved once');
+
+      await schedules.tick();
+      await schedules.tick();
+      final occurrence = schedules.runs(plan.id).single;
+      expect(occurrence.dueAt, plan.nextAt);
+      expect(occurrence.state, ScheduleRunState.completed);
+      expect(
+        requests.where((r) => r.contains('Scheduled follow-up')),
+        hasLength(1),
+      );
+      final history = Transcript.fold(
+        await FileSessionRepository(journal.parent).history(),
+      );
+      expect(
+        history.events.where((event) => event['type'] == 'toolStarted'),
+        hasLength(1),
+      );
+      expect(
+        history.requests[occurrence.requestId]?['runId'],
+        occurrence.turnId,
+      );
+    },
   );
 }

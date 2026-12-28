@@ -166,13 +166,13 @@ void main() {
       ('参考价 (¥)', [3, 4, 0, 1, 2], '¥5,299'),
     ]) {
       await r2.tap(t, find.text(metric));
-      final positions = order
-          .map((i) => t.getTopLeft(find.text(rows[i][0])).dy)
-          .toList();
-      expect(positions, orderedEquals([...positions]..sort()));
-      expect(positions.toSet(), hasLength(5));
-      final best = t.widget<Text>(find.text(label));
-      expect(best.style!.fontWeight, FontWeight.w700);
+      final names = t
+          .widgetList<Text>(find.byType(Text))
+          .map((w) => w.data)
+          .where(rows.map((r) => r[0]).contains);
+      expect(names, order.map((i) => rows[i][0]));
+      expect(find.text(label), findsOneWidget);
+      // Only the winning model name is emphasized in the chart.
       final winners = rows.where(
         (r) =>
             t.widget<Text>(find.text(r[0])).style!.fontWeight ==

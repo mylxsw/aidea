@@ -34,7 +34,7 @@ void main() {
 
     await account.restore();
     expect(account.signedIn, isTrue);
-    expect(account.authenticatedUserId, isNull);
+    expect(account.verifiedUserId, isNull);
     expect(identityRequests, 1);
     await tester.pump(const Duration(milliseconds: 999));
     expect(identityRequests, 1);
@@ -47,7 +47,7 @@ void main() {
     await account.logout();
     await tester.pump(const Duration(seconds: 31));
     expect(identityRequests, 3);
-    expect(account.authenticatedUserId, isNull);
+    expect(account.verifiedUserId, isNull);
   });
 
   testWidgets('identity restoration finishes while quota is still in flight', (
@@ -78,7 +78,7 @@ void main() {
     await tester.pump();
     try {
       expect(restored, isTrue);
-      expect(account.authenticatedUserId, 7);
+      expect(account.verifiedUserId, 7);
       expect(account.quota, isNull);
     } finally {
       quota.complete(http.Response('{"total":42,"details":[]}', 200));
@@ -113,7 +113,7 @@ void main() {
 
     await account.restore();
     await tester.pump(const Duration(minutes: 2));
-    expect(account.authenticatedUserId, isNull);
+    expect(account.verifiedUserId, isNull);
     expect(account.user, isNull);
     expect(identityRequests, 1);
   });

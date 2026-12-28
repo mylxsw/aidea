@@ -227,9 +227,11 @@ Future<void> showTouchPreferences(
           width: 800,
           child: AideaOverlaySurface(
             tier: AideaGlassTier.thick,
-            radius: BorderRadius.circular(
-              compact ? 0 : context.aidea.radii.sheet,
-            ),
+            radius: compact
+                ? BorderRadius.zero
+                : context.aidea.radii.sheetBorder(
+                    MediaQuery.sizeOf(context).width,
+                  ),
             child: compact
                 ? SafeArea(child: _Preferences(app, tab, workspace))
                 : _Preferences(app, tab, workspace),

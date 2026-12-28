@@ -51,10 +51,12 @@ class Fixture {
   int deletedKeys = 0;
   int destroyAttempts = 0;
   bool offline = false;
+  String testLoginToken = 'test-login-secret';
+  int testUserId = 7;
   List<Map<String, Object>>? modelResponse;
   Future<void> start({bool login = true}) async {
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-    if (login) await memory.write('account.session', 'test-login-secret');
+    if (login) await memory.write('account.session', testLoginToken);
     await boot();
     addTearDown(() async {
       try {
@@ -97,12 +99,12 @@ class Fixture {
         if (offline) return http.Response('', 503);
         final path = r.url.path;
         if (path.startsWith('/v1/users/')) {
-          expect(r.headers['Authorization'], 'Bearer test-login-secret');
+          expect(r.headers['Authorization'], 'Bearer $testLoginToken');
         }
         return http.Response(
           jsonEncode(switch (path) {
             '/v1/users/current' => {
-              'user': {'id': 7, 'name': 'Sam'},
+              'user': {'id': testUserId, 'name': 'Sam'},
               'control': {},
             },
             '/v1/users/stat/free-chat-counts' => {
@@ -145,9 +147,9 @@ class Fixture {
               'per_page': 20,
             },
             '/v1/auth/sign-in' || '/v1/auth/2in1/sign-inup' => {
-              'id': 7,
+              'id': testUserId,
               'name': 'Sam',
-              'token': 'test-login-secret',
+              'token': testLoginToken,
             },
             '/v2/models' when modelResponse != null => modelResponse,
             '/v2/models' => [

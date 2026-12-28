@@ -42,6 +42,15 @@ class AideaColors {
   Color get critical => isDark ? const Color(0xffFF453A) : const Color(0xffD70015);
   Color get blue => isDark ? const Color(0xff0A84FF) : const Color(0xff007AFF);
   Color get purple => isDark ? const Color(0xffBF5AF2) : const Color(0xffAF52DE);
+  // Keep both colors opaque and fixed across appearance changes at launch.
+  // The backing uses the light subtle-badge tint strength; the ink mixes the
+  // same purple into the high-contrast primary label.
+  static final launchCaptionBacking = Color(
+    Color.alphaBlend(light.purple.withValues(alpha: light.accentTint.a), light.bg).toARGB32(),
+  );
+  static final launchCaptionInk = Color(
+    Color.alphaBlend(light.purple.withValues(alpha: .30), light.label).toARGB32(),
+  );
   Color get scrim => isDark ? const Color.fromRGBO(0, 0, 0, .42) : const Color.fromRGBO(0, 0, 0, .18);
   Color get glassClear =>
       isDark ? const Color.fromRGBO(30, 30, 32, .30) : const Color.fromRGBO(255, 255, 255, .28);
@@ -56,6 +65,12 @@ class AideaColors {
   Color get glassEdge => isDark ? const Color.fromRGBO(0, 0, 0, .55) : const Color.fromRGBO(0, 0, 0, .075);
   Color get glassLens =>
       isDark ? const Color.fromRGBO(255, 255, 255, .13) : const Color.fromRGBO(120, 120, 128, .15);
+  Color get menuHover => isDark ? const Color.fromRGBO(255, 255, 255, .10) : glassLens;
+  Color get menuSeparator => isDark ? const Color.fromRGBO(255, 255, 255, .12) : separator;
+  Color get workspaceMenuIcon => isDark ? const Color(0xff8FB3E6) : starterReport;
+  Color get overlayRim => isDark ? const Color.fromRGBO(255, 255, 255, .10) : glassRim;
+  Color get overlayInnerEdge => isDark ? const Color.fromRGBO(255, 255, 255, .13) : Colors.transparent;
+  Color get overlayEdge => isDark ? const Color.fromRGBO(0, 0, 0, .70) : glassEdge;
   Color get glassSolidEdge => isDark ? const Color(0x40FFFFFF) : const Color(0x30000000);
   Color get lensRim => const Color.fromRGBO(255, 255, 255, .4);
   Color get sheen => Colors.white.withValues(alpha: isDark ? .045 : .13);

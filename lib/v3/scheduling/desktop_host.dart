@@ -4,6 +4,9 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_agent_harness/harness.dart';
 
 import '../account/controller.dart';
+import '../agent/projection.dart' show interruptedApprovalRecovery;
+import '../agent/reply_redaction.dart';
+import '../agent/retry.dart';
 import '../agent/service.dart';
 import '../agent/session_lock.dart';
 import '../models/config.dart';
@@ -28,7 +31,7 @@ final class DesktopScheduleHost extends ChangeNotifier
 
   @override
   ScheduleAuthority? get authority {
-    final user = _account.authenticatedUserId;
+    final user = _account.verifiedUserId;
     if (user == null || user <= 0) return null;
     return (
       ownerId: user.toString(),
@@ -107,13 +110,20 @@ final class DesktopScheduleHost extends ChangeNotifier
     final history = Transcript.fold(await journal.history());
     if (_agent.loaded(plan.draft.conversationId)?.busy == true ||
         history.pause != null ||
-        history.unresolved.isNotEmpty) {
+        history.unresolved.isNotEmpty ||
+        interruptedApprovalRecovery(history).isNotEmpty) {
       return ScheduleReadiness.busy;
     }
     // Reading the saved credential does not send a model request.
     // Wait before claiming when the keychain or provider is unavailable.
     try {
       await _agent.router.client(model, _thinking(plan, model));
+      if (historyNeedsCredentialSnapshot(history) &&
+          !(await _agent.capabilities.replyCredentials(
+            Directory(plan.target.workspace),
+          )).complete) {
+        return ScheduleReadiness.unavailable;
+      }
     } catch (_) {
       return ScheduleReadiness.unavailable;
     }
@@ -177,33 +187,34 @@ final class DesktopScheduleHost extends ChangeNotifier
       throw const ScheduleException(ScheduleError.superseded);
     }
     final history = Transcript.fold(await journal.history());
-    if (history.pause != null || history.unresolved.isNotEmpty) {
+    if (history.pause != null ||
+        history.unresolved.isNotEmpty ||
+        interruptedApprovalRecovery(history).isNotEmpty) {
       return const ScheduleResult.failed(ScheduleRunFailure.rejected);
     }
     final router = _agent.router;
     final provider = router.requireAvailable(model);
+    final login = _account.api.sessionToken();
     final client = await router.client(model, _thinking(plan, model));
     final root = Directory(plan.target.workspace);
     final capabilities = _agent.capabilities;
     final local = await capabilities.open(root);
     try {
-      final privateValues = {
-        client.key,
-        ...client.credentialValues,
-        ...local.privateValues,
-        _account.api.sessionToken() ?? '',
-      }..remove('');
-      String redact(String input) {
-        for (final value in privateValues) {
-          input = input.replaceAll(value, '[redacted]');
-        }
-        return input;
+      final redaction = ReplyRedaction(
+        client,
+        login,
+        local.privateValues,
+        complete:
+            local.credentialsComplete && login == _account.api.sessionToken(),
+      );
+      if (!redaction.complete && historyNeedsCredentialSnapshot(history)) {
+        return const ScheduleResult.failed(ScheduleRunFailure.rejected);
       }
 
       final session = DurableSession.stored(
         journal,
         suppliedWorkspace: root,
-        redactJournal: redact,
+        redactJournal: redaction.known,
       );
       try {
         router.requireAvailable(model, expected: provider);
@@ -215,10 +226,10 @@ final class DesktopScheduleHost extends ChangeNotifier
         invocation.requireAuthority();
         final turn = await session.submit(
           invocation.run.requestId,
-          redact(plan.draft.instruction),
+          redaction.known(plan.draft.instruction),
           null,
           (_) async => false,
-          client: client,
+          client: retryClient(client, history, redaction),
           cancel: invocation.cancellation,
           logDeltas: false,
           disabled: {...capabilities.disabledTools, scheduleCreateToolName},

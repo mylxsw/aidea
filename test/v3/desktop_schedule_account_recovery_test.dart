@@ -185,11 +185,11 @@ void main() {
         final schedules = app.localSchedules!;
         expect(app.account.signedIn, isTrue);
         if (quotaFailure) {
-          expect(app.account.authenticatedUserId, 7);
+          expect(app.account.verifiedUserId, 7);
           expect(app.account.quota, isNull);
           expect(fixture.unavailableQuotaRequests, 1);
         } else {
-          expect(app.account.authenticatedUserId, isNull);
+          expect(app.account.verifiedUserId, isNull);
           expect(schedules.list(), isEmpty);
           expect(executions, 1);
           fixture.identityOffline = false;
@@ -197,7 +197,7 @@ void main() {
 
         await _waitFor(
           () =>
-              app.account.authenticatedUserId == 7 &&
+              app.account.verifiedUserId == 7 &&
               schedules
                   .runs(plan.id)
                   .any(
@@ -231,7 +231,7 @@ void main() {
       await fixture.restart();
       final app = fixture.app;
       final schedules = app.localSchedules!;
-      expect(app.account.authenticatedUserId, isNull);
+      expect(app.account.verifiedUserId, isNull);
       expect(schedules.list(), isEmpty);
       expect(executions, 1);
 
@@ -247,7 +247,7 @@ void main() {
       await fixture.lateIdentityReturned.future;
       await Future<void>.delayed(Duration.zero);
       await schedules.tick();
-      expect(app.account.authenticatedUserId, switchAccount ? 8 : isNull);
+      expect(app.account.verifiedUserId, switchAccount ? 8 : isNull);
       expect(app.account.user?.user.id, switchAccount ? 8 : isNull);
       expect(schedules.list(), isEmpty);
       expect(executions, 1);

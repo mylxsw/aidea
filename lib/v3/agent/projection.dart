@@ -5,7 +5,24 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart' show StringCharacters;
 import 'package:flutter_agent_harness/harness.dart';
 import '../models/router.dart';
+import 'reply_text_filter.dart';
 import 'retry.dart';
+import 'script_proposal.dart';
+
+// Use Harness's recovery plan for both the read-only task preview and the
+// locked session recovery. A pending proposal alone is not a checkpoint.
+List<Json> interruptedApprovalRecovery(Transcript history) {
+  if (history.interrupted.isEmpty || history.unresolved.isNotEmpty) {
+    return const [];
+  }
+  final records = history.recoveryRecords().toList();
+  return const {
+        'awaitingApproval',
+        'pendingToolCalls',
+      }.contains(records.lastOrNull?['reason'])
+      ? records
+      : const [];
+}
 
 typedef Message = ({String runId, String role, String text});
 typedef Artifact = ({String path, String operation, String summary});
@@ -62,6 +79,138 @@ class TimelineEntry {
   DateTime? get at => DateTime.tryParse(data['at'] ?? '');
 }
 
+/// Show only locally bound, exact proposals that reached file approval.
+/// This projection never reads the target file or mints an ArtifactVersion.
+Iterable<ScriptDraft> scriptDrafts(List<TimelineEntry> batch) sync* {
+  final response = batch.firstOrNull;
+  if (response == null ||
+      response.kind != TimelineKind.modelResponded ||
+      response.runId == null ||
+      response.data['sessionId'] is! String) {
+    return;
+  }
+  final edges = response.data['successDependencies'];
+  final calls = response.data['calls'];
+  if (edges is! Map || edges.isEmpty || calls is! List) return;
+  final views = <String, ScriptCall>{};
+  for (final row in calls) {
+    if (row is! Json ||
+        row['toolCallId'] is! String ||
+        row['name'] is! String ||
+        row['arguments'] is! Json) {
+      return;
+    }
+    final String id = row['toolCallId'];
+    if (id.isEmpty || views.containsKey(id)) return;
+    final content = row['arguments']['content'];
+    views[id] = (
+      toolCallId: id,
+      name: row['name'],
+      arguments: row['arguments'],
+      argumentsRedacted:
+          row['argumentsRedacted'] == true ||
+          row['argumentsError'] != null ||
+          row['name'] == 'write_file' && row['localFile'] != true ||
+          content is String && content.length > previewLimit,
+    );
+  }
+  final shown = <String>{};
+  final plan = ScriptPlan.validate(views.values.toList());
+  for (final input in plan.inputs.entries) {
+    final draft = input.value;
+    if (edges[input.key] case [final source] when source == draft.callId) {
+      if (!shown.add(draft.callId) ||
+          utf8.encode(draft.content).length > previewLimit) {
+        continue;
+      }
+      final events = batch.where(
+        (e) =>
+            e.runId == response.runId &&
+            e.data['sessionId'] == response.data['sessionId'] &&
+            e.toolCallId == draft.callId,
+      );
+      final approval = events
+          .where((e) => e.kind == TimelineKind.approvalRequested)
+          .lastOrNull;
+      final mayHaveWritten = events.any(
+        (e) =>
+            e.kind == TimelineKind.toolStarted ||
+            e.kind == TimelineKind.toolFinished &&
+                e.data['result']?['status'] != 'denied',
+      );
+      if (!mayHaveWritten &&
+          approval != null &&
+          approval.tool == 'write_file' &&
+          approval.data['argumentsRedacted'] != true &&
+          approval.data['arguments'] is Json &&
+          mapEquals(
+            approval.data['arguments'] as Json,
+            views[draft.callId]!.arguments,
+          )) {
+        yield draft;
+      }
+    }
+  }
+}
+
+typedef TaskRun = ({
+  String? runId,
+  String? inputId,
+  String? request,
+  String prompt,
+  String phase,
+  bool awaitingApproval,
+  List<TimelineEntry> tools,
+});
+
+/// Group model batches under the journal run. Retries share the input identity,
+/// but keep their own lifecycle and tool receipts.
+List<TaskRun> projectTaskRuns(Iterable<TimelineEntry> events) {
+  final runs = <String, TaskRun>{};
+  for (final event in events) {
+    final run = event.runId;
+    if (run == null) continue;
+    final prior = runs[run];
+    if (event.kind == TimelineKind.modelResponded) {
+      final calls = event.data['calls'];
+      if (calls is List && calls.isNotEmpty) prior?.tools.add(event);
+    } else if (event.toolCallId != null) {
+      prior?.tools.add(event);
+    }
+    final phase = switch (event.kind) {
+      TimelineKind.runStarted || TimelineKind.runResumed => 'running',
+      TimelineKind.runPaused => 'paused',
+      TimelineKind.runFinished => event.data['status'] as String? ?? 'failed',
+      _ => null,
+    };
+    if (phase == null) continue;
+    final request = event.data['requestId'] as String?;
+    final parent = retryParent(request);
+    runs[run] = (
+      runId: run,
+      inputId: prior?.inputId ?? runs[parent]?.inputId ?? parent ?? run,
+      request: prior?.request ?? request,
+      prompt: prior?.prompt ?? event.data['message'] as String? ?? '',
+      phase: phase,
+      awaitingApproval:
+          phase == 'paused' && event.data['reason'] == 'awaitingApproval',
+      tools: prior?.tools ?? [],
+    );
+  }
+  return List.unmodifiable([
+    for (final run in runs.values)
+      (
+        runId: run.runId,
+        inputId: run.inputId,
+        request: run.request,
+        prompt: run.prompt,
+        phase: run.phase,
+        awaitingApproval: run.awaitingApproval,
+        tools: List<TimelineEntry>.unmodifiable(run.tools),
+      ),
+  ]);
+}
+
 String taskIntentSummary(String prompt) {
   final sentence = prompt
       .split(RegExp(r'[\r\n。！？!?]'))
@@ -98,6 +247,18 @@ typedef Thought = ({
 });
 
 class Conversation extends ChangeNotifier {
+  Conversation({String Function(String)? filterVisibleReply})
+    : _filterVisibleReply = filterVisibleReply;
+
+  final String Function(String)? _filterVisibleReply;
+
+  String _visible(String text) => _filterVisibleReply?.call(text) ?? text;
+  bool get hasReplyEvidence =>
+      _messages.any((message) => message.role == 'assistant') ||
+      _attempts.isNotEmpty ||
+      _thoughts.isNotEmpty;
+
+  void replyContextChanged() => notifyListeners();
   final _messages = <Message>[];
   final _timeline = <TimelineEntry>[];
   final _artifacts = <String, Artifact>{};
@@ -150,7 +311,8 @@ class Conversation extends ChangeNotifier {
 
   final _attempts = <String, Attempt>{};
   // Deltas never enter the journal. Retain completed thinking in this session only.
-  final _started = <String, DateTime>{};
+  final _started = <String, Stopwatch>{};
+  bool _thinkingPaused = false;
   final _levels = <String, AideaReasoning>{};
   AideaReasoning? levelOf(TimelineEntry e) => _levels[e.attemptId];
   final _thoughts = <String, Thought>{};
@@ -160,9 +322,36 @@ class Conversation extends ChangeNotifier {
   final _inputs = <String, String>{};
   String inputRun(String run) => _inputs[run] ?? run;
   DateTime? runTime(String run) => _runTimes[inputRun(run)];
-  Duration elapsed(String id) =>
-      DateTime.now().difference(_started[id] ?? DateTime.now());
-  Thought? thought(TimelineEntry event) => _thoughts[event.attemptId];
+  Duration elapsed(String id) => _started[id]?.elapsed ?? Duration.zero;
+
+  void pauseThinking(bool paused) {
+    if (_thinkingPaused == paused) return;
+    _thinkingPaused = paused;
+    for (final clock in _started.values) {
+      if (paused) {
+        clock.stop();
+      } else {
+        clock.start();
+      }
+    }
+  }
+
+  Thought? thought(TimelineEntry event) {
+    final thought = _thoughts[event.attemptId];
+    return thought == null
+        ? null
+        : (
+            runId: thought.runId,
+            text: _visible(thought.text),
+            elapsed: thought.elapsed,
+            level: thought.level,
+          );
+  }
+
+  // The next transcript projection keeps only thoughts with a current receipt.
+  void rememberRegeneratedThought(String attemptId, Thought thought) {
+    _thoughts[attemptId] = thought;
+  }
 
   // Usage events are cumulative snapshots. A partial update can omit either field.
   final _usage = <(String?, String), ({int input, int output})>{};
@@ -187,22 +376,57 @@ class Conversation extends ChangeNotifier {
             }.contains(e['type'])),
   );
 
-  List<Message> get messages => List.unmodifiable(_messages);
-  List<TimelineEntry> get timeline => List.unmodifiable(_timeline);
+  List<Message> get messages => List.unmodifiable([
+    for (final message in _messages)
+      if (message.role == 'assistant')
+        (runId: message.runId, role: message.role, text: _visible(message.text))
+      else
+        message,
+  ]);
+
+  List<TimelineEntry> get timeline => List.unmodifiable([
+    for (final entry in _timeline)
+      if (_replyEventTypes.contains(entry.type))
+        _visibleTimeline(entry)
+      else
+        entry,
+  ]);
+
+  TimelineEntry _visibleTimeline(TimelineEntry entry) {
+    final data = _safeReplyEvent(entry.data, _visible);
+    return mapEquals(data, entry.data)
+        ? entry
+        : TimelineEntry(data, sequence: entry.sequence);
+  }
+
   Map<String, Artifact> get artifacts => Map.unmodifiable(_artifacts);
-  Map<String, Attempt> get attempts => Map.unmodifiable(_attempts);
+  Map<String, Attempt> get attempts => Map.unmodifiable({
+    for (final entry in _attempts.entries)
+      entry.key: (
+        text: _visible(entry.value.text),
+        thinking: _visible(entry.value.thinking),
+      ),
+  });
   String? get status => _status;
   String? get error => _error;
 
   final _deletedReplies = <String, String>{};
   String? deletedReply(String runId) => _deletedReplies[runId];
 
-  String? replyBody(String runId) => _messages
-      .where((message) => message.runId == runId && message.role == 'assistant')
-      .lastOrNull
-      ?.text;
+  String? replyBody(String runId) {
+    final text = _messages
+        .where(
+          (message) => message.runId == runId && message.role == 'assistant',
+        )
+        .lastOrNull
+        ?.text;
+    return text == null ? null : _visible(text);
+  }
 
-  void _restoreEditedReplies(Transcript history) {
+  void _restoreEditedReplies(
+    Transcript history,
+    String Function(String) filter,
+  ) {
     _deletedReplies.clear();
     if (!history.events.any(
       (e) => const {
@@ -224,15 +448,28 @@ class Conversation extends ChangeNotifier {
         ));
       }
       if (turn.answer case final answer?) {
-        _messages.add((runId: turn.runId, role: 'assistant', text: answer));
+        _messages.add((
+          runId: turn.runId,
+          role: 'assistant',
+          text: filter(answer),
+        ));
       }
       if (turn.deleteOperationId case final operation?) {
         _deletedReplies[inputRun(turn.runId)] = operation;
       }
     }
+    _replaceRegeneratedResponses(history, filter);
+  }
+
+  void _replaceRegeneratedResponses(
+    Transcript history,
+    String Function(String) filter, {
+    Set<String>? settledRuns,
+  }) {
     for (final event in history.effectiveEvents) {
       if (event['type'] != 'replyRegenerated') continue;
       final runId = event['runId'] as String;
+      if (settledRuns != null && !settledRuns.contains(runId)) continue;
       final index = _timeline.indexWhere(
         (entry) =>
             entry.kind == TimelineKind.modelResponded && entry.runId == runId,
@@ -255,13 +492,12 @@ class Conversation extends ChangeNotifier {
         ] => {'provider': provider, 'model': id},
         _ => null,
       };
-      _thoughts.removeWhere((_, thought) => thought.runId == runId);
       _timeline.removeWhere(
         (entry) =>
             entry.kind == TimelineKind.modelResponded && entry.runId == runId,
       );
       final replacement = TimelineEntry({
-        ...event,
+        ..._safeReplyEvent(event, filter),
         'type': 'modelResponded',
         'model': model,
       }, sequence: event['sequence'] as int);
@@ -269,7 +505,91 @@ class Conversation extends ChangeNotifier {
     }
   }
 
-  void restore(Transcript history, {required bool official}) {
+  static const _replyEventTypes = {
+    'runFinished',
+    'modelResponded',
+    'replyRegenerated',
+  };
+  static const _replyTextFields = ['answer', 'text', 'content'];
+
+  /// Reconcile settled replies from the latest journal. Live messages,
+  /// attempts and approval evidence stay in the existing projection.
+  void restoreReplyText(
+    Transcript history,
+    String Function(String) filter, {
+    Set<String>? settledRuns,
+  }) {
+    final settled = settledRuns ?? history.finishes.keys.toSet();
+    final messagesByRun = <String, List<Message>>{};
+    for (final message in _messages) {
+      (messagesByRun[message.runId] ??= []).add(message);
+    }
+    for (final run in settled) {
+      _deletedReplies.remove(inputRun(run));
+    }
+    final updated = <Message>[];
+    for (final turn in history.visibleTurns) {
+      final messages = messagesByRun.remove(turn.runId) ?? const [];
+      if (!settled.contains(turn.runId)) {
+        updated.addAll(messages);
+        continue;
+      }
+      updated.addAll(messages.where((message) => message.role != 'assistant'));
+      if (turn.answer case final answer?) {
+        updated.add((
+          runId: turn.runId,
+          role: 'assistant',
+          text: filter(answer),
+        ));
+      }
+      if (turn.deleteOperationId case final operation?) {
+        _deletedReplies[inputRun(turn.runId)] = operation;
+      }
+    }
+    _messages
+      ..clear()
+      ..addAll(updated)
+      ..addAll(messagesByRun.values.expand((messages) => messages));
+
+    final receipts = <int, Json>{
+      for (final event in history.effectiveEvents)
+        if (_replyEventTypes.contains(event['type']))
+          if (event['sequence'] case final int sequence) sequence: event,
+    };
+    for (var i = 0; i < _timeline.length; i++) {
+      final entry = _timeline[i];
+      if (!settled.contains(entry.runId) ||
+          !_replyEventTypes.contains(entry.type)) {
+        continue;
+      }
+      final raw = receipts[entry.data['sequence']];
+      final data = Json.of(entry.data);
+      for (final field in _replyTextFields) {
+        data.remove(field);
+        if (raw?[field] case final String text
+            when raw?['runId'] == entry.runId) {
+          data[field] = filter(text);
+        }
+      }
+      _timeline[i] = TimelineEntry(data, sequence: entry.sequence);
+    }
+    _replaceRegeneratedResponses(history, filter, settledRuns: settled);
+  }
+
+  Json _safeReplyEvent(Json event, String Function(String) filter) {
+    if (!_replyEventTypes.contains(event['type'])) return event;
+    return {
+      ...event,
+      for (final field in _replyTextFields)
+        if (event[field] case final String text) field: filter(text),
+    };
+  }
+
+  void restore(
+    Transcript history, {
+    required bool official,
+    String Function(String) filterReply = filterReplySyntax,
+  }) {
     _messages.clear();
     _timeline.clear();
     _inputs.clear();
@@ -281,9 +601,9 @@ class Conversation extends ChangeNotifier {
     _status = null;
     _error = null;
     for (final event in history.events) {
-      _apply(event, official, restoring: true);
+      _apply(_safeReplyEvent(event, filterReply), official, restoring: true);
     }
-    _restoreEditedReplies(history);
+    _restoreEditedReplies(history, filterReply);
     final completed = _timeline
         .where((e) => e.kind == TimelineKind.modelResponded)
         .map((e) => e.attemptId)
@@ -314,10 +634,11 @@ class Conversation extends ChangeNotifier {
     if (type == 'thinkingDelta' || type == 'textDelta') {
       if (id == null) return;
       if (type == 'thinkingDelta') {
-        _started.putIfAbsent(
-          id,
-          () => DateTime.tryParse(e['at'] ?? '') ?? DateTime.now(),
-        );
+        _started.putIfAbsent(id, () {
+          final clock = Stopwatch();
+          if (!_thinkingPaused) clock.start();
+          return clock;
+        });
       }
       final old = _attempts[id] ?? (thinking: '', text: '');
       final String text = e['text'];
@@ -376,9 +697,11 @@ class Conversation extends ChangeNotifier {
       case 'runPaused':
         _status = 'paused';
         _attempts.clear();
+        _started.clear();
       case 'runFinished':
         _status = e['status'];
         _attempts.clear();
+        _started.clear();
         if (e['answer'] case final String answer) {
           _messages.add((runId: e['runId'], role: 'assistant', text: answer));
         }

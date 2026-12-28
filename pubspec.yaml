@@ -14,7 +14,7 @@ dependencies:
   flutter_agent_harness:
     git:
       url: https://github.com/mylxsw/flutter-agent-harness.git
-      ref: 7f38d0fa862a5e75cc7be0ead2a53f2c6a33f6db
+      ref: 5ae09385a3946aa0e9ba764f2b03fdd20c4e85f7
   http: ^1.6.0
   intl: ^0.20.2
   timezone: ^0.10.1
@@ -25,6 +25,8 @@ dev_dependencies:
   msix: ^3.9.1
 flutter:
   uses-material-design: true
+  assets:
+    - assets/app-256-transparent.png
 msix_config:
   display_name: AIdea
   publisher_display_name: Shenzhen Gulu Artificial Intelligence Technology Co., Ltd.

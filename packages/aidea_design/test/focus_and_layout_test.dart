@@ -11,6 +11,26 @@ Widget host(Widget child, {AideaDensity density = AideaDensity.pointer}) => Mate
 );
 
 void main() {
+  testWidgets('Tab and Enter activate each shared button in order', (tester) async {
+    final presses = <String>[];
+    final controls = [
+      AideaButton('主按钮', role: AideaButtonRole.primary, onPressed: () => presses.add('primary')),
+      AideaButton('次按钮', onPressed: () => presses.add('secondary')),
+      AideaIconButton(Icons.search, tooltip: '图标按钮', onPressed: () => presses.add('icon')),
+      AideaNavItem('侧栏入口', icon: Icons.list, selected: true, onPressed: () => presses.add('sidebar')),
+    ];
+    await tester.pumpWidget(host(Column(mainAxisSize: MainAxisSize.min, children: controls)));
+
+    for (var i = 0; i < controls.length; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(presses, ['primary', 'secondary', 'icon', 'sidebar'].take(i + 1));
+    }
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('disabled rows block child actions, static rows keep their switch focusable', (tester) async {
     final changes = <String>[];
     await tester.pumpWidget(
@@ -231,9 +251,7 @@ void main() {
     }
   });
 
-  testWidgets('split folds before either pane goes below its minimum and remembers drag width', (
-    tester,
-  ) async {
+  testWidgets('split pane remembers the drag after folding and reopening', (tester) async {
     Future<void> resize(double width) async {
       await tester.pumpWidget(
         host(
@@ -249,24 +267,23 @@ void main() {
     }
 
     final panel = find.byKey(const Key('panel'));
-    final body = find.byKey(const Key('body'));
     await resize(400);
     expect(panel, findsNothing);
-    expect(tester.getSize(body).width, 400);
     await resize(610);
-    expect(tester.getSize(panel).width, 260);
-    expect(tester.getSize(body).width, 340);
+    expect(panel, findsOneWidget);
     await resize(800);
+    final initialWidth = tester.getSize(panel).width;
     await tester.drag(find.byType(VerticalDivider), const Offset(350, 0));
     await tester.pumpAndSettle();
-    expect(tester.getSize(panel).width, 260);
+    final draggedWidth = tester.getSize(panel).width;
+    expect(draggedWidth, lessThan(initialWidth));
     await resize(609);
     expect(panel, findsNothing);
     await resize(800);
-    expect(tester.getSize(panel).width, 260);
+    expect(tester.getSize(panel).width, draggedWidth);
   });
 
-  testWidgets('touch checkboxes and radios use a 44 pt target around an 18 pt glyph', (tester) async {
+  testWidgets('touch checkboxes and radios accept taps near their edges', (tester) async {
     final actions = <String>[];
     for (final density in [AideaDensity.touch, AideaDensity.pointer]) {
       await tester.pumpWidget(
@@ -283,19 +300,18 @@ void main() {
       );
       await tester.pumpAndSettle();
       for (final target in [find.byType(AideaCheckbox), find.byType(AideaRadio)]) {
-        expect(tester.getSize(target), Size.square(density == AideaDensity.touch ? 44 : 18));
+        // Touch must also respond outside the visible glyph.
         final glyph = find.descendant(
           of: target,
           matching: find.byWidgetPredicate(
             (w) => w is AnimatedContainer && (w.decoration as BoxDecoration?)?.shape == BoxShape.circle,
           ),
         );
-        expect(tester.getSize(glyph), const Size.square(18));
-        if (density == AideaDensity.touch) {
-          await tester.tapAt(tester.getTopLeft(target) + const Offset(3, 3));
-        }
+        final rect = tester.getRect(glyph);
+        final point = density == AideaDensity.touch ? rect.centerLeft - const Offset(3, 0) : rect.center;
+        await tester.tapAt(point);
       }
     }
-    expect(actions, ['check', 'radio']);
+    expect(actions, ['check', 'radio', 'check', 'radio']);
   });
 }

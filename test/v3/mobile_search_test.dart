@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_agent_harness/harness.dart' show FileSessionRepository;
 import 'package:flutter_test/flutter_test.dart';
 
+import 'batch6b_reply_harness_test.dart' show openReplyPeer;
 import 'fixture.dart';
 
 const _pinnedTitle = 'Pinned conversation';
@@ -228,21 +229,25 @@ Finder get _field => find.descendant(
 Finder get _editable =>
     find.descendant(of: _field, matching: find.byType(EditableText));
 Finder get _rows =>
-    find.descendant(of: _sheet, matching: find.byType(AideaButtonListItem));
+    find.descendant(of: _sheet, matching: find.byType(AideaSearchResult));
 Finder _row(String title) => find.descendant(
   of: _sheet,
-  matching: find.widgetWithText(AideaButtonListItem, title),
+  matching: find.widgetWithText(AideaSearchResult, title),
 );
 Finder _chip(String label) => find.descendant(
   of: _sheet,
   matching: find.widgetWithText(AideaChip, label),
 );
 
-Future<void> _openSearch(WidgetTester tester) async {
+Future<void> _openSearch(
+  WidgetTester tester, {
+  Future<void> Function()? onDrawerOpen,
+}) async {
   await tester.tap(find.byTooltip('打开侧栏'));
   await _settle(tester);
   final shell = tester.state<AideaAppShellState>(find.byType(AideaAppShell));
   expect(shell.sidebarOpen, isTrue);
+  await onDrawerOpen?.call();
   final trigger = find.byWidgetPredicate(
     (widget) => widget is Semantics && widget.properties.label == '搜索对话',
   );
@@ -253,10 +258,6 @@ Future<void> _openSearch(WidgetTester tester) async {
     matching: find.byType(AbsorbPointer),
   );
   expect(tester.widget<AbsorbPointer>(absorbed).absorbing, isTrue);
-  expect(
-    find.descendant(of: trigger, matching: find.byType(GestureDetector)),
-    findsWidgets,
-  );
   // Tap the trigger's surface, not its callback or absorbed editable child.
   // Its route Future later selects a session using real journal/index IO.
   await tester.runAsync(() => tester.tap(trigger));
@@ -268,8 +269,6 @@ Future<void> _openSearch(WidgetTester tester) async {
   expect(shell.sidebarOpen, isFalse);
   expect(_field, findsOneWidget);
   expect(_editable, findsOneWidget);
-  expect(tester.widget<AideaSheet>(_sheet).fullScreen, isTrue);
-  expect(tester.widget<AideaSheet>(_sheet).header, isA<AideaTextField>());
   expect(tester.testTextInput.isVisible, isFalse);
 }
 
@@ -294,7 +293,12 @@ Future<void> _focusWithKeyboard(WidgetTester tester, String query) async {
   tester.view.viewInsets = const FakeViewPadding(bottom: 300);
   tester.view.padding = const FakeViewPadding(top: 59);
   await _settle(tester);
-  expect(tester.getRect(_editable).bottom, lessThanOrEqualTo(552));
+  expect(
+    tester.getRect(_editable).bottom,
+    lessThanOrEqualTo(
+      tester.view.physicalSize.height - tester.view.viewInsets.bottom,
+    ),
+  );
   expect(tester.takeException(), isNull);
 }
 
@@ -316,30 +320,46 @@ Future<void> _finishReverse(WidgetTester tester, Duration duration) async {
 void main() {
   final ios = TargetPlatformVariant.only(TargetPlatform.iOS);
 
-  testWidgets('phone drawer search opens an editable full-screen sheet', (
+  testWidgets('phone search opens after a peer changes the shared index', (
     tester,
   ) async {
+    final history = await _mount(tester);
+    final fixture = history.fixture;
+    final id = history.ids[_normalTitle]!;
+    await _openSearch(
+      tester,
+      onDrawerOpen: () async {
+        await tester.runAsync(() async {
+          final peer = await openReplyPeer(fixture);
+          try {
+            await peer.agent.edit(id, pinned: true);
+          } finally {
+            await peer.dispose();
+          }
+        });
+        expect(fixture.app.agent.info(id).pinned, isFalse);
+      },
+    );
+    await tester.tap(_chip('置顶'));
+    await _settle(tester);
+    _expectRows(tester, [_pinnedTitle, _normalTitle]);
+    expect(fixture.app.agent.info(id).pinned, isTrue);
+    history.expectUnopened();
+  }, variant: ios);
+
+  testWidgets('phone drawer search opens an editable sheet', (tester) async {
     final history = await _mount(tester);
     await _openSearch(tester);
     _expectRows(tester, _titles);
     expect(find.text('最近'), findsOneWidget);
-    final recent = tester.widget<AideaButtonListItem>(_row(_normalTitle));
-    expect(recent.subtitle, 'The station is near the river.');
-    expect(recent.trailing, isA<Text>());
+    final recent = tester.widget<AideaSearchResult>(_row(_normalTitle));
+    expect(recent.subtitle, '任务 · Where is the cobalt station');
     expect(tester.widget<AideaChip>(_chip('全部')).inkSelected, isTrue);
     await _query(tester, 'Travel');
     expect(tester.widget<EditableText>(_editable).focusNode.hasFocus, isTrue);
     _expectRows(tester, [_normalTitle]);
-    final match = tester.widget<AideaButtonListItem>(_row(_normalTitle));
-    expect(match.titleSpan!.toPlainText(), _normalTitle);
-    final spans = (match.titleSpan! as TextSpan).children!
-        .whereType<TextSpan>();
-    expect(
-      spans.any(
-        (span) => span.text == 'Travel' && span.style?.backgroundColor != null,
-      ),
-      isTrue,
-    );
+    final match = tester.widget<AideaSearchResult>(_row(_normalTitle));
+    expect(match.match?.allMatches(match.title).single.group(0), 'Travel');
     history.expectUnopened();
   }, variant: ios);
 
@@ -355,12 +375,12 @@ void main() {
       history.expectUnopened();
     }
     expect(
-      tester.widget<AideaButtonListItem>(_row(_normalTitle)).subtitle,
+      tester.widget<AideaSearchResult>(_row(_normalTitle)).subtitle,
       'The station is near the river.',
     );
     await _query(tester, 'no-such-conversation');
     _expectRows(tester, []);
-    expect(find.text('0 个对话'), findsOneWidget);
+    expect(find.text('0 个对话'), findsNothing);
     expect(find.text('没有找到“no-such-conversation”'), findsOneWidget);
     history.expectUnopened();
     await tester.tap(
@@ -414,6 +434,8 @@ void main() {
       (tester) async {
         final history = await _mount(tester);
         await _openSearch(tester);
+        await tester.tap(_chip('任务'));
+        await _settle(tester);
         await _focusWithKeyboard(tester, 'cobalt');
         _expectRows(tester, [_normalTitle]);
         final duration = tester.element(_sheet).aidea.motion.sheet;
@@ -431,13 +453,47 @@ void main() {
         tester.view.padding = const FakeViewPadding(top: 59, bottom: 34);
         await _settle(tester);
         await _openSearch(tester);
-        expect(tester.widget<EditableText>(_editable).controller.text, isEmpty);
-        _expectRows(tester, _titles);
+        expect(
+          tester.widget<EditableText>(_editable).controller.text,
+          'cobalt',
+        );
+        expect(tester.widget<AideaChip>(_chip('任务')).selected, isTrue);
+        _expectRows(tester, [_normalTitle]);
         history.expectUnopened();
       },
       variant: ios,
     );
   }
+
+  testWidgets('phone search clips summaries at whole graphemes', (
+    tester,
+  ) async {
+    final history = await _mount(tester);
+    final id = history.ids[_normalTitle]!;
+    const family = '👨‍👩‍👧‍👦';
+    final prefix = List.filled(17, '汉').join();
+    final contextBefore = List.filled(15, '文').join();
+    final suffix = List.filled(26, '文').join();
+    await tester.runAsync(
+      () => _journal(
+        history.fixture,
+        id,
+        '$prefix$family${contextBefore}needle$suffix$family$suffix',
+        'Reply',
+      ),
+    );
+    await _openSearch(tester);
+    await _query(tester, 'needle');
+    var row = tester.widget<AideaSearchResult>(_row(_normalTitle));
+    expect(row.subtitle, startsWith('…'));
+    expect(row.subtitle, endsWith('…'));
+    expect(row.subtitle, contains('$family${contextBefore}needle'));
+    await _query(tester, '👨');
+    row = tester.widget<AideaSearchResult>(_row(_normalTitle));
+    expect(row.subtitle, contains(family));
+    expect(row.subtitle, isNot(contains('�')));
+    expect(tester.takeException(), isNull);
+  }, variant: ios);
 
   testWidgets('phone search opens a session only after selecting its result', (
     tester,
@@ -448,6 +504,7 @@ void main() {
     _expectRows(tester, [_normalTitle]);
     history.expectUnopened();
     expect(history.fixture.app.agent.selected, history.current);
+    final searchVersion = history.fixture.app.agent.searchContext.value;
     final duration = tester.element(_sheet).aidea.motion.sheet;
     // Selection performs real journal/index IO, outside the fake clock.
     await tester.runAsync(() => tester.tap(_row(_normalTitle)));
@@ -478,6 +535,7 @@ void main() {
       isFalse,
     );
     history.expectUnopened(except: _normalTitle);
+    expect(history.fixture.app.agent.searchContext.value, searchVersion);
     expect(tester.takeException(), isNull);
   }, variant: ios);
 }

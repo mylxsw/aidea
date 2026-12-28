@@ -74,10 +74,6 @@ class _ActionState extends State<AideaAction> {
             duration: t.motion.ms(100),
             child: AnimatedContainer(
               duration: t.motion.ms(pressed ? 70 : 150),
-              decoration: BoxDecoration(
-                borderRadius: radius,
-                boxShadow: enabled && focused ? [c.focusHalo] : null,
-              ),
               foregroundDecoration: BoxDecoration(
                 borderRadius: radius,
                 border: enabled && focused ? Border.all(width: 2, color: c.accent) : null,

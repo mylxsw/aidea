@@ -199,7 +199,7 @@ while read -r line; do :; done
         await f.app.dispose();
         await f.boot();
         final restored = f.app.account;
-        expect(restored.authenticatedUserId, 7);
+        expect(restored.verifiedUserId, 7);
         final quotaReady = Completer<void>();
         void observeQuota() {
           if (restored.quota != null && !quotaReady.isCompleted) {

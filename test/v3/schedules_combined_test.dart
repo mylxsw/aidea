@@ -143,7 +143,9 @@ Future<void> runScheduleCombination(
   await io(tester, () => tester.tap(find.byType(AideaSwitch)));
   await flush(
     tester,
-    () => find.textContaining('$rule · 已暂停').evaluate().isNotEmpty,
+    () =>
+        find.textContaining('$rule · 已暂停').evaluate().isNotEmpty &&
+        tester.widget<AideaSwitch>(find.byType(AideaSwitch)).onChanged != null,
   );
   expect(app.localSchedules!.list().single.enabled, isFalse);
   expect(count(tester), isNull);

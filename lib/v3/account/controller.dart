@@ -14,6 +14,73 @@ import 'quota.dart';
 import 'responses.dart';
 import 'user.dart';
 
+enum AccountIdentityStatus {
+  signedOut,
+  checking,
+  unconfirmed,
+  expired,
+  confirmed,
+}
+
+/// Tracks user info independently of quota, including automatic profile retries.
+class _IdentityAccountApi extends AideaAccountApi {
+  _IdentityAccountApi(
+    super.client,
+    super.base, {
+    required super.sessionToken,
+    required super.version,
+    super.onAlert,
+    required this.epoch,
+    required this.onCredentialRejected,
+  });
+
+  final int Function() epoch;
+  final VoidCallback onCredentialRejected;
+  final status = ValueNotifier(AccountIdentityStatus.checking);
+  int? _requestEpoch;
+  Future<UserInfo>? _request;
+
+  AccountIdentityStatus get identityStatus =>
+      _requestEpoch == epoch() ? status.value : AccountIdentityStatus.checking;
+
+  @override
+  Future<UserInfo> userInfo() {
+    final generation = epoch();
+    final pending = _request;
+    if (_requestEpoch == generation && pending != null) return pending;
+    _requestEpoch = generation;
+    final request = _fetchIdentity(generation);
+    _request = request;
+    status.value = AccountIdentityStatus.checking;
+    return request;
+  }
+
+  Future<UserInfo> _fetchIdentity(int generation) async {
+    try {
+      final info = await super.userInfo();
+      if (info == null || info.user.id <= 0) {
+        throw const AideaApiException(200, '账户身份无效');
+      }
+      if (generation == epoch()) {
+        status.value = AccountIdentityStatus.confirmed;
+      }
+      return info;
+    } catch (error) {
+      if (generation == epoch()) {
+        if (error case AideaApiException(status: 401 || 403)) {
+          onCredentialRejected();
+          status.value = AccountIdentityStatus.expired;
+        } else {
+          status.value = AccountIdentityStatus.unconfirmed;
+        }
+      }
+      rethrow;
+    } finally {
+      if (generation == epoch()) _request = null;
+    }
+  }
+}
+
 class AccountController extends ChangeNotifier {
   AccountController(
     this._store,
@@ -22,21 +89,38 @@ class AccountController extends ChangeNotifier {
     required String version,
     void Function(AideaGlobalAlert)? onAlert,
   }) {
-    api = AideaAccountApi(
+    _accountApi = _IdentityAccountApi(
       client,
       base,
       sessionToken: () => _token,
       version: version,
       onAlert: onAlert,
+      epoch: () => _epoch,
+      onCredentialRejected: () => user = null,
     );
   }
+
+  AccountIdentityStatus get identityStatus =>
+      signedIn ? _accountApi.identityStatus : AccountIdentityStatus.signedOut;
+
+  Listenable get identityChanges => _accountApi.status;
+
+  Future<void> retryIdentity() async {
+    if (identityStatus == AccountIdentityStatus.unconfirmed) await refresh();
+  }
+
   static const sessionKey = 'account.session';
   final SecretStore _store;
-  late final AideaAccountApi api;
+  late final _IdentityAccountApi _accountApi;
+  AideaAccountApi get api => _accountApi;
   String? _token;
   int _epoch = 0;
   int? _credentialEpoch;
   int get sessionEpoch => _epoch;
+  int _credentialRevision = 0;
+  // Only committed identity changes invalidate display credentials. A
+  // cancelled or failed sign-in can advance the operation epoch on its own.
+  int get credentialRevision => _credentialRevision;
   final _errors = <String>[];
   List<String> get errors => List.unmodifiable(_errors);
   void _record(String message) {
@@ -54,7 +138,7 @@ class AccountController extends ChangeNotifier {
   int? _profileEpoch;
 
   /// The verified profile for the current credential generation.
-  int? get authenticatedUserId =>
+  int? get verifiedUserId =>
       signedIn && _profileEpoch == _epoch ? user?.user.id : null;
   QuotaResp? quota;
   String? _identityError, _quotaError;
@@ -70,6 +154,7 @@ class AccountController extends ChangeNotifier {
 
   void _installCredential(String? token, int epoch) {
     _token = token;
+    _credentialRevision++;
     _credentialEpoch = epoch;
     _profileEpoch = null;
     user = null;
@@ -126,9 +211,6 @@ class AccountController extends ChangeNotifier {
     try {
       final info = await api.userInfo();
       if (!_currentRefresh(epoch, sequence)) return;
-      if (info == null || info.user.id <= 0) {
-        throw const AideaApiException(200, '账户身份无效');
-      }
       user = info;
       _profileEpoch = epoch;
       _identityFailures = 0;
@@ -269,5 +351,6 @@ class AccountController extends ChangeNotifier {
   void dispose() {
     _installCredential(null, _advanceEpoch());
     super.dispose();
+    _accountApi.status.dispose();
   }
 }

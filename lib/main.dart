@@ -7,5 +7,5 @@ export 'v3/app/web.dart'
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   bootstrap();
-  runApp(const AideaApp());
+  runApp(createLaunchApp());
 }

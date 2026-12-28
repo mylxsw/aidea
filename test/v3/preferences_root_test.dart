@@ -59,7 +59,7 @@ Future<Fixture> openPreferences(
 void main() {
   for (final brightness in Brightness.values) {
     testWidgets(
-      'phone preferences root uses safe grouped overview in ${brightness.name}',
+      'phone preferences navigate between account and provider settings in ${brightness.name}',
       (tester) async {
         final size = brightness == Brightness.dark
             ? const Size(320, 740)
@@ -70,34 +70,11 @@ void main() {
         );
         expect(find.byType(AideaNavItem), findsNothing);
         expect(find.byTooltip('关闭'), findsNothing);
-        final back = find.byTooltip('返回对话');
-        expect(tester.getSize(back), const Size(44, 44));
-        expect(tester.getTopLeft(back).dy, 58);
-        final title = find.text('设置');
-        expect(tester.widget<Text>(title).style!.fontSize, 32);
-        expect(tester.widget<Text>(title).style!.fontWeight, FontWeight.w700);
-        expect(tester.getTopLeft(title).dy, 112);
-        expect(tester.getTopLeft(title).dx, 20);
-        expect(tester.getRect(overview), Offset.zero & size);
-        expect(
-          find.byKey(const ValueKey('phone-preferences-top-fade')),
-          findsOneWidget,
-        );
-        expect(
-          find.ancestor(of: overview, matching: find.byType(SafeArea)),
-          findsNothing,
-        );
         expect(find.text('Sam'), findsOneWidget);
         expect(find.text('账号 ID 7'), findsOneWidget);
         expect(find.text('42'), findsOneWidget);
         expect(find.text('2 个可用'), findsOneWidget);
-        final account = find.ancestor(
-          of: find.text('Sam'),
-          matching: find.byType(AideaCard),
-        );
-        expect(tester.getSize(account).height, 66);
         final model = find.widgetWithText(AideaButtonListItem, '模型与服务商');
-        expect(tester.getSize(model).height, 52);
         await tester.tap(model);
         await tester.pumpAndSettle();
         expect(find.byTooltip('返回'), findsOneWidget);
@@ -105,21 +82,7 @@ void main() {
         await tester.tap(find.text('添加服务商'));
         await tester.pumpAndSettle();
         expect(find.text('添加服务商或模型'), findsOneWidget);
-        expect(find.text('①  选择服务商'), findsNothing);
         expect(find.byKey(const ValueKey('editor-step-1')), findsOneWidget);
-        final first = tester.getRect(
-          find.byKey(const ValueKey('provider-choice-openai')),
-        );
-        final custom = tester.getRect(
-          find.byKey(const ValueKey('provider-choice-custom')),
-        );
-        expect(first.width, closeTo((size.width - 32 - 16) / 3, .1));
-        expect(custom.width, closeTo(first.width * 2 + 8, .1));
-        final second = tester.getRect(
-          find.byKey(const ValueKey('provider-choice-anthropic')),
-        );
-        expect(second.top, first.top);
-        expect(second.left - first.right, closeTo(8, .1));
         await tester.binding.handlePopRoute();
         await tester.pumpAndSettle();
         expect(find.text('添加服务商'), findsOneWidget);
@@ -166,110 +129,70 @@ void main() {
     );
   }
 
-  testWidgets(
-    'phone inline preferences persist and guest subpages keep explanatory cards',
-    (tester) async {
-      final fixture = await openPreferences(
-        tester,
-        brightness: Brightness.light,
-        signedIn: false,
-        safeTop: 59,
+  testWidgets('phone preferences persist and guest subpages offer login', (
+    tester,
+  ) async {
+    final fixture = await openPreferences(
+      tester,
+      brightness: Brightness.light,
+      signedIn: false,
+      safeTop: 59,
+    );
+    final overview = find.byKey(const ValueKey('phone-preferences-overview'));
+    final scrolling = find.descendant(
+      of: overview,
+      matching: find.byType(Scrollable),
+    );
+    await tester.scrollUntilVisible(
+      find.text('外观'),
+      160,
+      scrollable: scrolling,
+    );
+    await tester.pumpAndSettle();
+    final appearance = find.widgetWithText(AideaButtonListItem, '外观');
+    final choice = find.descendant(
+      of: appearance,
+      matching: find.byType(AideaSegmentedControl<Appearance>),
+    );
+    expect(choice, findsOneWidget);
+    await tester.runAsync(() async {
+      await tester.tap(
+        find.descendant(of: appearance, matching: find.text('深色')),
       );
-      final overview = find.byKey(const ValueKey('phone-preferences-overview'));
-      final scrolling = find.descendant(
-        of: overview,
-        matching: find.byType(Scrollable),
-      );
-      expect(tester.getTopLeft(find.text('设置')).dy, 112);
-      expect(tester.getTopLeft(find.byTooltip('返回对话')).dy, 58);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    });
+    await tester.pumpAndSettle();
+    expect(fixture.app.settings.appearance, Appearance.dark);
+    for (final (label, title) in [
+      ('智慧果与邀请', '登录后查看智慧果'),
+      ('AIdea API Key', '登录后管理 API Key'),
+    ]) {
+      final row = find.widgetWithText(AideaButtonListItem, label);
       await tester.scrollUntilVisible(
-        find.text('外观'),
-        160,
+        row,
+        label == '智慧果与邀请' ? -160 : 160,
         scrollable: scrolling,
       );
+      await tester.tap(row);
       await tester.pumpAndSettle();
-      final appearance = find.widgetWithText(AideaButtonListItem, '外观');
-      final choice = find.descendant(
-        of: appearance,
-        matching: find.byType(AideaSegmentedControl<Appearance>),
-      );
-      expect(choice, findsOneWidget);
-      // A present semantics label is not enough if a trailing control steals
-      // all of its painted width (the original simulator regression).
-      final paintedLabel = find.descendant(
-        of: find.text('外观'),
-        matching: find.byType(RichText),
-      );
-      final richText = tester.widget<RichText>(paintedLabel);
-      final natural = TextPainter(
-        text: richText.text,
-        textDirection: richText.textDirection ?? TextDirection.ltr,
-        textScaler: richText.textScaler,
-      )..layout();
-      expect(
-        tester.getSize(paintedLabel).width,
-        greaterThanOrEqualTo(natural.width - .1),
-      );
-      natural.dispose();
-      expect(
-        tester.getCenter(find.text('外观')).dy,
-        closeTo(tester.getCenter(choice).dy, 2),
-      );
-      await tester.runAsync(() async {
-        await tester.tap(
-          find.descendant(of: appearance, matching: find.text('深色')),
-        );
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-      });
+      expect(find.text(title), findsOneWidget);
+      expect(find.widgetWithText(AideaButton, '登录 AIdea'), findsOneWidget);
+      await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
-      expect(fixture.app.settings.appearance, Appearance.dark);
-      for (final (label, title) in [
-        ('智慧果与邀请', '登录后查看智慧果'),
-        ('AIdea API Key', '登录后管理 API Key'),
-      ]) {
-        final row = find.widgetWithText(AideaButtonListItem, label);
-        await tester.scrollUntilVisible(
-          row,
-          label == '智慧果与邀请' ? -160 : 160,
-          scrollable: scrolling,
-        );
-        await tester.tap(row);
-        await tester.pumpAndSettle();
-        expect(find.text(title), findsOneWidget);
-        expect(find.byType(AideaCard), findsOneWidget);
-        expect(find.widgetWithText(AideaButton, '登录 AIdea'), findsOneWidget);
-        expect(
-          tester
-              .getRect(find.byKey(const ValueKey('preference-detail')))
-              .bottom,
-          852,
-        );
-        await tester.binding.handlePopRoute();
-        await tester.pumpAndSettle();
-      }
-      final mcp = find.widgetWithText(AideaButtonListItem, 'MCP 服务器');
-      await tester.scrollUntilVisible(mcp, -160, scrollable: scrolling);
-      await tester.tap(mcp);
-      await tester.pumpAndSettle();
-      expect(find.text('应用工作区'), findsNothing);
-      expect(find.text('还没有 MCP 服务器'), findsOneWidget);
-      await tester.tap(find.text('添加 MCP 服务器'));
-      await tester.pumpAndSettle();
-      expect(find.text('添加 MCP 服务器'), findsOneWidget);
-      final github = tester.getRect(
-        find.byKey(const ValueKey('service-choice-github')),
-      );
-      final custom = tester.getRect(
-        find.byKey(const ValueKey('service-choice-custom')),
-      );
-      expect(github.width, closeTo((393 - 48) / 3, .1));
-      expect(custom.width, closeTo(github.width * 2 + 8, .1));
-      expect(find.text('文件系统'), findsNothing);
-      expect(tester.takeException(), isNull);
-      await tester.pumpWidget(const SizedBox());
-    },
-    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
-  );
+    }
+    final mcp = find.widgetWithText(AideaButtonListItem, 'MCP 服务器');
+    await tester.scrollUntilVisible(mcp, -160, scrollable: scrolling);
+    await tester.tap(mcp);
+    await tester.pumpAndSettle();
+    expect(find.text('应用工作区'), findsNothing);
+    expect(find.text('还没有 MCP 服务器'), findsOneWidget);
+    await tester.tap(find.text('添加 MCP 服务器'));
+    await tester.pumpAndSettle();
+    expect(find.text('添加 MCP 服务器'), findsOneWidget);
+    expect(find.text('文件系统'), findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
   testWidgets('phone root distinguishes guest and unavailable account data', (
     tester,

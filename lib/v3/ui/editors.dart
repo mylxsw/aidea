@@ -247,23 +247,23 @@ class _EditorState extends State<_Editor> {
     final choice = selected == null
         ? null
         : models.firstWhere((m) => m.provider == id && m.id == selected);
-    await s.save(
-      expectedProviders: initialProviders,
-      expectedSelection: initialSelection,
-      aroundCommit: (publish) => app.models.saveProvider(
-        next,
-        key: key,
-        headers: map('Extra Headers'),
-        replace: replace,
-        persist: publish,
+    await app.models.saveProvider(
+      next,
+      key: key,
+      headers: map('Extra Headers'),
+      replace: replace,
+      persist: (update) => s.save(
+        expectedProviders: initialProviders,
+        expectedSelection: initialSelection,
+        providerCredential: update,
+        providers: providers,
+        customModels: models,
+        requireDefault: chooseDefault && selected == null,
+        model: pickedDefault ? choice : null,
+        fallbackModel: !pickedDefault && choice?.id != initialModel?.id
+            ? choice
+            : null,
       ),
-      providers: providers,
-      customModels: models,
-      requireDefault: chooseDefault && selected == null,
-      model: pickedDefault ? choice : null,
-      fallbackModel: !pickedDefault && choice?.id != initialModel?.id
-          ? choice
-          : null,
     );
     await app.capabilities.retryCleanup();
   }
