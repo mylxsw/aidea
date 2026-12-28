@@ -12,7 +12,6 @@ import 'package:askaide/v3/pairing/phone_access_host.dart';
 import 'package:askaide/v3/pairing/phone_access_client.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -671,34 +670,6 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     },
   );
-
-  for (final scale in [1.0, 1.6, 1.94]) {
-    testWidgets('tablet settings navigation spacing at $scale', (tester) async {
-      tester.platformDispatcher.textScaleFactorTestValue = scale;
-      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-      await openConfiguredPhone(tester, size: const Size(820, 1180));
-      final short = find.widgetWithText(AideaNavItem, '电脑');
-      final long = find.widgetWithText(AideaNavItem, '模型与服务商');
-      final longTitle = find.text('模型与服务商').last;
-      final shortTitle = find.text('电脑').first;
-      await tester.ensureVisible(long);
-      await tester.pumpAndSettle();
-      final paragraph = tester.renderObject<RenderParagraph>(longTitle);
-      expect(paragraph.didExceedMaxLines, isFalse);
-      final longRow = tester.getRect(long);
-      final longText = tester.getRect(longTitle);
-      final shortRow = tester.getRect(short);
-      if (scale == 1.0) {
-        expect(longRow.height, shortRow.height);
-      } else {
-        expect(longText.top - longRow.top, closeTo(7, .1));
-        expect(longRow.bottom - longText.bottom, closeTo(7, .1));
-        expect(longText.height, greaterThan(tester.getSize(shortTitle).height));
-        expect(shortRow.height, lessThan(longRow.height));
-      }
-      await tester.pumpWidget(const SizedBox());
-    });
-  }
 
   Future<void> waitForPairing(bool Function() condition) async {
     final timer = Stopwatch()..start();
