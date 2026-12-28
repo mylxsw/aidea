@@ -80,17 +80,25 @@ String _vendor(AideaProvider mark) => switch (mark) {
 };
 
 class _Models extends StatelessWidget {
-  const _Models(this.app, this.session, this.manage, {this.switching = false});
+  const _Models(
+    this.app,
+    this.session,
+    this.manage, {
+    this.switching = false,
+    this.work = false,
+  });
   final bool switching;
+  final bool work;
   final V3AppServices app;
   final SessionInfo? session;
   final VoidCallback manage;
   @override
   Widget build(BuildContext context) {
     final s = app.settings;
-    final current = session?.model ?? s.model;
+    final current = session?.model ?? (work ? s.workModel ?? s.model : s.model);
     final selection = s.selectionSnapshot;
     final providers = s.providerSnapshot;
+    final workSelection = s.workSelectionSnapshot;
     final all = [
       ...s.catalog,
       ...s.customModels.where(
@@ -131,7 +139,9 @@ class _Models extends StatelessWidget {
       );
     }
     final profile = s.profile(current);
-    final before = profile.choice(session?.thinking ?? s.thinking);
+    final before = profile.choice(
+      session?.thinking ?? (work ? s.workThinking : s.thinking),
+    );
     return AideaModelPicker(
       models: options,
       triggerLabel: switching ? '切换模型' : null,
@@ -153,7 +163,14 @@ class _Models extends StatelessWidget {
             : value.level;
         final thinking = level?.slot ?? ThinkingLevel.off;
         guard(context, () async {
-          if (session == null) {
+          if (work && session == null) {
+            await s.saveWorkSelection(
+              model,
+              thinking,
+              expectedSelection: workSelection,
+              expectedProviders: providers,
+            );
+          } else if (session == null) {
             await s.save(
               model: model,
               thinking: thinking,

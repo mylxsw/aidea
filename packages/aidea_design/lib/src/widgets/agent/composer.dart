@@ -127,6 +127,7 @@ class AideaComposer extends StatefulWidget {
     this.listening = false,
     this.attachments = const [],
     this.attachmentName,
+    this.inputAction,
     this.onRemove,
     this.measurementOnly = false,
     this.quote,
@@ -173,6 +174,9 @@ class AideaComposer extends StatefulWidget {
 
   /// Labels attachments while retaining their original keys.
   final String Function(String)? attachmentName;
+
+  /// An action beside the editor when the dock is constrained.
+  final Widget? inputAction;
 
   /// Mirrors content without sharing the live editor's focus or selection.
   final bool measurementOnly;
@@ -405,7 +409,7 @@ class _ComposerState extends State<AideaComposer> {
   Widget build(BuildContext context) {
     final t = context.aidea, c = t.colors, r = BorderRadius.circular(t.radii.composer);
     final short = AideaAppShell.shortDockOf(context);
-    final compactInput = AideaAppShell.compactEditorOf(context);
+    final compactInput = AideaAppShell.compactEditorOf(context) || widget.inputAction != null;
     final inlineAttachments = AideaAppShell.inlineAttachmentsOf(context);
     final countedAttachments = inlineAttachments || _cardsHideNames(context);
     final canAttach = widget.onAttach != null || widget.onAttachMenu != null;
@@ -518,7 +522,10 @@ class _ComposerState extends State<AideaComposer> {
                 ),
               Row(
                 children: [
+                  if (widget.inputAction case final action?)
+                    Flexible(child: action),
                   Expanded(
+                    key: const ValueKey('composer-editor'),
                     child: Focus(
                       canRequestFocus: false,
                       onKeyEvent: _onKey,

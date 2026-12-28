@@ -13,7 +13,7 @@ import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter/services.dart';
 import 'package:aidea_design/aidea_design.dart';
 import 'package:aidea_design/action.dart' show AideaAction;
-import 'package:flutter_agent_harness/harness.dart' show ThinkingLevel;
+import 'package:flutter_agent_harness/harness.dart' show ThinkingLevel, newId;
 import 'package:image/image.dart' as image;
 import 'package:path/path.dart' as p;
 import 'package:qr/qr.dart';
@@ -155,8 +155,66 @@ typedef _Draft = ({
   String? quote,
   List<String> files,
   String root,
+  bool schedule,
 });
-typedef _DraftScope = (String?, String);
+
+enum _WelcomeMode { chat, work }
+
+const _chatStarters = [
+  AideaStarter(
+    '整理本周周报',
+    icon: LucideIcons.trendingUp,
+    color: AideaColors.starterReport,
+    prompt: '根据这周的日历和提交记录，帮我写周报',
+  ),
+  AideaStarter(
+    '生成图片',
+    icon: LucideIcons.sparkles,
+    color: AideaColors.starterCompare,
+    prompt: '生成一张暮色山湖海报',
+  ),
+  AideaStarter(
+    '查最新资讯',
+    icon: LucideIcons.globe,
+    color: AideaColors.starterTravel,
+    prompt: '看看今天有哪些值得关注的 AI 资讯',
+  ),
+  AideaStarter(
+    '读文件并总结',
+    icon: LucideIcons.fileText,
+    color: AideaColors.starterFile,
+    prompt: '总结这份合同里的付款和违约条款',
+  ),
+];
+
+const _workStarters = [
+  AideaStarter(
+    '整理文件',
+    icon: LucideIcons.folder,
+    color: AideaColors.starterFile,
+    prompt: '把文件按月份整理，保留原件',
+  ),
+  AideaStarter(
+    '修复测试',
+    icon: LucideIcons.code,
+    color: AideaColors.starterReport,
+    prompt: '查看失败的测试，修复后复测',
+  ),
+  AideaStarter(
+    '解释项目',
+    icon: LucideIcons.bookOpen,
+    color: AideaColors.starterTravel,
+    prompt: '解释一下这个项目的结构',
+  ),
+  AideaStarter(
+    '检查拉取请求',
+    icon: LucideIcons.listChecks,
+    color: AideaColors.starterCompare,
+    prompt: '用 GitHub MCP 汇总待审 PR',
+  ),
+];
+
+typedef _DraftScope = (String?, String, _WelcomeMode?);
 
 class _DesktopState extends State<Desktop> {
   V3AppServices get app => widget.app;
@@ -178,6 +236,22 @@ class _DesktopState extends State<Desktop> {
       moreKey = GlobalKey(),
       workspaceKey = GlobalKey();
   _Preview? preview;
+  _WelcomeMode _welcomeMode = _WelcomeMode.chat;
+  bool get _newWork => current == null && _welcomeMode == _WelcomeMode.work;
+  bool get _remoteWork => _newWork && app.capabilities.mobile;
+  String? _chatDraftWorkspace;
+  bool get _welcomeChatQueue =>
+      current == null && !_newWork && app.chatWorkspace != null;
+  bool _scheduleDraft = false;
+  bool get _managedWelcomeChat => _welcomeChatQueue && !_scheduleDraft;
+  bool get _usesManagedChat =>
+      _managedWelcomeChat ||
+      (info?.work == false && agent.isChatWorkspace(info!.workspace));
+
+  ModelDescriptor? get _newModel =>
+      _newWork ? settings.workModel ?? settings.model : settings.model;
+  ThinkingLevel get _newThinking =>
+      _newWork ? settings.workThinking : settings.thinking;
 
   bool hasPreviewFiles(Conversation c) =>
       c.artifacts.values.any((a) => a.operation != 'delete_file') ||
@@ -405,17 +479,19 @@ class _DesktopState extends State<Desktop> {
       fitContent: false,
       alignRight: false,
       items: [
-        const AideaMenuEntry(
-          '添加工作区文件',
+        AideaMenuEntry(
+          _usesManagedChat ? '添加文件' : '添加工作区文件',
           icon: LucideIcons.paperclip,
           value: 'file',
         ),
-        AideaMenuEntry(
-          current == null ? '选择工作区' : '在访达中显示工作区',
-          icon: LucideIcons.folderOpen,
-          value: 'folder',
-        ),
-        if (workspace != null) AideaMenuEntry.header(displayPath(workspace!)),
+        if (!_usesManagedChat) ...[
+          AideaMenuEntry(
+            current == null ? '选择工作区' : '在访达中显示工作区',
+            icon: LucideIcons.folderOpen,
+            value: 'folder',
+          ),
+          if (workspace != null) AideaMenuEntry.header(displayPath(workspace!)),
+        ],
       ],
     );
     if (!mounted || ticket != selection) return;
@@ -436,8 +512,8 @@ class _DesktopState extends State<Desktop> {
     }
     if (!_hasDraft) {
       _editorRoot = null;
-    } else {
-      _editorRoot ??= _scope?.$2;
+    } else if (!creating || !_managedWelcomeChat) {
+      _editorRoot ??= _resolvedRoot;
     }
   }
 
@@ -450,15 +526,21 @@ class _DesktopState extends State<Desktop> {
     if (path == null) return null;
     try {
       final dir = Directory(path);
-      return dir.existsSync() ? dir.resolveSymbolicLinksSync() : null;
+      if (dir.existsSync()) {
+        final resolved = dir.resolveSymbolicLinksSync();
+        return _usesManagedChat && resolved != path ? null : resolved;
+      }
+      return _managedWelcomeChat ? path : null;
     } on FileSystemException {
       return null;
     }
   }
 
   _DraftScope? get _scope {
+    if (_welcomeChatQueue) return (null, app.chatWorkspace!, _welcomeMode);
     final root = current == null ? _resolvedRoot : session?.workspace.path;
-    return root == null ? null : (current, root);
+    if (root == null && !_newWork) return null;
+    return (current, root ?? '', current == null ? _welcomeMode : null);
   }
 
   _Draft _snapshot(String text, String root) => (
@@ -466,13 +548,19 @@ class _DesktopState extends State<Desktop> {
     quote: quote,
     files: List<String>.unmodifiable(attachments),
     root: root,
+    schedule: _scheduleDraft,
   );
 
   int _editorRevision = 0;
   void _load(_Draft? draft) {
     _editorRevision++;
     _untouchedSchedulePrefill = false;
-    _editorRoot = draft?.root;
+    _scheduleDraft = draft?.schedule ?? false;
+    final root = draft?.root;
+    _editorRoot = root == '' ? null : root;
+    if (_managedWelcomeChat && _editorRoot != null) {
+      _chatDraftWorkspace = _editorRoot;
+    }
     quote = draft?.quote;
     attachments
       ..clear()
@@ -490,8 +578,9 @@ class _DesktopState extends State<Desktop> {
 
   bool _canLeaveEditor() {
     if (!_hasDraft) return true;
-    _trackEditor();
+    _editorRoot ??= _resolvedRoot;
     if (_editorRoot == null) {
+      if (_newWork && quote == null && attachments.isEmpty) return true;
       hud.show('无法暂存草稿，请先选择可用的工作区', warning: true);
       return false;
     }
@@ -501,8 +590,11 @@ class _DesktopState extends State<Desktop> {
   bool _saveEditor({bool first = true}) {
     if (!_canLeaveEditor()) return false;
     if (!_hasDraft) return true;
-    final root = _editorRoot!;
-    final queue = _drafts[(current, root)] ??= [];
+    final root = _editorRoot ?? '';
+    final scope = _welcomeChatQueue
+        ? _scope!
+        : (current, root, current == null ? _welcomeMode : null);
+    final queue = _drafts[scope] ??= [];
     queue.insert(first ? 0 : queue.length, _snapshot(input.text, root));
     return true;
   }
@@ -525,6 +617,23 @@ class _DesktopState extends State<Desktop> {
     if (_saveEditor(first: false)) _load(queue.removeAt(0));
   });
 
+  void _loadWelcomeDraft() {
+    final queue = _drafts[_scope];
+    _load(queue == null || queue.isEmpty ? null : queue.removeAt(0));
+  }
+
+  void _changeWelcomeMode(_WelcomeMode mode) {
+    if (mode == _welcomeMode || current != null || creating || switching) {
+      return;
+    }
+    setState(() {
+      if (!_saveEditor()) return;
+      selection++;
+      _welcomeMode = mode;
+      _loadWelcomeDraft();
+    });
+  }
+
   void syncWorkspace() {
     if (current != null) return;
     final root = _resolvedRoot;
@@ -542,7 +651,18 @@ class _DesktopState extends State<Desktop> {
   SessionInfo? get info =>
       agent.sessions.where((s) => s.id == current).firstOrNull;
   String? get workspace =>
-      session?.workspace.path ?? info?.workspace ?? settings.workspace;
+      session?.workspace.path ??
+      info?.workspace ??
+      (_remoteWork
+          ? null
+          : _newWork
+          ? settings.workspace
+          : _managedWelcomeChat
+          ? _chatDraftWorkspace ??= p.join(
+              app.chatWorkspace!,
+              'chat-${newId()}',
+            )
+          : settings.workspace);
   bool archived = false, creating = false, allTasks = false;
   bool showSchedulePage = false;
   bool get showingList => allTasks || showSchedulePage;
@@ -628,10 +748,13 @@ class _DesktopState extends State<Desktop> {
       showSchedulePage = false;
       current = null;
       scheduledResult = null;
+      _welcomeMode = _WelcomeMode.chat;
+      _chatDraftWorkspace = null;
       app.showSession(null);
       _load(null);
       archived = false;
       if (scheduled) {
+        _scheduleDraft = true;
         _untouchedSchedulePrefill = true;
         input.value = const TextEditingValue(
           text: _schedulePrefill,
@@ -804,8 +927,28 @@ class _DesktopState extends State<Desktop> {
         root != _resolvedRoot) {
       return;
     }
-    final path = File(file).resolveSymbolicLinksSync();
-    if (!p.isWithin(root, path)) throw StateError('请选择工作区内的文件');
+    var path = File(file).resolveSymbolicLinksSync();
+    if (!p.isWithin(root, path)) {
+      if (!_usesManagedChat) throw StateError('请选择工作区内的文件');
+      if (_managedWelcomeChat) Directory(root).createSync();
+      final imported = await Directory(root).createTemp('attachment-');
+      var keep = false;
+      try {
+        final copy = await File(
+          path,
+        ).copy(p.join(imported.path, p.basename(file)));
+        if (!mounted ||
+            ticket != selection ||
+            revision != _editorRevision ||
+            root != _resolvedRoot) {
+          return;
+        }
+        path = copy.path;
+        keep = true;
+      } finally {
+        if (!keep) await imported.delete(recursive: true);
+      }
+    }
     final relative = p.relative(path, from: root);
     syncWorkspace();
     if (!attachments.contains(relative)) {
@@ -825,6 +968,7 @@ class _DesktopState extends State<Desktop> {
     final wasEditing = restoreEditor ?? editorFocus.hasFocus;
     final root = _resolvedRoot;
     if (root == null) throw StateError('无法访问工作区');
+    if (_managedWelcomeChat) Directory(root).createSync();
     final ticket = selection;
     final revision = _editorRevision;
     bool sameEditor() =>
@@ -884,6 +1028,10 @@ class _DesktopState extends State<Desktop> {
   }
 
   Future<void> send(String text) => guard(hudContext, () async {
+    if (_remoteWork) {
+      mobileNotice('远程 Work 暂不可用');
+      return;
+    }
     if (creating || switching || session?.busy == true) return;
     if (session?.acceptsText == false) return;
     final root = _resolvedRoot;
@@ -913,7 +1061,7 @@ class _DesktopState extends State<Desktop> {
       input.text = text;
       throw StateError('会话不存在或已删除');
     }
-    if (workspace == null || (info?.model ?? settings.model) == null) {
+    if (workspace == null || (info?.model ?? _newModel) == null) {
       input.text = text;
       if (workspace == null) {
         await directory();
@@ -922,7 +1070,8 @@ class _DesktopState extends State<Desktop> {
       }
       return;
     }
-    final model = (info?.model ?? settings.model)!;
+    final model = (info?.model ?? _newModel)!;
+    final managedChat = _managedWelcomeChat;
     if (root == null) throw StateError('无法访问工作区，请重新选择目录');
     if (_editorRoot != null && root != _editorRoot) {
       throw StateError('工作区已更改，请切回原工作区发送草稿');
@@ -948,35 +1097,52 @@ class _DesktopState extends State<Desktop> {
     ].join('\n').trim();
     if (app.capabilities.mobile) FocusScope.of(context).unfocus();
     _followLatestReply();
-    setState(() => _load(null));
+    setState(() {
+      // The pending send owns its root. A new draft only needs a workspace
+      // if it gains an attachment or is saved before this conversation opens.
+      if (managedChat) _chatDraftWorkspace = null;
+      _load(null);
+    });
     var id = current;
-    _DraftScope recovery = (id, root);
+    _DraftScope recovery =
+        _scope ?? (id, root, id == null ? _welcomeMode : null);
     if (id == null) {
       final ticket = ++selection;
       setState(() => creating = true);
       try {
+        if (managedChat) Directory(root).createSync();
+        final userText = text.trim();
+        final title = userText.isNotEmpty
+            ? userText
+            : files.isEmpty
+            ? '新对话'
+            : p.basename(files.first);
         id = await agent.create(
-          message.characters.take(24).toString(),
+          title.characters.take(24).toString(),
           workspace: Directory(root),
           model: model,
+          work: draft.schedule ? null : _newWork,
+          thinking: _newWork ? _newThinking : null,
         );
         // The picker may use an alias. Capture the stored workspace before
         // opening the session, even if opening fails or selection changes.
-        recovery = (id, agent.info(id).workspace);
+        recovery = (id, agent.info(id).workspace, null);
         final next = await agent.open(id);
         if (!mounted || ticket != selection) {
           _restore(recovery, draft);
           return;
         }
-        // Type-ahead belongs to the welcome page until this session opens.
-        // Only a draft from the same workspace may follow it into the session.
-        final park = _hasDraft && _editorRoot != recovery.$2;
+        // Same editor and same create request: text can follow into the
+        // opened session. Files stay with the workspace they were added to.
+        final followText = managedChat && _hasDraft && attachments.isEmpty;
+        final park = _hasDraft && !followText && _editorRoot != recovery.$2;
         if (park && !_saveEditor()) {
           _restore(recovery, draft);
           return;
         }
         setState(() {
           if (park) _load(null);
+          if (followText) _editorRoot = next.workspace.path;
           resetPanel();
           current = id;
           opened[id!] = next;
@@ -1034,7 +1200,9 @@ class _DesktopState extends State<Desktop> {
                 value: '任务详情',
                 icon: LucideIcons.listChecks,
               ),
-            if (!desktopPlatform && (row == null || s.id == current))
+            if (!desktopPlatform &&
+                s.work != false &&
+                (row == null || s.id == current))
               AideaMenuEntry(
                 '工作区 · ${p.basename(s.workspace)}',
                 subtitle: displayPath(s.workspace),
@@ -1562,10 +1730,14 @@ class _DesktopState extends State<Desktop> {
         app.showSession(session);
       });
     },
-    child: Scaffold(body: _desktop()),
+    child: Scaffold(
+      body: LayoutBuilder(
+        builder: (context, viewport) => _desktop(viewport.maxHeight),
+      ),
+    ),
   );
 
-  Widget _desktop() => ListenableBuilder(
+  Widget _desktop(double availableHeight) => ListenableBuilder(
     listenable: Listenable.merge([
       agent,
       app.account,
@@ -1592,8 +1764,8 @@ class _DesktopState extends State<Desktop> {
         (n, v) => n + v.approvals.length,
       );
       final busy = creating || switching || s?.busy == true;
-      final profile = settings.profile(meta?.model ?? settings.model);
-      final thinking = profile.resolve(meta?.thinking ?? settings.thinking);
+      final profile = settings.profile(meta?.model ?? _newModel);
+      final thinking = profile.resolve(meta?.thinking ?? _newThinking);
       final tools = settings.approval == ApprovalMode.deny
           ? readTools
           : builtInTools;
@@ -1605,6 +1777,27 @@ class _DesktopState extends State<Desktop> {
           context.aidea.touch && MediaQuery.sizeOf(context).width < 640;
       final viewSize = MediaQuery.sizeOf(context);
       final landscape = viewSize.width > viewSize.height;
+      final inlineComputer =
+          _remoteWork &&
+          landscape &&
+          availableHeight <= 400 &&
+          MediaQuery.textScalerOf(context).scale(14) > 28;
+      final chooseComputer = _remoteWork
+          ? AideaButton(
+              '选择电脑',
+              size: AideaSize.small,
+              role: AideaButtonRole.glass,
+              leading: const Icon(LucideIcons.monitor),
+              onPressed: () => preferences(_PreferencesState.phoneAccessTab),
+            )
+          : null;
+      final showProject =
+          desktopPlatform &&
+          (meta?.work ??
+              (meta != null ||
+                  _newWork ||
+                  _scheduleDraft ||
+                  app.chatWorkspace == null));
       // Landscape screens and phones have too little height for a growing list
       // of file cards, so the shell may fold them into a counted entry.
       final compactAttachments =
@@ -1625,6 +1818,8 @@ class _DesktopState extends State<Desktop> {
         mainAxisSize: MainAxisSize.min,
         spacing: AideaSpacing.s1,
         children: [
+          if (chooseComputer != null && !inlineComputer)
+            Align(alignment: Alignment.centerLeft, child: chooseComputer),
           if (app.keychain?.blockedKeys.isNotEmpty == true)
             _KeychainNotice(app),
           if (app.failedDirectories.value.isNotEmpty)
@@ -1654,7 +1849,11 @@ class _DesktopState extends State<Desktop> {
               child: AideaButtonListItem(
                 '切换草稿',
                 subtitle: saved.text.isEmpty
-                    ? saved.quote ?? saved.files.join('、')
+                    ? saved.quote ??
+                          (_managedWelcomeChat
+                                  ? saved.files.map(p.basename)
+                                  : saved.files)
+                              .join('、')
                     : saved.text,
                 leading: const Icon(LucideIcons.arrowUpDown),
                 value: saved.files.isEmpty ? null : '${saved.files.length} 个附件',
@@ -1673,27 +1872,34 @@ class _DesktopState extends State<Desktop> {
             onClearQuote: () => setQuote(null),
             focusNode: editorFocus,
             canRequestFocus: !_pickingAttachment,
-            onAttachMenu: s?.acceptsText == false ? null : attachmentMenu,
-            onVoice: s?.acceptsText == false ? null : voice,
+            onAttachMenu: s?.acceptsText == false || _remoteWork
+                ? null
+                : attachmentMenu,
+            onVoice: s?.acceptsText == false || _remoteWork ? null : voice,
             clearOnSend: false,
             onSend: send,
             enabled:
                 s?.pausedApprovalRun != null ||
                 s?.effectNeedsReview == true ||
                 (s?.acceptsText ?? true),
-            sendEnabled: s?.acceptsText ?? true,
+            sendEnabled: !_remoteWork && (s?.acceptsText ?? true),
             busy: busy,
             placeholder: s?.effectNeedsReview == true
                 ? '请先核对操作结果，草稿可保留'
                 : s?.pausedApprovalRun != null
                 ? '请先处理待审批任务，草稿可保留'
+                : _remoteWork
+                ? '远程 Work 暂不可用'
                 : busy
                 ? '任务进行中，可以先写下一条'
                 : '给 AIdea 发消息',
             onStop: s == null ? null : () => guard(hudContext, s.cancelAsync),
             attachments: attachments.toList(),
-            attachmentName: app.capabilities.mobile ? p.basename : null,
-            onAttach: s?.acceptsText == false
+            attachmentName: app.capabilities.mobile || _usesManagedChat
+                ? p.basename
+                : null,
+            inputAction: inlineComputer ? chooseComputer : null,
+            onAttach: s?.acceptsText == false || _remoteWork
                 ? null
                 : app.capabilities.mobile
                 ? () => importAttachment('importFile')
@@ -1702,10 +1908,11 @@ class _DesktopState extends State<Desktop> {
               attachments.remove(f);
               _trackEditor();
             }),
-            tools: count > 0,
+            tools: count > 0 && !_remoteWork,
             toolCount: count,
-            onToolsMenu: (anchor) =>
-                toolsMenu(anchor, meta?.model ?? settings.model),
+            onToolsMenu: _remoteWork
+                ? null
+                : (anchor) => toolsMenu(anchor, meta?.model ?? _newModel),
             thinking: thinking != AideaReasoning.off,
             thinkingLevel: thinking.label,
             fixedThinking: profile.fixedOn,
@@ -1732,10 +1939,11 @@ class _DesktopState extends State<Desktop> {
       return CallbackShortcuts(
         bindings: {
           const SingleActivator(LogicalKeyboardKey.keyN, meta: true): start,
-          if (!showingList && desktopPlatform)
+          if (!showingList && showProject)
             const SingleActivator(LogicalKeyboardKey.keyO, meta: true):
                 directory,
           if (!showingList &&
+              showProject &&
               Theme.of(context).platform == TargetPlatform.windows)
             const SingleActivator(LogicalKeyboardKey.keyO, control: true):
                 directory,
@@ -1779,6 +1987,7 @@ class _DesktopState extends State<Desktop> {
                 AideaAppShell.edgeToEdge(context) ||
                 (!showingList && (s == null || meta == null)),
             dockFade: s != null && meta != null,
+            scrollUnderToolbar: showingList || (s != null && meta != null),
             toolbar: showingList
                 ? null
                 : LayoutBuilder(
@@ -1793,9 +2002,14 @@ class _DesktopState extends State<Desktop> {
                         spacing: gap,
                         children: [
                           Flexible(
-                            child: _Models(app, meta, () => preferences(1)),
+                            child: _Models(
+                              app,
+                              meta,
+                              () => preferences(1),
+                              work: _newWork,
+                            ),
                           ),
-                          if (desktopPlatform)
+                          if (showProject)
                             Flexible(
                               child: ConstrainedBox(
                                 constraints: BoxConstraints(
@@ -1807,7 +2021,7 @@ class _DesktopState extends State<Desktop> {
                                   ),
                                   child: AideaWorkspacePill(
                                     workspace == null
-                                        ? '选择工作区'
+                                        ? (_newWork ? '选择项目' : '选择工作区')
                                         : p.basename(workspace!),
                                     key: workspaceKey,
                                     tooltip: workspace ?? '选择工作区',
@@ -1920,8 +2134,11 @@ class _DesktopState extends State<Desktop> {
   }
 
   Future<void> level(BuildContext anchor, SessionInfo? meta) async {
-    final model = meta?.model ?? settings.model;
+    final model = meta?.model ?? _newModel;
     final selection = settings.selectionSnapshot;
+    final work = _newWork;
+    final workSelection = settings.workSelectionSnapshot;
+    final providers = settings.providerSnapshot;
     final profile = settings.profile(model);
     final value = await showAideaMenu<ThinkingLevel>(
       anchor,
@@ -1934,11 +2151,23 @@ class _DesktopState extends State<Desktop> {
             value: v.slot,
             disabled: profile.fixedOn,
             icon: LucideIcons.gauge,
-            checked: v == profile.resolve(meta?.thinking ?? settings.thinking),
+            checked: v == profile.resolve(meta?.thinking ?? _newThinking),
           ),
       ],
     );
     if (!mounted || value == null) return;
+    if (work && model != null) {
+      await guard(
+        hudContext,
+        () => settings.saveWorkSelection(
+          model,
+          value,
+          expectedSelection: workSelection,
+          expectedProviders: providers,
+        ),
+      );
+      return;
+    }
     await guard(
       hudContext,
       () => meta == null
@@ -1951,12 +2180,6 @@ class _DesktopState extends State<Desktop> {
     final chrome = MediaQuery.paddingOf(context);
     final theme = context.aidea;
     final phone = theme.touch && MediaQuery.sizeOf(context).width < 640;
-    final hour = DateTime.now().hour;
-    final greeting = hour < 12
-        ? '早上好'
-        : hour < 18
-        ? '下午好'
-        : '晚上好';
     // Retain the prototype's welcome margins where the viewport can fit them.
     final preferred = phone
         ? EdgeInsets.fromLTRB(
@@ -1989,42 +2212,32 @@ class _DesktopState extends State<Desktop> {
                 vertical: short ? AideaSpacing.s1 : AideaSpacing.s4,
               ),
               child: AideaEmptyState(
-                title: [
-                  greeting,
-                  ?app.account.user?.user.displayName(),
-                ].join('，'),
-                subtitle: '今天想让我帮你做点什么？',
-                starters: const [
-                  AideaStarter(
-                    '整理本周周报',
-                    subtitle: '根据日历和提交记录生成',
-                    icon: LucideIcons.trendingUp,
-                    color: AideaColors.starterReport,
-                    prompt: '根据这周的日历和提交记录，帮我写周报',
+                title: _newWork ? '交给我做什么？' : '想聊点什么？',
+                modeControl: SizedBox(
+                  width: math.max(
+                    208.0,
+                    MediaQuery.textScalerOf(context).scale(14) * 9,
                   ),
-                  AideaStarter(
-                    '规划一次短途旅行',
-                    subtitle: '周末带爸妈去杭州',
-                    icon: LucideIcons.mapPin,
-                    color: AideaColors.starterTravel,
-                    prompt: '周末带爸妈去杭州，两天一夜，少走路，帮我排个行程',
+                  child: AideaSegmentedControl(
+                    items: const {
+                      _WelcomeMode.chat: 'Chat',
+                      _WelcomeMode.work: 'Work',
+                    },
+                    value: _welcomeMode,
+                    onChanged: _changeWelcomeMode,
+                    style: AideaSegmentStyle.flat,
+                    expanded: true,
+                    minimumItemHeight: theme.touch ? 44 : 26,
                   ),
-                  AideaStarter(
-                    '读文件并总结',
-                    subtitle: '找出合同里的付款与违约条款',
-                    icon: LucideIcons.fileText,
-                    color: AideaColors.starterFile,
-                    prompt: '总结这份合同里的付款和违约条款',
-                  ),
-                  AideaStarter(
-                    '比较后给建议',
-                    subtitle: '换一台适合出差的笔记本',
-                    icon: LucideIcons.sparkles,
-                    color: AideaColors.starterCompare,
-                    prompt: '经常出差，预算 8000，笔记本怎么选？',
-                  ),
-                ],
-                onPrompt: (v) => input.text = v,
+                ),
+                starters: _newWork ? _workStarters : _chatStarters,
+                onPrompt: (prompt) {
+                  input.value = TextEditingValue(
+                    text: prompt,
+                    selection: TextSelection.collapsed(offset: prompt.length),
+                  );
+                  editorFocus.requestFocus();
+                },
               ),
             ),
           ),
@@ -2059,7 +2272,9 @@ class _SessionRowState extends State<_SessionRow> {
   Widget build(BuildContext context) {
     final s = widget.info;
     return Tooltip(
-      message: '${s.title}\n${displayPath(s.workspace)}',
+      message: s.work == false
+          ? s.title
+          : '${s.title}\n${displayPath(s.workspace)}',
       child: AideaConversationRow(
         s.title,
         status: taskStatus(widget.session),

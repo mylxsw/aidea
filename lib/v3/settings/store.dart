@@ -436,6 +436,44 @@ class V3SettingsStore extends ChangeNotifier {
   }
 
   ThinkingLevel get thinking => profile(model).read(_data['thinking']).slot;
+
+  ModelDescriptor? get workModel {
+    final picked = _data['workModel'];
+    if (picked is! Json) return null;
+    return [...catalog, ...customModels]
+        .where(
+          (m) =>
+              m.provider == picked['provider'] &&
+              m.id == picked['id'] &&
+              (m.official ||
+                  providers.any(
+                    (p) => p.id == m.provider && p.allowsChat(m.id),
+                  )),
+        )
+        .firstOrNull;
+  }
+
+  ThinkingLevel get workThinking => workModel == null
+      ? thinking
+      : profile(workModel).read(_data['workThinking']).slot;
+
+  String get workSelectionSnapshot => _workSelectionSnapshot(_data);
+  String _workSelectionSnapshot(Json data) =>
+      jsonEncode([data['workModel'], data['workThinking']]);
+
+  Future<void> saveWorkSelection(
+    ModelDescriptor model,
+    ThinkingLevel thinking, {
+    required String expectedSelection,
+    required String expectedProviders,
+  }) => _file.update((data) {
+    if (_workSelectionSnapshot(data) != expectedSelection ||
+        _providerSnapshot(data) != expectedProviders) {
+      throw StateError('工作模型已更改，请刷新后重新选择');
+    }
+    data['workModel'] = {'provider': model.provider, 'id': model.id};
+    data['workThinking'] = _profile(model, data).resolve(thinking).name;
+  });
   bool get offerSessionApproval => _data['offerSessionApproval'] ?? true;
   bool get foldApprovalContent => _data['foldApprovalContent'] ?? true;
   ApprovalMode get approval =>

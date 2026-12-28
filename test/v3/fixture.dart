@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+
 import 'package:askaide/v3/account/controller.dart';
 import 'package:askaide/v3/agent/service.dart';
 import 'package:askaide/v3/app/services.dart';
@@ -28,11 +29,12 @@ class Fixture {
   Fixture({
     this.disposeTimeout,
     this.mobile = false,
+    this.managedChat = false,
     this.localScheduleHost,
     this.localScheduleClock,
     this.localScheduleTimeZone,
   });
-  final bool mobile;
+  final bool mobile, managedChat;
   final Duration? disposeTimeout;
   final LocalScheduleHost Function(AgentService, AccountController)?
   localScheduleHost;
@@ -42,6 +44,9 @@ class Fixture {
   final memory = Memory();
   final root = Directory.systemTemp.createTempSync('aidea-test-');
   late final work = Directory('${root.path}/workspace')..createSync();
+  late final chat = Directory(
+    '${root.path}/${mobile ? 'Chat Workspace' : 'chat'}',
+  )..createSync(recursive: true);
   late final support = Directory(
     '${root.path}/${mobile ? 'AIdea/V3' : 'support'}',
   );
@@ -75,6 +80,7 @@ class Fixture {
   Future<void> boot() async {
     app = await V3AppServices.bootstrap(
       mobileBase: mobile ? root : null,
+      chatWorkspace: managedChat ? chat : null,
       version: mobile ? "2.0.0" : null,
       directory: support,
       home: root,

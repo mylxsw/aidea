@@ -6,7 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'fixture.dart';
 
 void main() {
-  for (final scale in [1.0, 1.94]) {
+  for (final scale in [1.0, 1.94, 3.1]) {
     testWidgets('welcome can scroll above the composer at scale $scale', (
       tester,
     ) async {
@@ -17,7 +17,9 @@ void main() {
         tester.platformDispatcher.clearTextScaleFactorTestValue();
       });
       tester.view.devicePixelRatio = 1;
-      tester.view.physicalSize = const Size(852, 393);
+      tester.view.physicalSize = scale > 3
+          ? const Size(667, 375)
+          : const Size(852, 393);
       tester.platformDispatcher.textScaleFactorTestValue = scale;
       await tester.runAsync(() => fixture.start(login: false));
       services = Future.value(fixture.app);
@@ -36,24 +38,25 @@ void main() {
         matching: find.byType(EditableText),
       );
 
-      final lastStarter = find.text('比较后给建议');
+      final lastStarter = find.text('读文件并总结');
       await tester.scrollUntilVisible(
         lastStarter,
         70,
         scrollable: welcomeScroll,
       );
+      await tester.pumpAndSettle();
       expect(lastStarter.hitTestable(), findsOneWidget);
       await tester.tap(lastStarter);
       expect(
         tester.widget<EditableText>(input).controller.text,
-        '经常出差，预算 8000，笔记本怎么选？',
+        '总结这份合同里的付款和违约条款',
       );
 
       await tester.enterText(input, 'Draft survives rotation');
       await tester.pumpAndSettle();
       final focus = tester.widget<EditableText>(input).focusNode;
       for (final (size, keyboard) in [
-        (const Size(852, 393), 200.0),
+        (const Size(852, 393), 224.0),
         (const Size(393, 852), 320.0),
         (const Size(393, 852), 0.0),
         (const Size(852, 393), 0.0),

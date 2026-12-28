@@ -1,0 +1,696 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:aidea_design/aidea_design.dart';
+import 'package:askaide/v3/agent/service.dart' show SessionInfo;
+import 'package:askaide/v3/app/bootstrap.dart';
+import 'package:askaide/v3/models/config.dart';
+import 'package:askaide/v3/security/secret_store.dart';
+import 'package:askaide/v3/settings/store.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
+
+import 'fixture.dart';
+import 'session_test.dart' show reply;
+
+class _LoopbackHttp extends HttpOverrides {}
+
+void main() {
+  final input = find.descendant(
+    of: find.byType(AideaComposer),
+    matching: find.byType(EditableText),
+  );
+  final model = find.byType(AideaModelPickerPill);
+  final composer = find.byType(AideaComposer);
+  final newChat = find.widgetWithText(AideaNavItem, '新对话');
+
+  Future<void> boot(
+    WidgetTester tester,
+    Fixture fixture,
+    Size size, {
+    bool login = false,
+  }) async {
+    addTearDown(() {
+      services = null;
+      tester.view.reset();
+    });
+    await tester.runAsync(() async {
+      fixture.modelResponse = [
+        for (final (id, name) in [
+          ('qa-chat', 'QA Chat'),
+          ('qa-work', 'QA Work'),
+        ])
+          {'id': id, 'name': name, 'category': 'chat', 'is_chat': true},
+      ];
+      await fixture.start(login: login);
+      if (login) await fixture.app.models.refreshCatalog();
+      const chat = ModelDescriptor('aidea', 'qa-chat', name: 'QA Chat');
+      const work = ModelDescriptor('aidea', 'qa-work', name: 'QA Work');
+      await fixture.app.settings.save(
+        workspace: fixture.mobile ? null : fixture.work.path,
+        model: chat,
+        catalog: [chat, work],
+      );
+    });
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = size;
+    services = Future.value(fixture.app);
+    await tester.pumpWidget(const AideaApp());
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> tap(WidgetTester tester, Finder finder) async {
+    await tester.ensureVisible(finder);
+    await tester.tap(finder);
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> serve(Fixture fixture) async {
+    fixture.server.listen((request) async {
+      await request.drain<void>();
+      await reply(request.response);
+    });
+  }
+
+  Future<void> waitFor(WidgetTester tester, bool Function() ready) async {
+    for (var attempt = 0; attempt < 200; attempt++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await tester.pump(const Duration(milliseconds: 25));
+      if (ready()) return;
+    }
+    fail('The interaction did not settle');
+  }
+
+  Future<void> send(WidgetTester tester, Fixture fixture, int count) async {
+    await tester.runAsync(
+      () => HttpOverrides.runWithHttpOverrides(
+        () => tester.tap(find.bySemanticsLabel('发送')),
+        _LoopbackHttp(),
+      ),
+    );
+    await waitFor(tester, () {
+      final selected = fixture.app.agent.selected;
+      return selected != null &&
+          fixture.app.agent.loaded(selected)?.busy == false &&
+          fixture.app.agent.sessions.length == count &&
+          find
+              .byWidgetPredicate(
+                (widget) =>
+                    widget is AideaMarkdownBody && widget.source == 'hello',
+              )
+              .evaluate()
+              .isNotEmpty;
+    });
+  }
+
+  testWidgets('Chat and Work retain their own model, context and editor', (
+    tester,
+  ) async {
+    final fixture = Fixture(managedChat: true);
+    final project = find.byType(AideaWorkspacePill);
+    await boot(tester, fixture, const Size(1200, 820), login: true);
+    await tester.runAsync(() => serve(fixture));
+    String text() => tester.widget<EditableText>(input).controller.text;
+    expect(find.text('想聊点什么？'), findsOneWidget);
+    expect(tester.widget<AideaModelPickerPill>(model).model, 'QA Chat');
+    expect(project, findsNothing);
+    for (final (title, prompt) in const [
+      ('整理本周周报', '根据这周的日历和提交记录，帮我写周报'),
+      ('生成图片', '生成一张暮色山湖海报'),
+      ('查最新资讯', '看看今天有哪些值得关注的 AI 资讯'),
+      ('读文件并总结', '总结这份合同里的付款和违约条款'),
+    ]) {
+      await tap(tester, find.text(title));
+      expect(text(), prompt);
+      expect(
+        tester.widget<EditableText>(input).focusNode.hasPrimaryFocus,
+        isTrue,
+      );
+      expect(
+        tester.widget<AideaComposer>(find.byType(AideaComposer)).attachments,
+        isEmpty,
+      );
+    }
+
+    await tap(tester, find.text('Work'));
+    expect(find.text('交给我做什么？'), findsOneWidget);
+    expect(tester.widget<AideaWorkspacePill>(project).label, 'workspace');
+    expect(text(), isEmpty);
+    await tap(tester, model);
+    await tester.runAsync(() async {
+      await tester.tap(find.text('QA Work'));
+      for (var attempt = 0; attempt < 100; attempt++) {
+        if (fixture.app.settings.workModel?.id == 'qa-work') return;
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+    });
+    await tester.pumpAndSettle();
+    expect(fixture.app.settings.workModel?.id, 'qa-work');
+    expect(fixture.app.settings.model?.id, 'qa-chat');
+    expect(tester.widget<AideaModelPickerPill>(model).model, 'QA Work');
+    await tap(tester, find.text('整理文件'));
+    expect(text(), '把文件按月份整理，保留原件');
+
+    await tap(tester, find.text('Chat'));
+    expect(text(), '总结这份合同里的付款和违约条款');
+    expect(tester.widget<AideaModelPickerPill>(model).model, 'QA Chat');
+    expect(project, findsNothing);
+    await tap(tester, find.text('Work'));
+    expect(text(), '把文件按月份整理，保留原件');
+    expect(tester.widget<AideaModelPickerPill>(model).model, 'QA Work');
+    expect(tester.widget<AideaWorkspacePill>(project).label, 'workspace');
+
+    await send(tester, fixture, 1);
+    final workSession = fixture.app.agent.sessions.single;
+    expect(workSession.work, isTrue);
+    expect(workSession.workspace, fixture.work.resolveSymbolicLinksSync());
+    expect(workSession.model.id, 'qa-work');
+    await tap(tester, find.widgetWithText(AideaNavItem, '新对话'));
+    expect(find.text('想聊点什么？'), findsOneWidget);
+    expect(tester.widget<AideaModelPickerPill>(model).model, 'QA Chat');
+    await tap(tester, find.text('读文件并总结'));
+    final file = File('${fixture.work.path}/sample.txt')
+      ..writeAsStringSync('isolated');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(
+      MacSecretStore.channel,
+      (call) async => call.method == 'file' ? file.path : null,
+    );
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(MacSecretStore.channel, null),
+    );
+    await tap(tester, find.byTooltip('添加附件'));
+    expect(find.text('选择工作区'), findsNothing);
+    await tester.runAsync(() => tester.tap(find.text('添加文件')));
+    for (var attempt = 0; attempt < 100; attempt++) {
+      await tester.pump(const Duration(milliseconds: 25));
+      if (tester
+          .widget<AideaComposer>(find.byType(AideaComposer))
+          .attachments
+          .isNotEmpty) {
+        break;
+      }
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+    }
+    final attachment = tester
+        .widget<AideaComposer>(find.byType(AideaComposer))
+        .attachments
+        .single;
+    expect(find.text('sample.txt'), findsOneWidget);
+    expect(find.byTooltip('移除 sample.txt'), findsOneWidget);
+    expect(find.text(attachment), findsNothing);
+    await tap(tester, find.text('Work'));
+    await tap(tester, find.text('Chat'));
+    expect(
+      tester.widget<AideaComposer>(find.byType(AideaComposer)).attachments,
+      [attachment],
+    );
+    await send(tester, fixture, 2);
+    expect(
+      find.widgetWithText(AideaAttachmentChip, 'sample.txt'),
+      findsOneWidget,
+    );
+    expect(find.text(attachment), findsNothing);
+    final firstChat = fixture.app.agent.sessions.firstWhere(
+      (s) => s.work == false,
+    );
+    expect(firstChat.model.id, 'qa-chat');
+    expect(
+      Directory(firstChat.workspace).parent.path,
+      fixture.chat.resolveSymbolicLinksSync(),
+    );
+    expect(
+      File('${firstChat.workspace}/$attachment').readAsStringSync(),
+      'isolated',
+    );
+
+    await tap(tester, find.widgetWithText(AideaNavItem, '新对话'));
+    await tap(tester, find.text('生成图片'));
+    await send(tester, fixture, 3);
+    final secondChat = fixture.app.agent.sessions.firstWhere(
+      (s) => s.work == false && s.id != firstChat.id,
+    );
+    expect(secondChat.workspace, isNot(firstChat.workspace));
+    expect(
+      Directory(secondChat.workspace).parent.path,
+      fixture.chat.resolveSymbolicLinksSync(),
+    );
+    expect(File('${secondChat.workspace}/$attachment').existsSync(), isFalse);
+
+    Future<void> selectConversation(SessionInfo target) async {
+      final row = find.widgetWithText(AideaConversationRow, target.title);
+      await tester.ensureVisible(row);
+      await tester.runAsync(() => tester.tap(row));
+      await waitFor(tester, () => fixture.app.agent.selected == target.id);
+      await tester.pumpAndSettle();
+    }
+
+    await selectConversation(firstChat);
+    expect(
+      find.widgetWithText(AideaAttachmentChip, 'sample.txt'),
+      findsOneWidget,
+    );
+    await tester.enterText(input, 'Chat follow-up draft');
+    await selectConversation(workSession);
+    expect(tester.widget<AideaModelPickerPill>(model).model, 'QA Work');
+    await tester.enterText(input, 'Work follow-up draft');
+    await selectConversation(firstChat);
+    expect(text(), 'Chat follow-up draft');
+    expect(tester.widget<AideaModelPickerPill>(model).model, 'QA Chat');
+    await selectConversation(workSession);
+    expect(text(), 'Work follow-up draft');
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  for (final (message, title) in const [('', '合同.txt'), ('请看', '请看')]) {
+    testWidgets(
+      'an attachment Chat is titled $title in the sidebar and tasks',
+      (tester) async {
+        final fixture = Fixture(managedChat: true);
+        await boot(tester, fixture, const Size(1200, 820), login: true);
+        await tester.runAsync(() async {
+          fixture.server.listen((request) async {
+            await request.drain<void>();
+            request.response.statusCode = HttpStatus.badRequest;
+            await request.response.close();
+          });
+        });
+        final file = File(p.join(fixture.work.path, '合同.txt'))
+          ..writeAsStringSync('attachment used by the title test');
+        final messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        messenger.setMockMethodCallHandler(
+          MacSecretStore.channel,
+          (call) async => call.method == 'file' ? file.path : null,
+        );
+        addTearDown(
+          () =>
+              messenger.setMockMethodCallHandler(MacSecretStore.channel, null),
+        );
+        await tester.enterText(input, message);
+        await tester.runAsync(() async {
+          tester.widget<AideaComposer>(composer).onAttach!();
+        });
+        await waitFor(
+          tester,
+          () => tester.widget<AideaComposer>(composer).attachments.isNotEmpty,
+        );
+        final storedAttachment = tester
+            .widget<AideaComposer>(composer)
+            .attachments
+            .single;
+        await tester.pump();
+        await tester.runAsync(
+          () => HttpOverrides.runWithHttpOverrides(
+            () => tester.tap(find.bySemanticsLabel('发送')),
+            _LoopbackHttp(),
+          ),
+        );
+        await waitFor(tester, () {
+          final id = fixture.app.agent.selected;
+          return id != null &&
+              fixture.app.agent.loaded(id)?.failedRequestId != null;
+        });
+        final chat = fixture.app.agent.sessions.single;
+        expect(chat.title, title);
+        expect(
+          find.widgetWithText(AideaConversationRow, title),
+          findsOneWidget,
+        );
+        expect(
+          fixture.app.agent.loaded(chat.id)!.conversation.messages.first.text,
+          contains(storedAttachment),
+        );
+        await tester.tap(find.widgetWithText(AideaNavItem, '任务'));
+        final failed = find.widgetWithText(AideaButtonListItem, title);
+        await waitFor(tester, () => failed.evaluate().isNotEmpty);
+        expect(failed, findsWidgets);
+        expect(find.textContaining(p.basename(chat.workspace)), findsNothing);
+        expect(find.textContaining('工作区附件：'), findsNothing);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox());
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+    );
+  }
+
+  for (final (label, leave, failFirst) in const [
+    ('leaving a pending create', true, false),
+    ('a failed create and retry', false, true),
+    ('staying until the original Chat opens', false, false),
+  ]) {
+    testWidgets('Chat type-ahead follows the editor after $label', (
+      tester,
+    ) async {
+      final fixture = Fixture(managedChat: true);
+      await boot(tester, fixture, const Size(1200, 820), login: true);
+      await tester.runAsync(() => serve(fixture));
+      final editor = tester.widget<EditableText>(input).controller;
+      final file = File('${fixture.work.path}/private.txt')
+        ..writeAsStringSync('first draft');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(
+        MacSecretStore.channel,
+        (call) async => call.method == 'file' ? file.path : null,
+      );
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(MacSecretStore.channel, null),
+      );
+      await tester.enterText(input, 'First Chat');
+      await tester.runAsync(() async {
+        tester.widget<AideaComposer>(composer).onAttach!();
+      });
+      await waitFor(
+        tester,
+        () => tester.widget<AideaComposer>(composer).attachments.isNotEmpty,
+      );
+      final attachment = tester
+          .widget<AideaComposer>(composer)
+          .attachments
+          .single;
+      final indexFile = File('${fixture.support.path}/index.json');
+      late AtomicJson index;
+      late Completer<void> release;
+      late Future<void> writer;
+      await tester.runAsync(() async {
+        index = AtomicJson(indexFile);
+        final acquired = Completer<void>();
+        release = Completer<void>();
+        writer = index.update((_) async {
+          acquired.complete();
+          await release.future;
+        });
+        await acquired.future;
+      });
+      try {
+        await tester.runAsync(
+          () => HttpOverrides.runWithHttpOverrides(
+            () => tester.tap(find.bySemanticsLabel('发送')),
+            _LoopbackHttp(),
+          ),
+        );
+        expect(editor.text, isEmpty);
+        editor.value = const TextEditingValue(
+          text: 'Second Chat',
+          selection: TextSelection.collapsed(offset: 3),
+        );
+        await tester.pump();
+        expect(tester.widget<AideaComposer>(composer).busy, isTrue);
+        if (failFirst) {
+          // Move the index's write target away after this writer has entered
+          // its transaction, so the pending create fails at commit.
+          if (indexFile.existsSync()) indexFile.deleteSync();
+          Directory(indexFile.path).createSync();
+        } else if (leave) {
+          await tester.tap(newChat);
+          await tester.pump();
+        }
+      } finally {
+        release.complete();
+        await tester.runAsync(() async {
+          try {
+            await writer;
+          } on FileSystemException {
+            if (!failFirst) rethrow;
+          } finally {
+            await index.close();
+          }
+        });
+      }
+      await waitFor(tester, () => !tester.widget<AideaComposer>(composer).busy);
+      if (!leave && !failFirst) {
+        final first = fixture.app.agent.sessions.single;
+        final live = fixture.app.agent.loaded(first.id)!;
+        expect(
+          editor.value,
+          const TextEditingValue(
+            text: 'Second Chat',
+            selection: TextSelection.collapsed(offset: 3),
+          ),
+        );
+        expect(find.text('切换草稿'), findsNothing);
+        expect(
+          File(p.join(first.workspace, attachment)).readAsStringSync(),
+          'first draft',
+        );
+        await send(tester, fixture, 1);
+        expect(
+          live.conversation.messages
+              .where((entry) => entry.role == 'user')
+              .last
+              .text,
+          'Second Chat',
+        );
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox());
+        return;
+      }
+      if (failFirst) {
+        expect(editor.text, 'First Chat');
+        expect(tester.widget<AideaComposer>(composer).attachments, [
+          attachment,
+        ]);
+        expect(fixture.app.agent.sessions, isEmpty);
+        Directory(indexFile.path).deleteSync();
+        await send(tester, fixture, 1);
+        await tap(tester, newChat);
+      }
+      final first = fixture.app.agent.sessions.single;
+      await tap(tester, find.text('切换草稿'));
+      expect(editor.text, 'Second Chat');
+      expect(tester.widget<AideaComposer>(composer).attachments, isEmpty);
+      await send(tester, fixture, 2);
+      final second = fixture.app.agent.sessions.firstWhere(
+        (s) => s.id != first.id,
+      );
+      expect(first.workspace, isNot(second.workspace));
+      expect(
+        File(p.join(first.workspace, attachment)).readAsStringSync(),
+        'first draft',
+      );
+      expect(File(p.join(second.workspace, attachment)).existsSync(), isFalse);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+  }
+
+  testWidgets('phone Work follows computer settings and cannot send locally', (
+    tester,
+  ) async {
+    final fixture = Fixture(mobile: true, managedChat: true);
+    await boot(tester, fixture, const Size(393, 852));
+    await tester.enterText(input, 'Chat draft');
+    await tap(tester, find.text('Work'));
+    expect(find.text('交给我做什么？'), findsOneWidget);
+    await tap(tester, find.text('修复测试'));
+    final editor = tester.widget<EditableText>(input);
+    expect(editor.controller.text, '查看失败的测试，修复后复测');
+    expect(
+      tester.widget<AideaComposer>(find.byType(AideaComposer)).sendEnabled,
+      isFalse,
+    );
+    expect(
+      tester.widget<AideaComposer>(find.byType(AideaComposer)).onToolsMenu,
+      isNull,
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    expect(fixture.app.agent.sessions, isEmpty);
+    await tap(tester, find.text('选择电脑'));
+    expect(find.text('电脑'), findsWidgets);
+    expect(find.text('当前环境暂不可用'), findsOneWidget);
+
+    await tap(tester, find.byTooltip('返回'));
+    await tap(tester, find.byTooltip('返回对话'));
+    expect(find.text('选择电脑'), findsOneWidget);
+    expect(tester.widget<EditableText>(input).controller.text, '查看失败的测试，修复后复测');
+    await tap(tester, find.text('Chat'));
+    expect(tester.widget<EditableText>(input).controller.text, 'Chat draft');
+    expect(
+      tester.widget<AideaComposer>(find.byType(AideaComposer)).sendEnabled,
+      isTrue,
+    );
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
+  testWidgets(
+    'maximum Dynamic Type can open computer settings from short Work views',
+    (tester) async {
+      final fixture = Fixture(mobile: true, managedChat: true);
+      await boot(tester, fixture, const Size(852, 393));
+      await tap(tester, find.text('Work'));
+      await tap(tester, find.text('修复测试'));
+      final chooser = find.widgetWithText(AideaButton, '选择电脑');
+      tester.platformDispatcher.textScaleFactorTestValue = 3.1;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      for (final size in [
+        const Size(852, 393),
+        const Size(667, 375),
+        const Size(640, 360),
+        const Size(932, 430),
+      ]) {
+        tester.view.physicalSize = size;
+        for (final keyboard in [0.0, 208.0]) {
+          tester.view.viewInsets = FakeViewPadding(bottom: keyboard);
+          await tester.pumpAndSettle();
+          await tester.tap(chooser.hitTestable());
+          tester.view.viewInsets = const FakeViewPadding();
+          await tester.pumpAndSettle();
+          final unavailable = find.text('当前环境暂不可用');
+          expect(unavailable, findsOneWidget);
+          Navigator.of(tester.element(unavailable)).pop();
+          await tester.pumpAndSettle();
+          expect(
+            tester.widget<EditableText>(input).controller.text,
+            '查看失败的测试，修复后复测',
+          );
+          expect(tester.takeException(), isNull);
+        }
+      }
+      tester.view.viewInsets = FakeViewPadding();
+      tester.view.physicalSize = const Size(852, 393);
+      await tester.pumpAndSettle();
+      await tap(tester, find.text('检查拉取请求'));
+      expect(
+        tester.widget<EditableText>(input).controller.text,
+        '用 GitHub MCP 汇总待审 PR',
+      );
+      expect(
+        tester.widget<EditableText>(input).focusNode.hasPrimaryFocus,
+        isTrue,
+      );
+      await tap(tester, chooser);
+      expect(find.text('当前环境暂不可用'), findsOneWidget);
+      expect(fixture.app.agent.sessions, isEmpty);
+      await tester.pumpWidget(const SizedBox());
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+  );
+
+  for (final scale in [1.0, 2.35, 3.1]) {
+    testWidgets(
+      'phone Work keeps the same editing connection on rotation at $scale',
+      (tester) async {
+        final fixture = Fixture(mobile: true, managedChat: true);
+        await boot(tester, fixture, const Size(393, 852));
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await tester.pumpAndSettle();
+        await tap(tester, find.text('Work'));
+        await tester.showKeyboard(input);
+        final editable = tester.state<EditableTextState>(input);
+        tester.testTextInput.updateEditingValue(
+          const TextEditingValue(
+            text: '继续输入',
+            selection: TextSelection.collapsed(offset: 2),
+          ),
+        );
+        await tester.pump();
+        for (final (size, keyboard, text) in const [
+          (Size(852, 393), 208.0, '继续横屏输入'),
+          (Size(393, 852), 328.0, '继续横屏输入后回竖屏'),
+        ]) {
+          final value = tester.widget<EditableText>(input).controller.value;
+          tester.testTextInput.log.clear();
+          tester.view.physicalSize = size;
+          tester.view.viewInsets = FakeViewPadding(bottom: keyboard);
+          await tester.pumpAndSettle();
+          expect(tester.state<EditableTextState>(input), same(editable));
+          expect(tester.widget<EditableText>(input).controller.value, value);
+          expect(
+            tester.widget<EditableText>(input).focusNode.hasPrimaryFocus,
+            isTrue,
+          );
+          expect(tester.testTextInput.hasAnyClients, isTrue);
+          expect(tester.testTextInput.isVisible, isTrue);
+          expect(
+            tester.testTextInput.log.map((call) => call.method),
+            isNot(contains('TextInput.clearClient')),
+          );
+          tester.testTextInput.updateEditingValue(
+            TextEditingValue(
+              text: text,
+              selection: TextSelection.collapsed(offset: text.length),
+            ),
+          );
+          await tester.pump();
+          expect(tester.widget<EditableText>(input).controller.text, text);
+          expect(tester.takeException(), isNull);
+        }
+        await tester.pumpWidget(const SizedBox());
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+    );
+  }
+
+  testWidgets('phone Chat provisions an independent sandbox per conversation', (
+    tester,
+  ) async {
+    final fixture = Fixture(mobile: true, managedChat: true);
+    await boot(tester, fixture, const Size(393, 852), login: true);
+    await tester.runAsync(() => serve(fixture));
+    await tap(tester, find.text('查最新资讯'));
+    await send(tester, fixture, 1);
+    final first = fixture.app.agent.sessions.single;
+    expect(first.work, isFalse);
+    expect(
+      Directory(first.workspace).parent.path,
+      fixture.chat.resolveSymbolicLinksSync(),
+    );
+    final file = File('${first.workspace}/sample.txt')
+      ..writeAsStringSync('first');
+    expect(file.existsSync(), isTrue);
+    final legacyRoot = fixture.app.capabilities.home.resolveSymbolicLinksSync();
+    expect(p.isWithin(legacyRoot, file.path), isFalse);
+    expect(
+      p.dirname(fixture.chat.resolveSymbolicLinksSync()),
+      p.dirname(legacyRoot),
+    );
+    final agent = fixture.app.agent;
+    await tester.runAsync(() async {
+      final legacyId = await agent.create(
+        '旧会话',
+        workspace: Directory(legacyRoot),
+      );
+      expect((await agent.open(legacyId)).workspace.path, legacyRoot);
+      await expectLater(
+        agent.create(
+          '重复 Chat',
+          workspace: Directory(first.workspace),
+          work: false,
+        ),
+        throwsStateError,
+      );
+    });
+    await tester.pumpAndSettle();
+
+    await tap(tester, find.byTooltip('新对话'));
+    await tap(tester, find.text('整理本周周报'));
+    await send(tester, fixture, 3);
+    final second = fixture.app.agent.sessions.firstWhere(
+      (s) => s.id != first.id && s.work == false,
+    );
+    expect(second.workspace, isNot(first.workspace));
+    expect(
+      Directory(second.workspace).parent.path,
+      fixture.chat.resolveSymbolicLinksSync(),
+    );
+    expect(File('${second.workspace}/sample.txt').existsSync(), isFalse);
+    final unrelated = Directory('${fixture.root.path}/unrelated')..createSync();
+    expect(
+      () => fixture.app.agent.validateWorkspace(unrelated),
+      throwsStateError,
+    );
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+}

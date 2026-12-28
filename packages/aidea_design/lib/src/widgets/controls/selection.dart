@@ -18,6 +18,7 @@ class AideaSegmentedControl<T> extends StatelessWidget {
     this.size = AideaSize.regular,
     this.expanded = false,
     this.disabled = const {},
+    this.minimumItemHeight = 0,
   });
   final Map<T, String> items;
   final T value;
@@ -26,6 +27,7 @@ class AideaSegmentedControl<T> extends StatelessWidget {
   final AideaSize size;
   final bool expanded;
   final Set<T> disabled;
+  final double minimumItemHeight;
   @override
   Widget build(BuildContext context) {
     if (items.isEmpty) return const SizedBox.shrink();
@@ -96,7 +98,10 @@ class AideaSegmentedControl<T> extends StatelessWidget {
                         onPressed: () => onChanged?.call(entry.key),
                         child: Container(
                           constraints: BoxConstraints(
-                            minHeight: small ? (t.touch ? 28 : 22) : (t.touch ? 34 : 26),
+                            minHeight: (small ? (t.touch ? 28.0 : 22.0) : (t.touch ? 34.0 : 26.0)).clamp(
+                              minimumItemHeight,
+                              double.infinity,
+                            ),
                           ),
                           child: Center(
                             heightFactor: 1,

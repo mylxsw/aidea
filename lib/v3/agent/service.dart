@@ -115,6 +115,7 @@ class SessionInfo {
           : const <String, dynamic>{},
       weekly = WeeklyReview.read(j['weekly']),
       title = j['title'],
+      work = j['work'] as bool?,
       workspace = j['workspace'],
       pinned = j['pinned'] ?? false,
       archived = j['archived'] ?? false,
@@ -127,15 +128,20 @@ class SessionInfo {
   final Json measurements;
   final String id, title, workspace;
   final bool pinned, archived;
+  final bool? work;
   final ModelDescriptor model;
   late final ThinkingLevel thinking;
   final DateTime? createdAt;
 }
 
 class AgentService extends ChangeNotifier {
-  AgentService(Directory root, this.router, this.capabilities)
-    : _store = SessionStore(Directory(p.join(root.path, 'sessions'))),
-      _index = AtomicJson(File(p.join(root.path, 'index.json'))) {
+  AgentService(
+    Directory root,
+    this.router,
+    this.capabilities, {
+    this.chatWorkspace,
+  }) : _store = SessionStore(Directory(p.join(root.path, 'sessions'))),
+       _index = AtomicJson(File(p.join(root.path, 'index.json'))) {
     _bindings = _bindingSnapshot();
     _settings = _settingsSnapshot();
     _account = _accountSnapshot();
@@ -228,6 +234,10 @@ class AgentService extends ChangeNotifier {
     bool Function() currentJournal,
   )?
   scheduleCreationTool;
+  final String? chatWorkspace;
+
+  bool isChatWorkspace(String path) =>
+      p.dirname(path) == chatWorkspace && p.basename(path).startsWith('chat-');
   final _sessions = <String, ({AgentSession session, Future<void> ready})>{};
   final _deleting = <String, Future<void>>{};
   bool _closed = false;
@@ -470,6 +480,7 @@ class AgentService extends ChangeNotifier {
     Directory? workspace,
     ModelDescriptor? model,
     ThinkingLevel? thinking,
+    bool? work,
   }) async {
     if (_closed) throw StateError('服务已关闭');
     final settings = router.settings;
@@ -478,20 +489,33 @@ class AgentService extends ChangeNotifier {
         Directory(settings.workspace ?? (throw StateError('请选择工作区')));
     final chosen = model ?? settings.model ?? (throw StateError('请选择模型'));
     final canonical = validateWorkspace(root);
-    final dir = _store.create(root);
-    final id = p.basename(dir.path);
-    await _index.update((j) {
-      if (j.containsKey(id)) throw StateError('会话已存在');
-      j[id] = {
-        'id': id,
-        'title': title,
-        'workspace': canonical,
-        'model': chosen,
-        'createdAt': DateTime.now().toUtc().toIso8601String(),
-        'thinking': settings.initialReasoning(chosen, thinking).name,
-      };
-      j['selected'] = id;
-    });
+    Directory? uncommitted;
+    late String id;
+    try {
+      await _index.update((j) {
+        if (isChatWorkspace(canonical) &&
+            j.values.whereType<Json>().any(
+              (row) => _journals(row).containsKey(canonical),
+            )) {
+          throw StateError('Chat 空间已由其他会话使用');
+        }
+        final dir = uncommitted = _store.create(root);
+        id = p.basename(dir.path);
+        if (j.containsKey(id)) throw StateError('会话已存在');
+        j[id] = {
+          'id': id,
+          'title': title,
+          'workspace': canonical,
+          'work': ?work,
+          'model': chosen,
+          'createdAt': DateTime.now().toUtc().toIso8601String(),
+          'thinking': settings.initialReasoning(chosen, thinking).name,
+        };
+        j['selected'] = id;
+      }, onCommitted: () => uncommitted = null);
+    } finally {
+      await uncommitted?.delete(recursive: true);
+    }
     return id;
   }
 
@@ -499,7 +523,8 @@ class AgentService extends ChangeNotifier {
     if (!root.existsSync()) throw StateError('工作区不可用，请重新选择文件夹');
     final canonical = root.resolveSymbolicLinksSync();
     if (capabilities.mobile &&
-        canonical != capabilities.home.resolveSymbolicLinksSync()) {
+        canonical != capabilities.home.resolveSymbolicLinksSync() &&
+        !isChatWorkspace(canonical)) {
       throw StateError('移动端仅支持应用工作区');
     }
     if (!_canUseWorkspace(canonical)) {

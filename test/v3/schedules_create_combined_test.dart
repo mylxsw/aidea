@@ -31,6 +31,7 @@ void main() {
       await io(tester, () async {
         fixture = Fixture(
           disposeTimeout: const Duration(seconds: 6),
+          managedChat: true,
           localScheduleTimeZone: 'Asia/Shanghai',
           localScheduleClock: () => now,
           localScheduleHost: (agent, _) =>
@@ -129,6 +130,7 @@ void main() {
         final local = fixture.app.localSchedules!;
         final plan = local.list().single;
         expect(plan.draft.conversationId, fixture.app.agent.selected);
+        expect(plan.target.workspace, fixture.work.resolveSymbolicLinksSync());
         expect(plan.nextAt, DateTime.utc(2027, 1, 4, 1));
         expect(requests.first, contains(input));
         expect(requests.last, contains('结果留在当前对话'));
