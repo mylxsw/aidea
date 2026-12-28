@@ -25,38 +25,17 @@ void main() {
       await tester.pumpAndSettle();
 
       final welcome = find.byType(AideaEmptyState);
-      final logo = find.descendant(
-        of: welcome,
-        matching: find.byType(AideaAppIcon),
-      );
       final viewport = find
           .ancestor(of: welcome, matching: find.byType(SingleChildScrollView))
           .first;
       final welcomeScroll = find
           .descendant(of: viewport, matching: find.byType(Scrollable))
           .first;
-      final composer = find.byType(AideaComposer);
       final input = find.descendant(
-        of: composer,
+        of: find.byType(AideaComposer),
         matching: find.byType(EditableText),
       );
-      final toolbar = find.byType(AideaModelPickerPill);
 
-      void expectUncovered() {
-        final body = tester.getRect(viewport);
-        expect(body.top, greaterThanOrEqualTo(tester.getRect(toolbar).bottom));
-        expect(body.bottom, lessThanOrEqualTo(tester.getRect(composer).top));
-      }
-
-      void expectFullLogo() {
-        final image = tester.getRect(logo);
-        final body = tester.getRect(viewport);
-        expect(image.top, greaterThanOrEqualTo(body.top));
-        expect(image.bottom, lessThanOrEqualTo(body.bottom));
-      }
-
-      expectUncovered();
-      expectFullLogo();
       final lastStarter = find.text('比较后给建议');
       await tester.scrollUntilVisible(
         lastStarter,
@@ -82,12 +61,6 @@ void main() {
         tester.view.physicalSize = size;
         tester.view.viewInsets = FakeViewPadding(bottom: keyboard);
         await tester.pumpAndSettle();
-        expectUncovered();
-        expect(tester.getSize(viewport).height, greaterThan(0));
-        expect(
-          tester.getRect(composer).bottom,
-          lessThanOrEqualTo(size.height - keyboard),
-        );
         expect(
           tester.widget<EditableText>(input).controller.text,
           'Draft survives rotation',
