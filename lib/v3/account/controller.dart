@@ -48,7 +48,10 @@ class AccountController extends ChangeNotifier {
   }
 
   int _refreshSequence = 0;
+  int? _profileEpoch;
   UserInfo? user;
+  int? get verifiedUserId =>
+      signedIn && _profileEpoch == _epoch ? user?.user.id : null;
   QuotaResp? quota;
   String? error;
   bool get signedIn => _token?.isNotEmpty == true;
@@ -79,6 +82,7 @@ class AccountController extends ChangeNotifier {
       final (info, balance) = await (api.userInfo(), api.quotaDetails()).wait;
       if (stale()) return;
       user = info;
+      _profileEpoch = epoch;
       quota = balance;
       error = null;
     } catch (_) {

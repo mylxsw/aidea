@@ -814,7 +814,7 @@ class AgentService extends ChangeNotifier {
     );
   }
 
-  /// Bind a retry button to the failedRequestId it was rendered for.
+  /// Bind a retry button to the failure or stopped reply it was rendered for.
   Future<TurnOutcome?> retry(String id, {String? expectedRequestId}) async {
     final session = await open(id);
     final meta = info(id);

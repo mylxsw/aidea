@@ -71,6 +71,7 @@ class _Thread extends StatelessWidget {
     return ListenableBuilder(
       listenable: Listenable.merge([
         c,
+        session,
         session.capabilities.availability,
         session.capabilities.settings,
       ]),
@@ -91,15 +92,24 @@ class _Thread extends StatelessWidget {
               c.inputRun(e.runId!),
         };
         final events = <String, List<TimelineEntry>>{};
+        final stopped = session.stoppedReplies;
+        final stoppedByInput = <String, List<String>>{};
+        String? latestFinishedRun;
         for (final e in timeline) {
+          final run = e.runId;
+          if (run == null) continue;
+          if (e.kind == TimelineKind.runFinished) {
+            latestFinishedRun = run;
+            if (stopped.containsKey(run)) {
+              (stoppedByInput[c.inputRun(run)] ??= []).add(run);
+            }
+          }
           if (e.kind == TimelineKind.modelResponded ||
               e.kind == TimelineKind.approvalRequested ||
               e.kind == TimelineKind.approvalDecided ||
               e.kind == TimelineKind.toolStarted ||
               e.kind == TimelineKind.toolFinished) {
-            if (e.runId case final run?) {
-              (events[c.inputRun(run)] ??= []).add(e);
-            }
+            (events[c.inputRun(run)] ??= []).add(e);
           }
         }
         final children = <Widget>[
@@ -139,6 +149,8 @@ class _Thread extends StatelessWidget {
                       : null,
                   taskIntentSummary(_attachmentMessage(m.text)?.text ?? m.text),
                 ),
+              for (final run in stoppedByInput[m.runId] ?? const <String>[])
+                stoppedReply(context, stopped[run]!),
             ] else
               answer(
                 context,
@@ -165,7 +177,9 @@ class _Thread extends StatelessWidget {
           if (!session.busy && c.status == 'paused') question(context),
           if (session.capabilityWarning case final warning?)
             AideaCard(child: Text(warning)),
-          if (!session.busy && c.status == 'cancelled')
+          if (!session.busy &&
+              c.status == 'cancelled' &&
+              !stopped.containsKey(latestFinishedRun))
             Text(AideaTaskStatus.cancelled.label),
           if (!session.busy && c.status == 'interrupted')
             Text(AideaTaskStatus.interrupted.label),
@@ -210,6 +224,54 @@ class _Thread extends StatelessWidget {
           },
         );
       },
+    );
+  }
+
+  Widget stoppedReply(
+    BuildContext context,
+    ({String runId, String requestId, String text, String? owner}) reply,
+  ) {
+    bool canRetry() =>
+        !session.busy && session.stoppedRetryRequestId == reply.requestId;
+
+    return Column(
+      key: ValueKey(reply.runId),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: AideaSpacing.s2,
+      children: [
+        if (reply.text.isNotEmpty) AideaMarkdownBody(reply.text),
+        Wrap(
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: AideaSpacing.s2,
+          children: [
+            Text(
+              '已停止生成',
+              style: context.type.caption.copyWith(
+                color: context.colors.labelSecondary,
+              ),
+            ),
+            if (canRetry())
+              AideaButton(
+                '重试',
+                role: AideaButtonRole.text,
+                onPressed: () {
+                  if (!context.mounted || !canRetry()) return;
+                  guard(context, () async {
+                    try {
+                      await agent.retry(id, expectedRequestId: reply.requestId);
+                    } on StateError {
+                      if (canRetry()) rethrow;
+                    }
+                  });
+                },
+              ),
+          ],
+        ),
+        if (session.stoppedReplyUnsaved(reply.runId))
+          Text('部分回复未保存。请检查存储空间和写入权限，再点重试。', style: context.type.caption),
+        if (reply.owner == null)
+          Text('旧版停止正文已隐藏，无法确认凭据已遮盖。', style: context.type.caption),
+      ],
     );
   }
 

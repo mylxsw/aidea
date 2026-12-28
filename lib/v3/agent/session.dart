@@ -17,6 +17,7 @@ import 'reply_redaction.dart';
 import 'reply_text_filter.dart';
 import 'retry.dart';
 import 'session_lock.dart';
+import 'stopped_reply.dart';
 
 enum Decision { once, session, deny }
 
@@ -67,6 +68,8 @@ class ReplyHistoryEdit {
 typedef VisibleReply = ({String body, int? version});
 
 typedef SessionRoute = (ModelDescriptor, ThinkingLevel);
+
+typedef _StopAccount = ({int epoch, String owner});
 
 typedef ReplyHistoryCommit = ({Transcript history, String? deleteOperationId});
 
@@ -261,6 +264,7 @@ class AgentSession extends ChangeNotifier {
   }
 
   void _project(Transcript history, bool official) {
+    _latestRun = history.starts.keys.lastOrNull;
     _recordReplyRouteCommits(history);
     _updateReplyVersions(history);
     _replyHistoryRevision = (
@@ -335,13 +339,18 @@ class AgentSession extends ChangeNotifier {
             throw StateError('目标工作区状态异常');
           }
           final retry = AtomicJson(File('${directory.path}/retry.json'));
+          final retryData = retry.data;
           final FailedRequest? committed;
           try {
             committed = _committedFailure(history, retry);
           } finally {
             await retry.close();
           }
-          final readFilter = await _readReplyFilter(history, root);
+          final readFilter = await _readReplyFilter(
+            history,
+            root,
+            hasStoppedReplies: _hasStoppedReplies(retryData, directory),
+          );
           if (_closed) throw StateError('会话已关闭');
           await commit(() {
             // Only pre-submit failures lack a durable copy. Never journal
@@ -352,6 +361,7 @@ class AgentSession extends ChangeNotifier {
             _workspace = root;
             _session = next;
             _installReplyFilter(readFilter);
+            _restoreStoppedReplies(history, retryData);
             final parked = _unsent.remove(root.path);
             final valid =
                 parked != null && parked.$2 == history.starts.keys.lastOrNull;
@@ -424,6 +434,76 @@ class AgentSession extends ChangeNotifier {
   String? get failedRequestId => _failure?.requestId;
   FailureStage? get failureStage => _failure?.stage;
 
+  String? _latestRun;
+  Object? _supersededStop;
+  Map<String, StoppedReply> _stoppedReplies = const {};
+  final _unsavedStops = <(String, String), (StoppedReply, _StopAccount)>{};
+
+  bool _hasStoppedReplies(Json retryData, Directory directory) =>
+      retryData['stoppedReplies'] is Map ||
+      _unsavedStops.keys.any((key) => key.$1 == directory.path);
+
+  _StopAccount? get _stopAccount {
+    final account = router.account;
+    final id = account.verifiedUserId;
+    if (account.signedIn && (id == null || id <= 0)) return null;
+    return (
+      epoch: account.sessionEpoch,
+      owner: account.signedIn ? 'account:$id' : 'guest',
+    );
+  }
+
+  bool stoppedReplyUnsaved(String run) {
+    final pending = _unsavedStops[(_journalDirectory.path, run)];
+    return pending != null && pending.$2 == _stopAccount;
+  }
+
+  bool _ownsStoppedReply(StoppedReply reply, String? owner) =>
+      reply.owner == owner &&
+      (!_unsavedStops.containsKey((_journalDirectory.path, reply.runId)) ||
+          stoppedReplyUnsaved(reply.runId));
+
+  Map<String, StoppedReply> get stoppedReplies {
+    final owner = _stopAccount?.owner;
+    return {
+      for (final reply in _stoppedReplies.values)
+        if (reply.owner == null || _ownsStoppedReply(reply, owner))
+          reply.runId: (
+            runId: reply.runId,
+            requestId: reply.requestId,
+            text: _filterVisible(reply.text),
+            owner: reply.owner,
+          ),
+    };
+  }
+
+  String? get stoppedRetryRequestId {
+    final reply = _stoppedReplies[_latestRun];
+    if (_failure != null ||
+        reply == null ||
+        reply.owner == null ||
+        !_ownsStoppedReply(reply, _stopAccount?.owner)) {
+      return null;
+    }
+    return reply.requestId == _supersededStop ? null : reply.requestId;
+  }
+
+  void _restoreStoppedReplies(Transcript history, Json retryData) {
+    _supersededStop = retryData['supersededRequestId'];
+    final path = _journalDirectory.path;
+    final account = _stopAccount;
+    _unsavedStops.removeWhere(
+      (_, value) => value.$2.epoch != router.account.sessionEpoch,
+    );
+    _stoppedReplies = readStoppedReplies(history, {
+      if (retryData['stoppedReplies'] case final Json prior) ...prior,
+      for (final MapEntry(key: (directory, run), value: (reply, stamp))
+          in _unsavedStops.entries)
+        if (directory == path && stamp == account)
+          run: stoppedReplyRecord(reply),
+    });
+  }
+
   // Only the latest failed run can be replayed. Never search backwards
   // through successful messages for a candidate.
   FailedRequest? _committedFailure(Transcript history, AtomicJson marker) {
@@ -460,8 +540,15 @@ class AgentSession extends ChangeNotifier {
       history = await _session.read();
     }
     _recordReplyRouteCommits(history);
-    _installReplyFilter(await _readReplyFilter(history, workspace));
+    _installReplyFilter(
+      await _readReplyFilter(
+        history,
+        workspace,
+        hasStoppedReplies: _hasStoppedReplies(marker.data, _journalDirectory),
+      ),
+    );
     if (_closed) throw StateError('会话已关闭');
+    _restoreStoppedReplies(history, marker.data);
     final head = history.starts.keys.lastOrNull;
     if (_failure?.stage != FailureStage.beforeSubmit || _draftHead != head) {
       _failure = _committedFailure(history, marker);
@@ -477,11 +564,18 @@ class AgentSession extends ChangeNotifier {
     String? expectedRequestId,
   }) async {
     // Pin even an implicit retry to the selection visible before queuing.
-    final target = expectedRequestId ?? failedRequestId;
+    final target =
+        expectedRequestId ?? failedRequestId ?? stoppedRetryRequestId;
     if (target == null) {
-      throw StateError(_pause == null ? '没有可重试的失败请求' : '回合已暂停，请使用 resume 恢复');
+      throw StateError(_pause == null ? '没有可重试的请求' : '回合已暂停，请使用 resume 恢复');
     }
-    return _dispatch(model, thinking, '', retryTarget: target);
+    return _dispatch(
+      model,
+      thinking,
+      '',
+      retryTarget: target,
+      stoppedAccount: target == stoppedRetryRequestId ? _stopAccount : null,
+    );
   }
 
   Future<ReplyHistoryCommit?> editReply(
@@ -699,8 +793,9 @@ class AgentSession extends ChangeNotifier {
 
   Future<(int, int, String?, ReplyTextFilter)> _readReplyFilter(
     Transcript history,
-    Directory root,
-  ) async {
+    Directory root, {
+    bool hasStoppedReplies = false,
+  }) async {
     final model = currentRoute?.call().$1;
     final (revision, epoch, login) = _replyStamp;
     final filter = await storedReplyFilter(
@@ -709,6 +804,7 @@ class AgentSession extends ChangeNotifier {
       capabilities,
       root,
       () => model,
+      hasStoppedReplies: hasStoppedReplies,
     );
     return (revision, epoch, login, filter);
   }
@@ -735,6 +831,7 @@ class AgentSession extends ChangeNotifier {
       conversation.replyContextChanged();
       if (busy ||
           conversation.hasReplyEvidence ||
+          _stoppedReplies.isNotEmpty ||
           _projectedReplyTextWithheld) {
         _displayRead = stamp;
         unawaited(_refreshDisplay(stamp));
@@ -944,6 +1041,10 @@ class AgentSession extends ChangeNotifier {
     }
   }
 
+  ({String runId, String attemptId})? _streamingReply;
+  ({StoppedReply reply, String attemptId, _StopAccount account})? _stopSnapshot;
+  _StopAccount? _runningAccount;
+
   Future<void> cancelAsync() async {
     // A queued operation does not own the live Harness turn.
     if (_queued case final waiting?) {
@@ -968,12 +1069,103 @@ class AgentSession extends ChangeNotifier {
       return;
     }
     final done = _done;
-    final receipt = _session.cancelAsync(_request!);
+    if (token.cancelled) {
+      await done?.future;
+      return;
+    }
+    final request = _request!;
+    final stream = _streamingReply;
+    final account = _runningAccount;
+    if (!_closed &&
+        stream != null &&
+        account != null &&
+        account == _stopAccount) {
+      final visible = conversation.attempts[stream.attemptId]?.text ?? '';
+      _stopSnapshot = (
+        reply: (
+          runId: stream.runId,
+          requestId: request,
+          text: _turnReplyFilter?.prose(visible) ?? visible,
+          owner: account.owner,
+        ),
+        attemptId: stream.attemptId,
+        account: account,
+      );
+    }
+    final receipt = _session.cancelAsync(request);
     token.cancel();
     continueTurn();
     _reject();
     await receipt;
     await done?.future;
+  }
+
+  Future<void> _settleStoppedReply(
+    Transcript history,
+    AtomicJson marker,
+  ) async {
+    _restoreStoppedReplies(history, marker.data);
+    final snapshot = _stopSnapshot;
+    if (snapshot == null || snapshot.account != _stopAccount || _closed) return;
+    final reply = snapshot.reply;
+    final saved = {reply.runId: stoppedReplyRecord(reply)};
+    if (!history.events.any(
+          (e) =>
+              e['type'] == 'modelAttemptAborted' &&
+              e['runId'] == reply.runId &&
+              e['attemptId'] == snapshot.attemptId &&
+              e['reason'] == 'cancelled',
+        ) ||
+        readStoppedReplies(history, saved).isEmpty) {
+      return;
+    }
+    final key = (_journalDirectory.path, reply.runId);
+    _unsavedStops[key] = (reply, snapshot.account);
+    try {
+      await _saveStoppedReply(marker, reply, snapshot.account);
+    } on FileSystemException {
+      // A journal-confirmed stop can still be displayed in this session.
+    } on FormatException {
+      // The history remains available if the optional sidecar is malformed.
+    }
+    _restoreStoppedReplies(history, marker.data);
+  }
+
+  Future<void> _saveStoppedReply(
+    AtomicJson marker,
+    StoppedReply reply,
+    _StopAccount account, {
+    Cancellation? waiting,
+  }) async {
+    final stamp = _replyStamp;
+    if (reply.text.isNotEmpty &&
+        (!_hasCurrentReplyFilter || _storedReplyFilter!.$4.isWithheld)) {
+      if (waiting != null) throw StateError(replyHistoryUnavailable);
+      return;
+    }
+    // A pending receipt can outlive a provider or MCP credential change.
+    // Before saving, filter its display copy with the current credentials.
+    final safe = (
+      runId: reply.runId,
+      requestId: reply.requestId,
+      text: _filterVisible(reply.text),
+      owner: reply.owner,
+    );
+    await marker.update(
+      (j) {
+        j['stoppedReplies'] = {
+          if (j['stoppedReplies'] case final Json prior) ...prior,
+          reply.runId: stoppedReplyRecord(safe),
+        };
+      },
+      canCommit: () =>
+          !_closed &&
+          waiting?.cancelled != true &&
+          account == _stopAccount &&
+          stamp == _replyStamp,
+      onCommitted: () =>
+          _unsavedStops.remove((_journalDirectory.path, reply.runId)),
+    );
   }
 
   Json? _pendingQuestion(Transcript history) {
@@ -1034,6 +1226,7 @@ class AgentSession extends ChangeNotifier {
     ThinkingLevel thinking,
     String text, {
     String? retryTarget,
+    _StopAccount? stoppedAccount,
     bool resume = false,
     QuestionAnswer? answer,
     VoidCallback? onDraftRejected,
@@ -1060,13 +1253,43 @@ class AgentSession extends ChangeNotifier {
         final previous = _failure;
         String? retryOf;
         if (retryTarget != null) {
-          if (previous == null || previous.requestId != retryTarget) {
-            throw StateError('重试目标已变更，请重新选择失败请求');
+          if (previous != null && previous.requestId == retryTarget) {
+            text = previous.text;
+            retryOf = previous.stage == FailureStage.failedTurn
+                ? history.starts.keys.last
+                : retryParent(previous.requestId);
+          } else if (history.starts[_latestRun]?['message']
+              case final String input
+              when stoppedAccount != null &&
+                  stoppedAccount == _stopAccount &&
+                  retryTarget == stoppedRetryRequestId) {
+            final run = _latestRun!;
+            if (stoppedReplyUnsaved(run)) {
+              try {
+                await _saveStoppedReply(
+                  marker,
+                  _stoppedReplies[run]!,
+                  stoppedAccount,
+                  waiting: waiting,
+                );
+              } on FileSystemException {
+                throw StateError('停止正文仍未保存。请检查存储空间和写入权限后重试。');
+              } on FormatException {
+                throw StateError('停止回执存储无法读取。请检查会话存储后重试。');
+              }
+              if (waiting.cancelled) return null;
+              if (stoppedAccount != _stopAccount) {
+                throw StateError('登录账号已变化，请回到原账号后重试。');
+              }
+              if (stoppedReplyUnsaved(run)) {
+                throw StateError(replyHistoryUnavailable);
+              }
+            }
+            text = input;
+            retryOf = run;
+          } else {
+            throw StateError('重试目标已变更，请重新选择');
           }
-          text = previous.text;
-          retryOf = previous.stage == FailureStage.failedTurn
-              ? history.starts.keys.last
-              : retryParent(previous.requestId);
         }
         final pendingTools = <String>{};
         final pause = history.pause;
@@ -1101,6 +1324,7 @@ class AgentSession extends ChangeNotifier {
           answer,
           provider,
           retryOf,
+          stoppedAccount: stoppedAccount,
           onDraftRejected: onDraftRejected,
         );
       }, waiting: waiting);
@@ -1125,14 +1349,19 @@ class AgentSession extends ChangeNotifier {
     QuestionAnswer? answer,
     ModelProviderConfig? provider,
     String? retryOf, {
+    _StopAccount? stoppedAccount,
     VoidCallback? onDraftRejected,
   }) async {
     final pause = history.pause;
     final resume = pause != null;
     final previous = _failure;
+    final supersedes = previous?.stage == FailureStage.failedTurn
+        ? previous!.requestId
+        : null;
     final done = _done = Completer<void>();
     final token = _cancel = Cancellation();
     final request = _request = retryRequestId(retryOf);
+    _runningAccount = _stopAccount;
     notifyListeners();
     TurnCapabilities? local;
     String? targetRequest;
@@ -1162,13 +1391,19 @@ class AgentSession extends ChangeNotifier {
       }
       if (token.cancelled) return null;
       router.requireAvailable(model, expected: provider);
+      if (stoppedAccount != null &&
+          (stoppedAccount != _stopAccount || client == null || local == null)) {
+        throw StateError('无法重试停止的回复。请确认原登录账号、模型和工作区后重试。');
+      }
 
       // Stop before superseding a failed request or resuming a checkpoint.
       // A fresh prompt can still run with output and tool requests withheld.
       if (local?.credentialsComplete == false &&
-          (resume || historyNeedsCredentialSnapshot(history))) {
+          (resume ||
+              stoppedAccount != null ||
+              historyNeedsCredentialSnapshot(history))) {
         error = replyHistoryUnavailable;
-        if (!resume) {
+        if (!resume && stoppedAccount == null) {
           if (previous == null) {
             targetRequest = request;
           } else {
@@ -1179,12 +1414,12 @@ class AgentSession extends ChangeNotifier {
         return null;
       }
 
-      if (previous != null && previous.stage == FailureStage.failedTurn) {
+      if (supersedes != null) {
         try {
           await marker.update((j) {
             // Acquiring the marker lock may itself have yielded to a peer.
             router.requireAvailable(model, expected: provider);
-            j['supersededRequestId'] = previous.requestId;
+            j['supersededRequestId'] = supersedes;
           });
         } on FileSystemException {
           error = '无法保存重试状态，未发送新请求，请检查存储空间和权限';
@@ -1227,6 +1462,9 @@ class AgentSession extends ChangeNotifier {
         }
       }
       if (token.cancelled) return null;
+      if (stoppedAccount != null && stoppedAccount != _stopAccount) {
+        throw StateError('登录账号已变化，请回到原账号后重试。');
+      }
       final effectiveLevel = router.settings.profile(model).resolve(thinking);
       void receive(Json event) => conversation.accept(
         event,
@@ -1251,6 +1489,21 @@ class AgentSession extends ChangeNotifier {
         onThinkingDelta: receiveDelta,
         onEvent: (event) {
           if (_closed || !identical(_cancel, token)) return;
+          if (event case {
+            'type': 'modelRequested',
+            'runId': final String runId,
+            'attemptId': final String attemptId,
+          } when !resume && !token.cancelled) {
+            _streamingReply = (runId: runId, attemptId: attemptId);
+          } else if (const {
+            'modelAttemptAborted',
+            'modelAttemptFailed',
+            'modelResponded',
+            'runFinished',
+            'runPaused',
+          }.contains(event['type'])) {
+            _streamingReply = null;
+          }
           modelClient.observe(event);
           receive(event);
           // Update progress outside the thread without rebuilding the shell on text deltas.
@@ -1287,12 +1540,16 @@ class AgentSession extends ChangeNotifier {
       try {
         if (local != null) await capabilities.release(local);
         final history = await _session.read();
+        await _settleStoppedReply(history, marker);
         // Calling submit does not guarantee that the journal accepted it.
         // A writer lock, for example, can fail before runStarted.
         final failure = _committedFailure(history, marker);
         if (failure != null && failure.requestId == targetRequest) {
           _failure = failure;
         } else if (_failure == null &&
+            // A stopped retry keeps its account-scoped receipt until a new
+            // journal run exists. Never reclassify it as an ordinary draft.
+            stoppedAccount == null &&
             targetRequest == request &&
             error != null &&
             !token.cancelled &&
@@ -1307,6 +1564,9 @@ class AgentSession extends ChangeNotifier {
         _project(history, model.official);
       } finally {
         _turnReplyFilter = null;
+        _runningAccount = null;
+        _streamingReply = null;
+        _stopSnapshot = null;
         _cancel = null;
         continueTurn();
         _request = null;
@@ -1330,6 +1590,8 @@ class AgentSession extends ChangeNotifier {
     await Future.wait(_operations.values.map((done) => done.future));
     _failure = null;
     _unsent.clear();
+    _stoppedReplies = const {};
+    _unsavedStops.clear();
     _storedReplyFilter = null;
     _displayRead = null;
     await _session.close();
