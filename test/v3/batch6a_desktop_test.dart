@@ -158,21 +158,25 @@ void main() {
           expect(find.byType(AideaComposer), findsNothing);
           await io(t, f.app.syncDirectories);
           expect(active, unorderedEquals([a]));
-          await t.tap(
-            find
-                .descendant(
-                  of: find.byType(AideaSidebar),
-                  matching: find.byType(TextField),
-                )
-                .first,
+          final searchTrigger = find.byWidgetPredicate(
+            (w) => w is Semantics && w.properties.label == '搜索对话',
           );
+          await io(t, () async {
+            await t.tap(searchTrigger);
+            await t.pump();
+          });
           await t.pumpAndSettle();
+          expect(find.byType(AideaPopover), findsOneWidget);
           await io(t, () async {
             await t.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
             await t.sendKeyEvent(LogicalKeyboardKey.keyO);
             await t.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
           });
           await t.pumpAndSettle();
+          // Close the transient search before selecting from the sidebar.
+          await t.sendKeyEvent(LogicalKeyboardKey.escape);
+          await t.pumpAndSettle();
+          expect(find.byType(AideaPopover), findsNothing);
           expect(picks, 1);
           expect(index.readAsBytesSync(), before);
           expect(f.app.agent.loaded(x)!.workspace.path, b);

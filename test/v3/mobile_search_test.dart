@@ -229,10 +229,10 @@ Finder get _field => find.descendant(
 Finder get _editable =>
     find.descendant(of: _field, matching: find.byType(EditableText));
 Finder get _rows =>
-    find.descendant(of: _sheet, matching: find.byType(AideaButtonListItem));
+    find.descendant(of: _sheet, matching: find.byType(AideaSearchResult));
 Finder _row(String title) => find.descendant(
   of: _sheet,
-  matching: find.widgetWithText(AideaButtonListItem, title),
+  matching: find.widgetWithText(AideaSearchResult, title),
 );
 Finder _chip(String label) => find.descendant(
   of: _sheet,
@@ -352,14 +352,14 @@ void main() {
     await _openSearch(tester);
     _expectRows(tester, _titles);
     expect(find.text('最近'), findsOneWidget);
-    final recent = tester.widget<AideaButtonListItem>(_row(_normalTitle));
-    expect(recent.subtitle, 'The station is near the river.');
+    final recent = tester.widget<AideaSearchResult>(_row(_normalTitle));
+    expect(recent.subtitle, '任务 · Where is the cobalt station');
     expect(tester.widget<AideaChip>(_chip('全部')).inkSelected, isTrue);
     await _query(tester, 'Travel');
     expect(tester.widget<EditableText>(_editable).focusNode.hasFocus, isTrue);
     _expectRows(tester, [_normalTitle]);
-    final match = tester.widget<AideaButtonListItem>(_row(_normalTitle));
-    expect(match.titleSpan!.toPlainText(), _normalTitle);
+    final match = tester.widget<AideaSearchResult>(_row(_normalTitle));
+    expect(match.match?.allMatches(match.title).single.group(0), 'Travel');
     history.expectUnopened();
   }, variant: ios);
 
@@ -375,12 +375,12 @@ void main() {
       history.expectUnopened();
     }
     expect(
-      tester.widget<AideaButtonListItem>(_row(_normalTitle)).subtitle,
+      tester.widget<AideaSearchResult>(_row(_normalTitle)).subtitle,
       'The station is near the river.',
     );
     await _query(tester, 'no-such-conversation');
     _expectRows(tester, []);
-    expect(find.text('0 个对话'), findsOneWidget);
+    expect(find.text('0 个对话'), findsNothing);
     expect(find.text('没有找到“no-such-conversation”'), findsOneWidget);
     history.expectUnopened();
     await tester.tap(
@@ -434,6 +434,8 @@ void main() {
       (tester) async {
         final history = await _mount(tester);
         await _openSearch(tester);
+        await tester.tap(_chip('任务'));
+        await _settle(tester);
         await _focusWithKeyboard(tester, 'cobalt');
         _expectRows(tester, [_normalTitle]);
         final duration = tester.element(_sheet).aidea.motion.sheet;
@@ -451,13 +453,47 @@ void main() {
         tester.view.padding = const FakeViewPadding(top: 59, bottom: 34);
         await _settle(tester);
         await _openSearch(tester);
-        expect(tester.widget<EditableText>(_editable).controller.text, isEmpty);
-        _expectRows(tester, _titles);
+        expect(
+          tester.widget<EditableText>(_editable).controller.text,
+          'cobalt',
+        );
+        expect(tester.widget<AideaChip>(_chip('任务')).selected, isTrue);
+        _expectRows(tester, [_normalTitle]);
         history.expectUnopened();
       },
       variant: ios,
     );
   }
+
+  testWidgets('phone search clips summaries at whole graphemes', (
+    tester,
+  ) async {
+    final history = await _mount(tester);
+    final id = history.ids[_normalTitle]!;
+    const family = '👨‍👩‍👧‍👦';
+    final prefix = List.filled(17, '汉').join();
+    final contextBefore = List.filled(15, '文').join();
+    final suffix = List.filled(26, '文').join();
+    await tester.runAsync(
+      () => _journal(
+        history.fixture,
+        id,
+        '$prefix$family${contextBefore}needle$suffix$family$suffix',
+        'Reply',
+      ),
+    );
+    await _openSearch(tester);
+    await _query(tester, 'needle');
+    var row = tester.widget<AideaSearchResult>(_row(_normalTitle));
+    expect(row.subtitle, startsWith('…'));
+    expect(row.subtitle, endsWith('…'));
+    expect(row.subtitle, contains('$family${contextBefore}needle'));
+    await _query(tester, '👨');
+    row = tester.widget<AideaSearchResult>(_row(_normalTitle));
+    expect(row.subtitle, contains(family));
+    expect(row.subtitle, isNot(contains('�')));
+    expect(tester.takeException(), isNull);
+  }, variant: ios);
 
   testWidgets('phone search opens a session only after selecting its result', (
     tester,
