@@ -1339,14 +1339,39 @@ class AgentSession extends ChangeNotifier {
           }
         }
         final pendingTools = <String>{};
+        final pendingIds = <String>{};
         final pause = history.pause;
         if (pause != null && pause['reason'] == 'awaitingApproval') {
           final calls = pause['checkpoint']?['next']?['calls'];
           if (calls is! List || calls.isEmpty) {
             throw StateError('审批记录不完整，请取消任务');
           }
-          for (final call in calls) {
+          // A bound checkpoint includes undispatched siblings too. Only
+          // unanswered local IDs require a fresh once-only decision.
+          final run = pause['runId'] as String;
+          final response = history.events
+              .where(
+                (e) =>
+                    e['runId'] == run &&
+                    e['type'] == 'modelResponded' &&
+                    e['purpose'] != 'compaction',
+              )
+              .lastOrNull;
+          final bound = response?['successDependencies'] is Map;
+          final pending = bound ? history.awaitingApproval(run) : calls;
+          if (pending.isEmpty) throw StateError('审批记录不完整，请取消任务');
+          for (final call in pending) {
             pendingTools.add(call['name'] as String);
+            if (bound) {
+              final id = call['toolCallId'];
+              if (id is! String ||
+                  !calls.any(
+                    (c) => c['toolCallId'] == id && c['name'] == call['name'],
+                  )) {
+                throw StateError('审批记录不完整，请取消任务');
+              }
+              pendingIds.add(id);
+            }
           }
           router.settings.refresh();
           if (pendingTools.any(
@@ -1367,6 +1392,7 @@ class AgentSession extends ChangeNotifier {
           text,
           history,
           pendingTools,
+          pendingIds,
           marker,
           answer,
           provider,
@@ -1392,6 +1418,7 @@ class AgentSession extends ChangeNotifier {
     String text,
     Transcript history,
     Set<String> pendingTools,
+    Set<String> pendingIds,
     AtomicJson marker,
     QuestionAnswer? answer,
     ModelProviderConfig? provider,
@@ -1586,10 +1613,13 @@ class AgentSession extends ChangeNotifier {
         resume: resume,
         expectedPauseSequence: pause?['sequence'],
         disabled: capabilities.disabledTools,
-        policy: capabilities.policy(local, _ask, {
-          'provider': model.provider,
-          'model': model.id,
-        }, pendingTools: pendingTools),
+        policy: capabilities.policy(
+          local,
+          _ask,
+          {'provider': model.provider, 'model': model.id},
+          pendingTools: pendingIds.isEmpty ? pendingTools : const {},
+          pendingIds: pendingIds,
+        ),
       );
       // Another Harness writer could checkpoint while model setup was
       // awaiting credentials. A pause receipt may belong to the old run.
