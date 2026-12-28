@@ -6,6 +6,7 @@ import 'package:aidea_design/aidea_design.dart';
 import 'package:askaide/v3/agent/service.dart' show SessionInfo;
 import 'package:askaide/v3/app/bootstrap.dart';
 import 'package:askaide/v3/capabilities/config.dart';
+import 'package:askaide/v3/capabilities/service.dart' show ProbeState;
 import 'package:askaide/v3/models/config.dart';
 import 'package:askaide/v3/security/secret_store.dart';
 import 'package:askaide/v3/settings/store.dart';
@@ -37,6 +38,7 @@ void main() {
     Fixture fixture,
     Size size, {
     bool login = false,
+    bool configureWorkspace = true,
   }) async {
     addTearDown(() {
       services = null;
@@ -55,7 +57,9 @@ void main() {
       const chat = ModelDescriptor('aidea', 'qa-chat', name: 'QA Chat');
       const work = ModelDescriptor('aidea', 'qa-work', name: 'QA Work');
       await fixture.app.settings.save(
-        workspace: fixture.mobile ? null : fixture.work.path,
+        workspace: fixture.mobile || !configureWorkspace
+            ? null
+            : fixture.work.path,
         model: chat,
         catalog: [chat, work],
       );
@@ -111,6 +115,117 @@ void main() {
               .evaluate()
               .isNotEmpty;
     });
+  }
+
+  for (final mode in ['Chat', 'Work', 'Chat without a default']) {
+    testWidgets(
+      '$mode prepares and persists the filesystem MCP for the selected project folder',
+      (tester) async {
+        final fixture = Fixture(
+          managedChat: true,
+          disposeTimeout: const Duration(seconds: 8),
+        );
+        final hasDefault = mode != 'Chat without a default';
+        await boot(
+          tester,
+          fixture,
+          const Size(1200, 820),
+          login: true,
+          configureWorkspace: hasDefault,
+        );
+        final project = fixture.work.resolveSymbolicLinksSync();
+        await tester.runAsync(() => serve(fixture));
+        if (hasDefault) {
+          if (mode == 'Work') await tap(tester, find.text('Work'));
+          await tester.enterText(input, 'MCP $mode');
+          await tester.pumpAndSettle();
+          await send(tester, fixture, 1);
+          if (mode == 'Work') {
+            // The running Work keeps its project when the global default moves.
+            final other = Directory(p.join(fixture.root.path, 'other'))
+              ..createSync();
+            await tester.runAsync(
+              () => fixture.app.useWorkspace(null, other.path),
+            );
+            await tester.pumpAndSettle();
+          }
+        }
+
+        await tap(tester, find.byTooltip('设置'));
+        await tap(tester, find.widgetWithText(AideaNavItem, 'MCP 服务器'));
+        await tap(tester, find.widgetWithText(AideaButton, '添加 MCP 服务器'));
+        await tap(
+          tester,
+          find.byKey(const ValueKey('service-choice-filesystem')),
+        );
+        final folder = find.widgetWithText(AideaButtonListItem, '文件夹');
+        expect(
+          tester.widget<AideaButtonListItem>(folder).subtitle,
+          hasDefault ? project : '选择文件夹',
+        );
+        if (!hasDefault) {
+          await press(tester, '连接');
+          await waitFor(
+            tester,
+            () => find.text('请选择文件夹').evaluate().isNotEmpty,
+          );
+          expect(find.text('运行本地服务？'), findsNothing);
+          expect(fixture.app.settings.servers, isEmpty);
+          final messenger =
+              TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+          messenger.setMockMethodCallHandler(
+            MacSecretStore.channel,
+            (call) async => call.method == 'directory' ? project : null,
+          );
+          addTearDown(
+            () => messenger.setMockMethodCallHandler(
+              MacSecretStore.channel,
+              null,
+            ),
+          );
+          await tester.runAsync(() => tester.tap(folder));
+          await waitFor(
+            tester,
+            () =>
+                tester.widget<AideaButtonListItem>(folder).subtitle == project,
+          );
+        }
+        await tap(tester, find.widgetWithText(AideaButtonListItem, 'JSON 配置'));
+        final config = tester.widget<AideaTextField>(
+          find.byKey(const ValueKey('JSON')),
+        );
+        final server = McpServer.importJson(
+          jsonDecode(config.controller!.text),
+        );
+        expect(server.command, 'npx');
+        // Exercise app persistence with a controlled successful probe. The
+        // bundled Harness rejects absolute stdio arguments before launch.
+        await tester.runAsync(
+          () => fixture.app.capabilities.saveDraft(
+            server,
+            const {},
+            verified: (
+              workspace: Directory(project),
+              result: (state: ProbeState.online, tools: const []),
+            ),
+          ),
+        );
+        final cold = V3SettingsStore(
+          File(p.join(fixture.support.path, 'settings.json')),
+        );
+        try {
+          expect(cold.servers.single.args, [
+            '-y',
+            '@modelcontextprotocol/server-filesystem',
+            project,
+          ]);
+        } finally {
+          await cold.close();
+        }
+        await tester.pumpWidget(const SizedBox());
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+    );
   }
 
   for (final mobile in [false, true]) {

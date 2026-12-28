@@ -1735,8 +1735,15 @@ class _PreferencesState extends State<_Preferences> {
     }
   });
   void editServer([McpServer? server]) => setState(
-    () =>
-        editor = _Editor(this, mcp: true, server: server, workspace: workspace),
+    () => editor = _Editor(
+      this,
+      mcp: true,
+      server: server,
+      workspace: workspace,
+      filesystemDirectory: widget.managedChat
+          ? app.capabilities.desktopDefaultWorkspace?.path
+          : workspace,
+    ),
   );
 
   List<Widget> mcp() => [

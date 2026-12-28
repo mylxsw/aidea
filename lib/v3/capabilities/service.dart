@@ -237,9 +237,9 @@ class CapabilityService {
   bool isChatWorkspace(String path) =>
       p.dirname(path) == chatWorkspace && p.basename(path).startsWith('chat-');
 
-  Directory get chatSkillWorkspace {
+  Directory? get desktopDefaultWorkspace {
     final path = settings.workspace;
-    if (mobile || path == null) return home;
+    if (mobile || path == null) return null;
     try {
       final root = Directory(path).resolveSymbolicLinksSync();
       final chatRoot = chatWorkspace;
@@ -248,10 +248,12 @@ class CapabilityService {
         return Directory(root);
       }
     } on FileSystemException {
-      // Keep user Skills available when the default folder is disconnected.
+      // The default folder may be disconnected.
     }
-    return home;
+    return null;
   }
+
+  Directory get chatSkillWorkspace => desktopDefaultWorkspace ?? home;
 
   bool supports(McpType type) => !mobile || type != McpType.stdio;
 
