@@ -420,7 +420,7 @@ class AideaAppShell extends StatefulWidget {
   /// the body clear of the toolbar and dock, without hiding dock controls.
   final double minimumReadableBodyHeight;
 
-  /// Lets a short phone conversation put attachment actions in the editor row.
+  /// Lets a landscape conversation move attachments into its input controls.
   final bool useInlineAttachments, hasDockAttachments;
 
   /// The overlay inspector supplies its own header and dismissal action.
@@ -454,7 +454,7 @@ class AideaAppShell extends StatefulWidget {
   static bool compactEditorOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<_DockViewport>()?.compactEditor ?? false;
 
-  /// Whether the short dock should put attachments beside the editor.
+  /// Whether the dock should put attachments with its input controls.
   static bool inlineAttachmentsOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<_DockViewport>()?.inlineAttachments ?? false;
 
@@ -854,7 +854,9 @@ class AideaAppShellState extends State<AideaAppShell> {
     // Keep the files inline after dismissal if the ordinary dock would
     // still cover the reply, for example with multiple wrapped file names.
     final inlineFiles =
-        widget.useInlineAttachments && widget.hasDockAttachments && (keyboard > 0 || needsReadingSpace);
+        widget.useInlineAttachments &&
+        widget.hasDockAttachments &&
+        (needsReadingSpace || (phone && keyboard > 0));
     final protectReadingSpace = inlineFiles || needsReadingSpace;
     // If a phone can fit the normal dock with its keyboard hidden, transition
     // straight to the short dock when space runs out. Otherwise the compact
@@ -862,7 +864,7 @@ class AideaAppShellState extends State<AideaAppShell> {
     final shortForReading = phone && protectReadingSpace && box.maxHeight + keyboard >= requiredHeight;
     final short =
         t.touch &&
-        (inlineFiles ||
+        ((phone && inlineFiles) ||
             box.maxHeight - _bleed.vertical < 340 ||
             _shortDockSize == _available ||
             shortForReading);
@@ -885,7 +887,7 @@ class AideaAppShellState extends State<AideaAppShell> {
         fraction,
         short,
         protectReadingSpace,
-        short && widget.useInlineAttachments && (keyboard > 0 || inlineFiles),
+        inlineFiles || (short && widget.useInlineAttachments && keyboard > 0),
         trimToolbar ? EdgeInsets.zero : toolbarInsets,
         // Reclaim the phone's outer gap too, without moving controls into the safe area.
         trimToolbar ? math.min(0.0, toolbarTop) : toolbarTop,
