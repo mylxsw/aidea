@@ -1,61 +1,5 @@
 part of 'desktop.dart';
 
-typedef _Task = ({
-  List<TimelineEntry> tools,
-  String? request,
-  String? runId,
-  String prompt,
-  bool awaitingApproval,
-  AideaTaskStatus status,
-});
-
-List<_Task> _runs(Iterable<Map<String, dynamic>> events) {
-  final tasks = <String, _Task>{};
-  for (final e in events) {
-    final id = e['runId'];
-    if (id is! String) continue;
-    if (e['type'] == 'modelResponded') {
-      final calls = e['calls'];
-      if (calls is List && calls.isNotEmpty) {
-        tasks[id]?.tools.add(
-          TimelineEntry({'type': 'modelResponded', 'callCount': calls.length}),
-        );
-      }
-      continue;
-    }
-    if (e['toolCallId'] is String) {
-      tasks[id]?.tools.add(TimelineEntry(e));
-      continue;
-    }
-    final status = switch (e['type']) {
-      'runStarted' || 'runResumed' => AideaTaskStatus.running,
-      'runPaused' => AideaTaskStatus.paused,
-      'runFinished' => switch (e['status']) {
-        'completed' => AideaTaskStatus.done,
-        'cancelled' => AideaTaskStatus.cancelled,
-        'interrupted' => AideaTaskStatus.interrupted,
-        _ => AideaTaskStatus.failed,
-      },
-      _ => null,
-    };
-    if (status == null) continue;
-    final message = e['message'];
-    final prompt = message is String
-        ? _attachmentMessage(message)?.text ?? message
-        : '';
-    tasks[id] = (
-      runId: id,
-      awaitingApproval:
-          e['type'] == 'runPaused' && e['reason'] == 'awaitingApproval',
-      tools: tasks[id]?.tools ?? [],
-      request: tasks[id]?.request ?? e['requestId'] as String?,
-      prompt: tasks[id]?.prompt ?? prompt,
-      status: status,
-    );
-  }
-  return tasks.values.toList();
-}
-
 // A model can finish an answer after a denied or conflicting write.
 // Completion of the reply must not turn that action into a success.
 AideaTaskStatus _taskOutcome(AideaTaskStatus run, List<AideaTaskStep> steps) {
@@ -72,29 +16,21 @@ AideaTaskStatus _taskOutcome(AideaTaskStatus run, List<AideaTaskStep> steps) {
 
 // Match the submit receipt, not whichever conversation is now visible.
 bool taskSucceeded(Conversation conversation, String runId) {
-  final run = _runs(
-    conversation.timeline.where((e) => e.runId == runId).map((e) => e.data),
-  ).lastOrNull;
-  if (run == null || run.status != AideaTaskStatus.done) return false;
-  final steps = taskSteps(run.tools, run.status.name);
-  return _taskOutcome(run.status, steps) == AideaTaskStatus.done &&
+  final run = projectTaskRuns(
+    conversation.timeline,
+  ).where((item) => item.runId == runId).firstOrNull;
+  if (run == null || run.phase != 'completed') return false;
+  final steps = _runSteps(run, null);
+  return _runStatus(run, null, steps) == AideaTaskStatus.done &&
       steps.every((step) => step.status == AideaTaskStatus.done);
 }
 
 String _timelineStatus(AgentSession session) {
   final active = taskStatus(session);
   if (active != null) return active.label;
-  final last = _runs(
-    session.conversation.timeline.map((e) => e.data),
-  ).lastOrNull;
+  final last = projectTaskRuns(session.conversation.timeline).lastOrNull;
   if (last == null) return '';
-  if (session.conversation.status == 'interrupted') {
-    return AideaTaskStatus.interrupted.label;
-  }
-  return _taskOutcome(
-    last.status,
-    taskSteps(last.tools, last.status.name),
-  ).label;
+  return _runStatus(last, session, _runSteps(last, session)).label;
 }
 
 class _Tasks extends StatefulWidget {
@@ -107,7 +43,7 @@ class _Tasks extends StatefulWidget {
 }
 
 class _TasksState extends State<_Tasks> {
-  final history = <String, List<_Task>>{};
+  final history = <String, List<TaskRun>>{};
   String filter = '全部';
   bool loading = true;
   int unavailable = 0;
@@ -155,7 +91,9 @@ class _TasksState extends State<_Tasks> {
       if (!mounted) return;
       if (agent.loaded(info.id) != null) continue;
       try {
-        history[info.id] = _runs(await agent.taskEvents(info.id));
+        history[info.id] = projectTaskRuns(
+          (await agent.taskEvents(info.id)).map(TimelineEntry.new),
+        );
       } catch (_) {
         // An unavailable journal should not hide the other tasks.
         unavailable++;
@@ -301,23 +239,22 @@ class _TasksState extends State<_Tasks> {
       }
       for (final (position, info) in sessions.indexed) {
         final live = widget.agent.loaded(info.id);
-        final runs = live == null
-            ? history[info.id] ?? const <_Task>[]
-            : _runs(live.conversation.timeline.map((e) => e.data));
-        final active = taskStatus(live);
-        if (active != null &&
-            (runs.isEmpty ||
-                runs.last.status != AideaTaskStatus.running &&
-                    runs.last.status != AideaTaskStatus.paused)) {
-          runs.add((
-            runId: null,
-            awaitingApproval: false,
-            tools: [],
-            request: live?.requestId,
-            prompt: '',
-            status: active,
-          ));
-        }
+        final runs = [
+          if (live == null)
+            ...history[info.id] ?? const <TaskRun>[]
+          else
+            ...projectTaskRuns(live.conversation.timeline),
+          if (live?.preparingTask == true)
+            (
+              runId: null,
+              inputId: null,
+              awaitingApproval: false,
+              tools: const <TimelineEntry>[],
+              request: live?.requestId,
+              prompt: '',
+              phase: 'running',
+            ),
+        ];
         final weekly = info.weekly;
         if (weekly != null && matches(AideaTaskStatus.queued)) {
           final due = !weekly.next.isAfter(DateTime.now());
@@ -508,22 +445,15 @@ class _TasksState extends State<_Tasks> {
           );
         }
         for (final (i, run) in runs.reversed.indexed) {
+          final current = live != null && _isCurrentTask(run, live);
           if (plan != null &&
-              (run.request == plan.request || i == 0 && attached)) {
+              (run.request == plan.request || current && attached)) {
             continue;
           }
-          final current = i == 0 && live != null && active != null;
-          final runStatus = current
-              ? active
-              : run.status == AideaTaskStatus.running &&
-                    (live == null || live.conversation.status == 'interrupted')
-              ? AideaTaskStatus.interrupted
-              : run.status;
-          final steps = taskSteps(
-            run.tools,
-            current ? live.conversation.status : runStatus.name,
-          );
-          final status = _taskOutcome(runStatus, steps);
+          final steps = _runSteps(run, live);
+          final status = _runStatus(run, live, steps);
+          final request = live?.requestId;
+          bool stillCurrent() => live?.matchesTask(run.runId, request) == true;
           if (!matches(status)) continue;
           if (compact) {
             if (!touch && status == AideaTaskStatus.failed) continue;
@@ -560,7 +490,7 @@ class _TasksState extends State<_Tasks> {
                         ?.displayName ??
                     model.provider;
 
-          final progress = current ? taskProgress(live) : null;
+          final progress = current ? _activeProgress(steps) : null;
           final step = steps.lastOrNull?.status == AideaTaskStatus.running
               ? steps.last.title
               : '生成回复';
@@ -591,17 +521,31 @@ class _TasksState extends State<_Tasks> {
           final paused =
               status == AideaTaskStatus.paused ||
               status == AideaTaskStatus.queued;
-          final details = [
-            ...steps,
-            if (steps.isEmpty || steps.last.status == AideaTaskStatus.done)
-              AideaTaskStep(detail == '等待回答' ? '等待回答' : '生成回复', status),
-          ];
+          final details = current
+              ? _activeSteps(
+                  steps,
+                  status,
+                  next: detail == '等待回答' ? detail : '生成回复',
+                )
+              : [
+                  ...steps,
+                  if (steps.isEmpty ||
+                      steps.last.status == AideaTaskStatus.done)
+                    AideaTaskStep('生成回复', status),
+                ];
           final stepDetails = AideaTaskCard(
+            key: ValueKey((info.id, run.runId ?? request)),
             title: '步骤明细',
             status: status,
             steps: details,
             initiallyExpanded: phone,
             progress: progress ?? AideaTaskStep.overallProgress(details),
+            footer: current && request != null
+                ? Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+                    child: _TaskElapsed(live),
+                  )
+                : null,
           );
           final reminder = i == 0 && weekly == null
               ? AideaButton(
@@ -623,8 +567,10 @@ class _TasksState extends State<_Tasks> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 taskRow(
-                  (compact && status != AideaTaskStatus.done) ||
-                          run.prompt.isEmpty
+                  run.prompt.isEmpty ||
+                          compact &&
+                              status != AideaTaskStatus.done &&
+                              (!current || request == null)
                       ? info.title
                       : taskIntentSummary(run.prompt),
                   leading: !phone
@@ -665,7 +611,7 @@ class _TasksState extends State<_Tasks> {
                       ? '${status.label} · $detail'
                       : '$detail · ${p.basename(info.workspace)}',
                   actions: [
-                    if (running || live?.held == true && i == 0)
+                    if (running || current && live.held)
                       AideaIconButton(
                         LucideIcons.clock,
                         tooltip: '定时继续',
@@ -717,11 +663,16 @@ class _TasksState extends State<_Tasks> {
                           await session.cancelApproval(run.runId!);
                         }),
                       ),
-                    if (touch && current && live.busy)
+                    if (touch &&
+                        current &&
+                        live.busy &&
+                        (run.runId != null || request != null))
                       AideaButton(
                         '停止',
                         size: AideaSize.small,
-                        onPressed: () => guard(context, live.cancelAsync),
+                        onPressed: () {
+                          if (stillCurrent()) guard(context, live.cancelAsync);
+                        },
                       ),
                     AideaButton(
                       confirm
@@ -741,12 +692,13 @@ class _TasksState extends State<_Tasks> {
                         if (resumeApproval) {
                           openTask();
                         } else if (running) {
-                          live.hold();
+                          if (stillCurrent()) live.hold();
                         } else if (paused && current && live.held) {
-                          live.continueTurn();
+                          if (stillCurrent()) live.continueTurn();
                         } else if (paused &&
                             current &&
-                            live.pendingQuestion == null) {
+                            live.pendingQuestion == null &&
+                            stillCurrent()) {
                           guard(context, () async {
                             await widget.agent.resume(info.id);
                           });

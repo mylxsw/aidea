@@ -765,10 +765,25 @@ class AgentService extends ChangeNotifier {
     Future<TurnOutcome?> Function() submit,
   ) async {
     final watch = Stopwatch()..start();
-    final result = await submit();
-    watch.stop();
+    void synchronizeClock() {
+      if (session.held) {
+        watch.stop();
+      } else {
+        watch.start();
+      }
+    }
+
+    session.addListener(synchronizeClock);
+    final TurnOutcome? result;
+    try {
+      result = await submit();
+    } finally {
+      session.removeListener(synchronizeClock);
+      watch.stop();
+    }
     if (result == null || result.duplicate || _closed) return result;
-    if (result.status == 'completed') _completed.add((session, result.turnId));
+    final runId = result.turnId;
+    if (result.status == 'completed') _completed.add((session, runId));
     try {
       await _index.update((index) {
         final row = index[info.id];
@@ -776,8 +791,8 @@ class AgentService extends ChangeNotifier {
         final measurements = Map<String, dynamic>.of(
           row['taskMeasurements'] ?? <String, dynamic>{},
         );
-        final previous = measurements[result.turnId]?['ms'];
-        measurements[result.turnId] = {
+        final previous = measurements[runId]?['ms'];
+        measurements[runId] = {
           'ms': watch.elapsedMilliseconds + (previous is int ? previous : 0),
           'provider': info.model.provider,
           'id': info.model.id,

@@ -84,13 +84,9 @@ class _Thread extends StatelessWidget {
           for (final m in messages)
             if (m.role == 'user') m.runId: m.text,
         };
-        final completed = <String>{
-          for (final e in timeline)
-            if (e.kind == TimelineKind.runFinished &&
-                e.data['status'] == 'completed' &&
-                e.runId != null)
-              c.inputRun(e.runId!),
-        };
+        final runs = projectTaskRuns(timeline);
+        final byInput = {for (final run in runs) run.inputId: run};
+        final byRun = {for (final run in runs) run.runId: run};
         final events = <String, List<TimelineEntry>>{};
         final stopped = session.stoppedReplies;
         final stoppedByInput = <String, List<String>>{};
@@ -138,17 +134,9 @@ class _Thread extends StatelessWidget {
                             }),
                     ),
                   ),
-              if (events[m.runId] case final list?)
-                ...activity(
-                  list,
-                  c,
-                  completed.contains(m.runId)
-                      ? 'completed'
-                      : messages.last.runId == m.runId
-                      ? c.status
-                      : null,
-                  taskIntentSummary(_attachmentMessage(m.text)?.text ?? m.text),
-                ),
+              if (byInput[m.runId] case final run?)
+                if (taskCard(run, m.text) case final card?) card,
+              if (events[m.runId] case final list?) ...activity(list, c, byRun),
               for (final run in stoppedByInput[m.runId] ?? const <String>[])
                 stoppedReply(context, stopped[run]!),
             ] else
@@ -480,8 +468,7 @@ class _Thread extends StatelessWidget {
   Iterable<Widget> activity(
     List<TimelineEntry> list,
     Conversation c,
-    String? status,
-    String intent,
+    Map<String?, TaskRun> runs,
   ) sync* {
     final tools = <TimelineEntry>[];
 
@@ -491,7 +478,7 @@ class _Thread extends StatelessWidget {
         continue;
       }
       if (tools.isNotEmpty) {
-        yield* tasks(tools, status, c, intent);
+        yield* taskReceipts(tools, c, runs);
         tools.clear();
       }
       if (e.data['calls'] case List calls when calls.isNotEmpty) tools.add(e);
@@ -505,7 +492,7 @@ class _Thread extends StatelessWidget {
         );
       }
     }
-    if (tools.isNotEmpty) yield* tasks(tools, status, c, intent);
+    if (tools.isNotEmpty) yield* taskReceipts(tools, c, runs);
   }
 
   Iterable<Widget> userMessage(String message) sync* {
@@ -531,31 +518,45 @@ class _Thread extends StatelessWidget {
     if (message.isNotEmpty) yield AideaMessageBubble(message, user: true);
   }
 
-  Iterable<Widget> tasks(
-    List<TimelineEntry> entries,
-    String? status,
-    Conversation c,
-    String intent,
-  ) sync* {
-    final steps = taskSteps(entries, status);
-    if (steps.isEmpty) return;
-
-    final run = entries.last.runId;
-    final current =
-        run != null &&
-        c.messages.isNotEmpty &&
-        c.inputRun(run) == c.messages.last.runId;
-    yield AideaTaskCard(
-      key: ValueKey(entries.first.toolCallId ?? entries.first.sequence),
-      title: intent,
-      steps: steps,
-      progress: AideaTaskStep.overallProgress(steps),
-      status: current && session.held
-          ? AideaTaskStatus.paused
-          : _stepStatus(steps),
-      onPause: current && session.canHold ? session.hold : null,
-      onResume: current && session.held ? session.continueTurn : null,
+  Widget? taskCard(TaskRun run, String prompt) {
+    final steps = _runSteps(run, session);
+    if (steps.isEmpty) return null;
+    final current = _isCurrentTask(run, session);
+    final status = _runStatus(run, session, steps);
+    final request = session.requestId;
+    bool stillCurrent() => session.matchesTask(run.runId, request);
+    return AideaTaskCard(
+      key: ValueKey(run.inputId),
+      title: taskIntentSummary(_attachmentMessage(prompt)?.text ?? prompt),
+      steps: current ? _activeSteps(steps, status) : steps,
+      progress: current
+          ? _activeProgress(steps)
+          : AideaTaskStep.overallProgress(steps),
+      status: status,
+      footer: current && request != null
+          ? Padding(
+              padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+              child: _TaskElapsed(session),
+            )
+          : null,
+      onPause: current && session.canHold && !session.held
+          ? () {
+              if (stillCurrent()) session.hold();
+            }
+          : null,
+      onResume: current && session.held
+          ? () {
+              if (stillCurrent()) session.continueTurn();
+            }
+          : null,
     );
+  }
+
+  Iterable<Widget> taskReceipts(
+    List<TimelineEntry> entries,
+    Conversation c,
+    Map<String?, TaskRun> runs,
+  ) sync* {
     final requested = entries
         .where((e) => e.kind == TimelineKind.approvalRequested)
         .map((e) => e.toolCallId)
@@ -572,7 +573,7 @@ class _Thread extends StatelessWidget {
             .lastOrNull;
         final approved = e.data['approved'] == true;
         final outcome = approved
-            ? taskSteps([e, ?finished], status).first.status
+            ? taskSteps([e, ?finished], runs[e.runId]?.phase).first.status
             : AideaTaskStatus.denied;
         final result = finished?.data['result'];
         final path = e.data['arguments']?['path'];
@@ -1302,29 +1303,98 @@ String toolSummary(Map proposal) {
 
 AideaTaskStatus? taskStatus(AgentSession? session) {
   if (session == null) return null;
+  if (session.taskRunId == null && !session.preparingTask) return null;
   if (session.approvals.isNotEmpty) return AideaTaskStatus.waitingConfirm;
   if (session.scheduled != null) return AideaTaskStatus.queued;
   if (session.held) return AideaTaskStatus.paused;
-  if (session.busy) return AideaTaskStatus.running;
-  return session.conversation.status == 'paused'
-      ? AideaTaskStatus.paused
-      : null;
+  return session.busy ? AideaTaskStatus.running : AideaTaskStatus.paused;
+}
+
+class _TaskElapsed extends StatelessWidget {
+  const _TaskElapsed(this.session);
+  final AgentSession session;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget display() => Text(
+      '已用时 ${(session.taskElapsed.inMilliseconds / 1000).toStringAsFixed(1)} 秒',
+      style: context.type.caption,
+    );
+    if (session.held) return display();
+    return StreamBuilder<int>(
+      stream: Stream.periodic(
+        const Duration(milliseconds: 250),
+        (tick) => tick,
+      ),
+      builder: (_, _) => display(),
+    );
+  }
+}
+
+bool _isCurrentTask(TaskRun run, AgentSession? session) =>
+    session != null &&
+    taskStatus(session) != null &&
+    (run.runId != null
+        ? run.runId == session.taskRunId
+        : session.preparingTask && run.request == session.requestId);
+
+String _taskPhase(TaskRun run, AgentSession? session) {
+  if (_isCurrentTask(run, session)) {
+    return switch (taskStatus(session)) {
+      AideaTaskStatus.paused || AideaTaskStatus.queued => 'paused',
+      _ => 'running',
+    };
+  }
+  return run.phase == 'running' ? 'interrupted' : run.phase;
+}
+
+List<AideaTaskStep> _runSteps(TaskRun run, AgentSession? session) =>
+    taskSteps(run.tools, _taskPhase(run, session));
+
+AideaTaskStatus _runStatus(
+  TaskRun run,
+  AgentSession? session,
+  List<AideaTaskStep> steps,
+) {
+  if (_isCurrentTask(run, session)) return taskStatus(session)!;
+  final status = switch (_taskPhase(run, session)) {
+    'completed' => AideaTaskStatus.done,
+    'paused' => AideaTaskStatus.paused,
+    'cancelled' => AideaTaskStatus.cancelled,
+    'interrupted' => AideaTaskStatus.interrupted,
+    _ => AideaTaskStatus.failed,
+  };
+  return _taskOutcome(status, steps);
 }
 
 double taskProgress(AgentSession session) {
-  final c = session.conversation;
-  if (c.status != 'running') return 0;
-  final events = c.timeline.reversed
-      .takeWhile((e) => e.kind != TimelineKind.runStarted)
-      .where((e) => e.toolCallId != null)
-      .toList()
-      .reversed;
-  final steps = taskSteps(events, c.status);
-  // A final model response is still outstanding after the last tool.
-  return AideaTaskStep.overallProgress(steps) *
-      steps.length /
-      (steps.length + 1);
+  final runId = session.taskRunId;
+  if (runId == null) return 0;
+  final run = projectTaskRuns(
+    session.conversation.timeline,
+  ).where((run) => run.runId == runId).firstOrNull;
+  return run == null ? 0 : _activeProgress(_runSteps(run, session));
 }
+
+double _activeProgress(List<AideaTaskStep> steps) =>
+    AideaTaskStep.overallProgress(steps) * steps.length / (steps.length + 1);
+
+List<AideaTaskStep> _activeSteps(
+  List<AideaTaskStep> steps,
+  AideaTaskStatus status, {
+  String next = '生成回复',
+}) => [
+  ...steps,
+  if (steps.every(
+    (step) => const {
+      AideaTaskStatus.done,
+      AideaTaskStatus.denied,
+      AideaTaskStatus.skipped,
+      AideaTaskStatus.failed,
+    }.contains(step.status),
+  ))
+    AideaTaskStep(next, status),
+];
 
 AideaTaskStatus _stepStatus(List<AideaTaskStep> steps) {
   final states = steps.map((s) => s.status).toSet();
