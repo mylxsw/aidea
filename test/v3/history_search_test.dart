@@ -46,8 +46,10 @@ class _SearchMemory extends Memory {
 class _SearchFixture extends Fixture {
   _SearchFixture() : super(disposeTimeout: const Duration(seconds: 8));
 
+  final _SearchMemory _memory = _SearchMemory();
+
   @override
-  final _SearchMemory memory = _SearchMemory();
+  _SearchMemory get memory => _memory;
 }
 
 Future<void> _openWithKey(WidgetTester t, TargetPlatform platform) async {

@@ -77,8 +77,9 @@ class _HistorySearchState extends State<_HistorySearch> {
     scheduleMicrotask(() {
       if (!mounted ||
           revision != widget.agent.searchContext.value ||
-          revision == searchRevision)
+          revision == searchRevision) {
         return;
+      }
       setState(() {
         searchRevision = revision;
         summaries.clear();
