@@ -463,6 +463,8 @@ class _PhoneAccessPreferencesState extends State<_PhoneAccessPreferences> {
         AideaButtonListItem(
           '允许手机访问',
           trailing: AideaSwitch(
+            // A press belongs to the authority present at pointer down.
+            key: ObjectKey(view.scope),
             label: '允许手机访问',
             value: view.sharing,
             onChanged: _busy || !view.canShare

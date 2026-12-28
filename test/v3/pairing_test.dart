@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' show PointerDeviceKind;
 
 import 'package:aidea_design/aidea_design.dart';
 import 'package:askaide/v3/account/responses.dart';
@@ -446,9 +447,15 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('配对二维码已过期'), findsOneWidget);
         final staleToggle = tester.widget<AideaSwitch>(toggle).onChanged!;
+        final heldToggle = await tester.startGesture(
+          tester.getCenter(toggle),
+          kind: PointerDeviceKind.mouse,
+        );
+        await tester.pump(const Duration(milliseconds: 120));
 
         await tester.runAsync(app.account.logout);
         await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
         expect(tester.widget<AideaSwitch>(toggle).value, isFalse);
         expect(tester.widget<AideaSwitch>(toggle).onChanged, isNull);
         expect(access.invitation, isNull);
@@ -458,6 +465,11 @@ void main() {
         await tester.runAsync(() => signInForAccess(app, 'bob', 8));
         await tester.pumpAndSettle();
         expect(app.account.verifiedUserId, 8);
+        await tester.runAsync(heldToggle.up);
+        await tester.pumpAndSettle();
+        expect(access.sharing, isFalse);
+        expect(access.invitation, isNull);
+        expect(tester.widget<AideaSwitch>(toggle).onChanged, isNotNull);
         staleToggle(true);
         await tester.pumpAndSettle();
         expect(tester.widget<AideaSwitch>(toggle).value, isFalse);
