@@ -571,8 +571,10 @@ class V3AppServices {
           }
         }
       } finally {
-        _desktopScheduleHost?.dispose();
         await Future.wait([
+          // Run the synchronous host disposal first while allowing the shared
+          // services to close even if it throws.
+          Future<void>.sync(() => _desktopScheduleHost?.dispose()),
           agent.close(),
           capabilities.dispose(),
           settings.close(),
