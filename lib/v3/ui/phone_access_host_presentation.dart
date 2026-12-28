@@ -58,6 +58,7 @@ class _HostPhoneAccessPresentation implements PhoneAccessPresentation {
     String deviceName(String id) => '手机 · ${id.substring(0, 8)}';
     _overview.value = PhoneAccessOverview(
       scope: _host.scope,
+      canShare: _host.canShare,
       sharing: _host.sharing,
       invite: _invite,
       request: request == null

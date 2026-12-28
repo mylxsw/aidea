@@ -296,7 +296,12 @@ class V3AppServices {
           );
     final access = accessOptions == null
         ? null
-        : LocalPhoneAccessHost(host!, accessOptions, account);
+        : LocalPhoneAccessHost(
+            host!,
+            accessOptions,
+            account,
+            accountRevision: () => account.credentialRevision,
+          );
     final clientOptions = mobile ? pairingClient?.call(account) : null;
     final phone = clientOptions == null
         ? null

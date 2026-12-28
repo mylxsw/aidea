@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:aidea_design/aidea_design.dart';
+import 'package:askaide/v3/account/responses.dart';
 import 'package:askaide/v3/app/bootstrap.dart' as product;
 import 'package:askaide/v3/app/services.dart';
 import 'package:askaide/v3/pairing/pairing.dart';
@@ -256,6 +257,54 @@ class _Fixture {
     return app;
   }
 
+  Future<V3AppServices> bootAccessSettings({bool localIdentity = false}) async {
+    final app = await V3AppServices.bootstrap(
+      directory: _directory('desktop-settings'),
+      home: root,
+      secrets: Memory(),
+      client: MockClient((request) async {
+        final data = switch (request.url.path) {
+          '/v1/users/current' => {
+            'user': {
+              'id': request.headers['authorization'] == 'Bearer qa-bob' ? 8 : 7,
+            },
+            'control': {},
+          },
+          '/v1/users/quota' => {'total': 0, 'details': []},
+          _ => const <Object>[],
+        };
+        return http.Response(jsonEncode(data), 200);
+      }),
+      phoneAccessHost: (account, _) => PhoneAccessHostOptions(
+        pairing: PairingHostOptions(
+          deviceId: certificates.id('desktop'),
+          identity: () => localIdentity
+              ? _desktop
+              : switch (account.verifiedUserId) {
+                  7 => (
+                    subject: 'desktop',
+                    generation: '${account.credentialRevision}',
+                    account: 'alice',
+                  ),
+                  8 => (
+                    subject: 'desktop',
+                    generation: '${account.credentialRevision}',
+                    account: 'bob',
+                  ),
+                  _ => null,
+                },
+          peerIdentity: (id) => peers[id],
+          directory: (id) => directoryGrants[id],
+          now: () => now,
+        ),
+        securityContext: certificates.context('desktop'),
+        projectIds: () => directoryGrants.keys,
+      ),
+    );
+    await app.credentialsReady;
+    return app;
+  }
+
   Future<PairedComputer> pair(LocalPairingClient client) async {
     host.setEnabled(true);
     final offer = host.offer(address);
@@ -269,6 +318,29 @@ class _Fixture {
 Future<void> tapSettingsLabel(WidgetTester tester, String label) async {
   await tester.tap(find.text(label).hitTestable().last);
   await tester.pumpAndSettle();
+}
+
+Future<void> signInForAccess(V3AppServices app, String name, int id) =>
+    app.account.authenticate(
+      Future.value(SignInResp(id: id, name: name, token: 'qa-$name')),
+    );
+
+Future<void> waitForListenerToClose(PairingAddress address) async {
+  final watch = Stopwatch()..start();
+  while (watch.elapsed < const Duration(seconds: 5)) {
+    try {
+      final socket = await Socket.connect(
+        address.host,
+        address.port,
+        timeout: const Duration(seconds: 1),
+      );
+      socket.destroy();
+    } on SocketException {
+      return;
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+  }
+  fail('The previous account loopback listener remained open');
 }
 
 void main() {
@@ -292,6 +364,175 @@ void main() {
     );
     await fixture.start();
   });
+
+  testWidgets(
+    'desktop settings require explicit sharing after account changes',
+    (tester) async {
+      fixture.now = DateTime.now().toUtc();
+      final app = (await tester.runAsync(fixture.bootAccessSettings))!;
+      final access = app.phoneAccessHost!;
+      final originalServices = product.services;
+      product.services = Future.value(app);
+      addTearDown(() {
+        product.services = originalServices;
+      });
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1240, 820);
+      addTearDown(tester.view.reset);
+
+      try {
+        await tester.runAsync(() => signInForAccess(app, 'alice', 7));
+        expect(app.account.verifiedUserId, 7);
+        await tester.pumpWidget(const product.AideaApp());
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('设置').hitTestable().first);
+        await tester.pumpAndSettle();
+        await tapSettingsLabel(tester, '手机访问');
+        final toggle = find.byWidgetPredicate(
+          (widget) => widget is AideaSwitch && widget.label == '允许手机访问',
+        );
+        final qr = find.byWidgetPredicate(
+          (widget) => widget is Image && widget.semanticLabel == '配对二维码',
+        );
+
+        Future<void> waitForInvite() async {
+          for (var i = 0; i < 100 && access.invitation?.offer == null; i++) {
+            await tester.runAsync(
+              () => Future<void>.delayed(const Duration(milliseconds: 20)),
+            );
+            await tester.pump();
+          }
+          await tester.pumpAndSettle();
+          expect(qr, findsOneWidget);
+        }
+
+        await tester.runAsync(() => tester.tap(toggle));
+        await waitForInvite();
+        final offer = access.invitation!.offer!;
+        await tester.runAsync(
+          () => fixture.phone.accept(offer.address, code: offer.code),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('待确认的手机'), findsOneWidget);
+        final confirm = find.widgetWithText(AideaButton, '确认配对');
+        expect(tester.widget<AideaButton>(confirm).onPressed, isNull);
+        await tester.tap(
+          find.byWidgetPredicate(
+            (widget) =>
+                widget is AideaCheckbox && widget.label == 'public-project',
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(confirm);
+        await tester.pumpAndSettle();
+        expect(find.text('等待手机确认…'), findsOneWidget);
+        await tester.runAsync(() async {
+          final status = await fixture.phone.refresh(offer.address);
+          expect(status.phase, PairingPhase.ready);
+        });
+        await tapSettingsLabel(tester, '取消配对');
+        expect(access.invitation!.phase, PairingInvitationPhase.cancelled);
+        expect(qr, findsNothing);
+        await tester.runAsync(() async {
+          await expectLater(
+            fixture.phone.refresh(offer.address),
+            _fails(PairingError.cancelled),
+          );
+        });
+        await tapSettingsLabel(tester, '生成配对码');
+        final expiring = access.invitation!.offer!;
+        fixture.now = fixture.now.add(const Duration(minutes: 5));
+        app.pairingHost!.refreshInvitation();
+        await tester.pumpAndSettle();
+        expect(find.text('配对二维码已过期'), findsOneWidget);
+        final staleToggle = tester.widget<AideaSwitch>(toggle).onChanged!;
+
+        await tester.runAsync(app.account.logout);
+        await tester.pumpAndSettle();
+        expect(tester.widget<AideaSwitch>(toggle).value, isFalse);
+        expect(tester.widget<AideaSwitch>(toggle).onChanged, isNull);
+        expect(access.invitation, isNull);
+        expect(qr, findsNothing);
+        await tester.runAsync(() => waitForListenerToClose(offer.address));
+
+        await tester.runAsync(() => signInForAccess(app, 'bob', 8));
+        await tester.pumpAndSettle();
+        expect(app.account.verifiedUserId, 8);
+        staleToggle(true);
+        await tester.pumpAndSettle();
+        expect(tester.widget<AideaSwitch>(toggle).value, isFalse);
+        expect(find.text('配对二维码已过期'), findsNothing);
+        expect(access.invitation, isNull);
+        await tester.runAsync(() => tester.tap(toggle));
+        await waitForInvite();
+        final replacement = access.invitation!.offer!;
+        expect(replacement.id, isNot(expiring.id));
+        expect(access.devices, isEmpty);
+        await tester.runAsync(() => tester.tap(toggle));
+        await tester.runAsync(
+          () => waitForListenerToClose(replacement.address),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.widget<AideaSwitch>(toggle).value, isFalse);
+        expect(access.invitation, isNull);
+      } finally {
+        await tester.pumpWidget(const SizedBox());
+        var disposed = false;
+        final closing = app.dispose().whenComplete(() => disposed = true);
+        for (var i = 0; i < 100 && !disposed; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 20)),
+          );
+          await tester.pump();
+        }
+        expect(disposed, isTrue);
+        await closing;
+      }
+    },
+    timeout: const Timeout(Duration(minutes: 2)),
+  );
+
+  test(
+    'account change and close invalidate queued or binding sharing calls',
+    () async {
+      final app = await fixture.bootAccessSettings(localIdentity: true);
+      addTearDown(app.dispose);
+      final access = app.phoneAccessHost!;
+      await signInForAccess(app, 'alice', 7);
+      await access.setSharing(true);
+      await access.createInvite();
+      final address = access.invitation!.offer!.address;
+      final scope = access.scope;
+      final disabling = expectLater(
+        access.setSharing(false),
+        _fails(PairingError.cancelled),
+      );
+      final enabling = expectLater(
+        access.setSharing(true),
+        _fails(PairingError.cancelled),
+      );
+      final logout = app.account.logout();
+      expect(access.scope, isNot(same(scope)));
+      expect(access.sharing, isFalse);
+      expect(access.invitation, isNull);
+      await Future.wait([logout, disabling, enabling]);
+      await waitForListenerToClose(address);
+
+      await signInForAccess(app, 'bob', 8);
+      expect(access.sharing, isFalse);
+      final pending = expectLater(
+        access.setSharing(true),
+        _fails(PairingError.cancelled),
+      );
+      // Let the queued enable begin opening the listener.
+      await Future<void>.value();
+      final closing = access.close();
+      expect(access.close(), same(closing));
+      await Future.wait([pending, closing]);
+      expect(access.sharing, isFalse);
+      expect(access.invitation, isNull);
+    },
+  );
 
   testWidgets('unconfigured mobile pairing is disabled in settings', (
     tester,
@@ -973,13 +1214,13 @@ void main() {
         ]),
       );
       await service.createInvite();
+      final address = service.invitation!.offer!.address;
       final scope = service.scope;
       await app.account.logout();
       expect(service.scope, isNot(scope));
-      expect(service.invitation?.phase, PairingInvitationPhase.cancelled);
-      expect(service.invitation?.offer, isNull);
-      await service.setSharing(false);
       expect(service.sharing, isFalse);
+      expect(service.invitation, isNull);
+      await waitForListenerToClose(address);
     },
   );
 

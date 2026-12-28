@@ -42,6 +42,7 @@ class PhoneAccessOverview {
   const PhoneAccessOverview({
     required this.scope,
     this.available = true,
+    this.canShare = true,
     this.sharing = false,
     this.invite,
     this.request,
@@ -56,7 +57,7 @@ class PhoneAccessOverview {
 
   // The adapter changes this when the account or device authority changes.
   final Object scope;
-  final bool available;
+  final bool available, canShare;
   final bool sharing, revocationPending, waitingForPhone, inviteExpired;
   final PhoneAccessInvite? invite;
   final PhoneAccessRequest? request;
@@ -236,6 +237,25 @@ class _PhoneAccessPreferencesState extends State<_PhoneAccessPreferences> {
     } finally {
       _creatingInvite = false;
     }
+  }
+
+  Future<void> _performHost(
+    PhoneAccessPresentation access,
+    PhoneAccessOverview view,
+    Future<void> Function() action,
+  ) async {
+    bool isCurrent() =>
+        mounted &&
+        identical(widget.access, access) &&
+        access.overview.value.scope == view.scope;
+    if (!isCurrent()) return;
+    await _perform(() async {
+      try {
+        await action();
+      } on PairingException {
+        if (isCurrent()) rethrow;
+      }
+    });
   }
 
   bool _available(PhoneAccessPresentation access, Object scope, String id) =>
@@ -445,15 +465,15 @@ class _PhoneAccessPreferencesState extends State<_PhoneAccessPreferences> {
           trailing: AideaSwitch(
             label: '允许手机访问',
             value: view.sharing,
-            onChanged: _busy
+            onChanged: _busy || !view.canShare
                 ? null
-                : (enabled) => _perform(() async {
-                    final scope = access.overview.value.scope;
+                : (enabled) => _performHost(access, view, () async {
                     await access.setSharing(enabled);
                     final current = access.overview.value;
                     if (mounted &&
+                        identical(widget.access, access) &&
                         enabled &&
-                        current.scope == scope &&
+                        current.scope == view.scope &&
                         current.sharing &&
                         current.invite == null) {
                       await _createInvite(access);
@@ -470,8 +490,10 @@ class _PhoneAccessPreferencesState extends State<_PhoneAccessPreferences> {
             waitingForPhone: view.waitingForPhone,
             onCreate: _busy
                 ? null
-                : () => _perform(() => _createInvite(access)),
-            onCancel: _busy ? null : () => _perform(access.cancelInvite),
+                : () => _performHost(access, view, () => _createInvite(access)),
+            onCancel: _busy
+                ? null
+                : () => _performHost(access, view, access.cancelInvite),
           ),
       ],
     ),
