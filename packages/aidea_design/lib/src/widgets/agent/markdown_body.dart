@@ -12,6 +12,8 @@ import '../../tokens/metrics.dart';
 import '../controls/buttons.dart';
 import '../surface/materials.dart';
 
+TextStyle _bodyStyle(BuildContext context) => context.aidea.typography.body.copyWith(height: 1.72);
+
 /// Renders the latest accumulated message synchronously. No HTML or network images.
 class AideaMarkdownBody extends StatefulWidget {
   const AideaMarkdownBody(this.source, {super.key, this.onLink, this.onQuote, this.canCopyCode});
@@ -19,6 +21,19 @@ class AideaMarkdownBody extends StatefulWidget {
   final String source;
   final ValueChanged<String>? onLink;
   final bool Function()? canCopyCode;
+
+  /// The height of one plain reply line, including the CJK fallback font.
+  static double lineHeightOf(BuildContext context) {
+    final painter = TextPainter(
+      text: TextSpan(text: '文', style: DefaultTextStyle.of(context).style.merge(_bodyStyle(context))),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+    )..layout();
+    final height = painter.height.ceilToDouble();
+    painter.dispose();
+    return height;
+  }
+
   @override
   State<AideaMarkdownBody> createState() => _MarkdownState();
 }
@@ -45,7 +60,7 @@ class _MarkdownState extends State<AideaMarkdownBody> {
 
   Widget _block(md.Node node) {
     final t = context.aidea, c = t.colors;
-    final body = t.typography.body.copyWith(height: 1.72);
+    final body = _bodyStyle(context);
     if (node is! md.Element) return Text(node.textContent, style: body);
     final children = node.children ?? [];
     switch (node.tag) {

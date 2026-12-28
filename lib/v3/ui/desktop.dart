@@ -1,9 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
+
 import 'package:crypto/crypto.dart';
 import 'package:intl/intl.dart';
+
 import 'dart:io';
+
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollDirection;
@@ -11,6 +14,7 @@ import 'package:flutter/services.dart';
 import 'package:aidea_design/aidea_design.dart';
 import 'package:flutter_agent_harness/harness.dart' show ThinkingLevel;
 import 'package:path/path.dart' as p;
+
 import '../account/controller.dart';
 import '../agent/service.dart';
 import '../agent/session.dart';
@@ -341,17 +345,33 @@ class _DesktopState extends State<Desktop> {
     if (app.capabilities.mobile) {
       // The prototype's phone attach menu. Picks are copied into the
       // workspace's Attachments folder, so the agent can read them later.
-      final method = await showAideaMenu<String>(
-        anchor,
-        width: 210,
-        fitContent: false,
-        alignRight: false,
-        items: const [
-          AideaMenuEntry('照片', icon: LucideIcons.image, value: 'importPhoto'),
-          AideaMenuEntry('文件', icon: LucideIcons.file, value: 'importFile'),
-          AideaMenuEntry('拍照', icon: LucideIcons.camera, value: 'capturePhoto'),
-        ],
-      );
+      const options = [
+        AideaMenuEntry('照片', icon: LucideIcons.image, value: 'importPhoto'),
+        AideaMenuEntry('文件', icon: LucideIcons.file, value: 'importFile'),
+        AideaMenuEntry('拍照', icon: LucideIcons.camera, value: 'capturePhoto'),
+      ];
+      // Giving the picker focus hides the keyboard and removes the inline
+      // button. A sheet remains usable as the dock changes underneath it.
+      final method = AideaAppShell.inlineAttachmentsOf(anchor)
+          ? await showAideaSheet<String>(
+              anchor,
+              title: '添加附件',
+              builder: (context) => AideaMenu(
+                items: options,
+                onSelected: (value) {
+                  if (ModalRoute.isCurrentOf(context) == true) {
+                    Navigator.of(context).pop(value);
+                  }
+                },
+              ),
+            )
+          : await showAideaMenu<String>(
+              anchor,
+              width: 210,
+              fitContent: false,
+              alignRight: false,
+              items: options,
+            );
       if (method != null && mounted && ticket == selection) {
         await importAttachment(method);
       }
@@ -1307,6 +1327,118 @@ class _DesktopState extends State<Desktop> {
       final saved = _drafts.isEmpty ? null : _drafts[_scope]?.firstOrNull;
       final phone =
           context.aidea.touch && MediaQuery.sizeOf(context).width < 640;
+      final viewSize = MediaQuery.sizeOf(context);
+      final mobileLandscape =
+          !allTasks &&
+          s != null &&
+          meta != null &&
+          app.capabilities.mobile &&
+          viewSize.width > viewSize.height;
+      final inlineAttachmentLayout =
+          mobileLandscape && viewSize.shortestSide < 600;
+      final minimumReplyHeight =
+          mobileLandscape &&
+              (MediaQuery.textScalerOf(context).scale(14) > 14 ||
+                  (inlineAttachmentLayout && attachments.isNotEmpty))
+          ? AideaMarkdownBody.lineHeightOf(context)
+          : 0.0;
+      Widget dock({bool measuring = false}) => Column(
+        mainAxisSize: MainAxisSize.min,
+        spacing: AideaSpacing.s1,
+        children: [
+          if (app.keychain?.blockedKeys.isNotEmpty == true)
+            _KeychainNotice(app),
+          if (app.failedDirectories.value.isNotEmpty)
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.sizeOf(context).height * .24,
+              ),
+              child: SingleChildScrollView(
+                primary: false,
+                child: Column(
+                  children: [
+                    for (final path in app.failedDirectories.value)
+                      AideaButtonListItem(
+                        '目录授权失效，请重新授权',
+                        key: ValueKey(path),
+                        subtitle: displayPath(path),
+                        leading: const Icon(LucideIcons.folderX),
+                        chevron: true,
+                        onPressed: () => reauthorize(path),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          if (saved != null)
+            _DockExtra(
+              child: AideaButtonListItem(
+                '切换草稿',
+                subtitle: saved.text.isEmpty
+                    ? saved.quote ?? saved.files.join('、')
+                    : saved.text,
+                leading: const Icon(LucideIcons.arrowUpDown),
+                value: saved.files.isEmpty ? null : '${saved.files.length} 个附件',
+                disabled: busy,
+                onPressed: _switchDraft,
+              ),
+            ),
+          AideaComposer(
+            key: measuring ? null : composerKey,
+            measurementOnly: measuring,
+            sendMode: settings.modifierSend
+                ? AideaSendMode.modifierEnter
+                : AideaSendMode.enter,
+            controller: input,
+            quote: quote,
+            onClearQuote: () => setQuote(null),
+            focusNode: editorFocus,
+            onAttachMenu: s?.acceptsText == false ? null : attachmentMenu,
+            onVoice: s?.acceptsText == false ? null : voice,
+            clearOnSend: false,
+            onSend: send,
+            enabled: s?.acceptsText ?? true,
+            busy: busy,
+            placeholder: busy ? '任务进行中，可以先写下一条' : '给 AIdea 发消息',
+            onStop: s == null ? null : () => guard(hudContext, s.cancelAsync),
+            attachments: attachments.toList(),
+            attachmentListName: p.basename,
+            onAttach: s?.acceptsText == false
+                ? null
+                : app.capabilities.mobile
+                ? () => importAttachment('importFile')
+                : attach,
+            onRemove: (f) => setState(() {
+              attachments.remove(f);
+              _trackEditor();
+            }),
+            tools: count > 0,
+            toolCount: count,
+            onToolsMenu: (anchor) =>
+                toolsMenu(anchor, meta?.model ?? settings.model),
+            thinking: thinking != AideaReasoning.off,
+            thinkingLevel: thinking.label,
+            fixedThinking: profile.fixedOn,
+            onThinkingMenu: profile.levels.isNotEmpty
+                ? (anchor) => level(anchor, meta)
+                : null,
+          ),
+          // The prototype drops the disclaimer on phones.
+          if (!phone)
+            _DockExtra(
+              child: Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Text(
+                  'AIdea 也会出错，重要信息请核对',
+                  style: context.type.caption.copyWith(
+                    fontSize: 11,
+                    color: context.colors.labelTertiary,
+                  ),
+                ),
+              ),
+            ),
+        ],
+      );
       return CallbackShortcuts(
         bindings: {
           const SingleActivator(LogicalKeyboardKey.keyN, meta: true): start,
@@ -1428,109 +1560,11 @@ class _DesktopState extends State<Desktop> {
                     () => setState(resetPanel),
                     key: ValueKey(accessRevision),
                   ),
-            dock: allTasks
-                ? null
-                : Column(
-                    mainAxisSize: MainAxisSize.min,
-                    spacing: AideaSpacing.s1,
-                    children: [
-                      if (app.keychain?.blockedKeys.isNotEmpty == true)
-                        _KeychainNotice(app),
-                      if (app.failedDirectories.value.isNotEmpty)
-                        ConstrainedBox(
-                          constraints: BoxConstraints(
-                            maxHeight: MediaQuery.sizeOf(context).height * .24,
-                          ),
-                          child: SingleChildScrollView(
-                            primary: false,
-                            child: Column(
-                              children: [
-                                for (final path in app.failedDirectories.value)
-                                  AideaButtonListItem(
-                                    '目录授权失效，请重新授权',
-                                    key: ValueKey(path),
-                                    subtitle: displayPath(path),
-                                    leading: const Icon(LucideIcons.folderX),
-                                    chevron: true,
-                                    onPressed: () => reauthorize(path),
-                                  ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      if (saved != null)
-                        _DockExtra(
-                          child: AideaButtonListItem(
-                            '切换草稿',
-                            subtitle: saved.text.isEmpty
-                                ? saved.quote ?? saved.files.join('、')
-                                : saved.text,
-                            leading: const Icon(LucideIcons.arrowUpDown),
-                            value: saved.files.isEmpty
-                                ? null
-                                : '${saved.files.length} 个附件',
-                            disabled: busy,
-                            onPressed: _switchDraft,
-                          ),
-                        ),
-                      AideaComposer(
-                        key: composerKey,
-                        sendMode: settings.modifierSend
-                            ? AideaSendMode.modifierEnter
-                            : AideaSendMode.enter,
-                        controller: input,
-                        quote: quote,
-                        onClearQuote: () => setQuote(null),
-                        focusNode: editorFocus,
-                        onAttachMenu: s?.acceptsText == false
-                            ? null
-                            : attachmentMenu,
-                        onVoice: s?.acceptsText == false ? null : voice,
-                        clearOnSend: false,
-                        onSend: send,
-                        enabled: s?.acceptsText ?? true,
-                        busy: busy,
-                        placeholder: busy ? '任务进行中，可以先写下一条' : '给 AIdea 发消息',
-                        onStop: s == null
-                            ? null
-                            : () => guard(hudContext, s.cancelAsync),
-                        attachments: attachments.toList(),
-                        onAttach: s?.acceptsText == false
-                            ? null
-                            : app.capabilities.mobile
-                            ? () => importAttachment('importFile')
-                            : attach,
-                        onRemove: (f) => setState(() {
-                          attachments.remove(f);
-                          _trackEditor();
-                        }),
-                        tools: count > 0,
-                        toolCount: count,
-                        onToolsMenu: (anchor) =>
-                            toolsMenu(anchor, meta?.model ?? settings.model),
-                        thinking: thinking != AideaReasoning.off,
-                        thinkingLevel: thinking.label,
-                        fixedThinking: profile.fixedOn,
-                        onThinkingMenu: profile.levels.isNotEmpty
-                            ? (anchor) => level(anchor, meta)
-                            : null,
-                      ),
-                      // The prototype drops the disclaimer on phones.
-                      if (!phone)
-                        _DockExtra(
-                          child: Padding(
-                            padding: const EdgeInsets.only(top: 2),
-                            child: Text(
-                              'AIdea 也会出错，重要信息请核对',
-                              style: context.type.caption.copyWith(
-                                fontSize: 11,
-                                color: context.colors.labelTertiary,
-                              ),
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
+            minimumReadableBodyHeight: minimumReplyHeight,
+            useInlineAttachments: inlineAttachmentLayout,
+            hasDockAttachments: attachments.isNotEmpty,
+            normalDock: minimumReplyHeight > 0 ? dock(measuring: true) : null,
+            dock: allTasks ? null : dock(),
             child: allTasks
                 ? _Tasks(agent, (id) => select(id, reveal: true))
                 : s == null || meta == null
