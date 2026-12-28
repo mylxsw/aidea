@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart' show StringCharacters;
 import 'package:flutter_agent_harness/harness.dart';
 import '../models/router.dart';
+import 'reply_text_filter.dart';
 import 'retry.dart';
 
 typedef Message = ({String runId, String role, String text});
@@ -97,6 +98,18 @@ typedef Thought = ({
 });
 
 class Conversation extends ChangeNotifier {
+  Conversation({String Function(String)? filterVisibleReply})
+    : _filterVisibleReply = filterVisibleReply;
+
+  final String Function(String)? _filterVisibleReply;
+
+  String _visible(String text) => _filterVisibleReply?.call(text) ?? text;
+  bool get hasReplyEvidence =>
+      _messages.any((message) => message.role == 'assistant') ||
+      _attempts.isNotEmpty ||
+      _thoughts.isNotEmpty;
+
+  void replyContextChanged() => notifyListeners();
   final _messages = <Message>[];
   final _timeline = <TimelineEntry>[];
   final _artifacts = <String, Artifact>{};
@@ -161,7 +174,22 @@ class Conversation extends ChangeNotifier {
   DateTime? runTime(String run) => _runTimes[inputRun(run)];
   Duration elapsed(String id) =>
       DateTime.now().difference(_started[id] ?? DateTime.now());
-  Thought? thought(TimelineEntry event) => _thoughts[event.attemptId];
+  Thought? thought(TimelineEntry event) {
+    final thought = _thoughts[event.attemptId];
+    return thought == null
+        ? null
+        : (
+            runId: thought.runId,
+            text: _visible(thought.text),
+            elapsed: thought.elapsed,
+            level: thought.level,
+          );
+  }
+
+  // The next transcript projection keeps only thoughts with a current receipt.
+  void rememberRegeneratedThought(String attemptId, Thought thought) {
+    _thoughts[attemptId] = thought;
+  }
 
   // Usage events are cumulative snapshots. A partial update can omit either field.
   final _usage = <(String?, String), ({int input, int output})>{};
@@ -186,22 +214,57 @@ class Conversation extends ChangeNotifier {
             }.contains(e['type'])),
   );
 
-  List<Message> get messages => List.unmodifiable(_messages);
-  List<TimelineEntry> get timeline => List.unmodifiable(_timeline);
+  List<Message> get messages => List.unmodifiable([
+    for (final message in _messages)
+      if (message.role == 'assistant')
+        (runId: message.runId, role: message.role, text: _visible(message.text))
+      else
+        message,
+  ]);
+
+  List<TimelineEntry> get timeline => List.unmodifiable([
+    for (final entry in _timeline)
+      if (_replyEventTypes.contains(entry.type))
+        _visibleTimeline(entry)
+      else
+        entry,
+  ]);
+
+  TimelineEntry _visibleTimeline(TimelineEntry entry) {
+    final data = _safeReplyEvent(entry.data, _visible);
+    return mapEquals(data, entry.data)
+        ? entry
+        : TimelineEntry(data, sequence: entry.sequence);
+  }
+
   Map<String, Artifact> get artifacts => Map.unmodifiable(_artifacts);
-  Map<String, Attempt> get attempts => Map.unmodifiable(_attempts);
+  Map<String, Attempt> get attempts => Map.unmodifiable({
+    for (final entry in _attempts.entries)
+      entry.key: (
+        text: _visible(entry.value.text),
+        thinking: _visible(entry.value.thinking),
+      ),
+  });
   String? get status => _status;
   String? get error => _error;
 
   final _deletedReplies = <String, String>{};
   String? deletedReply(String runId) => _deletedReplies[runId];
 
-  String? replyBody(String runId) => _messages
-      .where((message) => message.runId == runId && message.role == 'assistant')
-      .lastOrNull
-      ?.text;
+  String? replyBody(String runId) {
+    final text = _messages
+        .where(
+          (message) => message.runId == runId && message.role == 'assistant',
+        )
+        .lastOrNull
+        ?.text;
+    return text == null ? null : _visible(text);
+  }
 
-  void _restoreEditedReplies(Transcript history) {
+  void _restoreEditedReplies(
+    Transcript history,
+    String Function(String) filter,
+  ) {
     _deletedReplies.clear();
     if (!history.events.any(
       (e) => const {
@@ -223,15 +286,28 @@ class Conversation extends ChangeNotifier {
         ));
       }
       if (turn.answer case final answer?) {
-        _messages.add((runId: turn.runId, role: 'assistant', text: answer));
+        _messages.add((
+          runId: turn.runId,
+          role: 'assistant',
+          text: filter(answer),
+        ));
       }
       if (turn.deleteOperationId case final operation?) {
         _deletedReplies[inputRun(turn.runId)] = operation;
       }
     }
+    _replaceRegeneratedResponses(history, filter);
+  }
+
+  void _replaceRegeneratedResponses(
+    Transcript history,
+    String Function(String) filter, {
+    Set<String>? settledRuns,
+  }) {
     for (final event in history.effectiveEvents) {
       if (event['type'] != 'replyRegenerated') continue;
       final runId = event['runId'] as String;
+      if (settledRuns != null && !settledRuns.contains(runId)) continue;
       final index = _timeline.indexWhere(
         (entry) =>
             entry.kind == TimelineKind.modelResponded && entry.runId == runId,
@@ -254,13 +330,12 @@ class Conversation extends ChangeNotifier {
         ] => {'provider': provider, 'model': id},
         _ => null,
       };
-      _thoughts.removeWhere((_, thought) => thought.runId == runId);
       _timeline.removeWhere(
         (entry) =>
             entry.kind == TimelineKind.modelResponded && entry.runId == runId,
       );
       final replacement = TimelineEntry({
-        ...event,
+        ..._safeReplyEvent(event, filter),
         'type': 'modelResponded',
         'model': model,
       }, sequence: event['sequence'] as int);
@@ -268,7 +343,91 @@ class Conversation extends ChangeNotifier {
     }
   }
 
-  void restore(Transcript history, {required bool official}) {
+  static const _replyEventTypes = {
+    'runFinished',
+    'modelResponded',
+    'replyRegenerated',
+  };
+  static const _replyTextFields = ['answer', 'text', 'content'];
+
+  /// Reconcile settled replies from the latest journal. Live messages,
+  /// attempts and approval evidence stay in the existing projection.
+  void restoreReplyText(
+    Transcript history,
+    String Function(String) filter, {
+    Set<String>? settledRuns,
+  }) {
+    final settled = settledRuns ?? history.finishes.keys.toSet();
+    final messagesByRun = <String, List<Message>>{};
+    for (final message in _messages) {
+      (messagesByRun[message.runId] ??= []).add(message);
+    }
+    for (final run in settled) {
+      _deletedReplies.remove(inputRun(run));
+    }
+    final updated = <Message>[];
+    for (final turn in history.visibleTurns) {
+      final messages = messagesByRun.remove(turn.runId) ?? const [];
+      if (!settled.contains(turn.runId)) {
+        updated.addAll(messages);
+        continue;
+      }
+      updated.addAll(messages.where((message) => message.role != 'assistant'));
+      if (turn.answer case final answer?) {
+        updated.add((
+          runId: turn.runId,
+          role: 'assistant',
+          text: filter(answer),
+        ));
+      }
+      if (turn.deleteOperationId case final operation?) {
+        _deletedReplies[inputRun(turn.runId)] = operation;
+      }
+    }
+    _messages
+      ..clear()
+      ..addAll(updated)
+      ..addAll(messagesByRun.values.expand((messages) => messages));
+
+    final receipts = <int, Json>{
+      for (final event in history.effectiveEvents)
+        if (_replyEventTypes.contains(event['type']))
+          if (event['sequence'] case final int sequence) sequence: event,
+    };
+    for (var i = 0; i < _timeline.length; i++) {
+      final entry = _timeline[i];
+      if (!settled.contains(entry.runId) ||
+          !_replyEventTypes.contains(entry.type)) {
+        continue;
+      }
+      final raw = receipts[entry.data['sequence']];
+      final data = Json.of(entry.data);
+      for (final field in _replyTextFields) {
+        data.remove(field);
+        if (raw?[field] case final String text
+            when raw?['runId'] == entry.runId) {
+          data[field] = filter(text);
+        }
+      }
+      _timeline[i] = TimelineEntry(data, sequence: entry.sequence);
+    }
+    _replaceRegeneratedResponses(history, filter, settledRuns: settled);
+  }
+
+  Json _safeReplyEvent(Json event, String Function(String) filter) {
+    if (!_replyEventTypes.contains(event['type'])) return event;
+    return {
+      ...event,
+      for (final field in _replyTextFields)
+        if (event[field] case final String text) field: filter(text),
+    };
+  }
+
+  void restore(
+    Transcript history, {
+    required bool official,
+    String Function(String) filterReply = filterReplySyntax,
+  }) {
     _messages.clear();
     _timeline.clear();
     _inputs.clear();
@@ -280,9 +439,9 @@ class Conversation extends ChangeNotifier {
     _status = null;
     _error = null;
     for (final event in history.events) {
-      _apply(event, official, restoring: true);
+      _apply(_safeReplyEvent(event, filterReply), official, restoring: true);
     }
-    _restoreEditedReplies(history);
+    _restoreEditedReplies(history, filterReply);
     final completed = _timeline
         .where((e) => e.kind == TimelineKind.modelResponded)
         .map((e) => e.attemptId)

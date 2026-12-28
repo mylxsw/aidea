@@ -439,6 +439,7 @@ class V3AppServices {
         ]);
       }
     } finally {
+      models.dispose();
       account.dispose();
       keychain?.dispose();
       _http.close();

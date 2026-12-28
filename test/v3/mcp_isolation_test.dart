@@ -230,7 +230,10 @@ for line in sys.stdin:
         if (code == null) {
           await invoke(['en', 'zh']);
           f.memory.data.removeWhere((_, v) => v == 'sample-zh');
-          expect((await agent.send(id, '再次发送'))?.status, 'completed');
+          expect(await agent.send(id, '再次发送'), isNull);
+          expect(messages, 1);
+          final fresh = await agent.create('Independent');
+          expect((await agent.send(fresh, '独立请求'))?.status, 'completed');
           expect(messages, 2);
           expect(agent.loaded(id)!.capabilityWarning, contains('zh'));
           await invoke(['en']);

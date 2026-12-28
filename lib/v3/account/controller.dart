@@ -32,6 +32,10 @@ class AccountController extends ChangeNotifier {
   String? _token;
   int _epoch = 0;
   int get sessionEpoch => _epoch;
+  int _credentialRevision = 0;
+  // Only committed identity changes invalidate display credentials. A
+  // cancelled or failed sign-in can advance the operation epoch on its own.
+  int get credentialRevision => _credentialRevision;
   final _errors = <String>[];
   List<String> get errors => List.unmodifiable(_errors);
   void _record(String message) {
@@ -54,6 +58,7 @@ class AccountController extends ChangeNotifier {
       final token = await _store.read(sessionKey);
       if (epoch != _epoch) return;
       _token = token;
+      _credentialRevision++;
       error = null;
       notifyListeners();
       if (signedIn) await refresh();
@@ -128,6 +133,7 @@ class AccountController extends ChangeNotifier {
     await _store.write(sessionKey, result.token);
     if (epoch != _epoch) return;
     _token = result.token;
+    _credentialRevision++;
     user = null;
     quota = null;
     error = null;
@@ -138,6 +144,7 @@ class AccountController extends ChangeNotifier {
   Future<void> logout() async {
     _epoch++;
     _token = null;
+    _credentialRevision++;
     user = null;
     quota = null;
     error = null;

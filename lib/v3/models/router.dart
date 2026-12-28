@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:convert';
 import 'package:aidea_design/reasoning.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_agent_harness/harness.dart';
 import 'package:flutter_agent_harness/http_io.dart';
 import 'package:flutter_agent_harness/providers/anthropic.dart';
@@ -14,6 +16,9 @@ import 'config.dart';
 import 'reasoning.dart';
 
 String modelError(Json e, {required bool official}) {
+  if (e['kind'] == 'credentialRedactionUnavailable') {
+    return '暂无法确认凭据脱敏，已停止工具请求。请检查凭据后重试。';
+  }
   if (e['kind'] == 'quotaExhausted' || e['httpStatus'] == 402) {
     return official ? '智慧果不足，请充值后重试' : '模型额度不足，请检查供应商余额';
   }
@@ -27,6 +32,10 @@ String modelError(Json e, {required bool official}) {
 
 class ModelUnavailable extends StateError {
   ModelUnavailable() : super('模型配置已变更，请重新选择模型');
+}
+
+class ProviderCredentialsUnavailable extends StateError {
+  ProviderCredentialsUnavailable() : super('无法确认已保存的服务商凭据，请在设置中重新保存凭据后重试。');
 }
 
 typedef ChatDirectory = ({
@@ -115,12 +124,88 @@ class ModelRouter {
 
   // Bind credentials to the configured origin so editing a URL cannot forward an old key.
   String _slot(ModelProviderConfig p) => V3SettingsStore.providerSlot(p);
+  final _credentialWrites = ValueNotifier(0);
+  final _credentialEdits = <String, Future<void>>{};
+  bool _closed = false;
+  late final Listenable credentialChanges = Listenable.merge([
+    _credentialWrites,
+    if (_store case final MacSecretStore store) store,
+  ]);
+
+  void _credentialsChanged() {
+    if (!_closed) _credentialWrites.value++;
+  }
+
+  Future<void> _editCredentials(
+    String slot,
+    Future<void> Function() edit,
+  ) async {
+    final previous = _credentialEdits[slot];
+    final done = Completer<void>();
+    _credentialEdits[slot] = done.future;
+    try {
+      if (previous != null) await previous;
+      if (_closed) throw StateError('凭据存储已关闭');
+      await edit();
+    } finally {
+      if (_credentialEdits[slot] == done.future) _credentialEdits.remove(slot);
+      done.complete();
+    }
+  }
+
+  String _boundSlot(ModelProviderConfig provider) {
+    try {
+      return settings.providerCredentialSlot(provider);
+    } catch (_) {
+      throw ProviderCredentialsUnavailable();
+    }
+  }
+
+  Future<({String key, Map<String, String> headers})?> _readCredentials(
+    String slot, {
+    bool allowMissing = false,
+  }) async {
+    try {
+      final stored = await _store.read(slot);
+      if (stored == null && allowMissing) return null;
+      final auth = jsonDecode(stored!);
+      return (
+        key: auth['key'] as String,
+        headers: Map<String, String>.from(auth['headers'] as Map),
+      );
+    } on KeychainUnavailable {
+      rethrow;
+    } catch (_) {
+      throw ProviderCredentialsUnavailable();
+    }
+  }
+
+  Future<void> _replaceCredentials(
+    ModelProviderConfig provider,
+    String? encoded,
+  ) => _editCredentials(_slot(provider), () async {
+    settings.refresh();
+    final slot = _boundSlot(provider);
+    if (encoded == null) {
+      await _store.delete(slot);
+    } else {
+      await _store.write(slot, encoded);
+    }
+    _credentialsChanged();
+  });
+
   Future<void> credentials(
     ModelProviderConfig p, {
     required String key,
     Map<String, String> headers = const {},
-  }) => _store.write(_slot(p), jsonEncode({'key': key, 'headers': headers}));
-  Future<void> forget(ModelProviderConfig p) => _store.delete(_slot(p));
+  }) => _replaceCredentials(p, jsonEncode({'key': key, 'headers': headers}));
+
+  Future<void> forget(ModelProviderConfig p) => _replaceCredentials(p, null);
+
+  void dispose() {
+    _closed = true;
+    _credentialWrites.dispose();
+  }
 
   Future<List<String>> discover(
     ModelProviderConfig p, {
@@ -139,11 +224,16 @@ class ModelRouter {
     p.transport();
     if (reuse && key.isEmpty && headers.isEmpty) {
       settings.refresh();
-      final saved = await _store.read(_slot(p));
+      final slot = _boundSlot(p);
+      final saved = await _readCredentials(
+        slot,
+        allowMissing: slot == _slot(p),
+      );
+      settings.refresh();
+      if (_boundSlot(p) != slot) throw ModelUnavailable();
       if (saved != null) {
-        final auth = jsonDecode(saved);
-        key = auth['key'];
-        headers = Map<String, String>.from(auth['headers']);
+        key = saved.key;
+        headers = saved.headers;
       }
     }
     if (key.isEmpty && !p.local) throw StateError('请填写 API Key');
@@ -197,22 +287,32 @@ class ModelRouter {
     required String key,
     required Map<String, String> headers,
     required bool replace,
-    required Future<void> Function() persist,
+    required Future<void> Function(ProviderCredentialUpdate? update) persist,
   }) async {
-    if (!replace) return persist();
-    final slot = _slot(next);
-    final previous = await _store.read(slot);
-    await credentials(next, key: key, headers: headers);
-    try {
-      await persist();
-    } catch (_) {
-      if (previous == null) {
-        await _store.delete(slot);
-      } else {
-        await _store.write(slot, previous);
+    if (!replace) return persist(null);
+    final originSlot = _slot(next);
+    final revision = newId();
+    final slot = V3SettingsStore.versionedProviderSlot(originSlot, revision);
+    final encoded = jsonEncode({'key': key, 'headers': headers});
+    await _editCredentials(originSlot, () async {
+      var attempted = false;
+      try {
+        await persist((
+          originSlot: originSlot,
+          revision: revision,
+          stage: (publish) async {
+            attempted = true;
+            await _store.write(slot, encoded);
+            await publish();
+          },
+        ));
+      } catch (_) {
+        if (attempted) await settings.discardProviderStage(_store, slot);
+        rethrow;
+      } finally {
+        if (attempted) _credentialsChanged();
       }
-      rethrow;
-    }
+    });
   }
 
   ModelProviderConfig? requireAvailable(
@@ -296,8 +396,14 @@ class ModelRouter {
     }
     final p = requireAvailable(model)!;
     final send = p.transport();
-    final saved = await _store.read(_slot(p));
-    requireAvailable(model, expected: p);
+    final slot = _boundSlot(p);
+    final auth = (await _readCredentials(slot))!;
+    void requireBinding() {
+      requireAvailable(model, expected: p);
+      if (_boundSlot(p) != slot) throw ModelUnavailable();
+    }
+
+    requireBinding();
     // A client may outlive the configuration across retries or tool calls.
     Stream<Json> transport(
       String path,
@@ -307,15 +413,13 @@ class ModelRouter {
       Cancellation cancel,
     ) {
       return gated(() {
-        requireAvailable(model, expected: p);
+        requireBinding();
         return send(path, headers, body, stream, cancel);
       }, cancel);
     }
 
-    if (saved == null) throw StateError('请先配置供应商密钥');
-    final auth = jsonDecode(saved) as Json;
-    final String key = auth['key'];
-    final headers = Map<String, String>.from(auth['headers']);
+    final key = auth.key;
+    final headers = auth.headers;
     const public = {'X-Title', 'HTTP-Referer'};
     if (p.id == 'openrouter') {
       headers.removeWhere(

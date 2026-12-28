@@ -167,7 +167,11 @@ void main() {
               key: 'demo',
               headers: {},
               replace: true,
-              persist: () async => throw StateError('failed'),
+              persist: (update) => f.app.settings.save(
+                providers: [config],
+                providerCredential: update,
+                aroundCommit: (_) async => throw StateError('failed'),
+              ),
             ),
             throwsStateError,
           );

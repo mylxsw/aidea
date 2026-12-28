@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_agent_harness/harness.dart';
+import 'package:flutter_agent_harness/transcript.dart' show isReplyEdit;
 import 'package:flutter_agent_harness/questions.dart' show questions, wallClock;
 import 'package:flutter_agent_harness/session.dart' show Session;
 import '../capabilities/config.dart' show ApprovalMode;
@@ -12,6 +13,8 @@ import '../models/router.dart';
 import '../security/secret_store.dart';
 import '../settings/store.dart';
 import 'projection.dart';
+import 'reply_redaction.dart';
+import 'reply_text_filter.dart';
 import 'retry.dart';
 import 'session_lock.dart';
 
@@ -115,9 +118,13 @@ class AgentSession extends ChangeNotifier {
     Directory? lockDirectory,
     this.currentWorkspace,
     this.currentRoute,
+    this.replyContext,
+    this.onReplyRoutesRecorded,
+    this.onReplyHistoryObserved,
   }) : _workspace = workspace,
        _directory = (lockDirectory ?? dir).resolveSymbolicLinksSync() {
     _session = _openJournal(dir, store, workspace);
+    replyContext?.addListener(_invalidateDisplay);
   }
 
   // The CLI session opens an input socket and invokes /bin/chmod. Mobile
@@ -145,6 +152,10 @@ class AgentSession extends ChangeNotifier {
   late DurableSession _session;
   final String Function()? currentWorkspace;
   final SessionRoute Function()? currentRoute;
+  final ValueListenable<int>? replyContext;
+  final VoidCallback? onReplyRoutesRecorded;
+  final void Function(String workspace, Transcript history)?
+  onReplyHistoryObserved;
   bool _switching = false;
   final String _directory;
 
@@ -227,19 +238,31 @@ class AgentSession extends ChangeNotifier {
       _replyRouteCommits.contains(binding);
 
   void _recordReplyRouteCommits(Transcript history) {
-    _replyRouteCommits = {
+    final commits = {
       for (final event in history.events)
         if (event['type'] == 'replyRegenerated')
           if (event['model'] case final String binding) binding,
+    };
+    if (setEquals(commits, _replyRouteCommits)) return;
+    _replyRouteCommits = commits;
+    onReplyRoutesRecorded?.call();
+  }
+
+  void _updateReplyVersions(Transcript history, {Set<String>? settled}) {
+    _replyVersions = {
+      if (settled != null)
+        for (final entry in _replyVersions.entries)
+          if (!settled.contains(entry.key)) entry.key: entry.value,
+      for (final turn in history.visibleTurns)
+        if (turn.answer != null &&
+            (settled == null || settled.contains(turn.runId)))
+          turn.runId: turn.version,
     };
   }
 
   void _project(Transcript history, bool official) {
     _recordReplyRouteCommits(history);
-    _replyVersions = {
-      for (final turn in history.visibleTurns)
-        if (turn.answer != null) turn.runId: turn.version,
-    };
+    _updateReplyVersions(history);
     _replyHistoryRevision = (
       workspace: workspace.path,
       sequence: history.sequence,
@@ -267,7 +290,15 @@ class AgentSession extends ChangeNotifier {
         if (!_closed) notifyListeners();
       });
     }
-    conversation.restore(history, official: official);
+    _projectedReplyTextWithheld =
+        _hasCurrentReplyFilter && _storedReplyFilter!.$4.isWithheld;
+    conversation.restore(
+      history,
+      official: official,
+      filterReply: _filterStored,
+    );
+    if (!_closed) onReplyHistoryObserved?.call(workspace.path, history);
+    if (!_hasCurrentReplyFilter) _invalidateDisplay();
   }
 
   Directory _workspace;
@@ -310,6 +341,7 @@ class AgentSession extends ChangeNotifier {
           } finally {
             await retry.close();
           }
+          final readFilter = await _readReplyFilter(history, root);
           if (_closed) throw StateError('会话已关闭');
           await commit(() {
             // Only pre-submit failures lack a durable copy. Never journal
@@ -319,6 +351,7 @@ class AgentSession extends ChangeNotifier {
             }
             _workspace = root;
             _session = next;
+            _installReplyFilter(readFilter);
             final parked = _unsent.remove(root.path);
             final valid =
                 parked != null && parked.$2 == history.starts.keys.lastOrNull;
@@ -338,7 +371,7 @@ class AgentSession extends ChangeNotifier {
 
   final ModelRouter router;
   final CapabilityService capabilities;
-  final conversation = Conversation();
+  late final conversation = Conversation(filterVisibleReply: _filterVisible);
   final _pending = <Approval>[];
   List<Approval> get approvals => List.unmodifiable(_pending);
   Cancellation? _queued;
@@ -413,6 +446,7 @@ class AgentSession extends ChangeNotifier {
     AtomicJson marker,
     bool official, {
     ReplyHistoryWriter? replyWriter,
+    void Function(Transcript)? beforeProject,
     bool recoverInterrupted = false,
   }) async {
     var history = replyWriter == null
@@ -425,11 +459,14 @@ class AgentSession extends ChangeNotifier {
         await _session.recover()) {
       history = await _session.read();
     }
+    _recordReplyRouteCommits(history);
+    _installReplyFilter(await _readReplyFilter(history, workspace));
     if (_closed) throw StateError('会话已关闭');
     final head = history.starts.keys.lastOrNull;
     if (_failure?.stage != FailureStage.beforeSubmit || _draftHead != head) {
       _failure = _committedFailure(history, marker);
     }
+    beforeProject?.call(history);
     _project(history, official);
     return history;
   }
@@ -480,21 +517,66 @@ class AgentSession extends ChangeNotifier {
           }
           ModelClient? client;
           final thinking = resolveThinking();
-          if (edit.model case final model?) {
+          final model = edit.model;
+          (String, Duration)? thought;
+          final level = model == null
+              ? null
+              : router.settings.profile(model).resolve(thinking);
+          if (model != null) {
             if (conversation.replyUsedTools(history, edit.target)) {
               throw StateError('包含工具调用的回复不能重新生成');
             }
             final provider = router.requireAvailable(model);
+            final login = router.account.api.sessionToken();
             final wire = await router.client(model, thinking);
+            final mcp = await capabilities.replyCredentials(workspace);
             if (token.cancelled) return null;
             router.requireAvailable(model, expected: provider);
-            _private = {
-              wire.key,
-              ...wire.credentialValues,
-              router.account.api.sessionToken() ?? '',
-            }..remove('');
-            client = retryClient(wire, history, regenerating: true);
+            final redaction = ReplyRedaction(
+              wire,
+              login,
+              mcp.values,
+              complete:
+                  mcp.complete && login == router.account.api.sessionToken(),
+            );
+            if (!redaction.complete &&
+                historyNeedsCredentialSnapshot(
+                  history,
+                  beforeRun: edit.target,
+                )) {
+              throw StateError(replyHistoryUnavailable);
+            }
+            _turnReplyFilter = redaction.textFilter;
+            client = retryClient(
+              wire,
+              history,
+              redaction,
+              regenerating: true,
+              onThinking: (text, elapsed) => thought = (text, elapsed),
+            );
           }
+          void retainThought(Transcript history) {
+            final captured = thought;
+            if (level == null || captured == null) return;
+            final binding = edit.modelBinding;
+            final receipt = history.effectiveEvents
+                .where(
+                  (event) =>
+                      event['type'] == 'replyRegenerated' &&
+                      event['runId'] == edit.target &&
+                      event['model'] == binding,
+                )
+                .lastOrNull;
+            if (receipt?['attemptId'] case final String attemptId) {
+              conversation.rememberRegeneratedThought(attemptId, (
+                runId: edit.target,
+                text: captured.$1,
+                elapsed: captured.$2,
+                level: level,
+              ));
+            }
+          }
+
           var prepared = false;
           Transcript? latest;
           try {
@@ -514,9 +596,23 @@ class AgentSession extends ChangeNotifier {
             latest = committed?.history;
             if (!_closed) {
               if (committed == null) {
-                latest = await _refresh(marker, _official, replyWriter: writer);
+                latest = await _refresh(
+                  marker,
+                  _official,
+                  replyWriter: writer,
+                  beforeProject: retainThought,
+                );
               } else {
-                _project(committed.history, _official);
+                _recordReplyRouteCommits(committed.history);
+                if (!_hasCurrentReplyFilter) {
+                  _installReplyFilter(
+                    await _readReplyFilter(committed.history, workspace),
+                  );
+                }
+                if (!_closed) {
+                  retainThought(committed.history);
+                  _project(committed.history, _official);
+                }
               }
             }
             return committed;
@@ -524,7 +620,12 @@ class AgentSession extends ChangeNotifier {
             // Failed edits can still append accounting evidence, and a fault
             // after the journal commit must preserve the prepared route.
             if (!_closed) {
-              latest = await _refresh(marker, _official, replyWriter: writer);
+              latest = await _refresh(
+                marker,
+                _official,
+                replyWriter: writer,
+                beforeProject: retainThought,
+              );
             }
             rethrow;
           } finally {
@@ -538,7 +639,7 @@ class AgentSession extends ChangeNotifier {
             }
           }
         } finally {
-          _private.clear();
+          _turnReplyFilter = null;
         }
       },
       waiting: token,
@@ -570,13 +671,207 @@ class AgentSession extends ChangeNotifier {
   }
 
   bool _official = false;
-  Set<String> _private = {};
-  String _redact(String text) {
-    for (final value in _private) {
-      text = text.replaceAll(value, '[redacted]');
+  ReplyTextFilter? _turnReplyFilter;
+  (int, int, String?, ReplyTextFilter)? _storedReplyFilter;
+  bool _projectedReplyTextWithheld = false;
+  bool _displayRefreshQueued = false;
+  (int, int, String?)? _displayRead;
+
+  (int, int, String?) get _replyStamp => (
+    replyContext?.value ?? 0,
+    router.account.credentialRevision,
+    router.account.api.sessionToken(),
+  );
+
+  bool get _hasCurrentReplyFilter {
+    final stamp = _replyStamp;
+    if (_storedReplyFilter case (final revision, final epoch, final login, _)) {
+      return (revision, epoch, login) == stamp;
     }
-    return text;
+    return false;
   }
+
+  void _installReplyFilter((int, int, String?, ReplyTextFilter) read) {
+    if (!_closed && (read.$1, read.$2, read.$3) == _replyStamp) {
+      _storedReplyFilter = read;
+    }
+  }
+
+  Future<(int, int, String?, ReplyTextFilter)> _readReplyFilter(
+    Transcript history,
+    Directory root,
+  ) async {
+    final model = currentRoute?.call().$1;
+    final (revision, epoch, login) = _replyStamp;
+    final filter = await storedReplyFilter(
+      history,
+      router,
+      capabilities,
+      root,
+      () => model,
+    );
+    return (revision, epoch, login, filter);
+  }
+
+  String _filterStored(String text) => _hasCurrentReplyFilter
+      ? _storedReplyFilter!.$4.prose(text)
+      : filterReplyText(text, [?router.account.api.sessionToken()]);
+
+  String _filterVisible(String text) {
+    if (text.isEmpty) return text;
+    if (replyContext != null && !_hasCurrentReplyFilter) return '[redacted]';
+    return _filterStored(text);
+  }
+
+  // Refresh only display evidence. This path must never recover a turn,
+  // restore approval state or mutate the journal.
+  void _invalidateDisplay() {
+    if (_closed || _displayRefreshQueued) return;
+    _displayRefreshQueued = true;
+    scheduleMicrotask(() {
+      _displayRefreshQueued = false;
+      final stamp = _replyStamp;
+      if (_closed || _hasCurrentReplyFilter || _displayRead == stamp) return;
+      conversation.replyContextChanged();
+      if (busy ||
+          conversation.hasReplyEvidence ||
+          _projectedReplyTextWithheld) {
+        _displayRead = stamp;
+        unawaited(_refreshDisplay(stamp));
+      }
+    });
+  }
+
+  // The Harness journals a reservation and settlement before committing a
+  // regenerated reply. Only admit a complete group for the same settled run
+  // and attempt. Unrelated work or an uncommitted attempt must keep the old
+  // edit revision so the writer can reject the stale choice.
+  bool _isSettledReplyEditTail(Iterable<Json> tail, Set<String> settled) {
+    final rows = tail.iterator;
+    while (rows.moveNext()) {
+      final event = rows.current;
+      final run = event['runId'];
+      if (!settled.contains(run)) return false;
+      if (isReplyEdit(event)) continue;
+      if (event['type'] != 'budgetReserved' ||
+          event['purpose'] != 'regeneration') {
+        return false;
+      }
+      final attempt = event['attemptId'];
+      if (attempt is! String ||
+          event['reservationId'] != attempt ||
+          !rows.moveNext()) {
+        return false;
+      }
+      final charge = rows.current;
+      if (charge['type'] != 'budgetSettled' ||
+          charge['runId'] != run ||
+          charge['reservationId'] != attempt ||
+          !rows.moveNext()) {
+        return false;
+      }
+      final reply = rows.current;
+      if (reply['type'] != 'replyRegenerated' ||
+          reply['runId'] != run ||
+          reply['attemptId'] != attempt) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  Future<void> _refreshDisplay((int, int, String?) stamp) async {
+    var projectionChanged = false;
+    Transcript? restoredHistory;
+    try {
+      final root = workspace;
+      final source = _session;
+      if ((currentWorkspace?.call() ?? root.path) != root.path) return;
+      final model = currentRoute?.call().$1;
+      if (_replyStamp != stamp) return;
+      bool isCurrent() {
+        if (_closed ||
+            !identical(_session, source) ||
+            (currentWorkspace?.call() ?? root.path) != root.path) {
+          return false;
+        }
+        router.settings.refresh();
+        return _replyStamp == stamp && !_hasCurrentReplyFilter;
+      }
+
+      final filter = await replyContextFilter(
+        router,
+        capabilities,
+        root,
+        model,
+      );
+      if (!isCurrent()) return;
+
+      if (_projectedReplyTextWithheld && !filter.isWithheld) {
+        final revision = _replyHistoryRevision;
+        if (revision == null || revision.workspace != root.path) return;
+        final events = await source.repository.history();
+        if (!isCurrent()) return;
+        if (_replyHistoryRevision != revision) {
+          projectionChanged = true;
+          return;
+        }
+        final history = Transcript.fold(events);
+        if (history.workspace != revision.workspace ||
+            !events.any((event) => event['sequence'] == revision.sequence)) {
+          return;
+        }
+        // A peer can adopt a new model with its journal edit. Resolve that
+        // receipt before publishing text with a filter for the old route.
+        _recordReplyRouteCommits(history);
+        if (!isCurrent()) return;
+
+        // Use the latest edit for each already settled turn. Leave the live
+        // tail and recovery state in the original projection.
+        final settled = {
+          for (final entry in history.finishes.entries)
+            if ((entry.value['sequence'] as int) <= revision.sequence)
+              entry.key,
+        };
+        conversation.restoreReplyText(
+          history,
+          filter.prose,
+          settledRuns: settled,
+        );
+        _updateReplyVersions(history, settled: settled);
+        final tail = events.where(
+          (event) => (event['sequence'] as int) > revision.sequence,
+        );
+        if (_isSettledReplyEditTail(tail, settled)) {
+          _replyHistoryRevision = (
+            workspace: root.path,
+            sequence: history.sequence,
+          );
+        }
+        _projectedReplyTextWithheld = false;
+        restoredHistory = history;
+      } else if (filter.isWithheld) {
+        // The display can also hide after a reply was first projected with
+        // usable credentials. Its next recovery must check the journal too.
+        _projectedReplyTextWithheld = true;
+      }
+
+      _installReplyFilter((stamp.$1, stamp.$2, stamp.$3, filter));
+      if (restoredHistory != null) {
+        onReplyHistoryObserved?.call(root.path, restoredHistory);
+      }
+      conversation.replyContextChanged();
+    } catch (_) {
+      // A removed journal or unavailable route leaves its display hidden.
+    } finally {
+      if (_displayRead == stamp) {
+        _displayRead = null;
+        if (projectionChanged) _invalidateDisplay();
+      }
+    }
+  }
+
+  String _redact(String text) => _turnReplyFilter?.known(text) ?? text;
 
   Future<void> withCurrentHistory(Future<void> Function() action) =>
       _exclusive((marker) async {
@@ -613,7 +908,9 @@ class AgentSession extends ChangeNotifier {
         .where((turn) => turn.runId == runId)
         .firstOrNull;
     final body = turn?.answer;
-    return body == null ? null : (body: body, version: turn!.version);
+    return body == null
+        ? null
+        : (body: _filterVisible(body), version: turn!.version);
   }
 
   Future<void> restore(bool official) => _exclusive((marker) async {
@@ -722,7 +1019,15 @@ class AgentSession extends ChangeNotifier {
     String text, {
     bool resume = false,
     QuestionAnswer? answer,
-  }) => _dispatch(model, thinking, text, resume: resume, answer: answer);
+    VoidCallback? onDraftRejected,
+  }) => _dispatch(
+    model,
+    thinking,
+    text,
+    resume: resume,
+    answer: answer,
+    onDraftRejected: onDraftRejected,
+  );
 
   Future<TurnOutcome?> _dispatch(
     ModelDescriptor model,
@@ -731,6 +1036,7 @@ class AgentSession extends ChangeNotifier {
     String? retryTarget,
     bool resume = false,
     QuestionAnswer? answer,
+    VoidCallback? onDraftRejected,
   }) async {
     if (_closed || busy || _switching) throw StateError('会话正忙或已关闭');
     final target = _pause;
@@ -795,6 +1101,7 @@ class AgentSession extends ChangeNotifier {
           answer,
           provider,
           retryOf,
+          onDraftRejected: onDraftRejected,
         );
       }, waiting: waiting);
     } on StateError {
@@ -817,8 +1124,9 @@ class AgentSession extends ChangeNotifier {
     AtomicJson marker,
     QuestionAnswer? answer,
     ModelProviderConfig? provider,
-    String? retryOf,
-  ) async {
+    String? retryOf, {
+    VoidCallback? onDraftRejected,
+  }) async {
     final pause = history.pause;
     final resume = pause != null;
     final previous = _failure;
@@ -833,6 +1141,7 @@ class AgentSession extends ChangeNotifier {
       // preparation fails, distinguish a removed binding from a retryable draft.
       WireClient? client;
       String? credentialError;
+      final login = router.account.api.sessionToken();
       try {
         client = await router.client(
           model,
@@ -843,6 +1152,8 @@ class AgentSession extends ChangeNotifier {
         local = await capabilities.open(workspace);
       } on ModelUnavailable {
         rethrow;
+      } on ProviderCredentialsUnavailable catch (failure) {
+        credentialError = failure.message;
       } on KeychainUnavailable {
         credentialError = '模型密钥暂时无法读取。请先授权访问钥匙串，再重试消息。';
       } catch (_) {
@@ -851,6 +1162,22 @@ class AgentSession extends ChangeNotifier {
       }
       if (token.cancelled) return null;
       router.requireAvailable(model, expected: provider);
+
+      // Stop before superseding a failed request or resuming a checkpoint.
+      // A fresh prompt can still run with output and tool requests withheld.
+      if (local?.credentialsComplete == false &&
+          (resume || historyNeedsCredentialSnapshot(history))) {
+        error = replyHistoryUnavailable;
+        if (!resume) {
+          if (previous == null) {
+            targetRequest = request;
+          } else {
+            // The earlier request still owns Retry. The caller owns this draft.
+            onDraftRejected?.call();
+          }
+        }
+        return null;
+      }
 
       if (previous != null && previous.stage == FailureStage.failedTurn) {
         try {
@@ -880,12 +1207,15 @@ class AgentSession extends ChangeNotifier {
         error = credentialError ?? _configurationError(model);
         return null;
       }
-      _private = {
-        client.key,
-        ...client.credentialValues,
-        ...local.privateValues,
-        router.account.api.sessionToken() ?? '',
-      }..remove('');
+      final redaction = ReplyRedaction(
+        client,
+        login,
+        local.privateValues,
+        complete:
+            local.credentialsComplete &&
+            login == router.account.api.sessionToken(),
+      );
+      _turnReplyFilter = redaction.textFilter;
       // Harness deduplicates submit IDs. The checkpoint, not a reused
       // request ID, binds a new resume operation to the paused run.
       if (question != null) {
@@ -903,11 +1233,13 @@ class AgentSession extends ChangeNotifier {
         official: model.official,
         level: effectiveLevel,
       );
-      final modelClient = retryClient(
-        client,
-        history,
-        retrying: retryOf != null,
-      );
+      void receiveDelta(Json event) {
+        if (!_closed && identical(_cancel, token) && !token.cancelled) {
+          receive(event);
+        }
+      }
+
+      final modelClient = retryClient(client, history, redaction);
       final result = await _session.submit(
         request,
         resume ? '' : _redact(text),
@@ -915,10 +1247,11 @@ class AgentSession extends ChangeNotifier {
         (_) async => false,
         client: modelClient,
         cancel: token,
-        onDelta: receive,
-        onThinkingDelta: receive,
+        onDelta: receiveDelta,
+        onThinkingDelta: receiveDelta,
         onEvent: (event) {
-          if (modelClient is RetryClient) modelClient.observe(event);
+          if (_closed || !identical(_cancel, token)) return;
+          modelClient.observe(event);
           receive(event);
           // Update progress outside the thread without rebuilding the shell on text deltas.
           if (!_closed &&
@@ -973,7 +1306,7 @@ class AgentSession extends ChangeNotifier {
         }
         _project(history, model.official);
       } finally {
-        _private.clear();
+        _turnReplyFilter = null;
         _cancel = null;
         continueTurn();
         _request = null;
@@ -988,6 +1321,7 @@ class AgentSession extends ChangeNotifier {
   Future<void> close() => _closing ??= _close();
   Future<void> _close() async {
     _closed = true;
+    replyContext?.removeListener(_invalidateDisplay);
     _expiry?.cancel();
     for (final token in _operations.keys) {
       token.cancel();
@@ -996,6 +1330,8 @@ class AgentSession extends ChangeNotifier {
     await Future.wait(_operations.values.map((done) => done.future));
     _failure = null;
     _unsent.clear();
+    _storedReplyFilter = null;
+    _displayRead = null;
     await _session.close();
     conversation.dispose();
     dispose();
