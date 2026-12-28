@@ -2,11 +2,14 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:aidea_design/aidea_design.dart';
+import 'package:askaide/v3/app/bootstrap.dart' as product;
 import 'package:askaide/v3/app/services.dart';
 import 'package:askaide/v3/pairing/pairing.dart';
 import 'package:askaide/v3/pairing/phone_access_host.dart';
 import 'package:askaide/v3/pairing/phone_access_client.dart';
 import 'package:crypto/crypto.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -150,7 +153,7 @@ class _Fixture {
   late LoopbackPairingServer server;
   var offline = false;
   int requests = 0;
-  Future<void> Function(String method)? afterResponse;
+  Future<void> Function(String method)? beforeRequest, afterResponse;
   final _identities = <String, PairingProfile>{'spare': _secondPhone};
 
   LocalPairingHost get host => desktop.pairingHost!;
@@ -203,6 +206,7 @@ class _Fixture {
   Future<V3AppServices> bootPhone({
     String name = 'phone',
     bool verifyAppAccount = false,
+    bool trusted = false,
   }) async {
     final base = _directory('mobile-$name');
     final transport = loopbackPairingTransport(certificates.context(name));
@@ -228,6 +232,7 @@ class _Fixture {
         };
         return http.Response(jsonEncode(data), 200);
       }),
+      trustedPairingComputers: trusted ? [address] : const [],
       pairingClient: (account) => PairingClientOptions(
         identity: () {
           if (verifyAppAccount &&
@@ -239,8 +244,10 @@ class _Fixture {
         transport: (endpoint, request) async {
           if (offline) throw const PairingException(PairingError.unavailable);
           requests++;
+          final method = request['method'] as String;
+          await beforeRequest?.call(method);
           final result = await transport(endpoint, request);
-          await afterResponse?.call(request['method'] as String);
+          await afterResponse?.call(method);
           return result;
         },
       ),
@@ -257,6 +264,11 @@ class _Fixture {
     await client.refresh(address);
     return client.confirm(address);
   }
+}
+
+Future<void> tapSettingsLabel(WidgetTester tester, String label) async {
+  await tester.tap(find.text(label).hitTestable().last);
+  await tester.pumpAndSettle();
 }
 
 void main() {
@@ -281,6 +293,243 @@ void main() {
     await fixture.start();
   });
 
+  testWidgets('unconfigured mobile pairing is disabled in settings', (
+    tester,
+  ) async {
+    final originalServices = product.services;
+    product.services = Future.value(fixture.mobile);
+    addTearDown(() => product.services = originalServices);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1240, 820);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(const product.AideaApp());
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('设置').hitTestable().first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('电脑').hitTestable().last);
+    await tester.pumpAndSettle();
+
+    expect(find.text('当前环境暂不可用'), findsOneWidget);
+    await tester.tap(find.text('添加电脑').hitTestable().last);
+    await tester.pumpAndSettle();
+    expect(find.byType(AideaSheet), findsNothing);
+    expect(fixture.requests, 0);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  Future<void> openConfiguredPhone(WidgetTester tester) async {
+    final f = fixture;
+    final originalServices = product.services;
+    f.mobile = (await tester.runAsync(() async {
+      await f.mobile.dispose();
+      return f.bootPhone(verifyAppAccount: true, trusted: true);
+    }))!;
+    product.services = Future.value(f.mobile);
+    addTearDown(() => product.services = originalServices);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1240, 820);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(const product.AideaApp());
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('设置').hitTestable().first);
+    await tester.pumpAndSettle();
+    await tapSettingsLabel(tester, '电脑');
+  }
+
+  Future<LocalPhoneAccessClient> openPairingForm(WidgetTester tester) async {
+    final f = fixture;
+    await openConfiguredPhone(tester);
+    await tapSettingsLabel(tester, '添加电脑');
+    await tapSettingsLabel(tester, '输入地址');
+    final fields = find.descendant(
+      of: find.byType(AideaSheet).last,
+      matching: find.byType(TextField),
+    );
+    final offer = (await tester.runAsync(() async {
+      f.host.setEnabled(true);
+      return f.host.offer(f.address);
+    }))!;
+    await tester.enterText(fields.first, f.address.host);
+    await tester.enterText(fields.last, offer.code);
+    return f.mobile.phoneAccessClient!;
+  }
+
+  Future<void> waitForPairing(bool Function() condition) async {
+    final timer = Stopwatch()..start();
+    while (!condition() && timer.elapsed < const Duration(seconds: 8)) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    expect(
+      condition(),
+      isTrue,
+      reason: 'Expected pairing state was not reached',
+    );
+  }
+
+  for (final expires in [false, true]) {
+    testWidgets(
+      expires
+          ? 'mobile settings preserves expiry while confirmation waits for a status poll'
+          : 'mobile settings confirms once after an in-flight status poll',
+      (tester) async {
+        final f = fixture;
+        final access = await openPairingForm(tester);
+        await tester.runAsync(() async {
+          await tester.tap(find.text('配对').hitTestable().last);
+          await waitForPairing(
+            () => access.display.value.phase == PairingPhase.awaitingComputer,
+          );
+          f.host.confirm(access.display.value.attemptId!, ['public-project']);
+          await waitForPairing(
+            () =>
+                access.display.value.phase == PairingPhase.ready &&
+                !access.display.value.busy,
+          );
+        });
+        await tester.pumpAndSettle();
+
+        if (expires) f.now = f.now.add(const Duration(minutes: 6));
+        final release = Completer<void>.sync();
+        var held = false;
+        var finishes = 0;
+        f.beforeRequest = (method) async {
+          if (method == 'status' && !held) {
+            held = true;
+            await release.future;
+          }
+        };
+        f.afterResponse = (method) async {
+          if (method == 'finish') finishes++;
+        };
+        try {
+          await tester.runAsync(() => waitForPairing(() => held));
+          final confirm = find.widgetWithText(AideaButton, '确认配对');
+          final onPressed = tester.widget<AideaButton>(confirm).onPressed!;
+          await tester.runAsync(() async {
+            await tester.tap(confirm);
+            onPressed();
+          });
+          await tester.pumpAndSettle();
+          expect(find.text('正在确认配对…'), findsOneWidget);
+          expect(finishes, 0);
+
+          await tester.runAsync(() async {
+            release.complete();
+            await waitForPairing(
+              () => expires
+                  ? access.display.value.problem == PairingError.expired
+                  : access.display.value.phase == PairingPhase.paired,
+            );
+          });
+          await tester.pumpAndSettle();
+          expect(finishes, expires ? 0 : 1);
+          expect(
+            find.text(expires ? '配对码已过期，请在电脑上生成新配对码' : '查看已授权项目'),
+            findsOneWidget,
+          );
+          expect(f.host.listDevices(), hasLength(expires ? 0 : 1));
+        } finally {
+          await tester.runAsync(() async {
+            if (!release.isCompleted) release.complete();
+            await access.cancel();
+          });
+          await tester.pumpWidget(const SizedBox());
+        }
+      },
+    );
+  }
+
+  testWidgets('mobile settings retries an offline removal while still open', (
+    tester,
+  ) async {
+    final f = fixture;
+    await openConfiguredPhone(tester);
+    await tester.runAsync(() => f.pair(f.phone));
+    await tester.pumpAndSettle();
+
+    try {
+      f.offline = true;
+      await tester.runAsync(() => tester.tap(find.text('移除').hitTestable()));
+      await tester.pumpAndSettle();
+      final remove = find.descendant(
+        of: find.byType(AideaDialog),
+        matching: find.text('移除'),
+      );
+      expect(remove, findsOneWidget);
+      await tester.runAsync(() async {
+        await tester.tap(remove);
+        await waitForPairing(
+          () =>
+              f.phone.listDevices().single.phase ==
+              PairingPhase.revocationPending,
+        );
+      });
+      await tester.pumpAndSettle();
+      expect(find.text('撤销待同步'), findsOneWidget);
+      expect(f.host.listDevices(), hasLength(1));
+
+      var withdrawals = 0;
+      f.afterResponse = (method) async {
+        if (method == 'cancel') withdrawals++;
+      };
+      f.offline = false;
+      await tester.runAsync(
+        () => waitForPairing(() => f.phone.listDevices().isEmpty),
+      );
+      await tester.pumpAndSettle();
+      expect(withdrawals, 1);
+      expect(f.host.listDevices(), isEmpty);
+      expect(find.text('撤销待同步'), findsNothing);
+      expect(find.text('添加电脑'), findsOneWidget);
+    } finally {
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+
+  testWidgets(
+    'mobile settings uses configured pairing and invalidates on logout',
+    (tester) async {
+      final f = fixture;
+      await openConfiguredPhone(tester);
+      await tapSettingsLabel(tester, '添加电脑');
+      await tapSettingsLabel(tester, '输入地址');
+      final fields = find.descendant(
+        of: find.byType(AideaSheet).last,
+        matching: find.byType(TextField),
+      );
+      final offer = (await tester.runAsync(() async {
+        f.host.setEnabled(true);
+        return f.host.offer(f.address);
+      }))!;
+      await tester.enterText(fields.first, '127.0.0.2');
+      await tester.enterText(fields.last, offer.code);
+      await tapSettingsLabel(tester, '配对');
+      expect(find.text('找不到设备，请检查地址和连接后重试'), findsOneWidget);
+      expect(f.requests, 0);
+
+      await tester.enterText(
+        fields.first,
+        '${f.address.host}:${f.address.port}',
+      );
+      await tester.runAsync(() async {
+        await tester.tap(find.text('配对').hitTestable().last);
+        for (var i = 0; f.host.incomingAttempt == null && i < 100; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+      });
+      await tester.pumpAndSettle();
+      expect(f.host.incomingAttempt, isNotNull);
+      await tester.runAsync(f.mobile.account.logout);
+      await tester.pumpAndSettle();
+      expect(find.text('账户或设备访问已变更，请关闭后重试'), findsOneWidget);
+      expect(find.text('确认配对'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
   Future<String> ready(
     LocalPhoneAccessClient access,
     LocalPairingHost host,
@@ -295,6 +544,63 @@ void main() {
     await access.resume(address);
     expect(access.display.value.phase, PairingPhase.ready);
     return attempt;
+  }
+
+  for (final losesReply in [false, true]) {
+    test('pairing cancellation shares its in-flight request with refresh '
+        '(lost reply: $losesReply)', () async {
+      final f = fixture;
+      final service = f.mobile.phoneAccessClient!;
+      final attempt = await ready(service, f.host, f.address);
+      final arrived = Completer<void>(), release = Completer<void>();
+      var cancels = 0;
+      f.beforeRequest = (method) async {
+        if (method == 'cancel') cancels++;
+      };
+      f.afterResponse = (method) async {
+        if (method != 'cancel' || arrived.isCompleted) return;
+        arrived.complete();
+        await release.future;
+        if (losesReply) throw const PairingException(PairingError.unavailable);
+      };
+
+      final first = service.cancel();
+      try {
+        await arrived.future.timeout(const Duration(seconds: 5));
+        expect(
+          f.phone.listDevices().single.phase,
+          PairingPhase.revocationPending,
+        );
+        final refresh = expectLater(
+          f.phone.refresh(f.address, expectedAttempt: attempt),
+          _fails(PairingError.revoked),
+        );
+        await Future<void>.delayed(Duration.zero);
+        final beforeReply = cancels;
+        release.complete();
+        await Future.wait([first, refresh]);
+        expect(beforeReply, 1);
+        expect(cancels, 1);
+
+        if (losesReply) {
+          expect(
+            f.phone.listDevices().single.phase,
+            PairingPhase.revocationPending,
+          );
+          await expectLater(
+            f.phone.refresh(f.address, expectedAttempt: attempt),
+            _fails(PairingError.revoked),
+          );
+          expect(cancels, 2);
+        }
+        expect(f.phone.listDevices(), isEmpty);
+        expect(f.host.pendingAttempt, isNull);
+        expect(f.host.listDevices(), isEmpty);
+      } finally {
+        if (!release.isCompleted) release.complete();
+        await first;
+      }
+    });
   }
 
   Future<LocalPhoneAccessClient> reopenMobileAccess() async {

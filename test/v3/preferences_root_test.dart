@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'fixture.dart';
+import 'review_regression_test.dart' show flush;
 
 Future<Fixture> openPreferences(
   WidgetTester tester, {
@@ -155,13 +156,15 @@ void main() {
       matching: find.byType(AideaSegmentedControl<Appearance>),
     );
     expect(choice, findsOneWidget);
-    await tester.runAsync(() async {
-      await tester.tap(
+    await tester.runAsync(
+      () => tester.tap(
         find.descendant(of: appearance, matching: find.text('深色')),
-      );
-      await Future<void>.delayed(const Duration(milliseconds: 50));
-    });
-    await tester.pumpAndSettle();
+      ),
+    );
+    await flush(
+      tester,
+      () => fixture.app.settings.appearance == Appearance.dark,
+    );
     expect(fixture.app.settings.appearance, Appearance.dark);
     for (final (label, title) in [
       ('智慧果与邀请', '登录后查看智慧果'),
@@ -173,6 +176,8 @@ void main() {
         label == '智慧果与邀请' ? -160 : 160,
         scrollable: scrolling,
       );
+      await Scrollable.ensureVisible(tester.element(row), alignment: 0.5);
+      await tester.pumpAndSettle();
       await tester.tap(row);
       await tester.pumpAndSettle();
       expect(find.text(title), findsOneWidget);

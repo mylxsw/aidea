@@ -78,6 +78,11 @@ class _DurableReplyHistoryWriter implements ReplyHistoryWriter {
   }
 }
 
+typedef PhoneAccessClientConfiguration = ({
+  PairingProfile? Function() identity,
+  List<PairingAddress> trustedComputers,
+});
+
 class V3AppServices {
   V3AppServices._(
     this._native,
@@ -89,6 +94,7 @@ class V3AppServices {
     this.phoneAccessHost,
     this.pairingClient,
     this.phoneAccessClient,
+    this.phoneAccessClientConfiguration,
     this.models,
     this.capabilities,
     this.agent,
@@ -105,6 +111,7 @@ class V3AppServices {
   final LocalPhoneAccessHost? phoneAccessHost;
   final LocalPairingClient? pairingClient;
   final LocalPhoneAccessClient? phoneAccessClient;
+  final PhoneAccessClientConfiguration? phoneAccessClientConfiguration;
   final ModelRouter models;
   final CapabilityService capabilities;
   final AgentService agent;
@@ -214,6 +221,7 @@ class V3AppServices {
     PhoneAccessHostOptions Function(AccountController, AgentService)?
     phoneAccessHost,
     PairingClientOptions Function(AccountController)? pairingClient,
+    Iterable<PairingAddress> trustedPairingComputers = const [],
     http.Client? client,
     SecretStore? secrets,
     LocalScheduleHost Function(AgentService, AccountController)?
@@ -299,6 +307,16 @@ class V3AppServices {
     final phoneAccess = clientOptions == null
         ? null
         : LocalPhoneAccessClient(phone!, clientOptions.identity, account);
+    final trustedComputers = List<PairingAddress>.unmodifiable(
+      trustedPairingComputers,
+    );
+    final phoneAccessConfiguration =
+        clientOptions == null || trustedComputers.isEmpty
+        ? null
+        : (
+            identity: clientOptions.identity,
+            trustedComputers: trustedComputers,
+          );
     if (mobile) {
       final workspace = agent.validateWorkspace(home!);
       if (settings.workspace != workspace) {
@@ -322,6 +340,7 @@ class V3AppServices {
       access,
       phone,
       phoneAccess,
+      phoneAccessConfiguration,
       models,
       capabilities,
       agent,
