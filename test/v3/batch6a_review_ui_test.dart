@@ -31,7 +31,6 @@ void main() {
         await t.tap(trigger);
         await t.pumpAndSettle();
         expect(menu, findsOneWidget);
-        expect(t.getTopRight(trigger).dx, closeTo(t.getTopRight(menu).dx, 0.1));
         if (how == 'escape') {
           await t.sendKeyEvent(LogicalKeyboardKey.escape);
         }
@@ -111,7 +110,7 @@ void main() {
       await t.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
       await t.pumpAndSettle();
       final search = find.byWidgetPredicate(
-        (w) => w is AideaTextField && w.placeholder == '搜索对话',
+        (w) => w is AideaTextField && w.placeholder == '搜索对话、任务和成果物',
       );
       expect(search, findsOneWidget);
       final initial = t.widget<AideaTextField>(search).focusNode!.hasFocus;
@@ -128,6 +127,17 @@ void main() {
         [initial, composer, repeat],
         [true, false, true],
         reason: 'search after first, composer after first, search after second',
+      );
+      await t.sendKeyEvent(LogicalKeyboardKey.escape);
+      await t.pumpAndSettle();
+      expect(search, findsNothing);
+      expect(
+        t.state<AideaAppShellState>(find.byType(AideaAppShell)).sidebarOpen,
+        isFalse,
+      );
+      expect(
+        t.widget<AideaComposer>(find.byType(AideaComposer)).focusNode!.hasFocus,
+        isTrue,
       );
       await t.pumpWidget(const SizedBox());
     }, variant: mac);

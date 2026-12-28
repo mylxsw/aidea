@@ -10,10 +10,11 @@ import '../../theme/aidea_theme.dart';
 import '../surface/materials.dart';
 
 class AideaHud extends StatelessWidget {
-  const AideaHud(this.message, {super.key, this.warning = false, this.action});
+  const AideaHud(this.message, {super.key, this.warning = false, this.action, this.wrapMessage = false});
   final String message;
   final bool warning;
   final Widget? action;
+  final bool wrapMessage;
   @override
   Widget build(BuildContext context) => Semantics(
     liveRegion: true,
@@ -32,7 +33,12 @@ class AideaHud extends StatelessWidget {
             color: warning ? context.colors.caution : context.colors.positive,
           ),
           Flexible(
-            child: Text(message, maxLines: 1, overflow: TextOverflow.ellipsis, style: context.type.control),
+            child: Text(
+              message,
+              maxLines: wrapMessage ? null : 1,
+              overflow: wrapMessage ? TextOverflow.clip : TextOverflow.ellipsis,
+              style: context.type.control,
+            ),
           ),
           if (action != null) Flexible(child: action!),
         ],
@@ -44,9 +50,15 @@ class AideaHud extends StatelessWidget {
 class AideaHudController extends ValueNotifier<AideaHud?> {
   AideaHudController() : super(null);
   Timer? _timer;
-  void show(String message, {bool warning = false, Widget? action, Duration? duration}) {
+  void show(
+    String message, {
+    bool warning = false,
+    Widget? action,
+    Duration? duration,
+    bool wrapMessage = false,
+  }) {
     _timer?.cancel();
-    value = AideaHud(message, key: UniqueKey(), warning: warning, action: action);
+    value = AideaHud(message, key: UniqueKey(), warning: warning, action: action, wrapMessage: wrapMessage);
     _timer = Timer(duration ?? Duration(milliseconds: action == null ? 2600 : 4200), dismiss);
   }
 

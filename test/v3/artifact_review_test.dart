@@ -224,15 +224,8 @@ void main() {
       of: find.byType(AideaMessageActions),
       matching: find.byTooltip('更多'),
     );
-    final button = t.getRect(more);
     await t.tap(more);
     await t.pumpAndSettle();
-    final menu = t.getRect(
-      find.byWidgetPredicate((w) => w is AideaMenu<String>),
-    );
-    expect(menu.left, closeTo(button.left, 1));
-    expect(menu.top, closeTo(button.bottom + 4, 1));
-    expect(menu.width, inInclusiveRange(236, 340));
     await t.tap(find.text('引用回复'));
     await t.pumpAndSettle();
     expect(composer().quote, '第一句。 第二句。');

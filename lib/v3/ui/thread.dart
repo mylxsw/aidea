@@ -40,6 +40,8 @@ class _Thread extends StatelessWidget {
   const _Thread({
     super.key,
     required this.session,
+    this.scheduledResult,
+    required this.onContinueReply,
     required this.onPreview,
     required this.model,
     required this.preview,
@@ -53,6 +55,8 @@ class _Thread extends StatelessWidget {
     required this.start,
   });
   final AgentSession session;
+  final String? scheduledResult;
+  final VoidCallback onContinueReply;
   final ModelDescriptor model;
   final ValueChanged<_Preview?> onPreview;
   final _Preview? preview;
@@ -65,12 +69,21 @@ class _Thread extends StatelessWidget {
   void openPreview(_Preview target) =>
       onPreview(preview?.reselect(target) ?? target);
 
+  Future<void> _continueReply(
+    BuildContext context,
+    Future<void> Function() action,
+  ) => guard(context, () {
+    onContinueReply();
+    return action();
+  });
+
   @override
   Widget build(BuildContext context) {
     final c = session.conversation;
     return ListenableBuilder(
       listenable: Listenable.merge([
         c,
+        session,
         session.capabilities.availability,
         session.capabilities.settings,
       ]),
@@ -83,25 +96,32 @@ class _Thread extends StatelessWidget {
           for (final m in messages)
             if (m.role == 'user') m.runId: m.text,
         };
-        final completed = <String>{
-          for (final e in timeline)
-            if (e.kind == TimelineKind.runFinished &&
-                e.data['status'] == 'completed' &&
-                e.runId != null)
-              c.inputRun(e.runId!),
-        };
+        final runs = projectTaskRuns(timeline);
+        final byInput = {for (final run in runs) run.inputId: run};
+        final byRun = {for (final run in runs) run.runId: run};
         final events = <String, List<TimelineEntry>>{};
+        final stopped = session.stoppedReplies;
+        final stoppedByInput = <String, List<String>>{};
+        String? latestFinishedRun;
         for (final e in timeline) {
+          final run = e.runId;
+          if (run == null) continue;
+          if (e.kind == TimelineKind.runFinished) {
+            latestFinishedRun = run;
+            if (stopped.containsKey(run)) {
+              (stoppedByInput[c.inputRun(run)] ??= []).add(run);
+            }
+          }
           if (e.kind == TimelineKind.modelResponded ||
               e.kind == TimelineKind.approvalRequested ||
               e.kind == TimelineKind.approvalDecided ||
               e.kind == TimelineKind.toolStarted ||
               e.kind == TimelineKind.toolFinished) {
-            if (e.runId case final run?) {
-              (events[c.inputRun(run)] ??= []).add(e);
-            }
+            (events[c.inputRun(run)] ??= []).add(e);
           }
         }
+        final result = scheduledResult;
+        final resultKey = result == null ? null : ValueKey(result);
         final children = <Widget>[
           for (final m in messages)
             if (m.role == 'user') ...[
@@ -128,17 +148,10 @@ class _Thread extends StatelessWidget {
                             }),
                     ),
                   ),
-              if (events[m.runId] case final list?)
-                ...activity(
-                  list,
-                  c,
-                  completed.contains(m.runId)
-                      ? 'completed'
-                      : messages.last.runId == m.runId
-                      ? c.status
-                      : null,
-                  taskIntentSummary(_attachmentMessage(m.text)?.text ?? m.text),
-                ),
+              if (byInput[m.runId] case final run?) ?taskCard(run, m.text),
+              if (events[m.runId] case final list?) ...activity(list, c, byRun),
+              for (final run in stoppedByInput[m.runId] ?? const <String>[])
+                stoppedReply(context, stopped[run]!),
             ] else
               answer(
                 context,
@@ -162,14 +175,24 @@ class _Thread extends StatelessWidget {
             if (a.value.text.isNotEmpty) AideaMarkdownBody(a.value.text),
           ],
           for (final item in session.approvals) approval(context, item),
-          if (!session.busy && c.status == 'paused') question(context),
+          if (!session.busy && session.effectNeedsReview)
+            const AideaCard(child: Text('上一项操作的结果无法确认，请先核对工作区。'))
+          else if (!session.busy && c.status == 'paused')
+            question(context),
           if (session.capabilityWarning case final warning?)
             AideaCard(child: Text(warning)),
-          if (!session.busy && c.status == 'cancelled')
+          if (!session.busy &&
+              c.status == 'cancelled' &&
+              !stopped.containsKey(latestFinishedRun))
             Text(AideaTaskStatus.cancelled.label),
-          if (!session.busy && c.status == 'interrupted')
+          if (!session.busy &&
+              !session.effectNeedsReview &&
+              c.status == 'interrupted')
             Text(AideaTaskStatus.interrupted.label),
         ];
+        final resultIndex = resultKey == null
+            ? -1
+            : children.indexWhere((child) => child.key == resultKey);
         final showFailure = !session.busy && (error != null || failed != null);
         return LayoutBuilder(
           builder: (context, box) {
@@ -182,34 +205,87 @@ class _Thread extends StatelessWidget {
               box.maxWidth,
               (box.maxHeight - padding.vertical).clamp(0.0, double.infinity),
             );
-            return _MessageList([
-              ...children,
-              if (showFailure)
-                _FailureCard(
-                  key: ValueKey((failed, error)),
-                  viewport: adaptive ? viewport : null,
-                  message: error ?? '任务失败',
-                  actions: [
-                    if (failed != null)
-                      AideaButton(
-                        '重试',
-                        onPressed: () => guard(context, () async {
-                          await agent.retry(id, expectedRequestId: failed);
-                        }),
-                      ),
-                    if (error?.contains('登录') == true)
-                      AideaButton('登录', onPressed: reauthenticate),
-                    if (error?.contains('智慧果') == true)
-                      AideaButton('去充值', onPressed: recharge),
-                    if (error?.contains('30 分钟') == true)
-                      AideaButton('新对话', onPressed: start),
-                    models,
-                  ],
-                ),
-            ], adaptive: adaptive);
+            return _MessageList(
+              [
+                ...children,
+                if (showFailure)
+                  _FailureCard(
+                    key: ValueKey((failed, error)),
+                    viewport: adaptive ? viewport : null,
+                    message: error ?? '任务失败',
+                    actions: [
+                      if (failed != null)
+                        AideaButton(
+                          '重试',
+                          onPressed: () => _continueReply(context, () async {
+                            await agent.retry(id, expectedRequestId: failed);
+                          }),
+                        ),
+                      if (error?.contains('登录') == true)
+                        AideaButton('登录', onPressed: reauthenticate),
+                      if (error?.contains('智慧果') == true)
+                        AideaButton('去充值', onPressed: recharge),
+                      if (error?.contains('30 分钟') == true)
+                        AideaButton('新对话', onPressed: start),
+                      models,
+                    ],
+                  ),
+              ],
+              key: resultIndex >= 0 ? resultKey : null,
+              adaptive: adaptive,
+              resultIndex: resultIndex,
+            );
           },
         );
       },
+    );
+  }
+
+  Widget stoppedReply(
+    BuildContext context,
+    ({String runId, String requestId, String text, String? owner}) reply,
+  ) {
+    bool canRetry() =>
+        !session.busy && session.stoppedRetryRequestId == reply.requestId;
+
+    return Column(
+      key: ValueKey(reply.runId),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: AideaSpacing.s2,
+      children: [
+        if (reply.text.isNotEmpty) AideaMarkdownBody(reply.text),
+        Wrap(
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: AideaSpacing.s2,
+          children: [
+            Text(
+              '已停止生成',
+              style: context.type.caption.copyWith(
+                color: context.colors.labelSecondary,
+              ),
+            ),
+            if (canRetry())
+              AideaButton(
+                '重试',
+                role: AideaButtonRole.text,
+                onPressed: () {
+                  if (!context.mounted || !canRetry()) return;
+                  guard(context, () async {
+                    try {
+                      await agent.retry(id, expectedRequestId: reply.requestId);
+                    } on StateError {
+                      if (canRetry()) rethrow;
+                    }
+                  });
+                },
+              ),
+          ],
+        ),
+        if (session.stoppedReplyUnsaved(reply.runId))
+          Text('部分回复未保存。请检查存储空间和写入权限，再点重试。', style: context.type.caption),
+        if (reply.owner == null)
+          Text('旧版停止正文已隐藏，无法确认凭据已遮盖。', style: context.type.caption),
+      ],
     );
   }
 
@@ -266,7 +342,7 @@ class _Thread extends StatelessWidget {
     Future<void> retryWith(
       ModelDescriptor selected, {
       bool adoptModel = false,
-    }) => guard(context, () async {
+    }) => _continueReply(context, () async {
       await app.regenerateReply(
         id,
         revision!,
@@ -293,6 +369,7 @@ class _Thread extends StatelessWidget {
       );
     });
     return AideaMessageActions(
+      key: m.runId == scheduledResult ? ValueKey(m.runId) : null,
       alwaysVisible: last,
       meta: origin == null
           ? null
@@ -418,8 +495,7 @@ class _Thread extends StatelessWidget {
   Iterable<Widget> activity(
     List<TimelineEntry> list,
     Conversation c,
-    String? status,
-    String intent,
+    Map<String?, TaskRun> runs,
   ) sync* {
     final tools = <TimelineEntry>[];
 
@@ -429,7 +505,7 @@ class _Thread extends StatelessWidget {
         continue;
       }
       if (tools.isNotEmpty) {
-        yield* tasks(tools, status, c, intent);
+        yield* taskReceipts(tools, c, runs);
         tools.clear();
       }
       if (e.data['calls'] case List calls when calls.isNotEmpty) tools.add(e);
@@ -443,7 +519,7 @@ class _Thread extends StatelessWidget {
         );
       }
     }
-    if (tools.isNotEmpty) yield* tasks(tools, status, c, intent);
+    if (tools.isNotEmpty) yield* taskReceipts(tools, c, runs);
   }
 
   Iterable<Widget> userMessage(String message) sync* {
@@ -469,31 +545,42 @@ class _Thread extends StatelessWidget {
     if (message.isNotEmpty) yield AideaMessageBubble(message, user: true);
   }
 
-  Iterable<Widget> tasks(
-    List<TimelineEntry> entries,
-    String? status,
-    Conversation c,
-    String intent,
-  ) sync* {
-    final steps = taskSteps(entries, status);
-    if (steps.isEmpty) return;
-
-    final run = entries.last.runId;
-    final current =
-        run != null &&
-        c.messages.isNotEmpty &&
-        c.inputRun(run) == c.messages.last.runId;
-    yield AideaTaskCard(
-      key: ValueKey(entries.first.toolCallId ?? entries.first.sequence),
-      title: intent,
-      steps: steps,
-      progress: AideaTaskStep.overallProgress(steps),
-      status: current && session.held
-          ? AideaTaskStatus.paused
-          : _stepStatus(steps),
-      onPause: current && session.canHold ? session.hold : null,
-      onResume: current && session.held ? session.continueTurn : null,
+  Widget? taskCard(TaskRun run, String prompt) {
+    final view = _presentTask(run, session);
+    if (!view.hasTools) return null;
+    final current = _isCurrentTask(run, session);
+    final request = session.requestId;
+    bool stillCurrent() => session.matchesTask(run.runId, request);
+    return AideaTaskCard(
+      key: ValueKey(run.inputId),
+      title: taskIntentSummary(_attachmentMessage(prompt)?.text ?? prompt),
+      steps: view.steps,
+      progress: AideaTaskStep.overallProgress(view.steps),
+      status: view.status,
+      footer: current && request != null
+          ? Padding(
+              padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+              child: _TaskElapsed(session),
+            )
+          : null,
+      onPause: current && session.canHold && !session.held
+          ? () {
+              if (stillCurrent()) session.hold();
+            }
+          : null,
+      onResume: current && session.held
+          ? () {
+              if (stillCurrent()) session.continueTurn();
+            }
+          : null,
     );
+  }
+
+  Iterable<Widget> taskReceipts(
+    List<TimelineEntry> entries,
+    Conversation c,
+    Map<String?, TaskRun> runs,
+  ) sync* {
     final requested = entries
         .where((e) => e.kind == TimelineKind.approvalRequested)
         .map((e) => e.toolCallId)
@@ -510,7 +597,7 @@ class _Thread extends StatelessWidget {
             .lastOrNull;
         final approved = e.data['approved'] == true;
         final outcome = approved
-            ? taskSteps([e, ?finished], status).first.status
+            ? taskSteps([e, ?finished], runs[e.runId]?.phase).first.status
             : AideaTaskStatus.denied;
         final result = finished?.data['result'];
         final path = e.data['arguments']?['path'];
@@ -705,7 +792,11 @@ class _Thread extends StatelessWidget {
           AideaButton(
             '继续任务',
             onPressed: () => guard(context, () async {
-              await agent.resume(id);
+              if (session.pausedApprovalRun case final runId?) {
+                await agent.resumeApproval(id, runId);
+              } else {
+                await agent.resume(id);
+              }
             }),
           ),
           if (session.pausedApprovalRun case final runId?)
@@ -1135,8 +1226,14 @@ class _FailureCardState extends State<_FailureCard> {
 }
 
 class _MessageList extends StatefulWidget {
-  const _MessageList(this.items, {required this.adaptive});
+  const _MessageList(
+    this.items, {
+    super.key,
+    required this.adaptive,
+    required this.resultIndex,
+  });
   final bool adaptive;
+  final int resultIndex;
   final List<Widget> items;
   @override
   State<_MessageList> createState() => _MessageListState();
@@ -1144,7 +1241,7 @@ class _MessageList extends StatefulWidget {
 
 class _MessageListState extends State<_MessageList> {
   final scroll = ScrollController();
-  bool follow = true;
+  late bool follow = widget.resultIndex < 0;
   bool userScrolling = false;
   @override
   void dispose() {
@@ -1156,6 +1253,31 @@ class _MessageListState extends State<_MessageList> {
   Widget build(BuildContext context) {
     final phone = AideaAppShell.edgeToEdge(context);
     final padding = MediaQuery.paddingOf(context);
+    final insets = EdgeInsets.only(
+      left: phone ? 18 : AideaSpacing.messageInset,
+      right: phone ? 18 : AideaSpacing.messageInset,
+      top: phone ? padding.top : AideaSpacing.s4,
+      bottom: phone
+          ? padding.bottom
+          : widget.adaptive
+          ? 0
+          : AideaSpacing.s4,
+    );
+    Widget item(int index) => Align(
+      alignment: Alignment.topCenter,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(
+          maxWidth: AideaSpacing.messageMaxWidth,
+        ),
+        child: SizedBox(width: double.infinity, child: widget.items[index]),
+      ),
+    );
+    Widget separator(BuildContext _, int _) =>
+        const SizedBox(height: AideaSpacing.s5);
+    final result = widget.resultIndex;
+    Widget indexedItem(int index) =>
+        IndexedSemantics(index: index, child: item(index));
+    const resultSliver = ValueKey('scheduled-result');
     return NotificationListener<ScrollMetricsNotification>(
       onNotification: (event) {
         if (event.depth == 0 && follow) {
@@ -1192,30 +1314,43 @@ class _MessageListState extends State<_MessageList> {
           }
           return false;
         },
-        child: ListView.separated(
-          controller: scroll,
-          padding: EdgeInsets.only(
-            left: phone ? 18 : AideaSpacing.messageInset,
-            right: phone ? 18 : AideaSpacing.messageInset,
-            top: phone ? padding.top : AideaSpacing.s4,
-            bottom: phone
-                ? padding.bottom
-                : widget.adaptive
-                ? 0
-                : AideaSpacing.s4,
-          ),
-          itemCount: widget.items.length,
-          separatorBuilder: (_, _) => const SizedBox(height: AideaSpacing.s5),
-          itemBuilder: (_, i) => Align(
-            alignment: Alignment.topCenter,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(
-                maxWidth: AideaSpacing.messageMaxWidth,
+        child: result < 0
+            ? ListView.separated(
+                controller: scroll,
+                padding: insets,
+                itemCount: widget.items.length,
+                separatorBuilder: separator,
+                itemBuilder: (_, i) => item(i),
+              )
+            // A centered sliver can start at an old result without building
+            // all preceding messages. Earlier messages grow above it.
+            : CustomScrollView(
+                controller: scroll,
+                center: resultSliver,
+                semanticChildCount: widget.items.length,
+                slivers: [
+                  if (result > 0)
+                    SliverPadding(
+                      padding: insets.copyWith(bottom: AideaSpacing.s5),
+                      sliver: SliverList.separated(
+                        addSemanticIndexes: false,
+                        itemCount: result,
+                        itemBuilder: (_, i) => indexedItem(result - i - 1),
+                        separatorBuilder: separator,
+                      ),
+                    ),
+                  SliverPadding(
+                    key: resultSliver,
+                    padding: insets,
+                    sliver: SliverList.separated(
+                      addSemanticIndexes: false,
+                      itemCount: widget.items.length - result,
+                      itemBuilder: (_, i) => indexedItem(result + i),
+                      separatorBuilder: separator,
+                    ),
+                  ),
+                ],
               ),
-              child: SizedBox(width: double.infinity, child: widget.items[i]),
-            ),
-          ),
-        ),
       ),
     );
   }
@@ -1240,28 +1375,122 @@ String toolSummary(Map proposal) {
 
 AideaTaskStatus? taskStatus(AgentSession? session) {
   if (session == null) return null;
+  if (session.taskRunId == null && !session.preparingTask) return null;
   if (session.approvals.isNotEmpty) return AideaTaskStatus.waitingConfirm;
   if (session.scheduled != null) return AideaTaskStatus.queued;
   if (session.held) return AideaTaskStatus.paused;
-  if (session.busy) return AideaTaskStatus.running;
-  return session.conversation.status == 'paused'
-      ? AideaTaskStatus.paused
-      : null;
+  return session.busy ? AideaTaskStatus.running : AideaTaskStatus.paused;
+}
+
+class _TaskElapsed extends StatelessWidget {
+  const _TaskElapsed(this.session);
+  final AgentSession session;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget display() => Text(
+      '已用时 ${(session.taskElapsed.inMilliseconds / 1000).toStringAsFixed(1)} 秒',
+      style: context.type.caption,
+    );
+    if (session.held) {
+      return Column(
+        spacing: 4,
+        children: [
+          display(),
+          Text(_taskPauseNote, style: context.type.caption),
+        ],
+      );
+    }
+    return StreamBuilder<int>(
+      stream: Stream.periodic(
+        const Duration(milliseconds: 250),
+        (tick) => tick,
+      ),
+      builder: (_, _) => display(),
+    );
+  }
+}
+
+const _taskPauseNote = '暂停模型输出和计时，同批工具仍按原权限推进。';
+
+bool _isCurrentTask(TaskRun run, AgentSession? session) =>
+    session != null &&
+    taskStatus(session) != null &&
+    (run.runId != null
+        ? run.runId == session.taskRunId
+        : session.preparingTask && run.request == session.requestId);
+
+String _taskPhase(TaskRun run, AgentSession? session) {
+  if (_isCurrentTask(run, session)) {
+    return switch (taskStatus(session)) {
+      AideaTaskStatus.paused || AideaTaskStatus.queued => 'paused',
+      _ => 'running',
+    };
+  }
+  return run.phase == 'running' ? 'interrupted' : run.phase;
+}
+
+List<AideaTaskStep> _runSteps(TaskRun run, AgentSession? session) =>
+    taskSteps(run.tools, _taskPhase(run, session));
+
+AideaTaskStatus _runStatus(
+  TaskRun run,
+  AgentSession? session,
+  List<AideaTaskStep> steps,
+) {
+  if (_isCurrentTask(run, session)) return taskStatus(session)!;
+  final status = switch (_taskPhase(run, session)) {
+    'completed' => AideaTaskStatus.done,
+    'paused' => AideaTaskStatus.paused,
+    'cancelled' => AideaTaskStatus.cancelled,
+    'interrupted' => AideaTaskStatus.interrupted,
+    _ => AideaTaskStatus.failed,
+  };
+  return _taskOutcome(status, steps);
 }
 
 double taskProgress(AgentSession session) {
-  final c = session.conversation;
-  if (c.status != 'running') return 0;
-  final events = c.timeline.reversed
-      .takeWhile((e) => e.kind != TimelineKind.runStarted)
-      .where((e) => e.toolCallId != null)
-      .toList()
-      .reversed;
-  final steps = taskSteps(events, c.status);
-  // A final model response is still outstanding after the last tool.
-  return AideaTaskStep.overallProgress(steps) *
-      steps.length /
-      (steps.length + 1);
+  final runId = session.taskRunId;
+  if (runId == null) return 0;
+  final run = projectTaskRuns(
+    session.conversation.timeline,
+  ).where((run) => run.runId == runId).firstOrNull;
+  return run == null
+      ? 0
+      : AideaTaskStep.overallProgress(_presentTask(run, session).steps);
+}
+
+({AideaTaskStatus status, List<AideaTaskStep> steps, bool hasTools})
+_presentTask(TaskRun run, AgentSession? session) {
+  final tools = _runSteps(run, session);
+  final status = _runStatus(run, session, tools);
+  final showReply = tools.every(
+    (step) => const {
+      AideaTaskStatus.done,
+      AideaTaskStatus.denied,
+      AideaTaskStatus.skipped,
+      AideaTaskStatus.failed,
+    }.contains(step.status),
+  );
+  final waitingForAnswer =
+      status == AideaTaskStatus.paused &&
+      !run.awaitingApproval &&
+      _isCurrentTask(run, session) &&
+      session?.pendingQuestion != null;
+  // Once the tool steps settle, the reply belongs to this run's step list
+  // throughout generation, completion and journal replay.
+  return (
+    status: status,
+    hasTools: tools.isNotEmpty,
+    steps: [
+      ...tools,
+      if (showReply)
+        AideaTaskStep(
+          waitingForAnswer ? '等待回答' : '生成回复',
+          run.phase == 'completed' ? AideaTaskStatus.done : status,
+        ),
+    ],
+  );
 }
 
 AideaTaskStatus _stepStatus(List<AideaTaskStep> steps) {

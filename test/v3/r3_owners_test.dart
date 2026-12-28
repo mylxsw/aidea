@@ -75,7 +75,7 @@ void main() {
     );
     await app.agent.edit(id, model: const ModelDescriptor('unkeyed', 'demo'));
     expect(await app.agent.send(id, 'Draft B'), isNull);
-    expect(s.error, contains('配置'));
+    expect(s.error, contains('重新保存凭据'));
     expect(s.failureStage, FailureStage.beforeSubmit);
     expect(f.contents, isNot(contains('Draft B')));
     await app.agent.edit(id, model: model);

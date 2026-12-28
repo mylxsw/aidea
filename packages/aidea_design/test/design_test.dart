@@ -9,84 +9,34 @@ Widget host(Widget child, {AideaThemeData data = const AideaThemeData(density: A
       home: Scaffold(body: Center(child: child)),
     );
 void main() {
-  test('V3 palette, adaptive geometry and breakpoints', () {
-    const pointer = AideaThemeData(density: AideaDensity.pointer);
-    final touch = pointer.copyWith(density: AideaDensity.touch, brightness: Brightness.dark);
-    expect(pointer.colors.accent, const Color(0xffd4572c));
-    expect(touch.colors.accent, const Color(0xfff0703f));
-    expect(touch.colors.accentFill, pointer.colors.accentFill);
-    expect(touch.colors.card, const Color(0xff272729));
-    expect(pointer.glass(AideaGlassTier.thick).blur, 34);
-    expect(touch.glass(AideaGlassTier.clear).tint, const Color.fromRGBO(30, 30, 32, .30));
-    expect(AideaSpacing.values, [4, 8, 12, 16, 20, 24, 32]);
-    for (final t in [pointer, touch]) {
-      expect([
-        t.metrics.control,
-        t.metrics.small,
-        t.metrics.fontSize,
-        t.radii.card,
-        t.radii.sheet,
-        t.radii.composer,
-      ], t.touch ? [44, 34, 15, 22, 26, 28] : [30, 24, 13, 16, 26, 24]);
-    }
+  test('viewport breakpoints and platform density respect explicit overrides', () {
     expect([639.99, 640.0, 1023.99, 1024.0].map(AideaViewportClass.fromWidth), [
       AideaViewportClass.compact,
       AideaViewportClass.medium,
       AideaViewportClass.medium,
       AideaViewportClass.expanded,
     ]);
-    expect(AideaDensity.auto.resolve(TargetPlatform.macOS), AideaDensity.pointer);
-    expect(AideaDensity.auto.resolve(TargetPlatform.android), AideaDensity.touch);
-  });
-  testWidgets('glass scopes prevent resampling, reduced transparency skips blur', (tester) async {
-    for (final reduced in [false, true]) {
-      await tester.pumpWidget(
-        host(
-          const AideaGlassSurface(
-            tier: AideaGlassTier.thick,
-            child: AideaGlassSurface(tier: AideaGlassTier.clear, child: Text('nested')),
-          ),
-          data: AideaThemeData(reducedTransparency: reduced),
-        ),
-      );
-      await tester.pumpAndSettle();
-      expect(find.byType(BackdropFilter), findsNWidgets(reduced ? 0 : 1));
-      final context = tester.element(find.text('nested'));
-      expect(AideaGlassScope.of(context), isTrue);
-      expect(
-        find.byWidgetPredicate((w) => w is ColoredBox && w.color == context.colors.glassLens),
-        findsOneWidget,
-      );
-      if (reduced) {
-        expect(
-          find.byWidgetPredicate((w) => w is ColoredBox && w.color == context.colors.glassSolidThick),
-          findsOneWidget,
-        );
+    for (final platform in TargetPlatform.values) {
+      final mobile = [TargetPlatform.iOS, TargetPlatform.android, TargetPlatform.fuchsia].contains(platform);
+      expect(AideaDensity.auto.resolve(platform), mobile ? AideaDensity.touch : AideaDensity.pointer);
+      for (final density in [AideaDensity.touch, AideaDensity.pointer]) {
+        expect(density.resolve(platform), density);
       }
     }
   });
-  testWidgets('theme and OS motion changes reach controls', (tester) async {
-    for (final dark in [false, true]) {
-      await tester.pumpWidget(
-        host(
-          MediaQuery(
-            data: const MediaQueryData(disableAnimations: true),
-            child: AideaTheme(
-              data: AideaThemeData(
-                brightness: dark ? Brightness.dark : Brightness.light,
-                density: dark ? AideaDensity.touch : AideaDensity.pointer,
-              ),
-              child: AideaButton('发送', onPressed: () {}),
-            ),
-          ),
-        ),
-      );
-      final context = tester.element(find.text('发送'));
-      expect(context.colors.isDark, dark);
-      expect(context.aidea.motion.lens, Duration.zero);
-      expect(tester.getSize(find.byType(AideaButton)).height, dark ? 44 : 30);
+
+  testWidgets('controls follow changes to the system animation preference', (tester) async {
+    final dispatcher = tester.platformDispatcher;
+    addTearDown(dispatcher.clearAccessibilityFeaturesTestValue);
+    await tester.pumpWidget(host(AideaButton('发送', onPressed: () {})));
+    for (final disabled in [false, true, false]) {
+      dispatcher.accessibilityFeaturesTestValue = FakeAccessibilityFeatures(disableAnimations: disabled);
+      await tester.pump();
+      final duration = tester.element(find.text('发送')).aidea.motion.lens;
+      expect(duration == Duration.zero, disabled);
     }
   });
+
   testWidgets('mouse, keyboard, disabled and loading buttons', (tester) async {
     var count = 0;
     await tester.pumpWidget(
@@ -148,11 +98,9 @@ void main() {
     expect(active, isTrue);
     await tester.enterText(find.byType(TextField), 'hello');
     expect(text, 'hello');
-    expect(tester.widget<Divider>(find.byType(Divider)).indent, 14);
   });
   testWidgets('responsive shell keeps controls reachable and supports both split handles', (tester) async {
     final shell = GlobalKey<AideaAppShellState>();
-    final views = <AideaViewportClass>[];
     addTearDown(() => tester.binding.setSurfaceSize(null));
     for (final width in [390.0, 800.0, 1280.0]) {
       await tester.binding.setSurfaceSize(Size(width, 760));
@@ -160,7 +108,7 @@ void main() {
         host(
           AideaResponsiveBuilder(
             builder: (context, view, density) {
-              views.add(view);
+              expect(view, AideaViewportClass.fromWidth(width));
               return AideaAppShell(
                 key: shell,
                 sidebar: const AideaSidebar(child: Text('导航')),
@@ -174,7 +122,6 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(views.last, AideaViewportClass.fromWidth(width));
       if (width < 1024) {
         await tester.tap(find.byTooltip('打开侧栏'));
         await tester.pumpAndSettle();

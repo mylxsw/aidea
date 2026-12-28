@@ -177,7 +177,8 @@ void main() {
             );
           }
 
-          checkEditor(true);
+          // Rejected sends park the original without replacing the newer draft.
+          checkEditor(false);
           await t.pump(const Duration(seconds: 5));
           await t.pumpAndSettle();
           await t.tap(find.byType(AideaModelPickerPill));
@@ -194,8 +195,8 @@ void main() {
           }
 
           await swap();
-          checkEditor(false);
-          if (!nextFirst) await swap();
+          checkEditor(true);
+          if (nextFirst) await swap();
           final original = attached
               ? 'original-draft\n工作区附件：["doc.txt"]'
               : 'original-draft';

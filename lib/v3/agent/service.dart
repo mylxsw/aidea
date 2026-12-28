@@ -11,6 +11,8 @@ import '../models/config.dart';
 import '../models/reasoning.dart';
 import '../models/router.dart';
 import '../settings/store.dart';
+import 'projection.dart';
+import 'reply_redaction.dart';
 import 'retry.dart';
 import 'session.dart';
 import 'session_lock.dart';
@@ -130,8 +132,89 @@ class AgentService extends ChangeNotifier {
   AgentService(Directory root, this.router, this.capabilities)
     : _store = SessionStore(Directory(p.join(root.path, 'sessions'))),
       _index = AtomicJson(File(p.join(root.path, 'index.json'))) {
-    _index.addListener(notifyListeners);
+    _bindings = _bindingSnapshot();
+    _settings = _settingsSnapshot();
+    _account = _accountSnapshot();
+    _index.addListener(_indexChanged);
+    router.settings.addListener(_settingsChanged);
+    router.account.addListener(_accountChanged);
+    router.credentialChanges.addListener(_invalidateReplies);
+    capabilities.availability.addListener(_invalidateReplies);
   }
+  final _replyContext = ValueNotifier(0);
+  ValueListenable<int> get replyContext => _replyContext;
+  final _searchContext = ValueNotifier(0);
+  ValueListenable<int> get searchContext => _searchContext;
+  final _searchReplyVersions = <String, int>{};
+  late Map<String, String> _bindings;
+  late String _settings;
+  late (int, String?) _account;
+
+  Map<String, String> _bindingSnapshot() => {
+    for (final entry in _index.data.entries)
+      if (entry.value case final Json row when row['id'] == entry.key)
+        entry.key: jsonEncode([
+          row['workspace'],
+          row['journals'],
+          row['model'],
+        ]),
+  };
+
+  String _settingsSnapshot() {
+    final settings = router.settings;
+    return jsonEncode([
+      settings.providerSnapshot,
+      settings.workspace,
+      for (final server in settings.servers)
+        [
+          server.id,
+          server.enabled,
+          server.sourceId,
+          settings.connectionVersion(server.id),
+          settings.loginRequired(server.id),
+        ],
+    ]);
+  }
+
+  (int, String?) _accountSnapshot() =>
+      (router.account.credentialRevision, router.account.api.sessionToken());
+
+  void _invalidateReplies() {
+    if (_closed) return;
+    _replyContext.value++;
+    _invalidateSearch();
+  }
+
+  void _invalidateSearch() {
+    if (!_closed) _searchContext.value++;
+  }
+
+  void _indexChanged() {
+    final bindings = _bindingSnapshot();
+    if (!mapEquals(_bindings, bindings)) {
+      _searchReplyVersions.removeWhere(
+        (id, _) => _bindings[id] != bindings[id],
+      );
+      _bindings = bindings;
+      _invalidateReplies();
+    }
+    notifyListeners();
+  }
+
+  void _settingsChanged() {
+    final snapshot = _settingsSnapshot();
+    if (_settings == snapshot) return;
+    _settings = snapshot;
+    _invalidateReplies();
+  }
+
+  void _accountChanged() {
+    final snapshot = _accountSnapshot();
+    if (_account == snapshot) return;
+    _account = snapshot;
+    _invalidateReplies();
+  }
+
   final SessionStore _store;
   final AtomicJson _index;
   final ModelRouter router;
@@ -146,18 +229,70 @@ class AgentService extends ChangeNotifier {
   ];
   AgentSession? loaded(String id) => _sessions[id]?.session;
 
+  bool _observeSearchReplies(String id, String workspace, Transcript history) {
+    if (_closed || _index.data[id]?['workspace'] != workspace) return false;
+    // Both search and conversation restore observe the append-only journal.
+    // Include deletion receipts even though they have no searchable answer.
+    var version = 0;
+    for (final turn in history.visibleTurns) {
+      if ((turn.answer != null || turn.deleteOperationId != null) &&
+          turn.version > version) {
+        version = turn.version;
+      }
+    }
+    final previous = _searchReplyVersions[id];
+    if (previous != null && previous >= version) return previous == version;
+    _searchReplyVersions[id] = version;
+    if (previous != null) _invalidateSearch();
+    return true;
+  }
+
   // Read only visible replies. Do not open sessions or search deleted revisions.
   Future<List<String>> searchMessages(String id) async {
-    final rows = await FileSessionRepository(_journal(id).$2).history();
-    final history = Transcript.fold(rows);
-
-    return [
-      for (final turn in history.visibleTurns) ...[
-        if (retryParent(history.starts[turn.runId]?['requestId']) == null)
-          turn.userMessage,
-        ?turn.answer,
-      ],
-    ];
+    while (!_closed) {
+      _index.refresh();
+      router.settings.refresh();
+      _accountChanged();
+      final startContext = searchContext.value;
+      final startVersion = _searchReplyVersions[id];
+      final meta = info(id);
+      final rows = await FileSessionRepository(_journal(id).$2).history();
+      if (_closed) break;
+      if (startContext != searchContext.value ||
+          startVersion != _searchReplyVersions[id]) {
+        continue;
+      }
+      final history = Transcript.fold(rows);
+      if (!_observeSearchReplies(id, meta.workspace, history)) return const [];
+      final revision = searchContext.value;
+      final filter = await storedReplyFilter(
+        history,
+        router,
+        capabilities,
+        Directory(meta.workspace),
+        () => meta.model,
+      );
+      if (_closed) break;
+      _index.refresh();
+      router.settings.refresh();
+      _accountChanged();
+      if (revision != searchContext.value) continue;
+      final current = info(id);
+      if (current.workspace != meta.workspace ||
+          current.model.provider != meta.model.provider ||
+          current.model.id != meta.model.id) {
+        _invalidateReplies();
+        continue;
+      }
+      return [
+        for (final turn in history.visibleTurns) ...[
+          if (retryParent(history.starts[turn.runId]?['requestId']) == null)
+            turn.userMessage,
+          if (turn.answer case final answer?) filter.prose(answer),
+        ],
+      ];
+    }
+    return const [];
   }
 
   // The task list only needs journal summaries. Opening every session would
@@ -166,15 +301,15 @@ class AgentService extends ChangeNotifier {
     final rows = await FileSessionRepository(_journal(id).$2).history();
     // Preview the same recovery that open() will commit, without acquiring
     // a writer or executing tools for sessions the user hasn't selected.
-    final history = capabilities.mobile && loaded(id) == null
-        ? Transcript.fold(rows)
-        : null;
-    final events =
-        history != null &&
-            history.unresolved.isEmpty &&
-            history.interrupted.isNotEmpty
-        ? rows.followedBy(history.recoveryRecords())
-        : rows;
+    final history = loaded(id) == null ? Transcript.fold(rows) : null;
+    final preview = history == null
+        ? const <Json>[]
+        : capabilities.mobile &&
+              history.unresolved.isEmpty &&
+              history.interrupted.isNotEmpty
+        ? history.recoveryRecords()
+        : interruptedApprovalRecovery(history);
+    final events = rows.followedBy(preview);
     return events
         .where(
           (row) =>
@@ -510,6 +645,7 @@ class AgentService extends ChangeNotifier {
         _requireSession(_index.data, id);
         rethrow;
       }
+      var route = (meta.model.provider, meta.model.id);
       final session = AgentSession(
         journal.$2,
         journal.$1,
@@ -517,6 +653,19 @@ class AgentService extends ChangeNotifier {
         router,
         capabilities,
         lockDirectory: _store.resolveId(id),
+        replyContext: replyContext,
+        onReplyHistoryObserved: (workspace, history) {
+          _observeSearchReplies(id, workspace, history);
+        },
+        onReplyRoutesRecorded: () {
+          if (_closed || !_index.data.containsKey(id)) return;
+          final model = info(id).model;
+          final next = (model.provider, model.id);
+          if (route != next) {
+            route = next;
+            _invalidateReplies();
+          }
+        },
         currentWorkspace: () {
           _index.refresh();
           return _requireSession(_index.data, id)['workspace'] as String;
@@ -617,10 +766,25 @@ class AgentService extends ChangeNotifier {
     Future<TurnOutcome?> Function() submit,
   ) async {
     final watch = Stopwatch()..start();
-    final result = await submit();
-    watch.stop();
+    void synchronizeClock() {
+      if (session.held) {
+        watch.stop();
+      } else {
+        watch.start();
+      }
+    }
+
+    session.addListener(synchronizeClock);
+    final TurnOutcome? result;
+    try {
+      result = await submit();
+    } finally {
+      session.removeListener(synchronizeClock);
+      watch.stop();
+    }
     if (result == null || result.duplicate || _closed) return result;
-    if (result.status == 'completed') _completed.add((session, result.turnId));
+    final runId = result.turnId;
+    if (result.status == 'completed') _completed.add((session, runId));
     try {
       await _index.update((index) {
         final row = index[info.id];
@@ -628,8 +792,8 @@ class AgentService extends ChangeNotifier {
         final measurements = Map<String, dynamic>.of(
           row['taskMeasurements'] ?? <String, dynamic>{},
         );
-        final previous = measurements[result.turnId]?['ms'];
-        measurements[result.turnId] = {
+        final previous = measurements[runId]?['ms'];
+        measurements[runId] = {
           'ms': watch.elapsedMilliseconds + (previous is int ? previous : 0),
           'provider': info.model.provider,
           'id': info.model.id,
@@ -643,21 +807,30 @@ class AgentService extends ChangeNotifier {
     return result;
   }
 
+  /// [onDraftRejected] leaves the fresh draft with the caller when an
+  /// existing failed request must keep its retry binding.
   Future<TurnOutcome?> send(
     String id,
     String text, {
     bool resume = false,
+    VoidCallback? onDraftRejected,
   }) async {
     final session = await open(id);
     final meta = info(id);
     return _measure(
       session,
       meta,
-      () => session.send(meta.model, meta.thinking, text, resume: resume),
+      () => session.send(
+        meta.model,
+        meta.thinking,
+        text,
+        resume: resume,
+        onDraftRejected: onDraftRejected,
+      ),
     );
   }
 
-  /// Bind a retry button to the failedRequestId it was rendered for.
+  /// Bind a retry button to the failure or stopped reply it was rendered for.
   Future<TurnOutcome?> retry(String id, {String? expectedRequestId}) async {
     final session = await open(id);
     final meta = info(id);
@@ -674,6 +847,17 @@ class AgentService extends ChangeNotifier {
 
   Future<TurnOutcome?> resume(String id, [String answer = '']) =>
       send(id, answer, resume: true);
+
+  Future<TurnOutcome?> resumeApproval(String id, String runId) async {
+    final session = await open(id);
+    final meta = info(id);
+    return _measure(session, meta, () {
+      if (session.pausedApprovalRun != runId) {
+        throw StateError('待审批任务已变更，请重新选择');
+      }
+      return session.send(meta.model, meta.thinking, '', resume: true);
+    });
+  }
 
   Future<TurnOutcome?> resumeWithAnswer(
     String id,
@@ -796,6 +980,11 @@ class AgentService extends ChangeNotifier {
   Future<void> close() => _closing ??= _close();
   Future<void> _close() async {
     _closed = true;
+    _index.removeListener(_indexChanged);
+    router.settings.removeListener(_settingsChanged);
+    router.account.removeListener(_accountChanged);
+    router.credentialChanges.removeListener(_invalidateReplies);
+    capabilities.availability.removeListener(_invalidateReplies);
     unawaited(_completed.close());
     try {
       await Future.wait([
@@ -804,6 +993,8 @@ class AgentService extends ChangeNotifier {
       ]);
     } finally {
       await _index.close();
+      _replyContext.dispose();
+      _searchContext.dispose();
       dispose();
     }
   }

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../theme/aidea_theme.dart';
+import '../../tokens/colors.dart';
 import '../../tokens/metrics.dart';
 
 class AideaBadge extends StatelessWidget {
@@ -13,7 +14,7 @@ class AideaBadge extends StatelessWidget {
     padding: const EdgeInsets.symmetric(horizontal: 6),
     decoration: BoxDecoration(
       color: subtle ? context.colors.accentTint : context.colors.accentFill,
-      borderRadius: subtle ? BorderRadius.circular(6) : context.aidea.radii.pill,
+      borderRadius: subtle ? BorderRadius.circular(AideaRadii.subtleBadge) : context.aidea.radii.pill,
     ),
     child: Text(
       label,
@@ -23,6 +24,37 @@ class AideaBadge extends StatelessWidget {
         height: 1.62,
         color: subtle ? context.colors.accent : context.colors.onAccent,
         fontFeatures: AideaTypography.tabularFigures,
+      ),
+    ),
+  );
+}
+
+/// Fixed-contrast caption paired with the iOS launch storyboard.
+class AideaLaunchCaption extends StatelessWidget {
+  const AideaLaunchCaption({super.key, required this.fontSize});
+
+  static const initialFontSize = 14.0;
+  static const padding = EdgeInsets.symmetric(horizontal: AideaSpacing.s2, vertical: AideaSpacing.s1);
+
+  /// Already resolved against Dynamic Type by the launch handoff.
+  final double fontSize;
+
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+    decoration: BoxDecoration(
+      color: AideaColors.launchCaptionBacking,
+      borderRadius: BorderRadius.circular(AideaRadii.subtleBadge),
+    ),
+    child: Padding(
+      padding: padding,
+      child: Text(
+        'LOADING',
+        textScaler: TextScaler.noScaling,
+        style: context.type.control.copyWith(
+          color: AideaColors.launchCaptionInk,
+          fontSize: fontSize,
+          fontWeight: FontWeight.w800,
+        ),
       ),
     ),
   );

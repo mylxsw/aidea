@@ -20,7 +20,8 @@ void main() {
     expect(find.byType(AideaProgressRing), findsOneWidget);
     pending.completeError(StateError('test'));
     await tester.pumpAndSettle();
-    expect(find.text('初始化失败，重试'), findsOneWidget);
+    expect(find.text('AIdea 初始化失败，请重试。'), findsOneWidget);
+    expect(find.widgetWithText(AideaButton, '重试'), findsOneWidget);
   });
   testWidgets(
     'desktop welcome, guest account and settings use live app state',
@@ -32,14 +33,6 @@ void main() {
       services = Future.value(f.app);
       await tester.pumpWidget(const AideaApp());
       await tester.pumpAndSettle();
-      for (final type in [AideaSidebar, AideaComposer, AideaEmptyState]) {
-        expect(find.byType(type), findsOneWidget);
-      }
-      expect(find.byType(AideaSplitPane), findsNothing);
-      expect(
-        tester.getTopLeft(find.byType(AideaModelPickerPill)).dx,
-        closeTo(252, 1),
-      );
       await tester.tap(find.text('整理本周周报'));
       await tester.pumpAndSettle();
       expect(

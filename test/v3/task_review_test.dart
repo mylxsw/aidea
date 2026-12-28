@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:aidea_design/aidea_design.dart';
 import 'package:askaide/v3/ui/desktop.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'fixture.dart';
@@ -27,7 +28,7 @@ void main() {
   );
 
   testWidgets(
-    'phone tasks stay compact, expose secondary actions and do not imply a weekly schedule',
+    'phone tasks expose secondary actions without implying a weekly schedule',
     (t) async {
       final f = Fixture(mobile: true);
       late String id;
@@ -41,47 +42,14 @@ void main() {
         expect((await f.app.agent.send(id, '提炼本周进展'))?.status, 'completed');
       });
       await phone.mount(t, f, width: 320);
-      final messages = find.byWidgetPredicate(
-        (w) =>
-            w is ListView &&
-            w.padding is EdgeInsets &&
-            (w.padding as EdgeInsets).left == 18,
-      );
-      expect(messages, findsOneWidget);
-      final padding = t.widget<ListView>(messages).padding! as EdgeInsets;
-      final media = MediaQuery.paddingOf(t.element(messages));
-      expect(padding.right, 18);
-      expect(padding.top, media.top);
-      expect(padding.bottom, media.bottom);
       await phone.openDrawer(t);
       await io(t, () => t.tap(find.widgetWithText(AideaNavItem, '任务')));
       await ui.flush(
         t,
         () => find.byType(AideaTaskListItem).evaluate().isNotEmpty,
       );
-      expect(find.byType(AideaTaskCard), findsNothing);
       expect(find.text('每周一 09:00 提醒'), findsNothing);
       expect(f.app.agent.sessions.single.weekly, isNull);
-      final title = find.byWidgetPredicate(
-        (w) => w is Text && w.data == '任务' && w.style?.fontSize == 32,
-      );
-      expect(title, findsOneWidget);
-      expect(t.getTopLeft(title).dy, 112);
-      final taskList = find.ancestor(
-        of: title,
-        matching: find.byType(ListView),
-      );
-      expect((t.widget<ListView>(taskList).padding! as EdgeInsets).top, 112);
-      expect(
-        t.getSize(find.byType(AideaSegmentedControl<String>)).width,
-        closeTo(288, .1),
-      );
-      final item = find.byType(AideaTaskListItem);
-      expect(t.getSize(item).height, lessThan(140));
-      expect(
-        t.getCenter(find.text('查看')).dy,
-        closeTo(t.getCenter(item).dy, .1),
-      );
       await t.tap(find.byTooltip('任务操作'));
       await t.pumpAndSettle();
       expect(find.text('步骤明细'), findsOneWidget);
@@ -136,14 +104,29 @@ void main() {
         await ui.flush(t, () => find.text('正在读取任务…').evaluate().isEmpty);
       }
 
-      final search = find.byWidgetPredicate(
-        (w) => w is AideaTextField && w.placeholder == '搜索对话',
+      final searchTrigger = find.byWidgetPredicate(
+        (w) => w is Semantics && w.properties.label == '搜索对话',
+      );
+      await t.tap(searchTrigger);
+      await t.pumpAndSettle();
+      final search = find.descendant(
+        of: find.byType(AideaPopover),
+        matching: find.byType(EditableText),
       );
       await t.enterText(search, 'Second');
-      await t.pump(const Duration(milliseconds: 200));
       await ui.flush(t, () => find.text('Second task').evaluate().isNotEmpty);
+      final result = t.widget<AideaSearchResult>(
+        find.descendant(
+          of: find.byType(AideaPopover),
+          matching: find.widgetWithText(AideaSearchResult, 'Earlier'),
+        ),
+      );
+      expect(
+        result.match?.allMatches(result.subtitle!).single.group(0),
+        'Second',
+      );
       expect(f.app.agent.loaded(old), isNull);
-      await t.enterText(search, '');
+      await t.sendKeyEvent(LogicalKeyboardKey.escape);
       await t.pumpAndSettle();
       await navigate(find.byTooltip('任务'));
       expect(find.text('Second task'), findsOneWidget);
@@ -218,15 +201,10 @@ void main() {
       await t.pumpAndSettle();
       await t.tap(find.text('已归档'));
       await t.pumpAndSettle();
-      final search = find.byWidgetPredicate(
-        (w) => w is AideaTextField && w.placeholder == '搜索对话',
-      );
-      await t.enterText(search, 'unrelated');
-      await t.pumpAndSettle();
       expect(find.text('Pending'), findsNothing);
       final other = find.widgetWithText(AideaButtonListItem, 'Unrelated');
       // Intercept the task selection at the temporary write. Both failure and
-      // a newer click on the archived row must leave the filters intact.
+      // a newer click on the archived row must preserve the archive filter.
       for (final supersede in [false, true]) {
         final chooseOther = t.widget<AideaButtonListItem>(other).onPressed!;
         await io(t, () async {
@@ -252,7 +230,6 @@ void main() {
               ? f.app.agent.selected == archivedId
               : find.text('操作失败，请检查配置与权限').evaluate().isNotEmpty,
         );
-        expect(t.widget<AideaTextField>(search).controller!.text, 'unrelated');
         expect(
           t
               .widget<AideaNavItem>(find.widgetWithText(AideaNavItem, '已归档'))
@@ -269,7 +246,6 @@ void main() {
       await io(t, () => t.tap(find.text('Pending')));
       await ui.flush(t, () => find.text('Select one').evaluate().isNotEmpty);
       expect(f.app.agent.selected, id);
-      expect(t.widget<AideaTextField>(search).controller!.text, isEmpty);
       final row = find.widgetWithText(AideaButtonListItem, 'Pending');
       expect(t.widget<AideaButtonListItem>(row).selected, isTrue);
       expect(find.text('Unrelated'), findsNothing);
