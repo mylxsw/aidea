@@ -210,6 +210,115 @@ void main() {
     },
   );
 
+  for (final missing in [false, true]) {
+    test(
+      'reselecting an unsaved stop masks the destination credentials (missing=$missing)',
+      () async {
+        final f = Fixture();
+        await host.start(f);
+        final app = f.app;
+        final agent = app.agent;
+        final id = await agent.create('Unsaved receipt');
+        final session = await agent.open(id);
+        const value = 'fixture-workspace-plum';
+        const encoded = r'fixture-workspace-plu\u006d';
+        const partial = 'visible $value and $encoded end';
+        const masked = 'visible [redacted] and [redacted] end';
+        final release = Completer<void>();
+        addTearDown(() {
+          if (!release.isCompleted) release.complete();
+        });
+        var requests = 0;
+        f.server.listen((request) async {
+          await request.drain<void>();
+          requests++;
+          final response = request.response
+            ..bufferOutput = false
+            ..headers.contentType = ContentType('text', 'event-stream');
+          _delta(response, {'content': partial});
+          await response.flush();
+          await release.future;
+          await response.close();
+        });
+        final sending = agent.send(id, 'Original input');
+        await _until(
+          () => session.conversation.attempts.values.any(
+            (attempt) => attempt.text == partial,
+          ),
+        );
+        final events = f.support
+            .listSync(recursive: true)
+            .whereType<File>()
+            .singleWhere((file) => file.path.endsWith('/events.jsonl'));
+        Directory('${events.parent.path}/retry.json.lock').createSync();
+        await session.cancelAsync();
+        expect((await sending)?.status, 'cancelled');
+        release.complete();
+        final run = session.stoppedReplies.keys.single;
+        final target = session.stoppedRetryRequestId;
+        expect(target, isNotNull);
+        expect(session.stoppedReplyUnsaved(run), isTrue);
+        final original = events.readAsStringSync();
+
+        final mcp = McpServer(
+          'notes',
+          McpType.streamableHttp,
+          url: '${f.url}/unused-mcp',
+          secretEnv: ['TOKEN'],
+        );
+        await app.capabilities.saveDraft(mcp, {'TOKEN': value});
+        await _until(() => session.stoppedReplies[run]?.text == masked);
+        await agent.changeWorkspace(id, f.root.createTempSync('other-root-'));
+        expect(session.stoppedReplies, isEmpty);
+        if (missing) {
+          await f.memory.delete(
+            mcp.slot('TOKEN', app.settings.connectionVersion(mcp.id)),
+          );
+        }
+
+        await f.boot();
+        final peer = f.app;
+        f.app = app;
+        try {
+          await peer.agent.changeWorkspace(id, f.work);
+        } finally {
+          await peer.dispose();
+        }
+        final published = <String>{};
+        void observe() {
+          if (session.stoppedReplies[run]?.text case final body?) {
+            published.add(body);
+          }
+        }
+
+        session.conversation.addListener(observe);
+        session.addListener(observe);
+        try {
+          await agent.select(id);
+          observe();
+          expect(published, isNotEmpty);
+          expect(
+            published.any(
+              (body) => body.contains(value) || body.contains(encoded),
+            ),
+            isFalse,
+          );
+          expect(
+            session.stoppedReplies[run]?.text,
+            missing ? contains('回复已隐藏') : masked,
+          );
+        } finally {
+          session.conversation.removeListener(observe);
+          session.removeListener(observe);
+        }
+        expect(session.stoppedReplyUnsaved(run), isTrue);
+        expect(session.stoppedRetryRequestId, target);
+        expect(requests, 1);
+        expect(events.readAsStringSync(), original);
+      },
+    );
+  }
+
   for (final mobile in [false, true]) {
     test(
       'stopped reply has a durable, scoped retry target (mobile=$mobile)',

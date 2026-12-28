@@ -349,7 +349,7 @@ class AgentSession extends ChangeNotifier {
           final readFilter = await _readReplyFilter(
             history,
             root,
-            hasStoppedReplies: retryData['stoppedReplies'] is Map,
+            hasStoppedReplies: _hasStoppedReplies(retryData, directory),
           );
           if (_closed) throw StateError('会话已关闭');
           await commit(() {
@@ -438,6 +438,10 @@ class AgentSession extends ChangeNotifier {
   Object? _supersededStop;
   Map<String, StoppedReply> _stoppedReplies = const {};
   final _unsavedStops = <(String, String), (StoppedReply, _StopAccount)>{};
+
+  bool _hasStoppedReplies(Json retryData, Directory directory) =>
+      retryData['stoppedReplies'] is Map ||
+      _unsavedStops.keys.any((key) => key.$1 == directory.path);
 
   _StopAccount? get _stopAccount {
     final account = router.account;
@@ -540,9 +544,7 @@ class AgentSession extends ChangeNotifier {
       await _readReplyFilter(
         history,
         workspace,
-        hasStoppedReplies:
-            marker.data['stoppedReplies'] is Map ||
-            _unsavedStops.keys.any((key) => key.$1 == _journalDirectory.path),
+        hasStoppedReplies: _hasStoppedReplies(marker.data, _journalDirectory),
       ),
     );
     if (_closed) throw StateError('会话已关闭');
