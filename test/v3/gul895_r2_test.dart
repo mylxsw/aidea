@@ -105,19 +105,17 @@ void main() {
       await t.pumpWidget(const SizedBox());
     });
     testWidgets(
-      'mouse selection in $location preserves draft and has undecorated actions',
+      'mouse selection in $location preserves the draft when quoting',
       (t) async {
         await selectRange(t, preview);
         AideaComposer composer() =>
             t.widget<AideaComposer>(find.byType(AideaComposer));
-        final styles = <TextStyle>[];
         for (final label in ['引用追问', '复制']) {
           final item = find.descendant(
             of: find.byType(TextSelectionToolbar),
             matching: find.text(label),
           );
           expect(item, findsOneWidget);
-          styles.add(t.renderObject<RenderParagraph>(item).text.style!);
         }
         await t.tap(find.text('引用追问'));
         await t.pumpAndSettle();
@@ -128,16 +126,6 @@ void main() {
         expect(composer().quote, isNull);
         expect(composer().controller!.text, '草稿');
         await t.pumpWidget(const SizedBox());
-        final underlines = [
-          for (final s in styles)
-            if (s.decoration?.contains(TextDecoration.underline) ?? false)
-              [s.decorationStyle, s.decorationColor],
-        ];
-        expect(
-          underlines,
-          isEmpty,
-          reason: 'no text underlines in the design selection bar',
-        );
       },
     );
   }

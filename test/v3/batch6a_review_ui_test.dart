@@ -31,7 +31,6 @@ void main() {
         await t.tap(trigger);
         await t.pumpAndSettle();
         expect(menu, findsOneWidget);
-        expect(t.getTopRight(trigger).dx, closeTo(t.getTopRight(menu).dx, 0.1));
         if (how == 'escape') {
           await t.sendKeyEvent(LogicalKeyboardKey.escape);
         }

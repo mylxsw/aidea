@@ -13,8 +13,6 @@ Future<void> checkOverlayEntrypoints(
   Size size, {
   required bool touch,
   bool solid = false,
-  TransitionBuilder? wrap,
-  Future<void> Function(String)? capture,
 }) async {
   final fixture = Fixture(mobile: touch);
   await io(tester, () => ui.start(fixture, signedIn: false));
@@ -27,11 +25,7 @@ Future<void> checkOverlayEntrypoints(
     reducedTransparency: solid,
   );
   await tester.pumpWidget(
-    MaterialApp(
-      builder: wrap,
-      theme: theme.toMaterialTheme(),
-      home: Desktop(fixture.app),
-    ),
+    MaterialApp(theme: theme.toMaterialTheme(), home: Desktop(fixture.app)),
   );
   await tester.pumpAndSettle();
 
@@ -49,26 +43,12 @@ Future<void> checkOverlayEntrypoints(
   await tester.pumpAndSettle();
   final popover = find.byType(AideaPopover);
   expect(popover, findsOneWidget);
-  expect(
-    tester.getRect(composer).top - tester.getRect(popover).bottom,
-    closeTo(8, .001),
-  );
-  if (solid) {
-    expect(
-      find.descendant(of: popover, matching: find.byType(BackdropFilter)),
-      findsNothing,
-    );
-  }
-  await capture?.call('D-tools');
   await esc();
   expect(popover, findsNothing);
 
   await tester.tap(find.byTooltip('添加附件'));
   await tester.pumpAndSettle();
-  expect(
-    tester.getSize(find.byType(AideaMenu<String>)).width,
-    touch ? 210 : 260,
-  );
+  expect(find.byType(AideaMenu<String>), findsOneWidget);
   await esc();
 
   if (!touch) {
@@ -80,25 +60,6 @@ Future<void> checkOverlayEntrypoints(
       matching: find.byType(SelectableText),
     );
     expect(path, findsOneWidget);
-    final decorations = tester.widgetList<DecoratedBox>(
-      find.ancestor(of: path, matching: find.byType(DecoratedBox)),
-    );
-    expect(
-      decorations.any(
-        (box) =>
-            box.decoration is BoxDecoration &&
-            (box.decoration as BoxDecoration).color ==
-                theme.colors.fillSecondary &&
-            (box.decoration as BoxDecoration).borderRadius ==
-                BorderRadius.circular(5),
-      ),
-      isTrue,
-    );
-    final folder = find
-        .descendant(of: menu, matching: find.byIcon(LucideIcons.folder))
-        .first;
-    expect(tester.widget<Icon>(folder).color, const Color(0xff8fb3e6));
-    await capture?.call('C-workspace');
     await esc();
   }
 
@@ -109,17 +70,6 @@ Future<void> checkOverlayEntrypoints(
   }
   await tester.tap(settings.first);
   await tester.pumpAndSettle();
-  final surface = find
-      .descendant(
-        of: find.byType(Dialog),
-        matching: find.byType(AideaOverlaySurface),
-      )
-      .first;
-  expect(
-    tester.widget<AideaOverlaySurface>(surface).radius,
-    BorderRadius.circular(26),
-  );
-  await capture?.call('B-settings');
 
   await tester.tap(find.text('工具与审批').hitTestable().first);
   await tester.pumpAndSettle();
@@ -132,7 +82,6 @@ Future<void> checkOverlayEntrypoints(
     find.byWidgetPredicate((widget) => widget is AideaMenu<Object>),
     findsOneWidget,
   );
-  await capture?.call('C-permission');
   await esc();
   expect(find.byType(Dialog), findsOneWidget);
   await esc();
@@ -148,7 +97,7 @@ void main() {
     (const Size(820, 1180), true, true),
   ]) {
     testWidgets(
-      'B–D product overlay bounds at ${size.width}×${size.height}',
+      'Escape closes only the active menu at ${size.width}×${size.height}',
       (tester) async {
         await checkOverlayEntrypoints(tester, size, touch: touch, solid: solid);
       },

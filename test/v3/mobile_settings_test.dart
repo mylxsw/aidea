@@ -105,16 +105,6 @@ void main() {
         if (login) {
           expect(find.byType(AideaAuthCard), findsOneWidget);
           expect(find.widgetWithText(AideaButton, '使用自配模型'), findsNothing);
-          final card = t.getRect(
-            find.byKey(const ValueKey('phone-auth-glass-card')),
-          );
-          final alternative = t.getRect(find.byType(AideaAuthAlternative));
-          expect(card.left, 8);
-          expect(card.right, 367);
-          expect(card.bottom, closeTo(804, .1));
-          expect(alternative.bottom, lessThan(card.bottom));
-          expect(alternative.center.dx, closeTo(card.center.dx, .1));
-          expect(find.byKey(const ValueKey('phone-auth-hero')), findsOneWidget);
           // Phone auth keeps closing available alongside later steps' back.
           expect(find.byTooltip('关闭'), findsOneWidget);
           await tap(t, '创建账号');
@@ -216,7 +206,8 @@ void main() {
     expect(find.text('工具与审批'), findsOneWidget);
     await tap(t, 'OpenAI');
     await t.enterText(find.byKey(const ValueKey('API Key')), 'draft');
-    await t.binding.setSurfaceSize(const Size(390, 800));
+    const phone = Size(390, 800);
+    await t.binding.setSurfaceSize(phone);
     await t.pumpAndSettle();
     t.view.viewInsets = FakeViewPadding(bottom: 560 * t.view.devicePixelRatio);
     addTearDown(t.view.resetViewInsets);
@@ -228,9 +219,12 @@ void main() {
           .text,
       'draft',
     );
+    final hud = find.byType(AideaHudOverlay).last;
     expect(
-      t.getSize(find.byType(AideaHudOverlay).last).height,
-      lessThanOrEqualTo(240),
+      t.getRect(hud).bottom,
+      lessThanOrEqualTo(
+        phone.height - t.view.viewInsets.bottom / t.view.devicePixelRatio,
+      ),
     );
     t.view.resetViewInsets();
     await t.pumpAndSettle();

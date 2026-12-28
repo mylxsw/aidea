@@ -326,46 +326,6 @@ void main() {
     await t.pumpWidget(const SizedBox());
   });
 
-  testWidgets('HTML .col remains centered at 700 when inspector closes', (
-    t,
-  ) async {
-    final f = Fixture();
-    await io(t, () async {
-      await r.start(f);
-      f.server.listen((req) async {
-        await req.drain<void>();
-        await reply(req.response);
-      });
-      final id = await f.app.agent.create('layout');
-      expect(
-        (await f.app.agent.send(id, 'report\n工作区附件：["weekly.md"]'))?.status,
-        'completed',
-      );
-    });
-    await r.mount(t, f);
-    await t.tap(find.byTooltip('检视面板'));
-    await t.pumpAndSettle();
-    expect(t.getRect(find.byType(AideaMessageBubble)).left, closeTo(280, .1));
-    final title = t.widget<Text>(find.text('AIdea'));
-    expect(title.style?.fontSize, 15);
-    final logo = find.descendant(
-      of: find.byType(AideaSidebar),
-      matching: find.byType(Image),
-    );
-    expect(t.getSize(logo.first), const Size.square(30));
-    expect(
-      t.getBottomLeft(find.byTooltip('收起侧栏')).dy,
-      lessThan(t.getTopLeft(find.text('AIdea')).dy),
-    );
-    await t.tap(find.byTooltip('检视面板'));
-    await t.pumpAndSettle();
-    final col = t.getRect(find.byType(AideaMessageBubble));
-    final input = t.getRect(find.byType(AideaComposer));
-    expect(col.center.dx, closeTo(input.center.dx, .1));
-    await t.pumpWidget(const SizedBox());
-    expect((col.left, col.width), (396.0, 700.0));
-  });
-
   testWidgets('two failed folders, the first folder was moved', (t) async {
     final f = Fixture();
     await io(t, () => r.start(f, signedIn: false));

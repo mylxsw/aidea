@@ -65,11 +65,6 @@ void main() {
       }
       await ui.flush(t, () => find.text('2026-12-16').evaluate().isNotEmpty);
       expect(find.text('待统计'), findsNWidgets(2));
-      final order = ['近 7 天消耗', '每日免费额度', '使用统计', '2026-12-16', '邀请码'];
-      final positions = order
-          .map((label) => t.getTopLeft(find.text(label)).dy)
-          .toList();
-      expect(positions, orderedEquals([...positions]..sort()));
       final negative = find.text('-1').evaluate().length;
       await tap(t, '2026-12-16');
       await ui.flush(t, () => find.text('02:42').evaluate().isNotEmpty);

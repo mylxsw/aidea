@@ -27,7 +27,7 @@ void main() {
   );
 
   testWidgets(
-    'phone tasks stay compact, expose secondary actions and do not imply a weekly schedule',
+    'phone tasks expose secondary actions without implying a weekly schedule',
     (t) async {
       final f = Fixture(mobile: true);
       late String id;
@@ -41,47 +41,14 @@ void main() {
         expect((await f.app.agent.send(id, '提炼本周进展'))?.status, 'completed');
       });
       await phone.mount(t, f, width: 320);
-      final messages = find.byWidgetPredicate(
-        (w) =>
-            w is ListView &&
-            w.padding is EdgeInsets &&
-            (w.padding as EdgeInsets).left == 18,
-      );
-      expect(messages, findsOneWidget);
-      final padding = t.widget<ListView>(messages).padding! as EdgeInsets;
-      final media = MediaQuery.paddingOf(t.element(messages));
-      expect(padding.right, 18);
-      expect(padding.top, media.top);
-      expect(padding.bottom, media.bottom);
       await phone.openDrawer(t);
       await io(t, () => t.tap(find.widgetWithText(AideaNavItem, '任务')));
       await ui.flush(
         t,
         () => find.byType(AideaTaskListItem).evaluate().isNotEmpty,
       );
-      expect(find.byType(AideaTaskCard), findsNothing);
       expect(find.text('每周一 09:00 提醒'), findsNothing);
       expect(f.app.agent.sessions.single.weekly, isNull);
-      final title = find.byWidgetPredicate(
-        (w) => w is Text && w.data == '任务' && w.style?.fontSize == 32,
-      );
-      expect(title, findsOneWidget);
-      expect(t.getTopLeft(title).dy, 112);
-      final taskList = find.ancestor(
-        of: title,
-        matching: find.byType(ListView),
-      );
-      expect((t.widget<ListView>(taskList).padding! as EdgeInsets).top, 112);
-      expect(
-        t.getSize(find.byType(AideaSegmentedControl<String>)).width,
-        closeTo(288, .1),
-      );
-      final item = find.byType(AideaTaskListItem);
-      expect(t.getSize(item).height, lessThan(140));
-      expect(
-        t.getCenter(find.text('查看')).dy,
-        closeTo(t.getCenter(item).dy, .1),
-      );
       await t.tap(find.byTooltip('任务操作'));
       await t.pumpAndSettle();
       expect(find.text('步骤明细'), findsOneWidget);

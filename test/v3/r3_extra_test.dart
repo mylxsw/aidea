@@ -135,7 +135,7 @@ void main() {
         model: const ModelDescriptor('unkeyed', 'demo'),
       );
       expect(await f.app.agent.send(id, 'config draft'), isNull);
-      expect(s.error, contains('配置'));
+      expect(s.error, contains('重新保存凭据'));
       expect(s.error, isNot(contains('占用')));
       expect(s.failureStage, FailureStage.beforeSubmit);
       final b = s.failedRequestId!;

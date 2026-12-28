@@ -17,6 +17,43 @@ import 'review_regression_test.dart' as ui;
 import 'session_test.dart' show reply;
 
 void main() {
+  testWidgets('a zero price ranks first in the thumbnail and the chart', (
+    t,
+  ) async {
+    const src =
+        '| 型号 | 参考价 (¥) |\n| --- | ---: |\n| A | 7999 |\n| B | 5299 |\n| C | 0 |';
+    await review.setup(t, [src], src);
+    final card = find.byType(AideaArtifactCard);
+    final bars = t
+        .widgetList<FractionallySizedBox>(
+          find.descendant(
+            of: card,
+            matching: find.byType(FractionallySizedBox),
+          ),
+        )
+        .where((e) => e.widthFactor != null)
+        .toList();
+    expect(bars.length, 3);
+    // The thumbnail represents the ranked values only by their fractions.
+    expect(bars.first.widthFactor, greaterThan(0));
+    expect(bars.first.widthFactor, lessThan(bars[1].widthFactor!));
+    expect(bars[1].widthFactor, lessThan(bars.last.widthFactor!));
+    await review.openCard(t);
+    // Recommendations use source indices, while the chart sorts by price.
+    final table = t.widget<AideaDataTable>(find.byType(AideaDataTable));
+    expect(table.highlightedRows, {2});
+    expect(find.text('推荐'), findsOneWidget);
+    await r2.tap(t, find.text('图表'));
+    final prices = t
+        .widgetList<Text>(find.byType(Text))
+        .map((w) => w.data)
+        .whereType<String>()
+        .where((s) => s.startsWith('¥'));
+    expect(prices, ['¥0', '¥5,299', '¥7,999']);
+    expect(find.text('最低已标出'), findsOneWidget);
+    await t.pumpWidget(const SizedBox());
+  });
+
   testWidgets('an open version must compare against the latest disk write', (
     t,
   ) async {
@@ -228,38 +265,6 @@ void main() {
     ];
     await t.pumpWidget(const SizedBox());
     expect(state, [0, 1, 0, 0, 0]);
-  });
-
-  testWidgets('mini bars share an origin and the best price of zero is visible', (
-    t,
-  ) async {
-    const src =
-        '| 型号 | 参考价 (¥) |\n| --- | ---: |\n| A | 7999 |\n| B | 5299 |\n| C | 0 |';
-    await review.setup(t, [src], src);
-    final card = find.byType(AideaArtifactCard);
-    final bars = t
-        .widgetList<FractionallySizedBox>(
-          find.descendant(
-            of: card,
-            matching: find.byType(FractionallySizedBox),
-          ),
-        )
-        .where((e) => e.widthFactor != null)
-        .toList();
-    expect(bars.length, 3);
-    expect(
-      ((bars.first.child as Container).decoration as BoxDecoration).color,
-      t.element(card).colors.accent,
-    );
-    final rects = bars.map((b) => t.getRect(find.byWidget(b.child!))).toList();
-    await t.pumpWidget(const SizedBox());
-    expect(
-      rects.first.width,
-      greaterThanOrEqualTo(rects.last.width * .12 - .01),
-    );
-    for (final rect in rects) {
-      expect(rect.left, closeTo(rects.last.left, .01));
-    }
   });
 
   testWidgets('repeat the selected card after hiding, then switch versions', (

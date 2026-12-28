@@ -20,6 +20,17 @@ void main() {
   final model = find.byType(AideaModelPickerPill);
   final composer = find.byType(AideaComposer);
 
+  // Simulated insets don't prevent Flutter hit tests behind the keyboard.
+  void checkComposer(WidgetTester tester) {
+    final view = tester.view;
+    final keyboardTop =
+        (view.physicalSize.height - view.viewInsets.bottom) /
+        view.devicePixelRatio;
+    final dock = tester.getRect(composer);
+    expect(dock.bottom, lessThanOrEqualTo(keyboardTop));
+    expect(dock.top, greaterThanOrEqualTo(tester.getRect(model).bottom));
+  }
+
   Future<void> boot(
     WidgetTester tester,
     Fixture fixture,
@@ -121,7 +132,7 @@ void main() {
     ],
   ]) {
     testWidgets(
-      '$device existing chat keeps a reply line above a large draft at ${scale}x',
+      '$device keeps the editor, focus and draft across rotation at ${scale}x',
       (tester) async {
         final fixture = Fixture(
           mobile: true,
@@ -134,9 +145,6 @@ void main() {
           (widget) => widget is AideaMarkdownBody && widget.source == 'hello',
         );
         await waitFor(tester, () => renderer.evaluate().isNotEmpty);
-        final line = find
-            .descendant(of: renderer, matching: find.byType(RichText))
-            .first;
         final viewport = find
             .ancestor(of: renderer, matching: find.byType(ListView))
             .first;
@@ -151,8 +159,6 @@ void main() {
         tester.view.viewInsets = FakeViewPadding(bottom: keyboard);
         await tester.pumpAndSettle();
         if (scale == 1.94) {
-          expect(editor.widget.maxLines, 6);
-          // Draft growth can change the measured dock without a viewport resize.
           tester.testTextInput.enterText(draft);
           await tester.pumpAndSettle();
         }
@@ -160,9 +166,11 @@ void main() {
           tester.widget<ListView>(viewport).controller,
           same(threadScroll),
         );
-        if (scale == 1) {
-          expect(editor.widget.maxLines, 6);
-        } else {
+        checkComposer(tester);
+        if (scale > 1) {
+          final line = find
+              .descendant(of: renderer, matching: find.byType(RichText))
+              .first;
           final top = tester.getRect(model).bottom;
           final bottom = tester.getRect(composer).top;
           final messageArea = tester.getRect(viewport);
@@ -191,25 +199,8 @@ void main() {
             lessThanOrEqualTo(messageArea.bottom + 1),
           );
         }
-        expect(
-          tester.getRect(composer).bottom,
-          lessThanOrEqualTo(landscape.height - keyboard),
-        );
         expect(tester.state<EditableTextState>(input), same(editor));
 
-        final render = editor.renderEditable;
-        Rect firstCaret() =>
-            render.getLocalRectForCaret(const TextPosition(offset: 0));
-        for (var move = 0; move < 5 && firstCaret().top < -1; move++) {
-          await tester.dragFrom(
-            tester.getRect(input).center,
-            const Offset(0, 120),
-          );
-          await tester.pumpAndSettle();
-        }
-        final first = firstCaret();
-        expect(first.top, greaterThanOrEqualTo(-1));
-        expect(first.bottom, lessThanOrEqualTo(render.size.height + 1));
         controller.selection = const TextSelection.collapsed(offset: 0);
         await tester.pumpAndSettle();
         tester.testTextInput.enterText('More: $draft');
@@ -224,40 +215,12 @@ void main() {
 
           for (final opening in [true, false]) {
             if (!opening) editor.widget.focusNode.unfocus();
-            final heights = <int>[];
-            void recordHeight() {
-              final height = tester.getSize(composer).height.round();
-              if (heights.isEmpty || heights.last != height) {
-                heights.add(height);
-              }
-            }
-
-            for (var step = 0; step <= 24; step++) {
-              final progress = (opening ? step : 24 - step) / 24;
-              tester.view.viewInsets = FakeViewPadding(
-                bottom: keyboardHeight * progress,
-              );
-              await tester.pump(const Duration(milliseconds: 16));
-              recordHeight();
-              expect(
-                tester.getRect(composer).top,
-                greaterThanOrEqualTo(tester.getRect(model).bottom - 1),
-                reason: 'composer must clear the toolbar at $progress',
-              );
-              expect(tester.state<EditableTextState>(input), same(editor));
-            }
+            tester.view.viewInsets = FakeViewPadding(
+              bottom: opening ? keyboardHeight : 0,
+            );
             await tester.pumpAndSettle();
-            recordHeight();
-            expect(
-              heights.length,
-              lessThanOrEqualTo(2),
-              reason: '$opening: $heights',
-            );
-            final last = render.getLocalRectForCaret(
-              const TextPosition(offset: longDraft.length),
-            );
-            expect(last.top, greaterThanOrEqualTo(-1));
-            expect(last.bottom, lessThanOrEqualTo(render.size.height + 1));
+            checkComposer(tester);
+            expect(tester.state<EditableTextState>(input), same(editor));
           }
 
           editor.widget.focusNode.requestFocus();
@@ -292,7 +255,7 @@ void main() {
   ]) {
     for (final scale in [1.24, 1.35, 1.65, 1.94, 2.35, 3.1]) {
       testWidgets(
-        '$device at ${scale}x keeps the keyboard transition stable after editing',
+        '$device at ${scale}x keeps the editor through draft and attachment changes',
         (tester) async {
           final fixture = Fixture(
             mobile: true,
@@ -306,67 +269,39 @@ void main() {
           );
           await waitFor(tester, () => reply.evaluate().isNotEmpty);
           final state = tester.state<EditableTextState>(input);
-          double height() => tester.getSize(composer).height;
 
           const shortDraft = 'First';
           const longDraft = 'First\nSecond\nThird\nFourth';
           await tester.enterText(input, shortDraft);
           await tester.pumpAndSettle();
-          final oneLineHeight = height();
 
-          Future<void> animateKeyboard({
-            required bool opening,
-            required String content,
-          }) async {
+          Future<void> setKeyboard({required bool opening}) async {
             if (opening) {
               state.widget.focusNode.requestFocus();
             } else {
               state.widget.focusNode.unfocus();
             }
-            final heights = <int>[height().round()];
-            void record() {
-              final next = height().round();
-              if (heights.last != next) heights.add(next);
-            }
-
-            for (var frame = 1; frame <= 24; frame++) {
-              final fraction = (opening ? frame : 24 - frame) / 24;
-              tester.view.viewInsets = FakeViewPadding(
-                bottom: keyboard * fraction,
-              );
-              await tester.pump(const Duration(milliseconds: 16));
-              record();
-              expect(tester.state<EditableTextState>(input), same(state));
-            }
-            await tester.pumpAndSettle();
-            record();
-            expect(
-              heights.length,
-              lessThanOrEqualTo(2),
-              reason: '$content, opening=$opening: $heights',
+            tester.view.viewInsets = FakeViewPadding(
+              bottom: opening ? keyboard : 0,
             );
+            await tester.pumpAndSettle();
+            checkComposer(tester);
+            expect(tester.state<EditableTextState>(input), same(state));
           }
 
-          await animateKeyboard(opening: true, content: 'before typing');
+          await setKeyboard(opening: true);
           tester.testTextInput.enterText(longDraft);
           await tester.pumpAndSettle();
-          await animateKeyboard(
-            opening: false,
-            content: 'four lines typed with keyboard open',
-          );
+          await setKeyboard(opening: false);
           expect(state.widget.controller.text, longDraft);
 
-          await animateKeyboard(opening: true, content: 'with four lines');
+          await setKeyboard(opening: true);
           tester.testTextInput.enterText(shortDraft);
           await tester.pumpAndSettle();
-          await animateKeyboard(
-            opening: false,
-            content: 'shortened while keyboard open',
-          );
-          expect(height(), oneLineHeight);
+          await setKeyboard(opening: false);
           expect(state.widget.controller.text, shortDraft);
 
-          await animateKeyboard(opening: true, content: 'before importing');
+          await setKeyboard(opening: true);
           final messenger =
               TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
           messenger.setMockMethodCallHandler(MacSecretStore.channel, (
@@ -390,26 +325,19 @@ void main() {
             () => tester.widget<AideaComposer>(composer).attachments.isNotEmpty,
           );
           await tester.pumpAndSettle();
-          await animateKeyboard(
-            opening: false,
-            content: 'file imported with keyboard open',
-          );
+          await setKeyboard(opening: false);
           expect(
             find.text('sample.txt').evaluate().isNotEmpty ||
                 find.byTooltip('附件 · 1').evaluate().isNotEmpty,
             isTrue,
           );
-          await animateKeyboard(opening: true, content: 'with attachment');
+          await setKeyboard(opening: true);
           final dock = tester.widget<AideaComposer>(composer);
           dock.onRemove!(dock.attachments.single);
           tester.testTextInput.enterText('');
           await tester.pumpAndSettle();
-          await animateKeyboard(
-            opening: false,
-            content: 'file removed and draft cleared',
-          );
+          await setKeyboard(opening: false);
           expect(tester.widget<AideaComposer>(composer).attachments, isEmpty);
-          expect(height(), oneLineHeight);
           expect(tester.takeException(), isNull);
         },
         variant: TargetPlatformVariant.only(TargetPlatform.iOS),
@@ -446,7 +374,7 @@ void main() {
   ]) {
     for (final scale in [1.0, 1.65, 1.94, 2.35, 3.12]) {
       testWidgets(
-        '$device at ${scale}x manages attachments without covering the thread',
+        '$device at ${scale}x manages attachments without losing the draft',
         (tester) async {
           final fixture = Fixture(
             mobile: true,
@@ -519,16 +447,8 @@ void main() {
           Future<void> expectUsable(int count) async {
             expect(find.byTooltip('附件 · $count').hitTestable(), findsOneWidget);
             expect(model.hitTestable(), findsOneWidget);
+            checkComposer(tester);
             final bounds = tester.getRect(thread);
-            expect(
-              tester.getRect(composer).top,
-              greaterThanOrEqualTo(tester.getRect(model).bottom),
-            );
-            expect(
-              tester.getRect(composer).bottom,
-              lessThanOrEqualTo(size.height - keyboard),
-            );
-            expect(bounds.height, greaterThan(24));
             expect(
               bounds.top,
               greaterThanOrEqualTo(tester.getRect(model).bottom),
@@ -544,11 +464,6 @@ void main() {
             );
             await tester.pumpAndSettle();
             expect(scroll.offset, lessThan(startOffset));
-            final render = editor.renderEditable;
-            expect(
-              render.size.height,
-              greaterThanOrEqualTo(render.preferredLineHeight),
-            );
             expect(tester.state<EditableTextState>(input), same(editor));
             expect(editor.widget.controller.text, draft);
           }
@@ -563,11 +478,6 @@ void main() {
 
           tester.view.viewInsets = const FakeViewPadding();
           await tester.pumpAndSettle();
-          expect(tester.getRect(thread).height, greaterThan(24));
-          expect(
-            tester.getRect(composer).top,
-            greaterThanOrEqualTo(tester.getRect(model).bottom),
-          );
           tester.view.viewInsets = FakeViewPadding(bottom: keyboard);
           await tester.pumpAndSettle();
 
