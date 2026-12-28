@@ -11,6 +11,7 @@ import '../../foundation/provider_mark.dart';
 import '../surface/materials.dart';
 import '../layout/layout.dart';
 import '../controls/buttons.dart';
+import '../overlays/presentation.dart';
 
 class AideaModelPickerPill extends StatelessWidget {
   const AideaModelPickerPill({
@@ -270,11 +271,62 @@ class _ComposerState extends State<AideaComposer> {
     return KeyEventResult.handled;
   }
 
+  Widget _attachButton() => Builder(
+    builder: (anchor) => SizedBox.square(
+      dimension: anchor.aidea.touch ? 40 : 32,
+      child: AideaIconButton(
+        LucideIcons.plus,
+        tooltip: '添加附件',
+        color: anchor.colors.labelSecondary,
+        onPressed: widget.onAttachMenu == null ? widget.onAttach : () => widget.onAttachMenu!(anchor),
+      ),
+    ),
+  );
+
+  Future<void> _showAttachments(BuildContext context) {
+    final files = widget.attachments.toList();
+    return showAideaSheet<void>(
+      context,
+      title: '附件',
+      builder: (_) => StatefulBuilder(
+        builder: (context, update) => Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: 8,
+          children: [
+            if (files.isEmpty) const Text('没有附件'),
+            for (final file in files)
+              Row(
+                key: ValueKey(file),
+                spacing: 8,
+                children: [
+                  Icon(LucideIcons.fileText, color: context.colors.blue),
+                  Expanded(child: Text(file, style: context.aidea.typography.body)),
+                  if (mounted && widget.onRemove != null)
+                    AideaIconButton(
+                      LucideIcons.x,
+                      tooltip: '移除 $file',
+                      onPressed: () {
+                        if (!mounted || !files.contains(file) || !widget.attachments.contains(file)) return;
+                        widget.onRemove?.call(file);
+                        update(() => files.remove(file));
+                      },
+                    ),
+                ],
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = context.aidea, c = t.colors, r = BorderRadius.circular(t.radii.composer);
     final short = AideaAppShell.shortDockOf(context);
     final compactInput = AideaAppShell.compactEditorOf(context);
+    final inlineAttachments = AideaAppShell.inlineAttachmentsOf(context);
+    final canAttach = widget.onAttach != null || widget.onAttachMenu != null;
     final send = ValueListenableBuilder(
       valueListenable: controller,
       builder: (context, value, _) {
@@ -347,7 +399,7 @@ class _ComposerState extends State<AideaComposer> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             spacing: 2,
             children: [
-              if (widget.attachments.isNotEmpty)
+              if (!inlineAttachments && widget.attachments.isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.only(top: 8, bottom: 6),
                   child: Wrap(
@@ -459,6 +511,18 @@ class _ComposerState extends State<AideaComposer> {
                     ),
                   ),
                   if (short) ...[
+                    if (inlineAttachments && canAttach) _attachButton(),
+                    if (inlineAttachments && widget.attachments.isNotEmpty)
+                      Builder(
+                        builder: (anchor) => _ComposerTool(
+                          title: '附件',
+                          icon: LucideIcons.paperclip,
+                          count: widget.attachments.length,
+                          active: false,
+                          labels: false,
+                          onPressed: () => _showAttachments(anchor),
+                        ),
+                      ),
                     if (widget.quote != null)
                       AideaIconButton(LucideIcons.quote, tooltip: '取消引用', onPressed: widget.onClearQuote),
                     AideaIconButton(
@@ -523,20 +587,7 @@ class _ComposerState extends State<AideaComposer> {
                   return Row(
                     spacing: 2,
                     children: [
-                      if (widget.onAttach != null || widget.onAttachMenu != null)
-                        Builder(
-                          builder: (anchor) => SizedBox.square(
-                            dimension: t.touch ? 40 : 32,
-                            child: AideaIconButton(
-                              LucideIcons.plus,
-                              tooltip: '添加附件',
-                              color: c.labelSecondary,
-                              onPressed: widget.onAttachMenu == null
-                                  ? widget.onAttach
-                                  : () => widget.onAttachMenu!(anchor),
-                            ),
-                          ),
-                        ),
+                      if (canAttach) _attachButton(),
                       if (widget.onTools != null || widget.onToolsMenu != null)
                         Builder(
                           builder: (anchor) => _ComposerTool(

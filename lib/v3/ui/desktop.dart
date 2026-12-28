@@ -345,17 +345,33 @@ class _DesktopState extends State<Desktop> {
     if (app.capabilities.mobile) {
       // The prototype's phone attach menu. Picks are copied into the
       // workspace's Attachments folder, so the agent can read them later.
-      final method = await showAideaMenu<String>(
-        anchor,
-        width: 210,
-        fitContent: false,
-        alignRight: false,
-        items: const [
-          AideaMenuEntry('照片', icon: LucideIcons.image, value: 'importPhoto'),
-          AideaMenuEntry('文件', icon: LucideIcons.file, value: 'importFile'),
-          AideaMenuEntry('拍照', icon: LucideIcons.camera, value: 'capturePhoto'),
-        ],
-      );
+      const options = [
+        AideaMenuEntry('照片', icon: LucideIcons.image, value: 'importPhoto'),
+        AideaMenuEntry('文件', icon: LucideIcons.file, value: 'importFile'),
+        AideaMenuEntry('拍照', icon: LucideIcons.camera, value: 'capturePhoto'),
+      ];
+      // Giving the picker focus hides the keyboard and removes the inline
+      // button. A sheet remains usable as the dock changes underneath it.
+      final method = AideaAppShell.inlineAttachmentsOf(anchor)
+          ? await showAideaSheet<String>(
+              anchor,
+              title: '添加附件',
+              builder: (context) => AideaMenu(
+                items: options,
+                onSelected: (value) {
+                  if (ModalRoute.isCurrentOf(context) == true) {
+                    Navigator.of(context).pop(value);
+                  }
+                },
+              ),
+            )
+          : await showAideaMenu<String>(
+              anchor,
+              width: 210,
+              fitContent: false,
+              alignRight: false,
+              items: options,
+            );
       if (method != null && mounted && ticket == selection) {
         await importAttachment(method);
       }
@@ -1312,13 +1328,18 @@ class _DesktopState extends State<Desktop> {
       final phone =
           context.aidea.touch && MediaQuery.sizeOf(context).width < 640;
       final viewSize = MediaQuery.sizeOf(context);
-      final minimumReplyHeight =
+      final mobileLandscape =
           !allTasks &&
-              s != null &&
-              meta != null &&
-              app.capabilities.mobile &&
-              viewSize.width > viewSize.height &&
-              MediaQuery.textScalerOf(context).scale(14) > 14
+          s != null &&
+          meta != null &&
+          app.capabilities.mobile &&
+          viewSize.width > viewSize.height;
+      final inlineAttachmentLayout =
+          mobileLandscape && viewSize.shortestSide < 600;
+      final minimumReplyHeight =
+          mobileLandscape &&
+              (MediaQuery.textScalerOf(context).scale(14) > 14 ||
+                  (inlineAttachmentLayout && attachments.isNotEmpty))
           ? AideaMarkdownBody.lineHeightOf(context)
           : 0.0;
       Widget dock({bool measuring = false}) => Column(
@@ -1539,6 +1560,8 @@ class _DesktopState extends State<Desktop> {
                     key: ValueKey(accessRevision),
                   ),
             minimumReadableBodyHeight: minimumReplyHeight,
+            useInlineAttachments: inlineAttachmentLayout,
+            hasDockAttachments: attachments.isNotEmpty,
             normalDock: minimumReplyHeight > 0 ? dock(measuring: true) : null,
             dock: allTasks ? null : dock(),
             child: allTasks

@@ -69,8 +69,9 @@ void main() {
   Future<void> bootSavedThread(
     WidgetTester tester,
     Fixture fixture,
-    Size size,
-  ) async {
+    Size size, {
+    String answer = 'hello',
+  }) async {
     await boot(
       tester,
       fixture,
@@ -93,7 +94,7 @@ void main() {
             'type': 'runFinished',
             'runId': 'earlier',
             'status': 'completed',
-            'answer': 'hello',
+            'answer': answer,
           });
         } finally {
           journal.close();
@@ -395,7 +396,11 @@ void main() {
             opening: false,
             content: 'file imported with keyboard open',
           );
-          expect(find.text('sample.txt'), findsOneWidget);
+          expect(
+            find.text('sample.txt').evaluate().isNotEmpty ||
+                find.byTooltip('附件 · 1').evaluate().isNotEmpty,
+            isTrue,
+          );
           await animateKeyboard(opening: true, content: 'with attachment');
           final dock = tester.widget<AideaComposer>(composer);
           dock.onRemove!(dock.attachments.single);
@@ -407,6 +412,195 @@ void main() {
           );
           expect(tester.widget<AideaComposer>(composer).attachments, isEmpty);
           expect(height(), oneLineHeight);
+          expect(tester.takeException(), isNull);
+        },
+        variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+      );
+    }
+  }
+
+  for (final scale in [1.0, 3.12]) {
+    testWidgets('welcome input keeps its layout at ${scale}x', (tester) async {
+      final fixture = Fixture(mobile: true);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      await boot(tester, fixture, const Size(852, 393));
+      expect(find.byType(AideaEmptyState), findsOneWidget);
+      await tester.enterText(input, 'Welcome draft');
+      final editor = tester.state<EditableTextState>(input);
+      tester.view.viewInsets = const FakeViewPadding(bottom: 208);
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<AideaAppShell>(find.byType(AideaAppShell))
+            .useInlineAttachments,
+        isFalse,
+      );
+      expect(find.byTooltip('添加附件'), findsNothing);
+      expect(tester.state<EditableTextState>(input), same(editor));
+      expect(editor.widget.controller.text, 'Welcome draft');
+      expect(tester.takeException(), isNull);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+  }
+
+  for (final (device, size, keyboard) in [
+    ('iPhone 16', const Size(852, 393), 208.0),
+    ('iPhone SE', const Size(667, 375), 208.0),
+    ('iPhone Pro Max', const Size(956, 440), 218.0),
+  ]) {
+    for (final scale in [1.0, 1.65, 1.94, 2.35, 3.12]) {
+      testWidgets(
+        '$device at ${scale}x manages attachments without covering the thread',
+        (tester) async {
+          final fixture = Fixture(
+            mobile: true,
+            disposeTimeout: const Duration(seconds: 3),
+          );
+          addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+          tester.platformDispatcher.textScaleFactorTestValue = scale;
+          final answer = List.generate(
+            12,
+            (i) => 'Answer line ${i + 1}',
+          ).join('\n\n');
+          await bootSavedThread(tester, fixture, size, answer: answer);
+          final reply = find.byWidgetPredicate(
+            (widget) => widget is AideaMarkdownBody && widget.source == answer,
+          );
+          await waitFor(tester, () => reply.evaluate().isNotEmpty);
+          final thread = find
+              .ancestor(of: reply, matching: find.byType(ListView))
+              .first;
+          final scroll = tester.widget<ListView>(thread).controller!;
+          const draft = 'First line\nSecond line\nThird line\nFourth line';
+          await tester.enterText(input, draft);
+          final editor = tester.state<EditableTextState>(input);
+          tester.view.viewInsets = FakeViewPadding(bottom: keyboard);
+          await tester.pumpAndSettle();
+
+          final messenger =
+              TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+          var imported = 0;
+          messenger.setMockMethodCallHandler(MacSecretStore.channel, (
+            call,
+          ) async {
+            if (call.method != 'importFile') return null;
+            final root = (call.arguments as Map)['root'] as String;
+            final file = File(p.join(root, 'sample-${++imported}.txt'));
+            file.writeAsStringSync('test');
+            return file.path;
+          });
+          addTearDown(
+            () => messenger.setMockMethodCallHandler(
+              MacSecretStore.channel,
+              null,
+            ),
+          );
+
+          Future<void> addFile(int count) async {
+            await tester.tap(find.byTooltip('添加附件'));
+            await tester.pump();
+            tester.view.viewInsets = const FakeViewPadding();
+            await tester.pumpAndSettle();
+            await tester.tap(find.text('文件'));
+            tester.view.viewInsets = FakeViewPadding(bottom: keyboard);
+            await waitFor(
+              tester,
+              () =>
+                  tester.widget<AideaComposer>(composer).attachments.length ==
+                  count,
+            );
+            await tester.pumpAndSettle();
+          }
+
+          Future<void> expectUsable(int count) async {
+            expect(find.byTooltip('附件 · $count').hitTestable(), findsOneWidget);
+            expect(model.hitTestable(), findsOneWidget);
+            final bounds = tester.getRect(thread);
+            expect(
+              tester.getRect(composer).top,
+              greaterThanOrEqualTo(tester.getRect(model).bottom),
+            );
+            expect(
+              tester.getRect(composer).bottom,
+              lessThanOrEqualTo(size.height - keyboard),
+            );
+            expect(bounds.height, greaterThan(24));
+            expect(
+              bounds.top,
+              greaterThanOrEqualTo(tester.getRect(model).bottom),
+            );
+            expect(
+              bounds.bottom,
+              lessThanOrEqualTo(tester.getRect(composer).top),
+            );
+            final startOffset = scroll.offset;
+            await tester.dragFrom(
+              Offset(bounds.right - 24, bounds.center.dy),
+              const Offset(0, 140),
+            );
+            await tester.pumpAndSettle();
+            expect(scroll.offset, lessThan(startOffset));
+            final render = editor.renderEditable;
+            expect(
+              render.size.height,
+              greaterThanOrEqualTo(render.preferredLineHeight),
+            );
+            expect(tester.state<EditableTextState>(input), same(editor));
+            expect(editor.widget.controller.text, draft);
+          }
+
+          await addFile(1);
+          await expectUsable(1);
+          await addFile(2);
+          await addFile(3);
+          scroll.jumpTo(scroll.position.maxScrollExtent);
+          await tester.pumpAndSettle();
+          await expectUsable(3);
+
+          tester.view.viewInsets = const FakeViewPadding();
+          await tester.pumpAndSettle();
+          expect(tester.getRect(thread).height, greaterThan(24));
+          expect(
+            tester.getRect(composer).top,
+            greaterThanOrEqualTo(tester.getRect(model).bottom),
+          );
+          tester.view.viewInsets = FakeViewPadding(bottom: keyboard);
+          await tester.pumpAndSettle();
+
+          await tester.tap(find.byTooltip('附件 · 3'));
+          await tester.pump();
+          // Modal focus dismisses the system keyboard on the device.
+          tester.view.viewInsets = const FakeViewPadding();
+          await tester.pumpAndSettle();
+          final sheet = find.byType(AideaSheet);
+          final firstFile = find.descendant(
+            of: sheet,
+            matching: find.text('sample-1.txt'),
+          );
+          expect(firstFile, findsOneWidget);
+          await tester.tap(
+            find.descendant(
+              of: sheet,
+              matching: find.byTooltip('移除 sample-1.txt'),
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(firstFile, findsNothing);
+          await tester.tap(find.byTooltip('关闭'));
+          tester.view.viewInsets = FakeViewPadding(bottom: keyboard);
+          await tester.pumpAndSettle();
+          expect(find.byTooltip('附件 · 2'), findsOneWidget);
+
+          tester.view.physicalSize = size.flipped;
+          await tester.pumpAndSettle();
+          expect(find.byTooltip('附件 · 2'), findsNothing);
+          expect(find.text('sample-2.txt'), findsOneWidget);
+          expect(tester.state<EditableTextState>(input), same(editor));
+          tester.view.physicalSize = size;
+          await tester.pumpAndSettle();
+          expect(find.byTooltip('附件 · 2'), findsOneWidget);
+          expect(tester.state<EditableTextState>(input), same(editor));
+          expect(editor.widget.controller.text, draft);
           expect(tester.takeException(), isNull);
         },
         variant: TargetPlatformVariant.only(TargetPlatform.iOS),
