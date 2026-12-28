@@ -1,0 +1,1543 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:askaide/v3/app/services.dart';
+import 'package:askaide/v3/pairing/pairing.dart';
+import 'package:askaide/v3/pairing/phone_access_host.dart';
+import 'package:askaide/v3/pairing/phone_access_client.dart';
+import 'package:crypto/crypto.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+
+import 'fixture.dart' show Memory;
+
+const _desktop = (subject: 'desktop', generation: '1', account: 'alice');
+const _phone = (subject: 'phone', generation: '1', account: 'alice');
+const _secondPhone = (subject: 'spare', generation: '1', account: 'alice');
+const _otherPhone = (subject: 'spare', generation: '2', account: 'bob');
+
+Matcher _fails(PairingError reason) => throwsA(
+  isA<PairingException>().having((error) => error.reason, 'reason', reason),
+);
+
+Future<void> _openssl(Directory root, List<String> args) async {
+  final result = await Process.run(
+    'openssl',
+    args,
+    workingDirectory: root.path,
+  );
+  if (result.exitCode != 0) {
+    throw StateError('Fixture certificate setup failed: ${result.stderr}');
+  }
+}
+
+final class _Certificates {
+  _Certificates(this.root);
+  final Directory root;
+
+  File _file(String name) => File('${root.path}/$name');
+
+  Future<void> generate() async {
+    await _file('extensions.cnf').writeAsString('''
+[desktop]
+basicConstraints=CA:FALSE
+extendedKeyUsage=serverAuth
+subjectAltName=IP:127.0.0.1
+
+[phone]
+basicConstraints=CA:FALSE
+extendedKeyUsage=clientAuth
+''');
+    await _openssl(root, [
+      'req',
+      '-x509',
+      '-newkey',
+      'rsa:2048',
+      '-nodes',
+      '-days',
+      '2',
+      '-subj',
+      '/CN=AIdea temporary test CA',
+      '-keyout',
+      'ca.key',
+      '-out',
+      'ca.crt',
+    ]);
+    for (final name in [
+      'desktop',
+      'second-desktop',
+      'phone',
+      'spare',
+      'unknown',
+    ]) {
+      await _openssl(root, [
+        'req',
+        '-new',
+        '-newkey',
+        'rsa:2048',
+        '-nodes',
+        '-subj',
+        '/CN=$name',
+        '-keyout',
+        '$name.key',
+        '-out',
+        '$name.csr',
+      ]);
+      await _openssl(root, [
+        'x509',
+        '-req',
+        '-in',
+        '$name.csr',
+        '-CA',
+        'ca.crt',
+        '-CAkey',
+        'ca.key',
+        '-CAcreateserial',
+        '-days',
+        '2',
+        '-sha256',
+        '-extfile',
+        'extensions.cnf',
+        '-extensions',
+        name.endsWith('desktop') ? 'desktop' : 'phone',
+        '-out',
+        '$name.crt',
+      ]);
+    }
+  }
+
+  String id(String name) {
+    final pem = _file('$name.crt').readAsStringSync();
+    final content = pem
+        .split('\n')
+        .where((line) => !line.startsWith('---'))
+        .join();
+    return sha256.convert(base64.decode(content)).toString();
+  }
+
+  SecurityContext context([String? name]) {
+    final ca = _file('ca.crt').path;
+    final context = SecurityContext(withTrustedRoots: false)
+      ..minimumTlsProtocolVersion = TlsProtocolVersion.tls1_2
+      ..setTrustedCertificates(ca)
+      ..setClientAuthorities(ca);
+    if (name != null) {
+      context
+        ..useCertificateChain(_file('$name.crt').path)
+        ..usePrivateKey(_file('$name.key').path);
+    }
+    return context;
+  }
+}
+
+class _Fixture {
+  _Fixture(this.certificates, this.root);
+
+  final _Certificates certificates;
+  final Directory root;
+  PairingProfile owner = _desktop;
+  PairingProfile phoneIdentity = _phone;
+  late final peers = <String, PairingProfile>{
+    certificates.id('phone'): _phone,
+    certificates.id('spare'): _secondPhone,
+  };
+  final directoryGrants = <String, PairingDirectory>{};
+  var now = DateTime.utc(2027, 1, 5, 1);
+  late V3AppServices desktop;
+  late V3AppServices mobile;
+  late LoopbackPairingServer server;
+  var offline = false;
+  int requests = 0;
+  Future<void> Function(String method)? afterResponse;
+  final _identities = <String, PairingProfile>{'spare': _secondPhone};
+
+  LocalPairingHost get host => desktop.pairingHost!;
+  LocalPairingClient get phone => mobile.pairingClient!;
+  PairingAddress get address => server.address;
+
+  Directory _directory(String name) =>
+      Directory('${root.path}/$name')..createSync(recursive: true);
+
+  Future<void> start() async {
+    for (final id in ['public-project', 'private-project']) {
+      directoryGrants[id] = PairingDirectory(
+        id,
+        _directory(id).resolveSymbolicLinksSync(),
+        'resource-$id',
+      );
+    }
+    await bootHost();
+    mobile = await bootPhone();
+    addTearDown(() async {
+      await server.close();
+      await Future.wait([desktop.dispose(), mobile.dispose()]);
+      await root.delete(recursive: true);
+    });
+  }
+
+  Future<void> bootHost() async {
+    desktop = await V3AppServices.bootstrap(
+      directory: _directory('desktop'),
+      home: root,
+      secrets: Memory(),
+      client: MockClient(
+        (request) async => fail('unexpected HTTP: ${request.url.host}'),
+      ),
+      pairingHost: (_, _) => PairingHostOptions(
+        deviceId: certificates.id('desktop'),
+        identity: () => owner,
+        peerIdentity: (id) => peers[id],
+        directory: (id) => directoryGrants[id],
+        now: () => now,
+      ),
+    );
+    await desktop.credentialsReady;
+    server = await LoopbackPairingServer.bind(
+      host,
+      certificates.context('desktop'),
+    );
+  }
+
+  Future<V3AppServices> bootPhone({
+    String name = 'phone',
+    bool verifyAppAccount = false,
+  }) async {
+    final base = _directory('mobile-$name');
+    final transport = loopbackPairingTransport(certificates.context(name));
+    final secrets = Memory();
+    if (verifyAppAccount) {
+      await secrets.write('account.session', 'isolated-session');
+    }
+    final app = await V3AppServices.bootstrap(
+      directory: base,
+      mobileBase: base,
+      home: base,
+      version: '2.0.0',
+      secrets: secrets,
+      client: MockClient((request) async {
+        if (!verifyAppAccount) fail('unexpected HTTP: ${request.url.host}');
+        final data = switch (request.url.path) {
+          '/v1/users/current' => {
+            'user': {'id': 7},
+            'control': {},
+          },
+          '/v1/users/quota' => {'total': 0, 'details': []},
+          _ => fail('Unexpected account request'),
+        };
+        return http.Response(jsonEncode(data), 200);
+      }),
+      pairingClient: (account) => PairingClientOptions(
+        identity: () {
+          if (verifyAppAccount &&
+              (!account.signedIn || account.user?.user.id != 7)) {
+            return null;
+          }
+          return name == 'phone' ? phoneIdentity : _identities[name];
+        },
+        transport: (endpoint, request) async {
+          if (offline) throw const PairingException(PairingError.unavailable);
+          requests++;
+          final result = await transport(endpoint, request);
+          await afterResponse?.call(request['method'] as String);
+          return result;
+        },
+      ),
+    );
+    await app.credentialsReady;
+    return app;
+  }
+
+  Future<PairedComputer> pair(LocalPairingClient client) async {
+    host.setEnabled(true);
+    final offer = host.offer(address);
+    final state = await client.accept(address, code: offer.code);
+    host.confirm(state.pairingId, ['public-project']);
+    await client.refresh(address);
+    return client.confirm(address);
+  }
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  late _Certificates certificates;
+  late _Fixture fixture;
+
+  setUpAll(() async {
+    final directory = await Directory.systemTemp.createTemp(
+      'aidea-pair-certs-',
+    );
+    addTearDown(() => directory.delete(recursive: true));
+    certificates = _Certificates(directory);
+    await certificates.generate();
+  });
+
+  setUp(() async {
+    fixture = _Fixture(
+      certificates,
+      await Directory.systemTemp.createTemp('aidea-local-pair-'),
+    );
+    await fixture.start();
+  });
+
+  Future<String> ready(
+    LocalPhoneAccessClient access,
+    LocalPairingHost host,
+    PairingAddress address,
+  ) async {
+    host.setEnabled(true);
+    final offer = host.offer(address);
+    await access.accept(address, code: offer.code, offerId: offer.id);
+    final attempt = access.display.value.attemptId!;
+    expect(access.display.value.phase, PairingPhase.awaitingComputer);
+    host.confirm(attempt, ['public-project']);
+    await access.resume(address);
+    expect(access.display.value.phase, PairingPhase.ready);
+    return attempt;
+  }
+
+  Future<LocalPhoneAccessClient> reopenMobileAccess() async {
+    final f = fixture;
+    await f.mobile.dispose();
+    f.mobile = await f.bootPhone(verifyAppAccount: true);
+    expect(f.mobile.account.user?.user.id, 7);
+    return f.mobile.phoneAccessClient!;
+  }
+
+  for (final restoredAttempt in [false, true]) {
+    test(
+      'mobile app cancels a held finish after signing out (restored: $restoredAttempt)',
+      () async {
+        final f = fixture;
+        var access = await reopenMobileAccess();
+        final id = await ready(access, f.host, f.address);
+        if (restoredAttempt) {
+          access = await reopenMobileAccess();
+          await access.resume(f.address);
+        }
+        final arrived = Completer<void>(), release = Completer<void>();
+        f.afterResponse = (method) async {
+          if (method != 'finish') return;
+          arrived.complete();
+          await release.future;
+        };
+        final finish = access.confirm();
+        try {
+          await arrived.future.timeout(const Duration(seconds: 5));
+          expect(f.host.listDevices().single.pairingId, id);
+          await f.mobile.account.logout();
+          expect(access.display.value.attemptId, isNull);
+          final before = f.requests;
+          await access.cancel();
+          release.complete();
+          await finish;
+          expect(access.display.value.problem, PairingError.cancelled);
+          expect(f.requests, before);
+          expect(f.phone.listDevices(), isEmpty);
+          expect(f.host.listDevices().single.pairingId, id);
+
+          final reopened = await reopenMobileAccess();
+          final pending = f.phone.listDevices().single;
+          expect(pending.pairingId, id);
+          expect(pending.phase, PairingPhase.revocationPending);
+          final methods = <String>[];
+          f.afterResponse = (method) async => methods.add(method);
+          await reopened.resume(f.address);
+          expect(methods, ['cancel']);
+          expect(reopened.display.value.phase, isNull);
+          expect(f.phone.listDevices(), isEmpty);
+          expect(f.host.listDevices(), isEmpty);
+        } finally {
+          if (!release.isCompleted) release.complete();
+          await finish;
+        }
+      },
+    );
+  }
+
+  for (final qr in [false, true]) {
+    test(
+      'mobile app can cancel after a duplicate submission (QR: $qr)',
+      () async {
+        final f = fixture;
+        final access = await reopenMobileAccess();
+        f.host.setEnabled(true);
+        final offer = f.host.offer(f.address);
+        Future<void> submit() => access.accept(
+          f.address,
+          code: offer.code,
+          offerId: qr ? offer.id : null,
+        );
+        final arrived = Completer<void>(), release = Completer<void>();
+        f.afterResponse = (method) async {
+          if (method != 'accept') return;
+          arrived.complete();
+          await release.future;
+        };
+        final first = submit();
+        try {
+          await arrived.future.timeout(const Duration(seconds: 5));
+          expect(f.host.pendingAttempt, isNotNull);
+          await submit();
+          expect(access.display.value.problem, PairingError.occupied);
+          final before = f.requests;
+          await access.cancel();
+          release.complete();
+          await first;
+          expect(f.requests, before + 1);
+          expect(access.display.value.problem, PairingError.cancelled);
+          expect(f.host.pendingAttempt, isNull);
+          expect(f.phone.listDevices(), isEmpty);
+        } finally {
+          if (!release.isCompleted) release.complete();
+          await first;
+        }
+      },
+    );
+  }
+
+  test('mobile app can cancel after an offline manual retry', () async {
+    final f = fixture;
+    final access = await reopenMobileAccess();
+    f.host.setEnabled(true);
+    final offer = f.host.offer(f.address);
+    f.afterResponse = (method) async {
+      if (method == 'accept') {
+        throw const PairingException(PairingError.unavailable);
+      }
+    };
+    await access.accept(f.address, code: offer.code);
+    expect(access.display.value.problem, PairingError.unavailable);
+    expect(f.host.pendingAttempt, f.phone.listDevices().single.pairingId);
+    f.offline = true;
+    await access.accept(f.address, code: offer.code);
+    expect(access.display.value.problem, PairingError.unavailable);
+    f.offline = false;
+    final methods = <String>[];
+    f.afterResponse = (method) async => methods.add(method);
+    await access.cancel();
+    expect(methods, ['cancel']);
+    expect(access.display.value.problem, PairingError.cancelled);
+    expect(f.host.pendingAttempt, isNull);
+    expect(f.phone.listDevices(), isEmpty);
+  });
+
+  for (final expires in [false, true]) {
+    test(
+      expires
+          ? 'mobile app preserves expiry after a different desktop finishes successfully'
+          : 'mobile app preserves the newer confirmation while a different desktop finishes successfully',
+      () async {
+        final f = fixture;
+        await f.mobile.dispose();
+        f.mobile = await f.bootPhone(verifyAppAccount: true);
+        expect(f.mobile.account.user?.user.id, 7);
+        final access = f.mobile.phoneAccessClient!;
+        final other = LocalPairingHost(
+          File('${f.root.path}/mobile-display-other/phones.json'),
+          PairingHostOptions(
+            deviceId: certificates.id('second-desktop'),
+            identity: () => _desktop,
+            peerIdentity: (id) => f.peers[id],
+            directory: (id) => f.directoryGrants[id],
+            now: () => f.now,
+          ),
+        );
+        addTearDown(other.close);
+        final second = await LoopbackPairingServer.bind(
+          other,
+          certificates.context('second-desktop'),
+        );
+        addTearDown(second.close);
+
+        final firstId = await ready(access, f.host, f.address);
+        final arrived = [Completer<void>(), Completer<void>()];
+        final release = [Completer<void>(), Completer<void>()];
+        var finishes = 0;
+        f.afterResponse = (method) async {
+          if (method != 'finish') return;
+          final i = finishes++;
+          arrived[i].complete();
+          await release[i].future;
+        };
+        final old = access.confirm();
+        try {
+          await arrived.first.future.timeout(const Duration(seconds: 3));
+          // The success was issued by the actual TLS host, before delaying
+          // delivery to the application adapter.
+          expect(f.host.listDevices().single.pairingId, firstId);
+          final secondId = await ready(access, other, second.address);
+          if (expires) {
+            f.now = other.invitation!.expiresAt;
+            other.refreshInvitation();
+            await access.resume(second.address);
+            final ended = access.display.value;
+            expect(ended.problem, PairingError.expired);
+            expect(ended.deviceId, second.address.deviceId);
+            expect(ended.busy, isFalse);
+            expect(ended.phase, isNull);
+            release.first.complete();
+            await old;
+            expect(access.display.value, ended);
+            final requests = f.requests;
+            await expectLater(access.confirm(), _fails(PairingError.expired));
+            expect(f.requests, requests);
+            expect(other.listDevices(), isEmpty);
+          } else {
+            final next = access.confirm();
+            try {
+              await arrived.last.future.timeout(const Duration(seconds: 3));
+              final confirming = access.display.value;
+              expect(confirming.deviceId, second.address.deviceId);
+              expect(confirming.attemptId, secondId);
+              expect(confirming.phase, PairingPhase.ready);
+              expect(confirming.busy, isTrue);
+              release.first.complete();
+              await old;
+              expect(access.display.value, confirming);
+            } finally {
+              release.last.complete();
+              await next;
+            }
+            expect(access.display.value.deviceId, second.address.deviceId);
+            expect(access.display.value.phase, PairingPhase.paired);
+            expect(other.listDevices().single.pairingId, secondId);
+          }
+          expect(
+            f.phone.listDevices().any(
+              (d) => d.pairingId == firstId && d.phase == PairingPhase.paired,
+            ),
+            isTrue,
+          );
+        } finally {
+          if (!release.first.isCompleted) release.first.complete();
+          await old;
+        }
+      },
+    );
+  }
+
+  test(
+    'mobile app restores a persisted attempt and retries a lost real confirmation',
+    () async {
+      final f = fixture;
+      await f.mobile.dispose();
+      f.mobile = await f.bootPhone(verifyAppAccount: true);
+      final attempt = await ready(
+        f.mobile.phoneAccessClient!,
+        f.host,
+        f.address,
+      );
+      await f.mobile.dispose();
+      f.mobile = await f.bootPhone(verifyAppAccount: true);
+      final access = f.mobile.phoneAccessClient!;
+      await access.resume(f.address);
+      expect(access.display.value.attemptId, attempt);
+      expect(access.display.value.phase, PairingPhase.ready);
+      f.offline = true;
+      await access.confirm();
+      expect(access.display.value.problem, PairingError.unavailable);
+      expect(access.display.value.phase, PairingPhase.ready);
+      expect(f.host.listDevices(), isEmpty);
+      f.offline = false;
+      f.afterResponse = (method) async {
+        if (method == 'finish') {
+          throw const PairingException(PairingError.unavailable);
+        }
+      };
+      await access.confirm();
+      expect(access.display.value.problem, PairingError.unavailable);
+      expect(access.display.value.attemptId, attempt);
+      expect(f.host.listDevices().single.pairingId, attempt);
+      f.afterResponse = null;
+      await access.confirm();
+      expect(access.display.value.problem, isNull);
+      expect(access.display.value.phase, PairingPhase.paired);
+      expect(access.display.value.attemptId, attempt);
+      expect(f.host.listDevices(), hasLength(1));
+    },
+  );
+
+  test(
+    'application host publishes real peer withdrawal and replaces the invite immediately',
+    () async {
+      final f = fixture;
+      f.phoneIdentity = (subject: 'entry-phone', generation: '1', account: '7');
+      final secrets = Memory();
+      await secrets.write('account.session', 'isolated-session');
+      final app = await V3AppServices.bootstrap(
+        directory: Directory('${f.root.path}/entry'),
+        home: f.root,
+        secrets: secrets,
+        client: MockClient((request) async {
+          final data = switch (request.url.path) {
+            '/v1/users/current' => {
+              'user': {'id': 7},
+              'control': {},
+            },
+            '/v1/users/quota' => {'total': 0, 'details': []},
+            _ => fail('Unexpected account request'),
+          };
+          return http.Response(jsonEncode(data), 200);
+        }),
+        phoneAccessHost: (account, _) => PhoneAccessHostOptions(
+          pairing: PairingHostOptions(
+            deviceId: certificates.id('desktop'),
+            identity: () => account.signedIn && account.user?.user.id == 7
+                ? (
+                    subject: 'desktop',
+                    generation: '${account.sessionEpoch}',
+                    account: '7',
+                  )
+                : null,
+            peerIdentity: (id) =>
+                id == certificates.id('phone') ? f.phoneIdentity : null,
+            directory: (id) => f.directoryGrants[id],
+            now: () => f.now,
+          ),
+          projectIds: () => ['public-project', 'missing-project'],
+          securityContext: certificates.context('desktop'),
+        ),
+      );
+      addTearDown(app.dispose);
+      await app.credentialsReady;
+      expect(app.account.user?.user.id, 7);
+      final service = app.phoneAccessHost!;
+      final changes = <PairingInvitationPhase?>[];
+      service.addListener(() => changes.add(service.invitation?.phase));
+      expect(service.sharing, isFalse);
+      await service.setSharing(true);
+      await service.createInvite();
+      final offer = service.invitation!.offer!;
+      expect(service.projects.map((p) => p.id), ['public-project']);
+      final pending = await f.phone.accept(
+        offer.address,
+        code: offer.code,
+        offerId: offer.id,
+      );
+      expect(service.invitation?.attempt?.pairingId, pending.pairingId);
+      await service.confirmRequest(pending.pairingId, {'public-project'});
+      expect(service.invitation?.phase, PairingInvitationPhase.awaitingPhone);
+      await f.phone.cancel(offer.address.deviceId);
+      expect(service.invitation?.phase, PairingInvitationPhase.cancelled);
+      expect(service.invitation?.offer, isNull);
+      expect(service.invitation?.attempt, isNull);
+      expect(service.devices, isEmpty);
+      await expectLater(
+        f.phone.accept(offer.address, code: offer.code, offerId: offer.id),
+        _fails(PairingError.cancelled),
+      );
+
+      await service.createInvite();
+      final next = service.invitation!.offer!;
+      expect(next.id, isNot(offer.id));
+      await expectLater(
+        f.phone.accept(next.address, code: offer.code, offerId: offer.id),
+        _fails(PairingError.expired),
+      );
+      await expectLater(
+        f.phone.accept(next.address, code: offer.code),
+        _fails(PairingError.wrongCode),
+      );
+      final received = await f.phone.accept(
+        next.address,
+        code: next.code,
+        offerId: next.id,
+      );
+      expect(service.invitation?.attempt?.pairingId, received.pairingId);
+      f.now = next.expiresAt;
+      expect(service.invitation?.phase, PairingInvitationPhase.expired);
+      expect(service.invitation?.offer, isNull);
+      await expectLater(
+        service.confirmRequest(received.pairingId, {'public-project'}),
+        _fails(PairingError.expired),
+      );
+      app.pairingHost!.refreshInvitation();
+      expect(
+        changes,
+        containsAllInOrder([
+          PairingInvitationPhase.available,
+          PairingInvitationPhase.awaitingComputer,
+          PairingInvitationPhase.awaitingPhone,
+          PairingInvitationPhase.cancelled,
+          PairingInvitationPhase.available,
+          PairingInvitationPhase.awaitingComputer,
+          PairingInvitationPhase.expired,
+        ]),
+      );
+      await service.createInvite();
+      final scope = service.scope;
+      await app.account.logout();
+      expect(service.scope, isNot(scope));
+      expect(service.invitation?.phase, PairingInvitationPhase.cancelled);
+      expect(service.invitation?.offer, isNull);
+      await service.setSharing(false);
+      expect(service.sharing, isFalse);
+    },
+  );
+
+  for (final ended in ['phone', 'desktop', 'expired']) {
+    for (final action in ['confirm', 'cancel']) {
+      test(
+        'review: $ended then replace, late $action must not affect the new invitation',
+        () async {
+          final f = fixture;
+          f.phoneIdentity = (
+            subject: 'entry-phone',
+            generation: '1',
+            account: '7',
+          );
+          final secrets = Memory();
+          await secrets.write('account.session', 'isolated-session');
+          final app = await V3AppServices.bootstrap(
+            directory: Directory('${f.root.path}/entry'),
+            home: f.root,
+            secrets: secrets,
+            client: MockClient((request) async {
+              final data = switch (request.url.path) {
+                '/v1/users/current' => {
+                  'user': {'id': 7},
+                  'control': {},
+                },
+                '/v1/users/quota' => {'total': 0, 'details': []},
+                _ => fail('Unexpected account request'),
+              };
+              return http.Response(jsonEncode(data), 200);
+            }),
+            phoneAccessHost: (account, _) => PhoneAccessHostOptions(
+              pairing: PairingHostOptions(
+                deviceId: certificates.id('desktop'),
+                identity: () => account.signedIn && account.user?.user.id == 7
+                    ? (
+                        subject: 'desktop',
+                        generation: '${account.sessionEpoch}',
+                        account: '7',
+                      )
+                    : null,
+                peerIdentity: (id) =>
+                    id == certificates.id('phone') ? f.phoneIdentity : null,
+                directory: (id) => f.directoryGrants[id],
+                now: () => f.now,
+              ),
+              projectIds: () => ['public-project', 'missing-project'],
+              securityContext: certificates.context('desktop'),
+            ),
+          );
+          addTearDown(app.dispose);
+          await app.credentialsReady;
+          expect(app.account.user?.user.id, 7);
+          final service = app.phoneAccessHost!;
+          expect(service.sharing, isFalse);
+          await service.setSharing(true);
+          await service.createInvite();
+          final offer = service.invitation!.offer!;
+          expect(service.projects.map((p) => p.id), ['public-project']);
+
+          final previous = f.phone.beginAccept(
+            offer.address,
+            code: offer.code,
+            offerId: offer.id,
+          );
+          await previous.result;
+          final capturedRequest = service.invitation!.attempt!.pairingId;
+          if (ended == 'phone') {
+            await previous.cancel();
+          } else if (ended == 'desktop') {
+            await service.cancelInvite();
+          } else {
+            f.now = offer.expiresAt;
+            app.pairingHost!.refreshInvitation();
+          }
+          expect(service.invitation!.attempt, isNull);
+          expect(service.invitation!.offer, isNull);
+          await service.createInvite();
+          final next = service.invitation!.offer!;
+          expect(next.id != offer.id && next.code != offer.code, isTrue);
+          // The peer has not polled since the desktop retired the first invite.
+          final replacement = f.phone.beginAccept(
+            next.address,
+            code: next.code,
+            offerId: next.id,
+          );
+          await replacement.result;
+          expect(replacement.id, isNot(previous.id));
+          await expectLater(
+            f.phone.accept(offer.address, code: offer.code, offerId: offer.id),
+            _fails(PairingError.expired),
+          );
+          expect(f.phone.listDevices().single.pairingId, replacement.id);
+          expect(
+            service.invitation!.phase,
+            PairingInvitationPhase.awaitingComputer,
+          );
+          if (action == 'cancel') {
+            await previous.cancel();
+          } else {
+            await expectLater(
+              service.confirmRequest(capturedRequest, {'public-project'}),
+              _fails(PairingError.unauthorized),
+            );
+          }
+          expect(
+            service.invitation!.phase,
+            PairingInvitationPhase.awaitingComputer,
+          );
+          expect(service.invitation!.attempt!.pairingId, replacement.id);
+          expect(service.devices, isEmpty);
+          await replacement.cancel();
+        },
+      );
+    }
+  }
+
+  test('manual entry recovers the same invitation after reopening', () async {
+    final f = fixture;
+    f.host.setEnabled(true);
+    final offer = f.host.offer(f.address);
+    f.afterResponse = (method) async {
+      if (method == 'accept') {
+        throw const PairingException(PairingError.unavailable);
+      }
+    };
+    final first = f.phone.beginAccept(f.address, code: offer.code);
+    await expectLater(first.result, _fails(PairingError.unavailable));
+    expect(f.host.pendingAttempt, first.id);
+    await f.mobile.dispose();
+    f.mobile = await f.bootPhone();
+    f.afterResponse = null;
+
+    final wrong = offer.code == '000000' ? '000001' : '000000';
+    await expectLater(
+      f.phone.accept(f.address, code: wrong),
+      _fails(PairingError.wrongCode),
+    );
+    expect(f.phone.listDevices().single.pairingId, first.id);
+    final retry = await f.phone.accept(f.address, code: offer.code);
+    expect(retry.pairingId, first.id);
+    expect(f.host.pendingAttempt, first.id);
+  });
+
+  test(
+    'manual lookup cannot submit against an invitation that rotated',
+    () async {
+      final f = fixture;
+      f.host.setEnabled(true);
+      final offer = f.host.offer(f.address);
+      f.afterResponse = (method) async {
+        if (method == 'invitation') f.host.offer(f.address);
+      };
+      await expectLater(
+        f.phone.accept(f.address, code: offer.code),
+        _fails(PairingError.expired),
+      );
+      expect(f.host.invitation!.phase, PairingInvitationPhase.available);
+      expect(f.phone.listDevices(), isEmpty);
+    },
+  );
+
+  test('manual entry replaces an old invitation after reopening', () async {
+    final f = fixture;
+    f.host.setEnabled(true);
+    final offer = f.host.offer(f.address);
+    final first = await f.phone.accept(f.address, code: offer.code);
+    await f.host.cancel(offer.id);
+    await f.mobile.dispose();
+    f.mobile = await f.bootPhone();
+    final next = f.host.offer(f.address);
+    final transport = loopbackPairingTransport(certificates.context('phone'));
+    await expectLater(
+      transport(f.address, {
+        'v': 1,
+        'method': 'accept',
+        'attempt': first.pairingId,
+        'offer': next.id,
+        'code': next.code,
+      }),
+      _fails(PairingError.invalidRequest),
+    );
+    final replacement = await f.phone.accept(f.address, code: next.code);
+    expect(replacement.pairingId, isNot(first.pairingId));
+    expect(
+      () => f.host.confirm(first.pairingId, ['public-project']),
+      _fails(PairingError.unauthorized),
+    );
+    await transport(f.address, {
+      'v': 1,
+      'method': 'cancel',
+      'attempt': first.pairingId,
+    });
+    expect(f.host.pendingAttempt, replacement.pairingId);
+    expect(f.host.invitation!.phase, PairingInvitationPhase.awaitingComputer);
+    expect(f.host.listDevices(), isEmpty);
+  });
+
+  for (final restart in [false, true]) {
+    test(
+      restart
+          ? 'account-switch cancellation survives reopening and retries until the original peer returns'
+          : 'account-switch cancellation rejects a finish delivered after the original owner returns',
+      () async {
+        final f = fixture;
+        f.host.setEnabled(true);
+        final offer = f.host.offer(f.address);
+        final attempt = f.phone.beginAccept(f.address, code: offer.code);
+        await attempt.result;
+        f.host.confirm(attempt.id, ['public-project']);
+        await f.phone.refresh(f.address);
+
+        final arrived = Completer<void>();
+        final release = Completer<void>();
+        final replies = <String>[];
+        f.afterResponse = (method) async {
+          replies.add(method);
+          if (method == 'finish') {
+            arrived.complete();
+            await release.future;
+          }
+        };
+        addTearDown(() {
+          if (!release.isCompleted) release.complete();
+        });
+        final result = expectLater(
+          f.phone.confirm(f.address),
+          _fails(restart ? PairingError.unauthorized : PairingError.cancelled),
+        );
+        await arrived.future;
+        expect(f.host.listDevices().single.pairingId, attempt.id);
+        final requests = f.requests;
+        f.phoneIdentity = _otherPhone;
+        f.peers[f.certificates.id('phone')] = _otherPhone;
+        await attempt.cancel();
+        await attempt.cancel();
+        expect(f.requests, requests);
+        expect(f.phone.listDevices(), isEmpty);
+
+        if (restart) {
+          release.complete();
+          await result;
+          await f.mobile.dispose();
+          f.mobile = await f.bootPhone();
+          expect(f.phone.listDevices(), isEmpty);
+          await f.server.close();
+          await f.desktop.dispose();
+          await f.bootHost();
+          f.host.setEnabled(true);
+        }
+
+        f.phoneIdentity = _phone;
+        expect(f.phone.listDevices().single.pairingId, attempt.id);
+        expect(
+          f.phone.listDevices().single.phase,
+          PairingPhase.revocationPending,
+        );
+        if (!restart) {
+          release.complete();
+          await result;
+        }
+        await expectLater(
+          f.phone.confirm(f.address),
+          _fails(PairingError.cancelled),
+        );
+        await expectLater(
+          f.phone.listProjects(f.address),
+          _fails(PairingError.unauthorized),
+        );
+
+        if (restart) {
+          f.offline = true;
+          await expectLater(
+            f.phone.refresh(f.address),
+            _fails(PairingError.revoked),
+          );
+          f.offline = false;
+          // The server still sees a different generation of the same account.
+          // It cannot acknowledge removal of the original grant.
+          f.peers[f.certificates.id('phone')] = (
+            subject: 'phone',
+            generation: '2',
+            account: 'alice',
+          );
+          await expectLater(
+            f.phone.refresh(f.address),
+            _fails(PairingError.revoked),
+          );
+          expect(
+            f.phone.listDevices().single.phase,
+            PairingPhase.revocationPending,
+          );
+          expect(f.host.listDevices().single.pairingId, attempt.id);
+        }
+
+        f.peers[f.certificates.id('phone')] = _phone;
+        await expectLater(
+          f.phone.refresh(f.address),
+          _fails(PairingError.revoked),
+        );
+        expect(replies, ['finish', 'cancel']);
+        expect(f.host.listDevices(), isEmpty);
+        expect(f.phone.listDevices(), isEmpty);
+        await expectLater(
+          f.phone.listProjects(f.address),
+          _fails(PairingError.revoked),
+        );
+
+        f.afterResponse = null;
+        final fresh = await f.pair(f.phone);
+        await attempt.cancel();
+        expect(f.host.listDevices().single.pairingId, fresh.pairingId);
+        expect(f.phone.listDevices().single, fresh);
+      },
+    );
+  }
+
+  test(
+    'the original handle cancels an in-flight retry after switching identities',
+    () async {
+      final f = fixture;
+      f.host.setEnabled(true);
+      final offer = f.host.offer(f.address);
+      f.afterResponse = (method) async {
+        if (method == 'accept') {
+          throw const PairingException(PairingError.unavailable);
+        }
+      };
+      final original = f.phone.beginAccept(f.address, code: offer.code);
+      await expectLater(original.result, _fails(PairingError.unavailable));
+      final arrived = Completer<void>();
+      final release = Completer<void>();
+      f.afterResponse = (method) async {
+        if (method == 'accept') {
+          arrived.complete();
+          await release.future;
+        }
+      };
+      addTearDown(() {
+        if (!release.isCompleted) release.complete();
+      });
+      final attempt = f.phone.beginAccept(f.address, code: offer.code);
+      final result = expectLater(
+        attempt.result,
+        _fails(PairingError.cancelled),
+      );
+      await arrived.future;
+      expect(attempt.id, original.id);
+      final requests = f.requests;
+      f.phoneIdentity = _otherPhone;
+      f.peers[f.certificates.id('phone')] = _otherPhone;
+      await original.cancel();
+      expect(f.requests, requests);
+      expect(f.phone.listDevices(), isEmpty);
+      f.phoneIdentity = _phone;
+      f.peers[f.certificates.id('phone')] = _phone;
+      expect(
+        f.phone.listDevices().single.phase,
+        PairingPhase.revocationPending,
+      );
+      await expectLater(
+        f.phone.refresh(f.address),
+        _fails(PairingError.revoked),
+      );
+      expect(f.requests, requests);
+      expect(f.host.pendingAttempt, attempt.id);
+      release.complete();
+      await result;
+      expect(f.host.pendingAttempt, isNull);
+      expect(f.host.listDevices(), isEmpty);
+      expect(f.phone.listDevices(), isEmpty);
+    },
+  );
+
+  test(
+    'QR and explicit desktop approval reach only selected projects, including after reopening both apps',
+    () async {
+      final f = fixture;
+      expect(f.host.enabled, isFalse);
+      expect(() => f.host.offer(f.address), _fails(PairingError.disabled));
+      expect(f.desktop.pairingClient, isNull);
+      expect(f.mobile.pairingHost, isNull);
+      f.host.setEnabled(true);
+      final offer = f.host.offer(f.address);
+      final scanned = PairingOffer.fromQr(offer.qr);
+      expect(scanned.address, f.address);
+      expect(scanned.expiresAt, f.now.add(const Duration(minutes: 5)));
+      final attempt = f.phone.beginAccept(
+        scanned.address,
+        code: scanned.code,
+        offerId: scanned.id,
+      );
+      final pending = await attempt.result;
+      expect(pending.phase, PairingPhase.awaitingComputer);
+      expect(f.host.pendingAttempt, pending.pairingId);
+      expect(f.host.listDevices(), isEmpty);
+      await expectLater(
+        f.phone.confirm(f.address),
+        _fails(PairingError.awaitingConfirmation),
+      );
+      await expectLater(
+        f.phone.listProjects(f.address),
+        _fails(PairingError.unauthorized),
+      );
+      expect(
+        () => f.host.confirm(pending.pairingId, ['unknown']),
+        _fails(PairingError.unauthorized),
+      );
+      f.host.confirm(pending.pairingId, ['public-project']);
+      expect((await f.phone.refresh(f.address)).phase, PairingPhase.ready);
+      expect(f.host.listDevices(), isEmpty);
+      final paired = await f.phone.confirm(f.address);
+      expect(paired.phase, PairingPhase.paired);
+      expect(f.host.listDevices().single.pairingId, paired.pairingId);
+      expect(await f.phone.listProjects(f.address), [
+        (id: 'public-project', name: 'public-project'),
+      ]);
+      await attempt.cancel();
+      expect((await f.phone.confirm(f.address)).pairingId, paired.pairingId);
+      await f.server.close();
+      await f.desktop.dispose();
+      await f.mobile.dispose();
+      await f.bootHost();
+      f.mobile = await f.bootPhone();
+      expect(f.host.enabled, isFalse);
+      expect(f.host.listDevices().single.pairingId, paired.pairingId);
+      await expectLater(
+        f.phone.listProjects(f.address),
+        _fails(PairingError.disabled),
+      );
+      f.host.setEnabled(true);
+      expect((await f.phone.refresh(f.address)).pairingId, paired.pairingId);
+      expect(
+        (await f.phone.listProjects(f.address)).single.id,
+        'public-project',
+      );
+    },
+  );
+
+  test(
+    'manual entry bounds wrong codes and expires or consumes an invite',
+    () async {
+      final f = fixture;
+      f.host.setEnabled(true);
+      final offer = f.host.offer(f.address);
+      final wrong = offer.code == '000000' ? '000001' : '000000';
+      for (var i = 0; i < 4; i++) {
+        await expectLater(
+          f.phone.accept(f.address, code: wrong),
+          _fails(PairingError.wrongCode),
+        );
+      }
+      await expectLater(
+        f.phone.accept(f.address, code: wrong),
+        _fails(PairingError.attemptsExhausted),
+      );
+      await expectLater(
+        f.phone.accept(f.address, code: offer.code),
+        _fails(PairingError.attemptsExhausted),
+      );
+      expect(f.host.pendingAttempt, isNull);
+      final next = f.host.offer(f.address);
+      f.now = next.expiresAt;
+      await expectLater(
+        f.phone.accept(f.address, code: next.code, offerId: next.id),
+        _fails(PairingError.expired),
+      );
+      final spare = await f.bootPhone(name: 'spare');
+      addTearDown(spare.dispose);
+      final fresh = f.host.offer(f.address);
+      final pending = await f.phone.accept(f.address, code: fresh.code);
+      await expectLater(
+        spare.pairingClient!.accept(f.address, code: fresh.code),
+        _fails(PairingError.occupied),
+      );
+      f.host.confirm(pending.pairingId, ['public-project']);
+      await f.phone.refresh(f.address);
+      await f.phone.confirm(f.address);
+      await expectLater(
+        spare.pairingClient!.accept(f.address, code: fresh.code),
+        _fails(PairingError.cancelled),
+      );
+      expect(
+        () => PairingOffer.fromQr(
+          fresh.qr.replace(query: '${fresh.qr.query}&code=000000'),
+        ),
+        _fails(PairingError.invalidRequest),
+      );
+    },
+  );
+
+  test(
+    'desktop cancellation, share-off and phone cancellation reject late results',
+    () async {
+      final f = fixture;
+      f.host.setEnabled(true);
+      final first = f.host.offer(f.address);
+      await f.phone.accept(f.address, code: first.code);
+      await f.host.cancel(first.id);
+      await expectLater(
+        f.phone.refresh(f.address),
+        _fails(PairingError.cancelled),
+      );
+
+      final second = f.host.offer(f.address);
+      await f.phone.accept(f.address, code: second.code);
+      f.host.setEnabled(false);
+      await expectLater(
+        f.phone.refresh(f.address),
+        _fails(PairingError.disabled),
+      );
+      f.host.setEnabled(true);
+      await expectLater(
+        f.phone.refresh(f.address),
+        _fails(PairingError.cancelled),
+      );
+
+      final early = f.host.offer(f.address);
+      final requests = f.requests;
+      final immediate = f.phone.beginAccept(f.address, code: early.code);
+      final earlyRejection = expectLater(
+        immediate.result,
+        _fails(PairingError.cancelled),
+      );
+      await immediate.cancel();
+      await earlyRejection;
+      expect(f.requests, requests);
+      expect(f.host.pendingAttempt, isNull);
+
+      final third = f.host.offer(f.address);
+      final received = Completer<void>();
+      final release = Completer<void>();
+      f.afterResponse = (method) async {
+        if (method == 'accept') {
+          received.complete();
+          await release.future;
+        }
+      };
+      final accept = f.phone.beginAccept(f.address, code: third.code);
+      final rejected = expectLater(
+        accept.result,
+        _fails(PairingError.cancelled),
+      );
+      await received.future;
+      expect(f.host.incomingAttempt?.pairingId, accept.id);
+      await accept.cancel();
+      release.complete();
+      await rejected;
+      expect(f.phone.listDevices(), isEmpty);
+      expect(f.host.pendingAttempt, isNull);
+      expect(f.host.listDevices(), isEmpty);
+    },
+  );
+
+  test(
+    'lost confirmation replay reconciles the same grant and cancellation revokes a late finish',
+    () async {
+      final f = fixture;
+      f.host.setEnabled(true);
+      final invite = f.host.offer(f.address);
+      final pending = await f.phone.accept(f.address, code: invite.code);
+      f.host.confirm(pending.pairingId, ['public-project']);
+      await f.phone.refresh(f.address);
+      f.afterResponse = (method) async {
+        if (method == 'finish') {
+          throw const PairingException(PairingError.unavailable);
+        }
+      };
+      await expectLater(
+        f.phone.confirm(f.address),
+        _fails(PairingError.unavailable),
+      );
+      expect(f.host.listDevices().single.pairingId, pending.pairingId);
+      expect(f.phone.listDevices().single.phase, PairingPhase.ready);
+      f.afterResponse = null;
+      expect((await f.phone.confirm(f.address)).pairingId, pending.pairingId);
+      await f.phone.revoke(f.address.deviceId);
+
+      final next = f.host.offer(f.address);
+      final nextPending = await f.phone.accept(f.address, code: next.code);
+      f.host.confirm(nextPending.pairingId, ['public-project']);
+      await f.phone.refresh(f.address);
+      final finished = Completer<void>();
+      final release = Completer<void>();
+      f.afterResponse = (method) async {
+        if (method == 'finish') {
+          finished.complete();
+          await release.future;
+        }
+      };
+      final result = f.phone.confirm(f.address);
+      final rejected = expectLater(result, _fails(PairingError.cancelled));
+      await finished.future;
+      await f.phone.cancel(f.address.deviceId);
+      release.complete();
+      await rejected;
+      expect(f.host.listDevices(), isEmpty);
+      expect(f.phone.listDevices(), isEmpty);
+    },
+  );
+
+  test(
+    'offline removal persists and synchronizes, desktop revocation affects only the selected phone',
+    () async {
+      final f = fixture;
+      final spare = await f.bootPhone(name: 'spare');
+      addTearDown(spare.dispose);
+      final a = await f.pair(f.phone);
+      final b = await f.pair(spare.pairingClient!);
+      f.offline = true;
+      await f.phone.revoke(f.address.deviceId);
+      expect(
+        f.phone.listDevices().single.phase,
+        PairingPhase.revocationPending,
+      );
+      await f.mobile.dispose();
+      f.mobile = await f.bootPhone();
+      await expectLater(
+        f.phone.listProjects(f.address),
+        _fails(PairingError.unauthorized),
+      );
+      expect(f.host.listDevices().length, 2);
+      f.offline = false;
+      await expectLater(
+        f.phone.refresh(f.address),
+        _fails(PairingError.revoked),
+      );
+      expect(f.phone.listDevices(), isEmpty);
+      expect(f.host.listDevices().single.pairingId, b.pairingId);
+      expect(
+        (await spare.pairingClient!.listProjects(f.address)).single.id,
+        'public-project',
+      );
+      final pairedAgain = await f.pair(f.phone);
+      expect(pairedAgain.pairingId, isNot(a.pairingId));
+      await f.host.revoke(b.pairingId);
+      await expectLater(
+        spare.pairingClient!.listProjects(f.address),
+        _fails(PairingError.revoked),
+      );
+      expect(f.host.listDevices().single.pairingId, pairedAgain.pairingId);
+    },
+  );
+
+  test(
+    'per-request project binding rejects revoked grants, resource replacement and a symlink',
+    () async {
+      final f = fixture;
+      await f.pair(f.phone);
+      final original = f.directoryGrants.remove('public-project')!;
+      expect(await f.phone.listProjects(f.address), isEmpty);
+      f.directoryGrants['public-project'] = PairingDirectory(
+        original.name,
+        original.canonicalPath,
+        'replacement',
+      );
+      expect(await f.phone.listProjects(f.address), isEmpty);
+      f.directoryGrants['public-project'] = original;
+      final directory = Directory(original.canonicalPath);
+      final moved = await directory.rename('${directory.path}-old');
+      final shortcut = await Link(directory.path).create(moved.path);
+      expect(await f.phone.listProjects(f.address), isEmpty);
+      await shortcut.delete();
+      await moved.rename(directory.path);
+      expect(
+        (await f.phone.listProjects(f.address)).single.id,
+        'public-project',
+      );
+    },
+  );
+
+  test(
+    'trusted TLS binds device and account, pin mismatch and missing client certificates fail',
+    () async {
+      final f = fixture;
+      f.host.setEnabled(true);
+      final invite = f.host.offer(f.address);
+      final wrongPin = (
+        host: f.address.host,
+        port: f.address.port,
+        deviceId: certificates.id('spare'),
+      );
+      await expectLater(
+        f.phone.accept(wrongPin, code: invite.code),
+        _fails(PairingError.unauthorized),
+      );
+      final request = {
+        'v': 1,
+        'method': 'accept',
+        'attempt': 'fixture',
+        'offer': invite.id,
+        'code': invite.code,
+      };
+      await expectLater(
+        loopbackPairingTransport(certificates.context('unknown'))(
+          f.address,
+          request,
+        ),
+        _fails(PairingError.unauthorized),
+      );
+      await expectLater(
+        loopbackPairingTransport(certificates.context())(f.address, request),
+        throwsA(isA<PairingException>()),
+      );
+      f.peers[certificates.id('spare')] = _otherPhone;
+      await expectLater(
+        loopbackPairingTransport(certificates.context('spare'))(
+          f.address,
+          request,
+        ),
+        _fails(PairingError.unauthorized),
+      );
+      expect(f.host.pendingAttempt, isNull);
+      await f.pair(f.phone);
+      final current = f.phone.listDevices().single;
+      final impostor = loopbackPairingTransport(certificates.context('spare'));
+      await expectLater(
+        impostor(f.address, {
+          'v': 1,
+          'method': 'projects',
+          'attempt': current.pairingId,
+          'device': certificates.id('phone'),
+        }),
+        _fails(PairingError.unauthorized),
+      );
+
+      f.peers[certificates.id('spare')] = _secondPhone;
+      await expectLater(
+        impostor(f.address, {
+          'v': 1,
+          'method': 'projects',
+          'attempt': current.pairingId,
+        }),
+        _fails(PairingError.revoked),
+      );
+      f.peers[certificates.id('phone')] = (
+        subject: 'phone',
+        generation: 'different',
+        account: 'alice',
+      );
+      await expectLater(
+        f.phone.listProjects(f.address),
+        _fails(PairingError.revoked),
+      );
+      f.phoneIdentity = (
+        subject: 'phone',
+        generation: 'different',
+        account: 'alice',
+      );
+      expect(f.phone.listDevices(), isEmpty);
+      f.owner = (subject: 'desktop', generation: '2', account: 'alice');
+      expect(f.host.listDevices(), isEmpty);
+    },
+  );
+
+  test(
+    'offline attempt retries with the same ID and drops a late project result after account switch',
+    () async {
+      final f = fixture;
+      f.host.setEnabled(true);
+      final invite = f.host.offer(f.address);
+      f.offline = true;
+      final first = f.phone.beginAccept(
+        f.address,
+        code: invite.code,
+        offerId: invite.id,
+      );
+      await expectLater(first.result, _fails(PairingError.unavailable));
+      f.offline = false;
+      final retry = f.phone.beginAccept(
+        f.address,
+        code: invite.code,
+        offerId: invite.id,
+      );
+      expect(retry.id, first.id);
+      final pending = await retry.result;
+      f.host.confirm(pending.pairingId, ['public-project']);
+      await f.phone.refresh(f.address);
+      await f.phone.confirm(f.address);
+      final received = Completer<void>();
+      final release = Completer<void>();
+      f.afterResponse = (method) async {
+        if (method == 'projects') {
+          received.complete();
+          await release.future;
+        }
+      };
+      final query = f.phone.listProjects(f.address);
+      final rejected = expectLater(query, _fails(PairingError.unauthorized));
+      await received.future;
+      f.phoneIdentity = _otherPhone;
+      release.complete();
+      await rejected;
+      expect(f.phone.listDevices(), isEmpty);
+    },
+  );
+
+  test(
+    'removing one computer preserves a second computer under the same login',
+    () async {
+      final f = fixture;
+      final a = await f.pair(f.phone);
+      final other = LocalPairingHost(
+        File('${f.root.path}/other/phones.json'),
+        PairingHostOptions(
+          deviceId: certificates.id('second-desktop'),
+          identity: () => _desktop,
+          peerIdentity: (id) => f.peers[id],
+          directory: (_) => f.directoryGrants['private-project'],
+          now: () => f.now,
+        ),
+      );
+      addTearDown(other.close);
+      final second = await LoopbackPairingServer.bind(
+        other,
+        certificates.context('second-desktop'),
+      );
+      addTearDown(second.close);
+      other.setEnabled(true);
+      final invite = other.offer(second.address);
+      final b = await f.phone.accept(second.address, code: invite.code);
+      other.confirm(b.pairingId, ['other-project']);
+      await f.phone.refresh(second.address);
+      await f.phone.confirm(second.address);
+      expect(
+        f.phone.listDevices().map((item) => item.pairingId),
+        unorderedEquals([a.pairingId, b.pairingId]),
+      );
+      await f.phone.revoke(f.address.deviceId);
+      expect(f.host.listDevices(), isEmpty);
+      expect(f.phone.listDevices().single.address, second.address);
+      expect(await f.phone.listProjects(second.address), [
+        (id: 'other-project', name: 'private-project'),
+      ]);
+    },
+  );
+
+  test('verified local profiles can pair without account access', () async {
+    final f = fixture;
+    f.owner = (subject: 'desktop-local', generation: '1', account: null);
+    f.phoneIdentity = (subject: 'phone-local', generation: '1', account: null);
+    f.peers[certificates.id('phone')] = f.phoneIdentity;
+    final private = f.directoryGrants['private-project']!;
+    f.directoryGrants['private-project'] = PairingDirectory(
+      private.name,
+      private.canonicalPath,
+      private.resourceId,
+      account: 'alice',
+    );
+    f.host.setEnabled(true);
+    final invite = f.host.offer(f.address);
+    final pending = await f.phone.accept(f.address, code: invite.code);
+    expect(
+      () => f.host.confirm(pending.pairingId, ['private-project']),
+      _fails(PairingError.unauthorized),
+    );
+    await f.phone.cancel(f.address.deviceId);
+    await f.pair(f.phone);
+    expect((await f.phone.listProjects(f.address)).single.id, 'public-project');
+    f.owner = _desktop;
+    expect(f.host.listDevices(), isEmpty);
+    await expectLater(
+      f.phone.listProjects(f.address),
+      _fails(PairingError.unauthorized),
+    );
+  });
+}
