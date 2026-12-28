@@ -2,6 +2,13 @@ part of 'local_schedule_service.dart';
 
 typedef ScheduleAuthority = ({String ownerId, String deviceId, int epoch});
 
+/// Trusted host binding for the journal used by a conversation turn.
+typedef ScheduleConversationBinding = ({
+  String conversationId,
+  String workspace,
+  String journalId,
+});
+
 typedef ScheduleTarget = ({
   String workspace,
   String providerId,
@@ -66,6 +73,7 @@ final class LocalSchedulePlan {
     : id = row['id'] as String,
       ownerId = row['ownerId'] as String,
       deviceId = row['deviceId'] as String,
+      journalId = row['journalId'] as String?,
       draft = ScheduleDraft._read(row['draft'] as Json),
       target = (
         workspace: row['workspace'] as String,
@@ -79,6 +87,7 @@ final class LocalSchedulePlan {
       readiness = ScheduleReadiness.values.byName(row['readiness'] as String);
 
   final String id, ownerId, deviceId;
+  final String? journalId;
   final ScheduleDraft draft;
   final ScheduleTarget target;
   final bool enabled;
@@ -160,6 +169,19 @@ final class ScheduleInvocation {
   }
 }
 
+typedef ScheduleExecutor =
+    Future<ScheduleResult> Function(ScheduleInvocation invocation);
+
+/// Optional admission for hosts sharing a journal with interactive writers.
+/// Invoke the callback only while its write lease is held, and keep the lease
+/// until the callback finishes. A busy journal must never reach ledger claim.
+abstract interface class LocalScheduleAdmission {
+  Future<ScheduleReadiness> admit(
+    LocalSchedulePlan plan,
+    Future<void> Function(ScheduleExecutor) onReady,
+  );
+}
+
 /// The host supplies authoritative user/device identity and session bindings.
 /// Signal listeners and increment epoch when authority changes, even if the
 /// owner's identifier stays the same.
@@ -174,12 +196,14 @@ abstract interface class LocalScheduleHost implements Listenable {
   /// state. Busy includes a conversation paused for an answer or approval.
   Future<ScheduleReadiness> check(LocalSchedulePlan plan);
 
-  /// Append to the bound conversation using the supplied request ID. Apply the
-  /// existing tool policy, prohibit recursive scheduling and honor cancellation.
+  /// Append to the conversation's bound workspace journal, verifying its ID
+  /// when present. Use the supplied request ID, apply the existing tool policy,
+  /// prohibit recursive scheduling and honor cancellation.
   /// Only return a completed result after its conversation receipt is durable.
   Future<ScheduleResult> execute(ScheduleInvocation invocation);
 
-  /// Read the durable receipt by request ID. Return null only after a
+  /// Read the durable receipt by request ID in the original workspace journal,
+  /// independently of the workspace now visible in the conversation. Return null only after a
   /// successful, authorized lookup confirms that no receipt is available.
   /// Throw when access or the journal is temporarily unavailable. Never submit
   /// or replay during recovery.

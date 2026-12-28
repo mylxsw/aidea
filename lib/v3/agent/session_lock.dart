@@ -3,6 +3,10 @@ import 'dart:io';
 
 import 'package:flutter_agent_harness/harness.dart';
 
+final class SessionLockBusy extends StateError {
+  SessionLockBusy() : super('会话正被占用，请稍后重试');
+}
+
 /// POSIX record locks do not exclude another owner in the same process.
 /// Only the head of each directory's queue may open the stable lock file.
 class SessionLock {
@@ -15,7 +19,7 @@ class SessionLock {
   }) async {
     final queue = _queues.putIfAbsent(directory, () => []);
     if (queue.isNotEmpty && waiting == null) {
-      throw StateError('会话正被占用，请稍后重试');
+      throw SessionLockBusy();
     }
     final ready = Completer<void>();
     void wake() {
@@ -34,7 +38,7 @@ class SessionLock {
         try {
           await file.lock(FileLock.exclusive);
         } on FileSystemException {
-          throw StateError('会话正被占用，请稍后重试');
+          throw SessionLockBusy();
         }
         if (waiting?.cancelled == true) throw StateError('操作已取消');
         return await action();

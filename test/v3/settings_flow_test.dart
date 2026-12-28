@@ -130,7 +130,10 @@ void main() {
       expect(await f.app.latestRelease(), 'v3.1.0');
       f.offline = true;
       await f.app.account.refresh();
-      expect(f.app.account.errors.single, contains('账户信息刷新失败'));
+      expect(
+        f.app.account.errors,
+        unorderedEquals([contains('账户身份刷新失败'), contains('额度刷新失败')]),
+      );
       final s = f.app.settings;
       await s.save(
         modifierSend: true,

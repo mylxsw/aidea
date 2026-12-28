@@ -72,6 +72,8 @@ void main() {
               return '2.0.0';
             case 'support':
               return f.root.path;
+            case 'scheduleTimeZone':
+              return 'Asia/Singapore';
             case 'directory':
               picks++;
               return b;

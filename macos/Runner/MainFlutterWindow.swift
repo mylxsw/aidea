@@ -139,6 +139,10 @@ private func rememberDirectory(_ url: URL) throws {
 }
 
 private func handleStorage(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+  if call.method == "scheduleTimeZone" {
+    result(TimeZone.current.identifier)
+    return
+  }
   if call.method == "directories", let paths = call.arguments as? [String] {
     result(syncDirectories(Set(paths)))
     return
