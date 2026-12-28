@@ -554,6 +554,30 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('reconnected status keeps an in-flight confirmation tap', (
+    tester,
+  ) async {
+    final access = ControlledPhoneAccess(mobile: true);
+    await _open(tester, mobile: true, access: access);
+    await _tap(tester, '添加电脑');
+    final attempt = access.lastAttempt!;
+    attempt.show(
+      PhonePairPhase.readyToConfirm,
+      deviceId: 'mac',
+      problem: PhonePairProblem.unreachable,
+    );
+    await tester.pumpAndSettle();
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.text('确认配对')),
+    );
+    attempt.show(PhonePairPhase.readyToConfirm, deviceId: 'mac');
+    await tester.pumpAndSettle();
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(find.text('已配对'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('an unreachable computer leaves confirmation retryable', (
     tester,
   ) async {

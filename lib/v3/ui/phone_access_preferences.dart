@@ -120,7 +120,11 @@ abstract interface class PhonePairingPresentation {
 }
 
 class _PhoneAccessPreferences extends StatefulWidget {
-  const _PhoneAccessPreferences({required this.client, required this.access});
+  const _PhoneAccessPreferences({
+    super.key,
+    required this.client,
+    required this.access,
+  });
 
   final bool client;
   final PhoneAccessPresentation? access;
@@ -134,6 +138,7 @@ class _PhoneAccessPreferencesState extends State<_PhoneAccessPreferences> {
   bool _busy = false, _creatingInvite = false, _inviteExpired = false;
   DateTime? _inviteDeadline;
   Timer? _inviteTimer;
+  ModalRoute<dynamic>? _accessSheet;
   ({Object scope, String deviceId, PhoneAccessProject project})? _selection;
 
   @override
@@ -147,6 +152,7 @@ class _PhoneAccessPreferencesState extends State<_PhoneAccessPreferences> {
   void didUpdateWidget(_PhoneAccessPreferences oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.access, widget.access)) {
+      _dismissAccessSheet();
       oldWidget.access?.overview.removeListener(_overviewChanged);
       _selection = null;
       widget.access?.overview.addListener(_overviewChanged);
@@ -203,6 +209,7 @@ class _PhoneAccessPreferencesState extends State<_PhoneAccessPreferences> {
 
   @override
   void dispose() {
+    _dismissAccessSheet();
     final access = widget.access;
     access?.overview.removeListener(_overviewChanged);
     _inviteTimer?.cancel();
@@ -290,6 +297,42 @@ class _PhoneAccessPreferencesState extends State<_PhoneAccessPreferences> {
     });
   }
 
+  void _removeSheet(ModalRoute<dynamic> route) {
+    // The page can be removed during a navigator or widget update.
+    scheduleMicrotask(() {
+      if (route.isActive) route.navigator?.removeRoute(route);
+    });
+  }
+
+  void _dismissAccessSheet() {
+    final route = _accessSheet;
+    _accessSheet = null;
+    if (route != null) _removeSheet(route);
+  }
+
+  Future<T?> _showAccessSheet<T>(
+    PhoneAccessPresentation access,
+    WidgetBuilder builder,
+  ) {
+    ModalRoute<dynamic>? route;
+    return showAideaSheetBuilder<T>(context, (context) {
+      final current = route ?? ModalRoute.of(context);
+      if (!mounted || !identical(widget.access, access)) {
+        if (current != null) _removeSheet(current);
+        return const SizedBox.shrink();
+      }
+      // The previous sheet can rebuild during its exit animation while the
+      // next sheet is already open. Register each active route only once.
+      if (route == null && current?.isActive == true) {
+        route = current;
+        _accessSheet = current;
+      }
+      return builder(context);
+    }).whenComplete(() {
+      if (identical(_accessSheet, route)) _accessSheet = null;
+    });
+  }
+
   Future<void> _pair(PhoneAccessPresentation access) async {
     await _perform(() async {
       final scope = access.overview.value.scope;
@@ -306,13 +349,16 @@ class _PhoneAccessPreferencesState extends State<_PhoneAccessPreferences> {
       }
 
       access.overview.addListener(scopeChanged);
+      // The sheet can switch between phone and tablet layouts while open.
+      final formKey = GlobalKey<_PairComputerState>();
       String? peer;
       try {
-        peer = await showAideaSheetBuilder<String>(
-          context,
+        peer = await _showAccessSheet<String>(
+          access,
           (context) => AideaSheet(
             title: '添加电脑',
             child: _PairComputer(
+              key: formKey,
               access: access,
               isInvalidated: () => invalidated,
               pairing: pairing,
@@ -343,40 +389,47 @@ class _PhoneAccessPreferencesState extends State<_PhoneAccessPreferences> {
     if (_selection case final selection? when selection.deviceId != peer) {
       setState(() => _selection = null);
     }
-    await showAideaSheet<void>(
-      context,
-      title: '选择项目',
-      builder: (context) => _AuthorizedProjects(
-        access: access,
-        peer: peer,
-        scope: scope,
-        onRead: (projects) {
-          final selected = _selection;
-          if (!mounted ||
-              !_available(access, scope, peer) ||
-              selected == null ||
-              selected.scope != scope ||
-              selected.deviceId != peer) {
-            return;
-          }
-          final current = projects
-              .where((project) => project.id == selected.project.id)
-              .firstOrNull;
-          if (current == selected.project) return;
-          setState(() {
-            _selection = current == null
-                ? null
-                : (scope: scope, deviceId: peer, project: current);
-          });
-        },
-        onSelect: (project) {
-          if (mounted && _available(access, scope, peer)) {
-            setState(
-              () =>
-                  _selection = (scope: scope, deviceId: peer, project: project),
-            );
-          }
-        },
+    final projectsKey = GlobalKey<_AuthorizedProjectsState>();
+    await _showAccessSheet<void>(
+      access,
+      (context) => AideaSheet(
+        title: '选择项目',
+        child: _AuthorizedProjects(
+          key: projectsKey,
+          access: access,
+          peer: peer,
+          scope: scope,
+          onRead: (projects) {
+            final selected = _selection;
+            if (!mounted ||
+                !_available(access, scope, peer) ||
+                selected == null ||
+                selected.scope != scope ||
+                selected.deviceId != peer) {
+              return;
+            }
+            final current = projects
+                .where((project) => project.id == selected.project.id)
+                .firstOrNull;
+            if (current == selected.project) return;
+            setState(() {
+              _selection = current == null
+                  ? null
+                  : (scope: scope, deviceId: peer, project: current);
+            });
+          },
+          onSelect: (project) {
+            if (mounted && _available(access, scope, peer)) {
+              setState(
+                () => _selection = (
+                  scope: scope,
+                  deviceId: peer,
+                  project: project,
+                ),
+              );
+            }
+          },
+        ),
       ),
     );
   }
@@ -727,6 +780,7 @@ class _InviteRow extends StatelessWidget {
 
 class _PairComputer extends StatefulWidget {
   const _PairComputer({
+    super.key,
     required this.access,
     required this.isInvalidated,
     required this.pairing,
@@ -811,6 +865,7 @@ class _PairComputerState extends State<_PairComputer> {
   _PairFailure? _failed;
   late PhonePairDisplay _display;
   int _viewRevision = 0;
+  int _confirmRevision = 0;
   PhonePairDisplay? _dismissedProblem;
   String? _validation;
 
@@ -838,6 +893,13 @@ class _PairComputerState extends State<_PairComputer> {
     // Invalidate synchronously, including a state change that returns to the
     // same value before the sheet gets another frame.
     setState(() {
+      // Keep a pressed confirmation button alive while the same device
+      // recovers its connection. A different peer or phase invalidates it.
+      if (_display.deviceId != display.deviceId ||
+          !_PairAction.confirm.canRetry(_display) ||
+          !_PairAction.confirm.canRetry(display)) {
+        _confirmRevision++;
+      }
       _display = display;
       _viewRevision++;
       if (_operation?.advance(display) == false) _operation = null;
@@ -862,6 +924,7 @@ class _PairComputerState extends State<_PairComputer> {
       _failed = null;
       _operation = operation;
       _viewRevision++;
+      _confirmRevision++;
     });
     var failed = false;
     try {
@@ -877,6 +940,7 @@ class _PairComputerState extends State<_PairComputer> {
     setState(() {
       _operation = null;
       _viewRevision++;
+      _confirmRevision++;
       if (failed && action.canRetry(operation.display)) {
         _failed = _PairFailure(action, operation.display);
       }
@@ -889,6 +953,13 @@ class _PairComputerState extends State<_PairComputer> {
   Future<void> _confirm() async {
     if (!_PairAction.confirm.canRetry(widget.pairing.display.value)) return;
     await _perform(_PairAction.confirm, widget.pairing.confirm);
+  }
+
+  VoidCallback _confirmAction() {
+    final revision = _confirmRevision;
+    return () {
+      if (mounted && revision == _confirmRevision) _confirm();
+    };
   }
 
   void _edited() => setState(() {
@@ -1002,10 +1073,10 @@ class _PairComputerState extends State<_PairComputer> {
             PhonePairPhase.awaitingComputer => const _AccessStatus('等待电脑确认…'),
             PhonePairPhase.readyToConfirm => AideaButton(
               '确认配对',
-              key: ValueKey(_viewRevision),
+              key: ValueKey(_confirmRevision),
               role: AideaButtonRole.primary,
               onPressed: _PairAction.confirm.canRetry(value)
-                  ? _stateAction(_confirm)
+                  ? _confirmAction()
                   : null,
             ),
             PhonePairPhase.paired => Column(
@@ -1159,6 +1230,7 @@ class _PairComputerState extends State<_PairComputer> {
 
 class _AuthorizedProjects extends StatefulWidget {
   const _AuthorizedProjects({
+    super.key,
     required this.access,
     required this.peer,
     required this.scope,

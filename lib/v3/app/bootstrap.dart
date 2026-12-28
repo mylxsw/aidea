@@ -217,12 +217,31 @@ class _AppState extends State<AideaApp> {
             darkTheme: theme(Brightness.dark),
             themeMode: ThemeMode.values.byName(app.settings.appearance.name),
             // No AppBar sets this, so follow the app theme rather than the system.
-            builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
-              value: Theme.of(context).brightness == Brightness.dark
-                  ? SystemUiOverlayStyle.light
-                  : SystemUiOverlayStyle.dark,
-              child: child!,
-            ),
+            builder: (context, child) {
+              final media = MediaQuery.of(context);
+              final insets = media.viewInsets;
+              // iOS keyboard dismissal can report a small negative inset.
+              // Both Material dialogs and our overlays use these as padding.
+              final content = insets.isNonNegative
+                  ? child!
+                  : MediaQuery(
+                      data: media.copyWith(
+                        viewInsets: EdgeInsets.fromLTRB(
+                          insets.left.clamp(0, double.infinity),
+                          insets.top.clamp(0, double.infinity),
+                          insets.right.clamp(0, double.infinity),
+                          insets.bottom.clamp(0, double.infinity),
+                        ),
+                      ),
+                      child: child!,
+                    );
+              return AnnotatedRegion<SystemUiOverlayStyle>(
+                value: Theme.of(context).brightness == Brightness.dark
+                    ? SystemUiOverlayStyle.light
+                    : SystemUiOverlayStyle.dark,
+                child: content,
+              );
+            },
             home: Desktop(app, schedules: widget.schedules),
           );
         },

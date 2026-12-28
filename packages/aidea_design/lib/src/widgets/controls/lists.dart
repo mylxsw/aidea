@@ -24,6 +24,7 @@ class AideaButtonListItem extends StatelessWidget implements AideaGroupedRow {
     super.key,
     this.subtitle,
     this.titleSpan,
+    this.wrapTitle = false,
     this.subtitleSpan,
     this.leading,
     this.value,
@@ -48,6 +49,7 @@ class AideaButtonListItem extends StatelessWidget implements AideaGroupedRow {
     required this.onPressed,
   }) : _menu = true,
        titleSpan = null,
+       wrapTitle = false,
        subtitleSpan = null,
        value = null,
        selected = false,
@@ -60,6 +62,7 @@ class AideaButtonListItem extends StatelessWidget implements AideaGroupedRow {
   /// Optional search emphasis while keeping the plain title/snippet available
   /// to tooltips, accessibility and clients of this shared row.
   final InlineSpan? titleSpan, subtitleSpan;
+  final bool wrapTitle;
   final Widget? leading, trailing;
   final bool selected, danger, checked, chevron, disabled;
   final VoidCallback? onPressed;
@@ -69,30 +72,52 @@ class AideaButtonListItem extends StatelessWidget implements AideaGroupedRow {
     return m.listInset + (leading == null ? 0 : m.leadingSlot + m.listGap);
   }
 
+  Widget _titleWithWrapSpacing(Text text) => LayoutBuilder(
+        builder: (context, constraints) {
+          var style = DefaultTextStyle.of(context).style.merge(text.style);
+          if (MediaQuery.boldTextOf(context)) {
+            style = style.merge(const TextStyle(fontWeight: FontWeight.bold));
+          }
+          final painter = TextPainter(
+            text: TextSpan(style: style, children: [text.textSpan!]),
+            textDirection: Directionality.of(context),
+            textScaler: MediaQuery.textScalerOf(context),
+            locale: Localizations.maybeLocaleOf(context),
+            maxLines: 1,
+          )..layout(maxWidth: constraints.maxWidth);
+          final wraps = painter.didExceedMaxLines;
+          painter.dispose();
+          return wraps
+              ? Padding(padding: const EdgeInsets.symmetric(vertical: 7), child: text)
+              : text;
+        },
+      );
+
   @override
   Widget build(BuildContext context) {
     final t = context.aidea, c = t.colors;
     final grouped = !_menu && context.dependOnInheritedWidgetOfExactType<AideaGroupScope>() != null;
     final r = BorderRadius.circular(grouped ? 0 : t.radii.row);
     final color = danger ? c.critical : c.label;
+    final titleText = Text.rich(
+      titleSpan ?? TextSpan(text: title),
+      style: t.typography.body.copyWith(
+        fontWeight: selected
+            ? FontWeight.w600
+            : grouped
+            ? FontWeight.w500
+            : FontWeight.w400,
+        color: color,
+        fontSize: _menu ? t.metrics.menuFontSize : null,
+        height: _menu ? 1.3 : null,
+      ),
+      maxLines: wrapTitle ? null : 1,
+      overflow: wrapTitle ? null : TextOverflow.ellipsis,
+    );
     final label = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text.rich(
-          titleSpan ?? TextSpan(text: title),
-          style: t.typography.body.copyWith(
-            fontWeight: selected
-                ? FontWeight.w600
-                : grouped
-                ? FontWeight.w500
-                : FontWeight.w400,
-            color: color,
-            fontSize: _menu ? t.metrics.menuFontSize : null,
-            height: _menu ? 1.3 : null,
-          ),
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
+        wrapTitle ? _titleWithWrapSpacing(titleText) : titleText,
         if (subtitle != null)
           Tooltip(
             message: subtitle!,
