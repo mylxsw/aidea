@@ -402,6 +402,7 @@ class AideaAppShell extends StatefulWidget {
     this.taskCount = 0,
     this.onMore,
     this.dockFade = true,
+    this.scrollUnderToolbar = true,
     this.minimumReadableBodyHeight = 0,
     this.useInlineAttachments = false,
     this.hasDockAttachments = false,
@@ -417,6 +418,9 @@ class AideaAppShell extends StatefulWidget {
   /// like the prototype's chat pane. Static content such as an empty state
   /// has nothing underneath the dock and opts out.
   final bool dockFade;
+
+  /// Keep the toolbar fade over an underlapping body.
+  final bool scrollUnderToolbar;
 
   /// When the measured chrome leaves less space, compact the editor and keep
   /// the body clear of the toolbar and dock, without hiding dock controls.
@@ -952,7 +956,7 @@ class AideaAppShellState extends State<AideaAppShell> {
     final underlap =
         !protectReadingSpace &&
         (widget.extendBody || widget.child is AideaPageContainer || widget.child is ScrollView);
-    final topFade = phone && tools && !protectReadingSpace;
+    final topFade = phone && tools && !protectReadingSpace && widget.scrollUnderToolbar;
     final bottomFade = phone && widget.dock != null && widget.dockFade && underlap;
     final dockPadding = short || protectReadingSpace
         ? EdgeInsets.symmetric(horizontal: inset, vertical: 2)

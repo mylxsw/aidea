@@ -122,6 +122,7 @@ class V3AppServices {
   final AgentService agent;
   final LocalScheduleService? localSchedules;
   final DesktopScheduleHost? _desktopScheduleHost;
+  String? get chatWorkspace => capabilities.chatWorkspace;
   final ReplyHistoryWriter? _replyHistoryWriter;
 
   Future<String> latestRelease() async {
@@ -223,6 +224,7 @@ class V3AppServices {
     Directory? directory,
     Directory? mobileBase,
     Directory? home,
+    Directory? chatWorkspace,
     PairingHostOptions Function(AccountController, AgentService)? pairingHost,
     PhoneAccessHostOptions Function(AccountController, AgentService)?
     phoneAccessHost,
@@ -243,6 +245,7 @@ class V3AppServices {
   }) async {
     // Apply the same HTTPS or loopback-only rule before restoring a login.
     ioTransport(apiBaseUrl);
+    final useManagedChat = directory == null && mobileBase == null;
     final mobile =
         mobileBase != null ||
         (directory == null && (Platform.isIOS || Platform.isAndroid));
@@ -281,12 +284,39 @@ class V3AppServices {
       version: version ?? '2.0.0',
     );
     final models = ModelRouter(account, settings, store);
+    final userHome = home ?? Directory(Platform.environment['HOME']!);
+    // The app creates a separate working directory for each Chat.
+    final managedChat =
+        chatWorkspace ??
+        (useManagedChat && !mobileSample
+            ? Directory(
+                mobile
+                    ? p.join(userHome.parent.path, 'Chat Workspace')
+                    : p.join(root.parent.path, 'Chat Workspace'),
+              )
+            : null);
+    if (managedChat != null) await managedChat.create(recursive: true);
+    final chatRoot = managedChat?.resolveSymbolicLinksSync();
+    if (mobile && chatRoot != null) {
+      final legacyRoot = userHome.resolveSymbolicLinksSync();
+      if (!p.equals(
+            p.dirname(chatRoot),
+            userHome.parent.resolveSymbolicLinksSync(),
+          ) ||
+          p.equals(chatRoot, legacyRoot) ||
+          p.isWithin(legacyRoot, chatRoot) ||
+          p.isWithin(chatRoot, legacyRoot) ||
+          p.isWithin(chatRoot, root.resolveSymbolicLinksSync())) {
+        throw StateError('Chat 空间必须独立于应用工作区和私有目录');
+      }
+    }
     final capabilities = CapabilityService(
       settings,
       store,
-      home ?? Directory(Platform.environment['HOME']!),
+      userHome,
       root,
       mobile: mobile,
+      chatWorkspace: chatRoot,
     );
     final agent = AgentService(root, models, capabilities);
     final pairings = Directory(p.join(root.path, 'pairing'));
@@ -476,6 +506,9 @@ class V3AppServices {
     _candidate = path;
     try {
       if (_native) {
+        // The native picker returns canonical paths. Report an occupied Chat
+        // before trying to renew a bookmark for its app-managed directory.
+        if (id == null) agent.checkDefaultWorkspaceOwnership(path);
         await syncDirectories();
         if (failedDirectories.value.contains(path) ||
             await MacSecretStore.channel.invokeMethod<bool>(
@@ -488,7 +521,17 @@ class V3AppServices {
       }
       final root = Directory(path);
       if (id == null) {
-        await settings.save(workspace: agent.validateWorkspace(root));
+        final canonical = agent.validateWorkspace(root);
+        agent.checkDefaultWorkspaceOwnership(canonical);
+        await settings.save(
+          workspace: canonical,
+          aroundCommit: agent.isChatWorkspace(canonical)
+              ? (publish) {
+                  agent.checkDefaultWorkspaceOwnership(canonical);
+                  return publish();
+                }
+              : null,
+        );
       } else {
         await agent.changeWorkspace(id, root);
       }
@@ -554,7 +597,7 @@ class V3AppServices {
       ?_visibleSession?.workspace.path,
       ...agent.busyWorkspaces,
       ..._scheduleDirectories.keys,
-    }.toList();
+    }.where((path) => !agent.isChatWorkspace(path)).toList();
     List<String> failures;
     try {
       failures =

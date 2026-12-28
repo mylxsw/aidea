@@ -189,17 +189,22 @@ class AideaEmptyState extends StatelessWidget {
     this.subtitle,
     this.prompts = const [],
     this.starters = const [],
+    this.modeControl,
     required this.onPrompt,
   });
   final String title;
   final String? subtitle;
   final List<String> prompts;
   final List<AideaStarter> starters;
+
+  /// Optional Chat/Work selector used by the new-conversation welcome page.
+  final Widget? modeControl;
   final ValueChanged<String> onPrompt;
   @override
   Widget build(BuildContext context) {
     final t = context.aidea, c = t.colors;
-    // Phones enlarge the bulb and stack the starters in one tighter column.
+    final mode = modeControl;
+    // Phones enlarge the bulb and use tighter starter spacing.
     final phone = t.touch && MediaQuery.sizeOf(context).width < 640;
     final gap = phone ? 8.0 : 10.0;
     final items = [
@@ -236,61 +241,73 @@ class AideaEmptyState extends StatelessWidget {
                 style: t.typography.body.copyWith(color: c.labelSecondary),
               ),
             ],
+            if (mode != null) ...[const SizedBox(height: 18), mode],
             SizedBox(height: phone ? 20 : 26),
-            LayoutBuilder(
-              builder: (context, box) {
-                final single = phone || box.maxWidth < 480;
-                return Wrap(
-                  spacing: gap,
-                  runSpacing: gap,
-                  children: [
-                    for (final item in items)
-                      SizedBox(
-                        width: single ? box.maxWidth : (box.maxWidth - gap) / 2,
-                        child: AideaCard(
-                          radius: 16,
-                          shadows: const [
-                            BoxShadow(color: Color(0x08000000), offset: Offset(0, 1), blurRadius: 2),
-                          ],
-                          onPressed: () => onPrompt(item.prompt ?? item.title),
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            spacing: 12,
-                            children: [
-                              Container(
-                                width: 32,
-                                height: 32,
-                                decoration: BoxDecoration(
-                                  color: item.color ?? c.accentFill,
-                                  borderRadius: BorderRadius.circular(10),
-                                ),
-                                child: Icon(item.icon, color: Colors.white, size: t.metrics.smallIcon),
-                              ),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  spacing: 1,
-                                  children: [
-                                    Text(
-                                      item.title,
-                                      style: t.typography.body.copyWith(fontWeight: FontWeight.w600),
-                                    ),
-                                    if (item.subtitle != null)
-                                      Text(
-                                        item.subtitle!,
-                                        style: t.typography.caption.copyWith(color: c.labelTertiary),
-                                      ),
-                                  ],
-                                ),
-                              ),
+            ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: mode == null ? 600 : 400),
+              child: LayoutBuilder(
+                builder: (context, box) {
+                  final large = MediaQuery.textScalerOf(context).scale(13) > 24;
+                  final single = mode == null ? phone || box.maxWidth < 480 : large || box.maxWidth < 260;
+                  return Wrap(
+                    spacing: gap,
+                    runSpacing: gap,
+                    children: [
+                      for (final item in items)
+                        SizedBox(
+                          width: single ? box.maxWidth : (box.maxWidth - gap) / 2,
+                          child: AideaCard(
+                            radius: 16,
+                            shadows: const [
+                              BoxShadow(color: Color(0x08000000), offset: Offset(0, 1), blurRadius: 2),
                             ],
+                            onPressed: () => onPrompt(item.prompt ?? item.title),
+                            padding: phone && mode != null
+                                ? const EdgeInsets.all(9)
+                                : const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+                            child: Row(
+                              crossAxisAlignment: mode == null
+                                  ? CrossAxisAlignment.start
+                                  : CrossAxisAlignment.center,
+                              spacing: phone && mode != null ? 6 : 12,
+                              children: [
+                                Container(
+                                  width: 32,
+                                  height: 32,
+                                  decoration: BoxDecoration(
+                                    color: item.color ?? c.accentFill,
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  child: Icon(item.icon, color: Colors.white, size: t.metrics.smallIcon),
+                                ),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    spacing: 1,
+                                    children: [
+                                      Text(
+                                        item.title,
+                                        style: t.typography.body.copyWith(
+                                          fontSize: phone && mode != null ? 13 : null,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                      if (item.subtitle != null)
+                                        Text(
+                                          item.subtitle!,
+                                          style: t.typography.caption.copyWith(color: c.labelTertiary),
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
-                      ),
-                  ],
-                );
-              },
+                    ],
+                  );
+                },
+              ),
             ),
           ],
         ),

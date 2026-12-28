@@ -80,17 +80,25 @@ String _vendor(AideaProvider mark) => switch (mark) {
 };
 
 class _Models extends StatelessWidget {
-  const _Models(this.app, this.session, this.manage, {this.switching = false});
+  const _Models(
+    this.app,
+    this.session,
+    this.manage, {
+    this.switching = false,
+    this.work = false,
+  });
   final bool switching;
+  final bool work;
   final V3AppServices app;
   final SessionInfo? session;
   final VoidCallback manage;
   @override
   Widget build(BuildContext context) {
     final s = app.settings;
-    final current = session?.model ?? s.model;
+    final current = session?.model ?? (work ? s.workModel ?? s.model : s.model);
     final selection = s.selectionSnapshot;
     final providers = s.providerSnapshot;
+    final workSelection = s.workSelectionSnapshot;
     final all = [
       ...s.catalog,
       ...s.customModels.where(
@@ -131,7 +139,9 @@ class _Models extends StatelessWidget {
       );
     }
     final profile = s.profile(current);
-    final before = profile.choice(session?.thinking ?? s.thinking);
+    final before = profile.choice(
+      session?.thinking ?? (work ? s.workThinking : s.thinking),
+    );
     return AideaModelPicker(
       models: options,
       triggerLabel: switching ? '切换模型' : null,
@@ -153,7 +163,14 @@ class _Models extends StatelessWidget {
             : value.level;
         final thinking = level?.slot ?? ThinkingLevel.off;
         guard(context, () async {
-          if (session == null) {
+          if (work && session == null) {
+            await s.saveWorkSelection(
+              model,
+              thinking,
+              expectedSelection: workSelection,
+              expectedProviders: providers,
+            );
+          } else if (session == null) {
             await s.save(
               model: model,
               thinking: thinking,
@@ -184,8 +201,9 @@ Future<void> showTouchPreferences(
   BuildContext context,
   V3AppServices app,
   int tab,
-  String? workspace,
-) {
+  String? workspace, {
+  bool managedChat = false,
+}) {
   _dismissPreferenceKeyboard();
   app.settings.refresh();
   if (MediaQuery.sizeOf(context).width < 640) {
@@ -206,7 +224,12 @@ Future<void> showTouchPreferences(
                       ),
               child: Scaffold(
                 backgroundColor: context.colors.bg,
-                body: _Preferences(app, tab, workspace),
+                body: _Preferences(
+                  app,
+                  tab,
+                  workspace,
+                  managedChat: managedChat,
+                ),
               ),
             ),
           ),
@@ -237,7 +260,12 @@ Future<void> showTouchPreferences(
               top: compact,
               right: compact,
               bottom: compact,
-              child: _Preferences(app, tab, workspace),
+              child: _Preferences(
+                app,
+                tab,
+                workspace,
+                managedChat: managedChat,
+              ),
             ),
           ),
         ),
@@ -252,10 +280,16 @@ bool _desktopTool(BuildContext context, String id) =>
 const _remoteOnly = '移动端仅支持远程 HTTP 或 SSE，无法运行本地命令（stdio）。';
 
 class _Preferences extends StatefulWidget {
-  const _Preferences(this.app, this.tab, this.workspace);
+  const _Preferences(
+    this.app,
+    this.tab,
+    this.workspace, {
+    this.managedChat = false,
+  });
   final V3AppServices app;
   final int tab;
   final String? workspace;
+  final bool managedChat;
   @override
   State<_Preferences> createState() => _PreferencesState();
 }
@@ -300,6 +334,8 @@ class _PreferencesState extends State<_Preferences> {
   V3AppServices get app => widget.app;
   V3SettingsStore get s => app.settings;
   String? get workspace => widget.workspace ?? s.workspace;
+  String? get skillWorkspace =>
+      widget.managedChat ? app.capabilities.chatSkillWorkspace.path : workspace;
   static const phoneAccessTab = 10;
   Map<int, (String, IconData)> get tabs => {
     5: ('账户与安全', LucideIcons.userRound),
@@ -364,10 +400,10 @@ class _PreferencesState extends State<_Preferences> {
   }
 
   void scan() => guard(context, () async {
-    final dir = workspace;
+    final dir = skillWorkspace;
     if (dir == null) return;
     final list = await app.capabilities.scan(Directory(dir));
-    if (mounted && workspace == dir) setState(() => skills = list);
+    if (mounted && skillWorkspace == dir) setState(() => skills = list);
   });
   Widget? editor;
   final editorKey = GlobalKey();
@@ -1004,8 +1040,8 @@ class _PreferencesState extends State<_Preferences> {
           chevron: true,
           onPressed: () => guard(context, () async {
             final path = await choose();
-            if (path != null) {
-              await s.save(workspace: path);
+            if (path != null && mounted) {
+              await app.useWorkspace(null, path);
               if (mounted) {
                 scan();
               }
@@ -1482,34 +1518,47 @@ class _PreferencesState extends State<_Preferences> {
       ),
     ),
   ];
-  Widget workspaceContext() => context.aidea.touch
-      ? directory()
-      : AideaGroupedSurface(
-          children: [
-            directory(),
-            AideaButtonListItem(
-              '当前会话工作区',
-              leading: AideaSettingIcon(
-                LucideIcons.folderOpen,
-                color: context.colors.blue,
+  Widget workspaceContext() {
+    final scanning = tab == 3;
+    final path = scanning ? skillWorkspace : workspace;
+    return context.aidea.touch
+        ? directory()
+        : AideaGroupedSurface(
+            children: [
+              directory(),
+              AideaButtonListItem(
+                '当前会话工作区',
+                leading: AideaSettingIcon(
+                  LucideIcons.folderOpen,
+                  color: context.colors.blue,
+                ),
+                subtitle: widget.workspace != null && widget.managedChat
+                    ? '独立 Chat 空间'
+                    : widget.workspace == null
+                    ? '无'
+                    : displayPath(widget.workspace!),
               ),
-              subtitle: widget.workspace == null
-                  ? '无'
-                  : displayPath(widget.workspace!),
-            ),
-            AideaButtonListItem(
-              tab == 3 ? '扫描工作区' : '探测工作区',
-              leading: AideaSettingIcon(
-                tab == 3 ? LucideIcons.scanSearch : LucideIcons.server,
-                color: context.colors.purple,
+              AideaButtonListItem(
+                scanning ? '扫描工作区' : '探测工作区',
+                leading: AideaSettingIcon(
+                  scanning ? LucideIcons.scanSearch : LucideIcons.server,
+                  color: context.colors.purple,
+                ),
+                subtitle: path == null
+                    ? '未选择'
+                    : !scanning &&
+                          widget.workspace != null &&
+                          widget.managedChat
+                    ? '独立 Chat 空间'
+                    : displayPath(path),
               ),
-              subtitle: workspace == null ? '未选择' : displayPath(workspace!),
-            ),
-          ],
-        );
+            ],
+          );
+  }
+
   void newSkill([SkillInfo? skill, String template = '周报']) =>
       guard(context, () async {
-        final path = workspace;
+        final path = skillWorkspace;
         if (path == null) throw StateError('请先选择工作区');
         String? content;
         if (skill?.path == travelSource) {
@@ -1519,7 +1568,7 @@ class _PreferencesState extends State<_Preferences> {
           if (await file.length() > 65536) throw StateError('Skill 内容过长');
           content = await file.readAsString();
         }
-        if (!mounted || path != workspace) return;
+        if (!mounted || path != skillWorkspace) return;
         setState(
           () => editor = _SkillEditor(
             this,
@@ -1576,7 +1625,7 @@ class _PreferencesState extends State<_Preferences> {
             Padding(
               padding: const EdgeInsets.all(24),
               child: Text(
-                workspace == null ? '应用工作区未就绪，请稍后重试' : '正在扫描可用 Skill',
+                skillWorkspace == null ? '应用工作区未就绪，请稍后重试' : '正在扫描可用 Skill',
                 style: context.type.caption,
               ),
             ),
@@ -1686,8 +1735,15 @@ class _PreferencesState extends State<_Preferences> {
     }
   });
   void editServer([McpServer? server]) => setState(
-    () =>
-        editor = _Editor(this, mcp: true, server: server, workspace: workspace),
+    () => editor = _Editor(
+      this,
+      mcp: true,
+      server: server,
+      workspace: workspace,
+      filesystemDirectory: widget.managedChat
+          ? app.capabilities.desktopDefaultWorkspace?.path
+          : workspace,
+    ),
   );
 
   List<Widget> mcp() => [

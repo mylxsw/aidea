@@ -539,6 +539,10 @@ class _TasksState extends State<_Tasks> {
               !effectNeedsReview &&
               (status == AideaTaskStatus.paused ||
                   status == AideaTaskStatus.queued);
+          final attachmentPrompt = info.work == false
+              ? _attachmentMessage(run.prompt)
+              : null;
+          final prompt = attachmentPrompt?.text ?? run.prompt;
           final stepDetails = AideaTaskCard(
             key: ValueKey((info.id, run.runId ?? request)),
             title: '步骤明细',
@@ -573,12 +577,12 @@ class _TasksState extends State<_Tasks> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 taskRow(
-                  run.prompt.isEmpty ||
+                  prompt.isEmpty ||
                           compact &&
                               status != AideaTaskStatus.done &&
                               (!current || request == null)
                       ? info.title
-                      : taskIntentSummary(run.prompt),
+                      : taskIntentSummary(prompt),
                   leading: !phone
                       ? AideaTaskStatusGlyph(status, progress: progress)
                       : switch (status) {
@@ -604,10 +608,11 @@ class _TasksState extends State<_Tasks> {
                       '$brand · ${model.name ?? model.id} · 第 ${runs.length - i} 次 · $elapsed',
                       style: context.type.caption,
                     ),
-                    Text(
-                      '工作区 · ${displayPath(info.workspace)}',
-                      style: context.type.caption,
-                    ),
+                    if (info.work != false)
+                      Text(
+                        '工作区 · ${displayPath(info.workspace)}',
+                        style: context.type.caption,
+                      ),
                   ],
                   subtitle: status == AideaTaskStatus.done
                       ? '已完成 · ${details.length} 步 · $elapsed'
@@ -615,6 +620,8 @@ class _TasksState extends State<_Tasks> {
                       ? '第 ${details.length} 步 · $detail'
                       : phone
                       ? '${status.label} · $detail'
+                      : info.work == false
+                      ? detail
                       : '$detail · ${p.basename(info.workspace)}',
                   actions: [
                     if (running || current && live.held)

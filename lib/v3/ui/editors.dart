@@ -7,6 +7,7 @@ class _Editor extends StatefulWidget {
     this.server,
     this.mcp = false,
     this.workspace,
+    this.filesystemDirectory,
   }) : super(key: UniqueKey());
   final _PreferencesState host;
   V3AppServices get app => host.app;
@@ -14,6 +15,7 @@ class _Editor extends StatefulWidget {
   final McpServer? server;
   final bool mcp;
   final String? workspace;
+  final String? filesystemDirectory;
   @override
   State<_Editor> createState() => _EditorState();
 }
@@ -956,6 +958,7 @@ class _EditorState extends State<_Editor> {
     'fetch': '网页抓取',
     'custom': '自定义',
   };
+  static const filesystemPackage = '@modelcontextprotocol/server-filesystem';
   final modes = <String, ApprovalMode>{};
   final arguments = <int>[], variables = <int>[], headers = <int>[];
   int serial = 0;
@@ -1028,11 +1031,7 @@ class _EditorState extends State<_Editor> {
         key,
         McpType.stdio,
         command: 'npx',
-        args: [
-          '-y',
-          '@modelcontextprotocol/server-filesystem',
-          widget.workspace ?? '',
-        ],
+        args: ['-y', filesystemPackage, widget.filesystemDirectory ?? ''],
       ),
       'postgres' => const McpServer(
         'postgres',
@@ -1061,6 +1060,25 @@ class _EditorState extends State<_Editor> {
     advanced = key == 'custom';
     jsonOpen = false;
   });
+
+  bool get filesystemPreset =>
+      preset == 'filesystem' &&
+      type == McpType.stdio &&
+      arguments.length >= 2 &&
+      read('参数 ${arguments[1]}') == filesystemPackage;
+
+  String? get filesystemFolder => filesystemPreset && arguments.length >= 3
+      ? optional('参数 ${arguments[2]}')
+      : null;
+
+  Directory probeWorkspace() {
+    final folder = filesystemFolder;
+    if (filesystemPreset && folder == null) throw StateError('请选择文件夹');
+    final path = widget.workspace ?? folder;
+    if (path == null) throw StateError('请先选择工作区');
+    return Directory(path);
+  }
+
   McpServer draft() {
     final stdio = type == McpType.stdio;
     final names = [for (final i in variables) read('变量 $i')];
@@ -1121,7 +1139,7 @@ class _EditorState extends State<_Editor> {
       expectedVersion: initialVersion,
       verified: discovery == null
           ? null
-          : (workspace: Directory(widget.workspace!), result: discovery!),
+          : (workspace: probeWorkspace(), result: discovery!),
     );
   }
 
@@ -1175,8 +1193,7 @@ class _EditorState extends State<_Editor> {
       discovery = null;
     });
     try {
-      final path = widget.workspace;
-      if (path == null) throw StateError('请先选择工作区');
+      final workspace = probeWorkspace();
       final next = draft();
       if (!editing && s.servers.any((v) => v.id == next.id)) {
         throw StateError('服务器已存在');
@@ -1195,7 +1212,7 @@ class _EditorState extends State<_Editor> {
       if (!mounted) return;
       final watch = Stopwatch()..start();
       final reply = await app.capabilities.probe(
-        Directory(path),
+        workspace,
         next,
         draft: values,
         timeout: const Duration(seconds: 15),
@@ -1368,16 +1385,22 @@ class _EditorState extends State<_Editor> {
               '授权 Slack 工作区后自动获取可用工具。',
             _ => '连接成功后点击保存，凭据将存入本机钥匙串。',
           }, style: context.type.caption),
-        if (!advanced && preset == 'filesystem' && arguments.isNotEmpty)
+        if (!advanced && filesystemPreset && arguments.length >= 3)
           AideaButtonListItem(
             '文件夹',
-            subtitle: read('参数 ${arguments.last}'),
+            subtitle: filesystemFolder ?? '选择文件夹',
             chevron: true,
             onPressed: () async {
+              final key = '参数 ${arguments[2]}';
               final dir = await choose();
-              if (mounted && dir != null) {
+              if (mounted &&
+                  dir != null &&
+                  filesystemPreset &&
+                  arguments.length >= 3 &&
+                  key == '参数 ${arguments[2]}') {
                 setState(() {
-                  assign('参数 ${arguments.last}', dir);
+                  assign(key, dir);
+                  error = null;
                   discovery = null;
                   result = null;
                 });

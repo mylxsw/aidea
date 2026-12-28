@@ -449,10 +449,14 @@ void main() {
     );
     await io(t, () async {
       row.onPressed!();
-      for (var i = 0; i < 100 && f.app.settings.workspace != other.path; i++) {
+      for (
+        var i = 0;
+        i < 100 && f.app.settings.workspace != other.resolveSymbolicLinksSync();
+        i++
+      ) {
         await Future<void>.delayed(const Duration(milliseconds: 10));
       }
-      expect(f.app.settings.workspace, other.path);
+      expect(f.app.settings.workspace, other.resolveSymbolicLinksSync());
       release.complete();
     });
     await io(t, () async {

@@ -115,6 +115,7 @@ class SessionInfo {
           : const <String, dynamic>{},
       weekly = WeeklyReview.read(j['weekly']),
       title = j['title'],
+      work = j['work'] as bool?,
       workspace = j['workspace'],
       pinned = j['pinned'] ?? false,
       archived = j['archived'] ?? false,
@@ -127,6 +128,7 @@ class SessionInfo {
   final Json measurements;
   final String id, title, workspace;
   final bool pinned, archived;
+  final bool? work;
   final ModelDescriptor model;
   late final ThinkingLevel thinking;
   final DateTime? createdAt;
@@ -228,6 +230,7 @@ class AgentService extends ChangeNotifier {
     bool Function() currentJournal,
   )?
   scheduleCreationTool;
+  bool isChatWorkspace(String path) => capabilities.isChatWorkspace(path);
   final _sessions = <String, ({AgentSession session, Future<void> ready})>{};
   final _deleting = <String, Future<void>>{};
   bool _closed = false;
@@ -470,6 +473,7 @@ class AgentService extends ChangeNotifier {
     Directory? workspace,
     ModelDescriptor? model,
     ThinkingLevel? thinking,
+    bool? work,
   }) async {
     if (_closed) throw StateError('服务已关闭');
     final settings = router.settings;
@@ -478,28 +482,43 @@ class AgentService extends ChangeNotifier {
         Directory(settings.workspace ?? (throw StateError('请选择工作区')));
     final chosen = model ?? settings.model ?? (throw StateError('请选择模型'));
     final canonical = validateWorkspace(root);
-    final dir = _store.create(root);
-    final id = p.basename(dir.path);
-    await _index.update((j) {
-      if (j.containsKey(id)) throw StateError('会话已存在');
-      j[id] = {
-        'id': id,
-        'title': title,
-        'workspace': canonical,
-        'model': chosen,
-        'createdAt': DateTime.now().toUtc().toIso8601String(),
-        'thinking': settings.initialReasoning(chosen, thinking).name,
-      };
-      j['selected'] = id;
-    });
+    Directory? uncommitted;
+    late String id;
+    try {
+      await _index.update((j) {
+        _requireAvailableChatWorkspace(j, canonical);
+        final dir = uncommitted = _store.create(root);
+        id = p.basename(dir.path);
+        if (j.containsKey(id)) throw StateError('会话已存在');
+        j[id] = {
+          'id': id,
+          'title': title,
+          'workspace': canonical,
+          'work': ?work,
+          'model': chosen,
+          'createdAt': DateTime.now().toUtc().toIso8601String(),
+          'thinking': settings.initialReasoning(chosen, thinking).name,
+        };
+        j['selected'] = id;
+      }, onCommitted: () => uncommitted = null);
+    } finally {
+      await uncommitted?.delete(recursive: true);
+    }
     return id;
   }
 
   String validateWorkspace(Directory root) {
     if (!root.existsSync()) throw StateError('工作区不可用，请重新选择文件夹');
     final canonical = root.resolveSymbolicLinksSync();
+    final chatRoot = capabilities.chatWorkspace;
+    if (chatRoot != null &&
+        (canonical == chatRoot ||
+            (p.isWithin(chatRoot, canonical) && !isChatWorkspace(canonical)))) {
+      throw StateError('不能将 Chat 私有目录用作共享工作区');
+    }
     if (capabilities.mobile &&
-        canonical != capabilities.home.resolveSymbolicLinksSync()) {
+        canonical != capabilities.home.resolveSymbolicLinksSync() &&
+        !isChatWorkspace(canonical)) {
       throw StateError('移动端仅支持应用工作区');
     }
     if (!_canUseWorkspace(canonical)) {
@@ -514,6 +533,11 @@ class AgentService extends ChangeNotifier {
     return canonical;
   }
 
+  void checkDefaultWorkspaceOwnership(String canonical) {
+    if (!isChatWorkspace(canonical)) return;
+    _requireAvailableChatWorkspace(_index.readLatest(), canonical);
+  }
+
   SessionStore _nested(String id) =>
       SessionStore(Directory(p.join(_store.resolveId(id).path, 'workspaces')));
 
@@ -521,6 +545,22 @@ class AgentService extends ChangeNotifier {
   // below it so deleting the chat removes every workspace together.
   Map<String, String?> _journals(Json row) =>
       Map<String, String?>.from(row['journals'] ?? {row['workspace']: null});
+
+  void _requireAvailableChatWorkspace(
+    Json index,
+    String path, {
+    String? owner,
+  }) {
+    if (isChatWorkspace(path) &&
+        index.entries.any((entry) {
+          final row = entry.value;
+          return entry.key != owner &&
+              row is Json &&
+              _journals(row).containsKey(path);
+        })) {
+      throw StateError('Chat 空间已由其他会话使用');
+    }
+  }
 
   (SessionStore, Directory) _resolveJournal(String id, String? key) {
     if (key == null) return (_store, _store.resolveId(id));
@@ -626,6 +666,7 @@ class AgentService extends ChangeNotifier {
         () {
           // _exclusive refreshed the index under the logical chat lock.
           // A peer may have added journals even if it switched back to A.
+          _requireAvailableChatWorkspace(_index.data, path, owner: id);
           snapshot = _journals(_requireSession(_index.data, id));
           journals = {...snapshot};
           if (journals.containsKey(path)) {
@@ -645,6 +686,7 @@ class AgentService extends ChangeNotifier {
                 _deleting.containsKey(id)) {
               throw StateError('会话已更改，请重试');
             }
+            _requireAvailableChatWorkspace(j, path, owner: id);
             j[id] = {
               ..._settleRoute(old),
               'workspace': path,

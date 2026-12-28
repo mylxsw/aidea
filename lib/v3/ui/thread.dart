@@ -532,7 +532,9 @@ class _Thread extends StatelessWidget {
           AideaAttachmentBar([
             for (final path in parsed.files)
               AideaAttachmentChip(
-                path,
+                agent.isChatWorkspace(session.workspace.path)
+                    ? p.basename(path)
+                    : path,
                 onPreview: () => openPreview(_Preview.file(path)),
               ),
           ]),
@@ -896,6 +898,7 @@ class _InspectorState extends State<_Inspector> {
   @override
   Widget build(BuildContext context) {
     final c = widget.session?.conversation;
+    final managedChat = root != null && app.agent.isChatWorkspace(root!);
     if (widget.preview case final target? when c != null && root != null) {
       return _ArtifactPreview(
         root!,
@@ -941,11 +944,12 @@ class _InspectorState extends State<_Inspector> {
           title: '工作区',
           child: AideaGroupedSurface(
             children: [
-              AideaButtonListItem(
-                root == null ? '未选择' : p.basename(root!),
-                subtitle: root == null ? null : displayPath(root!),
-                leading: const Icon(LucideIcons.folder),
-              ),
+              if (!managedChat)
+                AideaButtonListItem(
+                  root == null ? '未选择' : p.basename(root!),
+                  subtitle: root == null ? null : displayPath(root!),
+                  leading: const Icon(LucideIcons.folder),
+                ),
               for (final path in app.settings.skillDirectories)
                 AideaButtonListItem(
                   'Skill 目录',
@@ -1011,7 +1015,7 @@ class _InspectorState extends State<_Inspector> {
                       children: [
                         for (final path in attached)
                           AideaButtonListItem(
-                            path,
+                            managedChat ? p.basename(path) : path,
                             leading: const Icon(LucideIcons.paperclip),
                             chevron: true,
                             onPressed: () => widget.select(_Preview.file(path)),
