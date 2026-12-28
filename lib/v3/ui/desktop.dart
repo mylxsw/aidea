@@ -527,6 +527,7 @@ class _DesktopState extends State<Desktop> {
     });
     input.addListener(_trackEditor);
     settings.addListener(syncWorkspace);
+    agent.searchContext.addListener(_searchContextChanged);
     final id = agent.selected;
     if (id != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -541,6 +542,7 @@ class _DesktopState extends State<Desktop> {
   @override
   void dispose() {
     settings.removeListener(syncWorkspace);
+    agent.searchContext.removeListener(_searchContextChanged);
     app.showSession(null);
     input.dispose();
     search.dispose();
@@ -988,13 +990,28 @@ class _DesktopState extends State<Desktop> {
 
   final _matches = <String, String>{};
   int _searchVersion = 0;
+  int? _matchesContext;
+  bool get _hasCurrentMatches => _matchesContext == agent.searchContext.value;
+
+  void _searchContextChanged() {
+    final revision = agent.searchContext.value;
+    scheduleMicrotask(() {
+      if (mounted &&
+          revision == agent.searchContext.value &&
+          search.text.trim().isNotEmpty) {
+        unawaited(_search(search.text));
+      }
+    });
+  }
+
   bool _searching = false;
   bool _matchesSearch(SessionInfo s) =>
       s.title.toLowerCase().contains(search.text.trim().toLowerCase()) ||
-      _matches.containsKey(s.id);
+      _hasCurrentMatches && _matches.containsKey(s.id);
 
   Future<void> _search(String value) async {
     final version = ++_searchVersion;
+    final contextVersion = agent.searchContext.value;
     final query = value.toLowerCase().trim();
     setState(() {
       _matches.clear();
@@ -1005,16 +1022,15 @@ class _DesktopState extends State<Desktop> {
     bool stale() =>
         !mounted ||
         version != _searchVersion ||
+        contextVersion != agent.searchContext.value ||
         search.text.trim().toLowerCase() != query;
     if (stale()) return;
     final hits = <String, String>{};
-    for (final info in agent.sessions) {
+    for (final info in agent.sessions.toList()) {
       if (stale()) return;
       try {
-        final live = agent.loaded(info.id);
-        final messages = live == null
-            ? await agent.searchMessages(info.id)
-            : live.conversation.messages.map((m) => m.text);
+        final messages = await agent.searchMessages(info.id);
+        if (stale()) return;
         for (final raw in messages) {
           final text = (_attachmentMessage(raw)?.text ?? raw).replaceAll(
             RegExp(r'\s+'),
@@ -1040,6 +1056,7 @@ class _DesktopState extends State<Desktop> {
     }
     if (!stale()) {
       setState(() {
+        _matchesContext = contextVersion;
         _matches.addAll(hits);
         _searching = false;
       });
@@ -1257,7 +1274,9 @@ class _DesktopState extends State<Desktop> {
                       _SessionRow(
                         key: ValueKey(s.id),
                         info: s,
-                        snippet: search.text.isEmpty ? null : _matches[s.id],
+                        snippet: search.text.isEmpty || !_hasCurrentMatches
+                            ? null
+                            : _matches[s.id],
                         session: opened[s.id],
                         selected: !allTasks && s.id == current,
                         onSelect: () => select(s.id),
@@ -1294,6 +1313,7 @@ class _DesktopState extends State<Desktop> {
   Widget _desktop() => ListenableBuilder(
     listenable: Listenable.merge([
       agent,
+      agent.searchContext,
       app.account,
       app.failedDirectories,
       ?app.keychain,
@@ -1778,23 +1798,52 @@ class _SearchResults extends StatefulWidget {
 class _SearchResultsState extends State<_SearchResults> {
   String filter = '全部';
   bool loading = true;
+  int? _summaryContext;
+  bool get _hasCurrentSummaries =>
+      _summaryContext == widget.agent.searchContext.value;
   final summaries =
       <String, ({List<String> messages, bool task, bool artifact})>{};
 
   @override
   void initState() {
     super.initState();
-    load();
+    widget.agent.searchContext.addListener(_reload);
+    // Reading search results can refresh the shared index and notify views.
+    _reload();
+  }
+
+  @override
+  void dispose() {
+    widget.agent.searchContext.removeListener(_reload);
+    super.dispose();
+  }
+
+  void _reload() {
+    final revision = widget.agent.searchContext.value;
+    scheduleMicrotask(() {
+      if (!mounted || revision != widget.agent.searchContext.value) return;
+      setState(() {
+        loading = true;
+        summaries.clear();
+      });
+      unawaited(load());
+    });
   }
 
   Future<void> load() async {
+    final revision = widget.agent.searchContext.value;
+    bool stale() => !mounted || revision != widget.agent.searchContext.value;
+    final next =
+        <String, ({List<String> messages, bool task, bool artifact})>{};
     // Read journals without opening old sessions (locks, timers and tools).
     for (final s in widget.agent.sessions.toList()) {
-      if (!mounted) return;
+      if (stale()) return;
       try {
         final messages = await widget.agent.searchMessages(s.id);
+        if (stale()) return;
         final events = await widget.agent.taskEvents(s.id);
-        summaries[s.id] = (
+        if (stale()) return;
+        next[s.id] = (
           messages: messages,
           task: s.plan != null || events.isNotEmpty,
           artifact: events.any(
@@ -1811,11 +1860,18 @@ class _SearchResultsState extends State<_SearchResults> {
                     e['result']['status'] == 'ok'),
           ),
         );
-      } catch (e) {
-        debugPrint('Could not search conversation ${s.id}: $e');
+      } catch (_) {
+        continue;
       }
     }
-    if (mounted) setState(() => loading = false);
+    if (stale()) return;
+    setState(() {
+      _summaryContext = revision;
+      summaries
+        ..clear()
+        ..addAll(next);
+      loading = false;
+    });
   }
 
   InlineSpan highlight(BuildContext context, String text, String query) {
@@ -1846,13 +1902,13 @@ class _SearchResultsState extends State<_SearchResults> {
   }
 
   @override
-  Widget build(BuildContext context) => ValueListenableBuilder(
-    valueListenable: widget.query,
-    builder: (context, value, _) {
-      final query = value.trim().toLowerCase();
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([widget.query, widget.agent.searchContext]),
+    builder: (context, _) {
+      final query = widget.query.value.trim().toLowerCase();
       final results = <({SessionInfo info, String snippet})>[];
       for (final s in widget.agent.sessions.toList().reversed) {
-        final summary = summaries[s.id];
+        final summary = _hasCurrentSummaries ? summaries[s.id] : null;
         if (filter == '置顶' && !s.pinned ||
             filter == '任务' && summary?.task != true ||
             filter == '成果物' && summary?.artifact != true) {
@@ -1907,7 +1963,7 @@ class _SearchResultsState extends State<_SearchResults> {
                 Padding(
                   padding: const EdgeInsets.fromLTRB(10, 6, 10, 4),
                   child: Text(
-                    loading
+                    loading || !_hasCurrentSummaries
                         ? '正在搜索…'
                         : query.isEmpty
                         ? '最近'
@@ -1929,7 +1985,7 @@ class _SearchResultsState extends State<_SearchResults> {
                           color: context.colors.labelTertiary,
                         ),
                         Text(
-                          '没有找到“${value.trim()}”',
+                          '没有找到“${widget.query.value.trim()}”',
                           style: context.type.caption,
                         ),
                       ],

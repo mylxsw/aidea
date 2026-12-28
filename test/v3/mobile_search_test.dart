@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_agent_harness/harness.dart' show FileSessionRepository;
 import 'package:flutter_test/flutter_test.dart';
 
+import 'batch6b_reply_harness_test.dart' show openReplyPeer;
 import 'fixture.dart';
 
 const _pinnedTitle = 'Pinned conversation';
@@ -238,11 +239,15 @@ Finder _chip(String label) => find.descendant(
   matching: find.widgetWithText(AideaChip, label),
 );
 
-Future<void> _openSearch(WidgetTester tester) async {
+Future<void> _openSearch(
+  WidgetTester tester, {
+  Future<void> Function()? onDrawerOpen,
+}) async {
   await tester.tap(find.byTooltip('打开侧栏'));
   await _settle(tester);
   final shell = tester.state<AideaAppShellState>(find.byType(AideaAppShell));
   expect(shell.sidebarOpen, isTrue);
+  await onDrawerOpen?.call();
   final trigger = find.byWidgetPredicate(
     (widget) => widget is Semantics && widget.properties.label == '搜索对话',
   );
@@ -315,6 +320,33 @@ Future<void> _finishReverse(WidgetTester tester, Duration duration) async {
 
 void main() {
   final ios = TargetPlatformVariant.only(TargetPlatform.iOS);
+
+  testWidgets('phone search opens after a peer changes the shared index', (
+    tester,
+  ) async {
+    final history = await _mount(tester);
+    final fixture = history.fixture;
+    final id = history.ids[_normalTitle]!;
+    await _openSearch(
+      tester,
+      onDrawerOpen: () async {
+        await tester.runAsync(() async {
+          final peer = await openReplyPeer(fixture);
+          try {
+            await peer.agent.edit(id, pinned: true);
+          } finally {
+            await peer.dispose();
+          }
+        });
+        expect(fixture.app.agent.info(id).pinned, isFalse);
+      },
+    );
+    await tester.tap(_chip('置顶'));
+    await _settle(tester);
+    _expectRows(tester, [_pinnedTitle, _normalTitle]);
+    expect(fixture.app.agent.info(id).pinned, isTrue);
+    history.expectUnopened();
+  }, variant: ios);
 
   testWidgets('phone drawer search opens an editable full-screen sheet', (
     tester,
@@ -448,6 +480,7 @@ void main() {
     _expectRows(tester, [_normalTitle]);
     history.expectUnopened();
     expect(history.fixture.app.agent.selected, history.current);
+    final searchVersion = history.fixture.app.agent.searchContext.value;
     final duration = tester.element(_sheet).aidea.motion.sheet;
     // Selection performs real journal/index IO, outside the fake clock.
     await tester.runAsync(() => tester.tap(_row(_normalTitle)));
@@ -478,6 +511,7 @@ void main() {
       isFalse,
     );
     history.expectUnopened(except: _normalTitle);
+    expect(history.fixture.app.agent.searchContext.value, searchVersion);
     expect(tester.takeException(), isNull);
   }, variant: ios);
 }

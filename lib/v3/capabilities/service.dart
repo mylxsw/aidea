@@ -136,10 +136,16 @@ class _EnabledSkills implements SkillSource {
 /// Harness binds a process environment to a LocalCapabilities instance.
 /// Share the workspace policy, never the environment or the transport pool.
 class TurnCapabilities {
-  TurnCapabilities(this.host, this.servers, this.unavailable);
+  TurnCapabilities(
+    this.host,
+    this.servers,
+    this.unavailable, {
+    required this.credentialsComplete,
+  });
   final LocalCapabilities host;
   final Map<String, LocalCapabilities> servers;
   final List<String> unavailable;
+  final bool credentialsComplete;
   SkillSource? get skillSource => host.skillSource;
   Future<List<Json>> catalog(HarnessPolicy gate) => host.catalog(gate);
   Map<String, String> get environment =>
@@ -202,6 +208,12 @@ class TurnCapabilities {
     return tools;
   }
 }
+
+typedef _McpEnvironment = ({
+  Map<McpServer, Map<String, String>> ready,
+  List<String> unavailable,
+  bool complete,
+});
 
 class CapabilityService {
   CapabilityService(
@@ -594,7 +606,7 @@ class CapabilityService {
 
   // Re-read after asynchronous keychain access. Only local preparation can
   // repeat here, never model requests, discovery or tool calls.
-  Future<TurnCapabilities> open(Directory workspace) async {
+  Future<_McpEnvironment> _environment(Directory workspace) async {
     settings.refresh();
     for (var attempt = 0; attempt < 3; attempt++) {
       final before = _connections;
@@ -602,43 +614,69 @@ class CapabilityService {
         for (final s in settings.servers)
           if (_blocked(workspace, s)) s.id,
       };
-      final turn = await _prepare(workspace);
+      final environment = await _readEnvironment(workspace);
       settings.refresh();
       if (mapEquals(before, _connections) &&
           settings.servers.every(
             (s) => blocked.contains(s.id) == _blocked(workspace, s),
           )) {
-        return turn;
+        return environment;
       }
-      await turn.close();
     }
     throw StateError('MCP 配置正在更改，请稍后重试');
   }
 
-  Future<TurnCapabilities> _prepare(Directory workspace) async {
-    final dirs = _dirs(workspace);
-    final disabled = settings.disabledSkills;
-    final servers = <String, LocalCapabilities>{};
-    final sources = <String, Json>{};
+  Future<_McpEnvironment> _readEnvironment(Directory workspace) async {
+    final ready = <McpServer, Map<String, String>>{};
     final unavailable = <String>[];
+    var complete = true;
     for (final s in settings.servers.where((s) => s.enabled)) {
       if (_blocked(workspace, s)) {
         unavailable.add(s.id);
         continue;
       }
       try {
-        final env = await _env(s);
-        servers[s.id] = LocalCapabilities({
-          'mcp': {s.id: s.source},
-        }, environment: env);
-        sources[s.id] = s.source;
+        ready[s] = await _env(s);
         _credentialsMissing(s.id, false);
       } catch (_) {
+        complete = false;
         _credentialsMissing(s.id, true);
         // Do not leak a keychain exception or prevent unrelated model calls.
         unavailable.add(s.id);
       }
     }
+    return (ready: ready, unavailable: unavailable, complete: complete);
+  }
+
+  // Reply regeneration only needs a noninteractive redaction snapshot.
+  // It must not open tools, skill roots or MCP transports.
+  Future<({Iterable<String> values, bool complete})> replyCredentials(
+    Directory workspace,
+  ) async {
+    try {
+      final env = await _environment(workspace);
+      return (
+        values: [for (final values in env.ready.values) ...values.values],
+        complete: env.complete,
+      );
+    } catch (_) {
+      return (values: const <String>[], complete: false);
+    }
+  }
+
+  Future<TurnCapabilities> open(Directory workspace) async {
+    final env = await _environment(workspace);
+    final dirs = _dirs(workspace);
+    final disabled = settings.disabledSkills;
+    final servers = {
+      for (final MapEntry(key: server, :value) in env.ready.entries)
+        server.id: LocalCapabilities({
+          'mcp': {server.id: server.source},
+        }, environment: value),
+    };
+    final sources = {
+      for (final server in env.ready.keys) server.id: server.source,
+    };
     return TurnCapabilities(
       LocalCapabilities(
         {'mcp': sources},
@@ -650,7 +688,8 @@ class CapabilityService {
         ),
       ),
       servers,
-      unavailable,
+      env.unavailable,
+      credentialsComplete: env.complete,
     );
   }
 

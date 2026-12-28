@@ -14,9 +14,15 @@ enum LanguagePreference { system, chinese, english }
 
 enum Appearance { system, light, dark }
 
-// Provider keys use stable origin-bound slots. Stage and roll back under the
-// same file lock that protects the pointer change and retired-slot cleanup.
 typedef CommitAction = Future<void> Function(Future<void> Function() publish);
+
+/// A new provider keychain slot and the operation that fills it before the
+/// settings rename. Only the opaque revision is recorded in settings.
+typedef ProviderCredentialUpdate = ({
+  String originSlot,
+  String revision,
+  CommitAction stage,
+});
 
 /// Serialize read-modify-write transactions and publish only after rename.
 class AtomicJson extends ChangeNotifier {
@@ -111,7 +117,9 @@ class AtomicJson extends ChangeNotifier {
         if (aroundCommit != null) {
           await aroundCommit(() async {
             await tmp.rename(path);
+            committed = true;
           });
+          if (!committed) throw StateError('设置未提交');
         } else if (canCommit == null) {
           await tmp.rename(path);
         } else {
@@ -129,7 +137,7 @@ class AtomicJson extends ChangeNotifier {
       onCommitted?.call();
     } catch (_) {
       // A rejected stale edit should also drop deleted rows locally.
-      if (!committed) _data = latest;
+      _data = committed ? _read() : latest;
       rethrow;
     } finally {
       notifyListeners();
@@ -179,6 +187,34 @@ class V3SettingsStore extends ChangeNotifier {
   static String providerSlot(ModelProviderConfig provider) =>
       'byok.${provider.id}.${Uri.parse(provider.baseUrl).origin}';
 
+  static String versionedProviderSlot(String originSlot, String revision) =>
+      '$originSlot/credential/$revision';
+
+  static Map<String, String> _providerVersions(Json j) =>
+      Map<String, String>.from(j['providerCredentialVersions'] as Map? ?? {});
+
+  static String _boundProviderSlot(
+    Map<String, String> versions,
+    ModelProviderConfig provider,
+  ) {
+    final originSlot = providerSlot(provider);
+    final revision = versions[originSlot];
+    return revision == null
+        ? originSlot
+        : versionedProviderSlot(originSlot, revision);
+  }
+
+  String providerCredentialSlot(ModelProviderConfig provider) =>
+      _boundProviderSlot(_providerVersions(_data), provider);
+
+  static Set<String> _activeProviderSlots(Json j) {
+    final versions = _providerVersions(j);
+    return {
+      for (final row in (j['providers'] as List? ?? []).cast<Json>())
+        _boundProviderSlot(versions, ModelProviderConfig.fromJson(row)),
+    };
+  }
+
   static Set<String> _retired(Json j) =>
       Set<String>.from(j['retiredCredentials'] ?? const []);
   bool get cleanupPending => _retired(_data).isNotEmpty;
@@ -202,6 +238,23 @@ class V3SettingsStore extends ChangeNotifier {
     }
   }
 
+  Future<void> discardProviderStage(SecretStore store, String slot) async {
+    try {
+      await _file.update((j) async {
+        // Publication may already have succeeded when a late error reaches
+        // the caller. A committed binding must win over cleanup.
+        if (_activeProviderSlots(j).contains(slot)) return;
+        try {
+          await store.delete(slot, interactive: false);
+        } catch (_) {
+          _retire(j, [slot]);
+        }
+      });
+    } catch (_) {
+      // A failed cleanup can leave an orphaned stage, never an active binding.
+    }
+  }
+
   // Persist only slot names. Re-read active bindings under the writer lock:
   // a provider may already have returned to a previously retired origin.
   Future<void> retryCleanup(
@@ -212,8 +265,7 @@ class V3SettingsStore extends ChangeNotifier {
     try {
       await _file.update((j) async {
         final active = {
-          for (final row in (j['providers'] as List? ?? []).cast<Json>())
-            providerSlot(ModelProviderConfig.fromJson(row)),
+          ..._activeProviderSlots(j),
           for (final server in (j['servers'] as List? ?? []).cast<Json>().map(
             McpServer.fromJson,
           ))
@@ -445,8 +497,21 @@ class V3SettingsStore extends ChangeNotifier {
       jsonEncode([j['model']?['provider'], j['model']?['id'], j['thinking']]);
 
   String get providerSnapshot => _providerSnapshot(_data);
-  String _providerSnapshot(Json j) =>
-      jsonEncode([j['providerRevision'], j['providers'], j['customModels']]);
+  String _providerSnapshot(Json j) => jsonEncode([
+    j['providerRevision'],
+    j['providers'],
+    j['customModels'],
+    j['providerCredentialVersions'],
+  ]);
+
+  static CommitAction? _stageProvider(
+    ProviderCredentialUpdate? update,
+    CommitAction? aroundCommit,
+  ) => update == null
+      ? aroundCommit
+      : (publish) => update.stage(
+          () => aroundCommit == null ? publish() : aroundCommit(publish),
+        );
 
   Future<void> save({
     Appearance? appearance,
@@ -466,6 +531,7 @@ class V3SettingsStore extends ChangeNotifier {
     Set<String>? disabledSkills,
     List<String>? skillDirectories,
     List<ModelProviderConfig>? providers,
+    ProviderCredentialUpdate? providerCredential,
     CommitAction? aroundCommit,
     String? expectedProviders,
     String? expectedSelection,
@@ -489,14 +555,31 @@ class V3SettingsStore extends ChangeNotifier {
     // An automatic fallback only applies to the default that was lost in
     // this draft. Never apply it to another window's newer selection.
     final requested = model ?? (changed ? null : fallbackModel);
+    if (providerCredential != null && providers == null) {
+      throw StateError('缺少待保存的服务商配置');
+    }
     if (providers != null) {
+      final old = _activeProviderSlots(j);
+      final origins = providers.map(providerSlot).toSet();
+      final versions = _providerVersions(j)
+        ..removeWhere((slot, _) => !origins.contains(slot));
+      if (providerCredential case final update?) {
+        if (!origins.contains(update.originSlot)) {
+          throw StateError('服务商凭据与配置不匹配');
+        }
+        versions[update.originSlot] = update.revision;
+      }
+      if (versions.isEmpty) {
+        j.remove('providerCredentialVersions');
+      } else {
+        j['providerCredentialVersions'] = versions;
+      }
       // A key-only edit need not change the visible provider fields.
       j['providerRevision'] = newId();
-      final next = providers.map(providerSlot).toSet();
-      final old = (j['providers'] as List? ?? []).cast<Json>().map(
-        ModelProviderConfig.fromJson,
-      );
-      _retire(j, old.map(providerSlot).where((slot) => !next.contains(slot)));
+      final next = providers
+          .map((p) => _boundProviderSlot(versions, p))
+          .toSet();
+      _retire(j, old.difference(next));
     }
     if (workspace != null) {
       try {
@@ -556,5 +639,5 @@ class V3SettingsStore extends ChangeNotifier {
                   : profile.resolve(thinking))
               .name;
     }
-  }, aroundCommit: aroundCommit);
+  }, aroundCommit: _stageProvider(providerCredential, aroundCommit));
 }

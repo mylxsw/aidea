@@ -1,5 +1,6 @@
 import 'package:flutter_agent_harness/harness.dart';
 import 'package:flutter_agent_harness/model.dart' show ModelCredentialSource;
+import 'reply_redaction.dart';
 
 // The journal persists requestId atomically with runStarted. Give each attempt
 // its own idempotency key and link only explicit retries to the failed run.
@@ -15,11 +16,12 @@ String? retryParent(Object? request) {
 
 // A retry is a new journal attempt, but its synthetic user input must not
 // move the original question past tool calls already made on its behalf.
-ModelClient retryClient(
+RetryClient retryClient(
   WireClient wire,
-  Transcript history, {
-  bool retrying = false,
+  Transcript history,
+  ReplyRedaction redaction, {
   bool regenerating = false,
+  void Function(String, Duration)? onThinking,
 }) {
   final omit = <int>{};
   var index = 0;
@@ -30,8 +32,7 @@ ModelClient retryClient(
     }
     index++;
   }
-  if (omit.isEmpty && !retrying) return wire;
-  return RetryClient._(wire, omit, regenerating);
+  return RetryClient._(wire, omit, regenerating, redaction, onThinking);
 }
 
 class RetryClient
@@ -41,10 +42,18 @@ class RetryClient
         TokenCounter,
         StreamingMode,
         ModelCredentialSource {
-  RetryClient._(this.wire, this.omit, this.regenerating);
+  RetryClient._(
+    this.wire,
+    this.omit,
+    this.regenerating,
+    this.redaction,
+    this._onThinking,
+  );
   final WireClient wire;
   final Set<int> omit;
   final bool regenerating;
+  final ReplyRedaction redaction;
+  final void Function(String, Duration)? _onThinking;
 
   // The current attempt is appended after the history snapshot. Use the
   // actual journal sequence so later steering inputs are never suppressed.
@@ -63,7 +72,7 @@ class RetryClient
       for (final message in messages)
         if (message['role'] != 'user' ||
             !omit.contains(regenerating ? index++ : message['sourceSequence']))
-          message,
+          redaction.requestHistory(message),
     ];
   }
 
@@ -74,7 +83,7 @@ class RetryClient
   @override
   bool get streaming => wire.streaming;
   @override
-  Iterable<String> get credentialValues => wire.credentialValues;
+  Iterable<String> get credentialValues => redaction.values;
 
   @override
   Future<int?> countInput(
@@ -88,5 +97,10 @@ class RetryClient
     List<Json> history,
     Map<String, Json> schemas,
     Cancellation cancel,
-  ) => wire.stream(_filter(history), schemas, cancel);
+  ) => redaction.stream(
+    wire.stream(_filter(history), schemas, cancel),
+    cancel,
+    adapter: adapter,
+    onThinking: _onThinking,
+  );
 }
