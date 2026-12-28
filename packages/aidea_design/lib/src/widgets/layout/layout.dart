@@ -84,19 +84,21 @@ class AideaNavItem extends StatelessWidget {
     this.iconColor,
     required this.icon,
     this.selected = false,
+    this.wrapTitle = false,
     this.trailing,
     required this.onPressed,
   });
   final String title;
   final IconData icon;
   final Color? iconColor;
-  final bool selected;
+  final bool selected, wrapTitle;
   final Widget? trailing;
   final VoidCallback onPressed;
   @override
   Widget build(BuildContext context) => AideaButtonListItem(
     title,
     selected: selected,
+    wrapTitle: wrapTitle,
     onPressed: onPressed,
     leading: Icon(icon, color: iconColor ?? context.colors.accent),
     trailing: trailing,

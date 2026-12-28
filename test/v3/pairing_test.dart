@@ -572,7 +572,21 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  Future<void> openConfiguredPhone(WidgetTester tester) async {
+  Future<void> openPhoneSettings(WidgetTester tester) async {
+    final settings = find.byTooltip('设置').hitTestable();
+    if (settings.evaluate().isEmpty) {
+      await tester.tap(find.byTooltip('打开侧栏').hitTestable().first);
+      await tester.pumpAndSettle();
+    }
+    await tester.tap(settings.first);
+    await tester.pumpAndSettle();
+    await tapSettingsLabel(tester, '电脑');
+  }
+
+  Future<void> openConfiguredPhone(
+    WidgetTester tester, {
+    Size size = const Size(1240, 820),
+  }) async {
     final f = fixture;
     final originalServices = product.services;
     f.mobile = (await tester.runAsync(() async {
@@ -582,19 +596,20 @@ void main() {
     product.services = Future.value(f.mobile);
     addTearDown(() => product.services = originalServices);
     tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(1240, 820);
+    tester.view.physicalSize = size;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     await tester.pumpWidget(const product.AideaApp());
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('设置').hitTestable().first);
-    await tester.pumpAndSettle();
-    await tapSettingsLabel(tester, '电脑');
+    await openPhoneSettings(tester);
   }
 
-  Future<LocalPhoneAccessClient> openPairingForm(WidgetTester tester) async {
+  Future<LocalPhoneAccessClient> openPairingForm(
+    WidgetTester tester, {
+    Size size = const Size(1240, 820),
+  }) async {
     final f = fixture;
-    await openConfiguredPhone(tester);
+    await openConfiguredPhone(tester, size: size);
     await tapSettingsLabel(tester, '添加电脑');
     await tapSettingsLabel(tester, '输入地址');
     final fields = find.descendant(
@@ -610,6 +625,52 @@ void main() {
     return f.mobile.phoneAccessClient!;
   }
 
+  testWidgets(
+    'tablet pairing survives keyboard inset undershoot and removes an orphan sheet',
+    (tester) async {
+      await openConfiguredPhone(tester, size: const Size(820, 1180));
+      addTearDown(tester.view.resetViewInsets);
+      final category = find.widgetWithText(AideaNavItem, '电脑');
+      final settings = ModalRoute.of(tester.element(category))!;
+      await tapSettingsLabel(tester, '添加电脑');
+      await tapSettingsLabel(tester, '输入地址');
+      final sheet = find.byType(AideaSheet);
+      final fields = find.descendant(
+        of: sheet,
+        matching: find.byType(TextField),
+      );
+      await tester.enterText(fields.first, '127.0.0.1');
+
+      tester.view.viewInsets = const FakeViewPadding(bottom: 320);
+      await tester.pumpAndSettle();
+      tester.view.viewInsets = const FakeViewPadding(bottom: -0.25);
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(
+        tester.widget<TextField>(fields.first).controller!.text,
+        '127.0.0.1',
+      );
+      await tester.enterText(fields.first, '127.0.0.2');
+      expect(
+        tester.widget<TextField>(fields.first).controller!.text,
+        '127.0.0.2',
+      );
+
+      settings.navigator!.removeRoute(settings);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(sheet, findsNothing);
+      expect(category, findsNothing);
+
+      await openPhoneSettings(tester);
+      await tapSettingsLabel(tester, '添加电脑');
+      await tapSettingsLabel(tester, '输入地址');
+      expect(fields, findsNWidgets(2));
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
   Future<void> waitForPairing(bool Function() condition) async {
     final timer = Stopwatch()..start();
     while (!condition() && timer.elapsed < const Duration(seconds: 8)) {
@@ -621,6 +682,128 @@ void main() {
       reason: 'Expected pairing state was not reached',
     );
   }
+
+  for (final (name, initial, resized) in [
+    ('phone portrait to landscape', const Size(393, 852), const Size(852, 393)),
+    ('phone landscape to portrait', const Size(852, 393), const Size(393, 852)),
+    ('tablet split view', const Size(820, 1180), const Size(500, 1180)),
+  ]) {
+    testWidgets('$name keeps the pairing form and approval', (tester) async {
+      final f = fixture;
+      final access = await openPairingForm(
+        tester,
+        size: Size(initial.width, initial.height.clamp(550.0, double.infinity)),
+      );
+      tester.view.physicalSize = initial;
+      await tester.pumpAndSettle();
+      final fields = find.descendant(
+        of: find.byType(AideaSheet).last,
+        matching: find.byType(TextField),
+      );
+      final enteredAddress = tester
+          .widget<TextField>(fields.first)
+          .controller!
+          .text;
+      final enteredCode = tester
+          .widget<TextField>(fields.last)
+          .controller!
+          .text;
+      var withdrawals = 0;
+      var confirmations = 0;
+      f.beforeRequest = (method) async {
+        if (method == 'cancel') withdrawals++;
+        if (method == 'finish') confirmations++;
+      };
+      try {
+        tester.view.physicalSize = resized;
+        await tester.pumpAndSettle();
+        expect(
+          tester.widget<TextField>(fields.first).controller!.text,
+          enteredAddress,
+        );
+        expect(
+          tester.widget<TextField>(fields.last).controller!.text,
+          enteredCode,
+        );
+
+        await tester.runAsync(() async {
+          final submit = find.text('配对').last;
+          await tester.ensureVisible(submit);
+          await tester.tap(submit);
+          await waitForPairing(
+            () => access.display.value.phase == PairingPhase.awaitingComputer,
+          );
+          f.host.confirm(access.display.value.attemptId!, ['public-project']);
+          await waitForPairing(
+            () =>
+                access.display.value.phase == PairingPhase.ready &&
+                !access.display.value.busy,
+          );
+        });
+        await tester.pumpAndSettle();
+        expect(find.text('确认配对'), findsOneWidget);
+
+        tester.view.physicalSize = initial;
+        await tester.pumpAndSettle();
+        tester.view.physicalSize = resized;
+        await tester.pumpAndSettle();
+        await tester.runAsync(() async {
+          final confirm = find.text('确认配对');
+          await tester.ensureVisible(confirm);
+          await tester.tap(confirm);
+          await waitForPairing(
+            () => access.display.value.phase == PairingPhase.paired,
+          );
+        });
+        await tester.pumpAndSettle();
+        expect(find.text('查看已授权项目'), findsOneWidget);
+        expect(withdrawals, 0);
+        expect(confirmations, 1);
+        expect(f.host.listDevices(), hasLength(1));
+      } finally {
+        await tester.runAsync(access.cancel);
+        await tester.pumpWidget(const SizedBox());
+      }
+    });
+  }
+
+  testWidgets('removing settings also removes its project sheet', (
+    tester,
+  ) async {
+    final f = fixture;
+    final access = await openPairingForm(tester);
+    await tester.runAsync(() async {
+      await tester.tap(find.text('配对').hitTestable().last);
+      await waitForPairing(
+        () => access.display.value.phase == PairingPhase.awaitingComputer,
+      );
+      f.host.confirm(access.display.value.attemptId!, ['public-project']);
+      await waitForPairing(
+        () =>
+            access.display.value.phase == PairingPhase.ready &&
+            !access.display.value.busy,
+      );
+    });
+    await tester.pumpAndSettle();
+    await tester.runAsync(() async {
+      await tester.tap(find.text('确认配对').hitTestable());
+      await waitForPairing(
+        () => access.display.value.phase == PairingPhase.paired,
+      );
+    });
+    await tester.pumpAndSettle();
+    await tapSettingsLabel(tester, '查看已授权项目');
+    expect(find.text('选择项目'), findsOneWidget);
+
+    final settings = ModalRoute.of(
+      tester.element(find.widgetWithText(AideaNavItem, '电脑')),
+    )!;
+    settings.navigator!.removeRoute(settings);
+    await tester.pumpAndSettle();
+    expect(find.text('选择项目'), findsNothing);
+    expect(f.host.listDevices(), hasLength(1));
+    await tester.pumpWidget(const SizedBox());
+  });
 
   for (final expires in [false, true]) {
     testWidgets(

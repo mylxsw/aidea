@@ -232,9 +232,13 @@ Future<void> showTouchPreferences(
                 : context.aidea.radii.sheetBorder(
                     MediaQuery.sizeOf(context).width,
                   ),
-            child: compact
-                ? SafeArea(child: _Preferences(app, tab, workspace))
-                : _Preferences(app, tab, workspace),
+            child: SafeArea(
+              left: compact,
+              top: compact,
+              right: compact,
+              bottom: compact,
+              child: _Preferences(app, tab, workspace),
+            ),
           ),
         ),
       );
@@ -258,6 +262,8 @@ class _Preferences extends StatefulWidget {
 
 class _PreferencesState extends State<_Preferences> {
   final hud = AideaHudController();
+  // Keep the page and its sheet owner when the settings layout changes.
+  final _phoneAccessPageKey = GlobalKey<_PhoneAccessPreferencesState>();
   late final _MobilePhoneAccessPresentation? _mobilePhoneAccess = switch ((
     app.phoneAccessClient,
     app.pairingClient,
@@ -548,6 +554,7 @@ class _PreferencesState extends State<_Preferences> {
                                         _ => context.colors.accentFill,
                                       },
                                       selected: tab == t.key,
+                                      wrapTitle: context.aidea.touch,
                                       onPressed: () => change(t.key),
                                     ),
                                 ],
@@ -975,7 +982,11 @@ class _PreferencesState extends State<_Preferences> {
     if (access == null && !client && host != null) {
       return _DesktopPhoneAccessPage(key: ObjectKey(host), host: host);
     }
-    return _PhoneAccessPreferences(client: client, access: access);
+    return _PhoneAccessPreferences(
+      key: _phoneAccessPageKey,
+      client: client,
+      access: access,
+    );
   }
 
   Widget directory() => context.aidea.touch
