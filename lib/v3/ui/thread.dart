@@ -134,8 +134,7 @@ class _Thread extends StatelessWidget {
                             }),
                     ),
                   ),
-              if (byInput[m.runId] case final run?)
-                if (taskCard(run, m.text) case final card?) card,
+              if (byInput[m.runId] case final run?) ?taskCard(run, m.text),
               if (events[m.runId] case final list?) ...activity(list, c, byRun),
               for (final run in stoppedByInput[m.runId] ?? const <String>[])
                 stoppedReply(context, stopped[run]!),
@@ -519,20 +518,17 @@ class _Thread extends StatelessWidget {
   }
 
   Widget? taskCard(TaskRun run, String prompt) {
-    final steps = _runSteps(run, session);
-    if (steps.isEmpty) return null;
+    final view = _presentTask(run, session);
+    if (!view.hasTools) return null;
     final current = _isCurrentTask(run, session);
-    final status = _runStatus(run, session, steps);
     final request = session.requestId;
     bool stillCurrent() => session.matchesTask(run.runId, request);
     return AideaTaskCard(
       key: ValueKey(run.inputId),
       title: taskIntentSummary(_attachmentMessage(prompt)?.text ?? prompt),
-      steps: current ? _activeSteps(steps, status) : steps,
-      progress: current
-          ? _activeProgress(steps)
-          : AideaTaskStep.overallProgress(steps),
-      status: status,
+      steps: view.steps,
+      progress: AideaTaskStep.overallProgress(view.steps),
+      status: view.status,
       footer: current && request != null
           ? Padding(
               padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
@@ -1320,7 +1316,15 @@ class _TaskElapsed extends StatelessWidget {
       '已用时 ${(session.taskElapsed.inMilliseconds / 1000).toStringAsFixed(1)} 秒',
       style: context.type.caption,
     );
-    if (session.held) return display();
+    if (session.held) {
+      return Column(
+        spacing: 4,
+        children: [
+          display(),
+          Text(_taskPauseNote, style: context.type.caption),
+        ],
+      );
+    }
     return StreamBuilder<int>(
       stream: Stream.periodic(
         const Duration(milliseconds: 250),
@@ -1330,6 +1334,8 @@ class _TaskElapsed extends StatelessWidget {
     );
   }
 }
+
+const _taskPauseNote = '暂停模型输出和计时，同批工具仍按原权限推进。';
 
 bool _isCurrentTask(TaskRun run, AgentSession? session) =>
     session != null &&
@@ -1373,28 +1379,43 @@ double taskProgress(AgentSession session) {
   final run = projectTaskRuns(
     session.conversation.timeline,
   ).where((run) => run.runId == runId).firstOrNull;
-  return run == null ? 0 : _activeProgress(_runSteps(run, session));
+  return run == null
+      ? 0
+      : AideaTaskStep.overallProgress(_presentTask(run, session).steps);
 }
 
-double _activeProgress(List<AideaTaskStep> steps) =>
-    AideaTaskStep.overallProgress(steps) * steps.length / (steps.length + 1);
-
-List<AideaTaskStep> _activeSteps(
-  List<AideaTaskStep> steps,
-  AideaTaskStatus status, {
-  String next = '生成回复',
-}) => [
-  ...steps,
-  if (steps.every(
+({AideaTaskStatus status, List<AideaTaskStep> steps, bool hasTools})
+_presentTask(TaskRun run, AgentSession? session) {
+  final tools = _runSteps(run, session);
+  final status = _runStatus(run, session, tools);
+  final showReply = tools.every(
     (step) => const {
       AideaTaskStatus.done,
       AideaTaskStatus.denied,
       AideaTaskStatus.skipped,
       AideaTaskStatus.failed,
     }.contains(step.status),
-  ))
-    AideaTaskStep(next, status),
-];
+  );
+  final waitingForAnswer =
+      status == AideaTaskStatus.paused &&
+      !run.awaitingApproval &&
+      _isCurrentTask(run, session) &&
+      session?.pendingQuestion != null;
+  // Once the tool steps settle, the reply belongs to this run's step list
+  // throughout generation, completion and journal replay.
+  return (
+    status: status,
+    hasTools: tools.isNotEmpty,
+    steps: [
+      ...tools,
+      if (showReply)
+        AideaTaskStep(
+          waitingForAnswer ? '等待回答' : '生成回复',
+          run.phase == 'completed' ? AideaTaskStatus.done : status,
+        ),
+    ],
+  );
+}
 
 AideaTaskStatus _stepStatus(List<AideaTaskStep> steps) {
   final states = steps.map((s) => s.status).toSet();

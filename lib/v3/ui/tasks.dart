@@ -363,9 +363,30 @@ class _TasksState extends State<_Tasks> {
               ? '已到期'
               : '下次 ${DateFormat("MM-dd HH:mm").format(plan.next)}';
           final scheduled = runs
-              .where((r) => r.request == plan.request)
+              .where(
+                (run) => attached
+                    ? _isCurrentTask(run, live)
+                    : run.request == plan.request,
+              )
               .lastOrNull;
-          final steps = taskSteps(scheduled?.tools ?? const [], 'paused');
+          final planView = attached && scheduled != null
+              ? _presentTask(scheduled, live)
+              : null;
+          final detachedSteps = taskSteps(
+            scheduled?.tools ?? const [],
+            'paused',
+          );
+          final planSteps =
+              planView?.steps ??
+              [
+                ...detachedSteps,
+                if (detachedSteps.isNotEmpty)
+                  const AideaTaskStep('已断连，不重发', AideaTaskStatus.paused),
+              ];
+          final planStatus = planView?.status ?? AideaTaskStatus.paused;
+          final planProgress = attached
+              ? AideaTaskStep.overallProgress(planSteps)
+              : 0.0;
           (groups[AideaTaskStatus.queued] ??= []).add(
             Column(
               children: [
@@ -378,19 +399,13 @@ class _TasksState extends State<_Tasks> {
                   source: taskSource(info.model, info.title),
                   secondary: [
                     if (touch && attached) const Text('后台可能暂停，退出后不自动重发'),
-                    if (steps.isNotEmpty)
+                    if (planSteps.isNotEmpty)
                       AideaTaskCard(
                         title: '步骤明细',
-                        status: AideaTaskStatus.paused,
-                        steps: [
-                          ...steps,
-                          AideaTaskStep(
-                            attached ? '定时继续' : '已断连，不重发',
-                            AideaTaskStatus.paused,
-                          ),
-                        ],
+                        status: planStatus,
+                        steps: planSteps,
                         initiallyExpanded: true,
-                        progress: attached ? taskProgress(live) : 0,
+                        progress: planProgress,
                       ),
                   ],
                   subtitle: attached
@@ -426,19 +441,13 @@ class _TasksState extends State<_Tasks> {
                 ),
                 if (!phone && touch && attached)
                   Text('后台可能暂停，退出后不自动重发', style: context.type.caption),
-                if (!phone && steps.isNotEmpty)
+                if (!phone && planSteps.isNotEmpty)
                   AideaTaskCard(
                     title: '步骤明细',
-                    status: AideaTaskStatus.paused,
-                    steps: [
-                      ...steps,
-                      AideaTaskStep(
-                        attached ? '定时继续' : '已断连，不重发',
-                        AideaTaskStatus.paused,
-                      ),
-                    ],
+                    status: planStatus,
+                    steps: planSteps,
                     initiallyExpanded: false,
-                    progress: attached ? taskProgress(live) : 0,
+                    progress: planProgress,
                   ),
               ],
             ),
@@ -450,8 +459,9 @@ class _TasksState extends State<_Tasks> {
               (run.request == plan.request || current && attached)) {
             continue;
           }
-          final steps = _runSteps(run, live);
-          final status = _runStatus(run, live, steps);
+          final view = _presentTask(run, live);
+          final details = view.steps;
+          final status = view.status;
           final request = live?.requestId;
           bool stillCurrent() => live?.matchesTask(run.runId, request) == true;
           if (!matches(status)) continue;
@@ -490,9 +500,10 @@ class _TasksState extends State<_Tasks> {
                         ?.displayName ??
                     model.provider;
 
-          final progress = current ? _activeProgress(steps) : null;
-          final step = steps.lastOrNull?.status == AideaTaskStatus.running
-              ? steps.last.title
+          final completion = AideaTaskStep.overallProgress(details);
+          final progress = current ? completion : null;
+          final step = details.lastOrNull?.status == AideaTaskStatus.running
+              ? details.last.title
               : '生成回复';
           final resumeApproval =
               status == AideaTaskStatus.paused && run.awaitingApproval;
@@ -512,8 +523,8 @@ class _TasksState extends State<_Tasks> {
                   : live?.pendingQuestion != null
                   ? '等待回答'
                   : step,
-            AideaTaskStatus.interrupted when steps.isNotEmpty =>
-              steps.last.title,
+            AideaTaskStatus.interrupted when details.isNotEmpty =>
+              details.last.title,
             _ => model.name ?? model.id,
           };
           final running =
@@ -521,25 +532,13 @@ class _TasksState extends State<_Tasks> {
           final paused =
               status == AideaTaskStatus.paused ||
               status == AideaTaskStatus.queued;
-          final details = current
-              ? _activeSteps(
-                  steps,
-                  status,
-                  next: detail == '等待回答' ? detail : '生成回复',
-                )
-              : [
-                  ...steps,
-                  if (steps.isEmpty ||
-                      steps.last.status == AideaTaskStatus.done)
-                    AideaTaskStep('生成回复', status),
-                ];
           final stepDetails = AideaTaskCard(
             key: ValueKey((info.id, run.runId ?? request)),
             title: '步骤明细',
             status: status,
             steps: details,
             initiallyExpanded: phone,
-            progress: progress ?? AideaTaskStep.overallProgress(details),
+            progress: completion,
             footer: current && request != null
                 ? Padding(
                     padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
@@ -616,7 +615,7 @@ class _TasksState extends State<_Tasks> {
                         LucideIcons.clock,
                         tooltip: '定时继续',
                         onPressed: () async {
-                          final request = live!.requestId;
+                          final request = live.requestId;
                           final delay = await modal<int>(
                             context,
                             SingleChildScrollView(
@@ -625,10 +624,11 @@ class _TasksState extends State<_Tasks> {
                                 spacing: gap,
                                 children: [
                                   const Text('暂停接收模型输出并定时继续'),
+                                  const Text(_taskPauseNote),
                                   Text(
                                     touch
-                                        ? '仅在应用运行时继续。后台可能暂停，退出后不重发。已启动的工具会继续执行。'
-                                        : '退出后仅保留计划，不重发请求。已启动的工具会继续执行。',
+                                        ? '仅在应用运行时继续。后台可能暂停，退出后不重发。'
+                                        : '退出后仅保留计划，不重发请求。',
                                   ),
                                   for (final n in [1, 5, 15])
                                     AideaButton(

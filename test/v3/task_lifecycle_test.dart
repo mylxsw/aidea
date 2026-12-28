@@ -202,8 +202,15 @@ void main() {
       Finder button(String label) => find.widgetWithText(AideaButton, label);
       Finder card(String title) =>
           find.byWidgetPredicate((w) => w is AideaTaskCard && w.title == title);
-      AideaTaskCard cardView(String title) =>
-          t.widget<AideaTaskCard>(card(title));
+      const title = '检查已有资料';
+      Finder taskCards() => card(title);
+      AideaTaskCard oldCard() => t.widget<AideaTaskCard>(taskCards().first);
+      AideaTaskCard activeCard() => t.widget<AideaTaskCard>(taskCards().last);
+
+      List<int> stepCounts(Finder cards) => t
+          .widgetList<AideaTaskCard>(cards)
+          .map((card) => card.steps.length)
+          .toList();
       bool exists(Finder finder) => finder.evaluate().isNotEmpty;
       Future<void> send(String text) async {
         final field = find.descendant(
@@ -243,15 +250,15 @@ void main() {
         expect(reopenFailure, isNull);
       }
 
-      const oldTitle = '检查已有资料';
-      const activeTitle = '核对并更新周报';
       await mount();
-      await send(oldTitle);
-      await waitFor(() => requests == 2 && exists(card(oldTitle)));
-      final stalePause = cardView(oldTitle).onPause!;
-      expect(cardView(oldTitle).status, AideaTaskStatus.running);
+      await send(title);
+      await waitFor(() => requests == 2 && exists(taskCards()));
+      final stalePause = oldCard().onPause!;
+      expect(oldCard().status, AideaTaskStatus.running);
+      expect(oldCard().steps.map((step) => step.title).last, '生成回复');
+      expect(oldCard().steps, hasLength(2));
       await io(t, () async => finishHistory.complete());
-      await waitFor(() => cardView(oldTitle).status == AideaTaskStatus.done);
+      await waitFor(() => oldCard().status == AideaTaskStatus.done);
       final agent = f.app.agent;
       final id = agent.selected!;
       final session = agent.loaded(id)!;
@@ -263,19 +270,19 @@ void main() {
       );
       final previousMeasurement = agent.info(id).measurements[oldRun];
 
-      await send(activeTitle);
+      await send(title);
       await waitFor(() => button('批准').hitTestable().evaluate().isNotEmpty);
       expect(File('${f.work.path}/report.txt').existsSync(), isFalse);
       await tap(button('批准'));
-      await waitFor(() => requests == 4 && exists(card(activeTitle)));
+      await waitFor(() => requests == 4 && taskCards().evaluate().length == 2);
       final liveRun = session.taskRunId!;
       final liveRequest = session.requestId;
       expect(liveRun, isNot(oldRun));
-      expect(card(activeTitle), findsOneWidget);
-      expect(cardView(activeTitle).status, AideaTaskStatus.running);
-      expect(cardView(activeTitle).progress, lessThan(1));
-      expect(cardView(oldTitle).status, AideaTaskStatus.done);
-      expect(cardView(oldTitle).onResume, isNull);
+      expect(taskCards(), findsNWidgets(2));
+      expect(activeCard().status, AideaTaskStatus.running);
+      expect(activeCard().progress, lessThan(1));
+      expect(oldCard().status, AideaTaskStatus.done);
+      expect(oldCard().onResume, isNull);
       stalePause();
       expect(session.held, isFalse);
       final sidebar = find.byWidgetPredicate(
@@ -310,19 +317,22 @@ void main() {
             .any((view) => view.status == AideaTaskStatus.paused),
       );
       final row = find.byWidgetPredicate(
-        (w) => w is AideaConversationRow && w.title == agent.info(id).title,
+        (w) =>
+            w is AideaConversationRow && w.title == f.app.agent.info(id).title,
       );
       await tap(row);
-      await waitFor(() => exists(composer) && exists(card(activeTitle)));
+      await waitFor(
+        () => exists(composer) && taskCards().evaluate().length == 2,
+      );
       expect(
         t.widget<AideaConversationRow>(sidebar).status,
         AideaTaskStatus.paused,
       );
-      expect(cardView(activeTitle).status, AideaTaskStatus.paused);
-      expect(cardView(oldTitle).status, AideaTaskStatus.done);
-      expect(cardView(oldTitle).onResume, isNull);
+      expect(activeCard().status, AideaTaskStatus.paused);
+      expect(oldCard().status, AideaTaskStatus.done);
+      expect(oldCard().onResume, isNull);
       final clock = find.descendant(
-        of: card(activeTitle),
+        of: taskCards().last,
         matching: find.textContaining('已用时'),
       );
       final frozen = session.taskElapsed;
@@ -335,11 +345,12 @@ void main() {
       await t.pump(const Duration(seconds: 2));
       expect(session.taskElapsed, frozen);
       expect(t.widget<Text>(clock).data, visibleTime);
+      expect(find.text('暂停模型输出和计时，同批工具仍按原权限推进。'), findsOneWidget);
       expect(session.approvals, isEmpty);
       expect(requests, 4);
 
-      final staleContinue = cardView(activeTitle).onResume!;
-      await tap(find.descendant(of: card(activeTitle), matching: button('继续')));
+      final staleContinue = activeCard().onResume!;
+      await tap(find.descendant(of: taskCards().last, matching: button('继续')));
       await waitFor(() => !session.held);
       await waitFor(() => session.approvals.isNotEmpty || requests > 5);
       expect(
@@ -370,29 +381,61 @@ void main() {
       );
       await tap(button('批准'));
       await waitFor(
-        () =>
-            requests == 6 &&
-            cardView(activeTitle).status == AideaTaskStatus.running,
+        () => requests == 6 && activeCard().status == AideaTaskStatus.running,
       );
-      expect(card(activeTitle), findsOneWidget);
+      expect(taskCards(), findsNWidgets(2));
       expect(
-        cardView(
-          activeTitle,
-        ).steps.where((step) => step.status == AideaTaskStatus.done),
+        activeCard().steps.where((step) => step.status == AideaTaskStatus.done),
         hasLength(3),
       );
-      expect(cardView(activeTitle).progress, lessThan(1));
+      expect(activeCard().progress, lessThan(1));
       expect(
         File('${f.work.path}/report.txt').readAsStringSync(),
         'second version',
       );
+      Future<void> checkTaskLists({required bool completed}) async {
+        final expected = [4, 2];
+        final detailCards = card('步骤明细');
+        await tap(find.byTooltip('任务'));
+        await waitFor(() => exists(button('查看全部')));
+        expect(stepCounts(detailCards), expected);
+        if (completed) {
+          for (final total in expected) {
+            expect(find.textContaining('已完成 · $total 步 ·'), findsOneWidget);
+          }
+        } else {
+          expect(find.textContaining('第 4 步 · 生成回复'), findsOneWidget);
+        }
+        await tap(button('查看全部'));
+        await waitFor(
+          () => !exists(composer) && detailCards.evaluate().length == 2,
+        );
+        expect(stepCounts(detailCards), expected);
+        final expectedStatus = completed
+            ? AideaTaskStatus.done
+            : AideaTaskStatus.running;
+        final details = t.widget<AideaTaskCard>(detailCards.first);
+        expect(details.status, expectedStatus);
+        expect(details.steps.last.title, '生成回复');
+        expect(details.steps.last.status, expectedStatus);
+        await tap(row);
+        await waitFor(
+          () => exists(composer) && taskCards().evaluate().length == 2,
+        );
+      }
+
+      expect(stepCounts(taskCards()), [2, 4]);
+      await checkTaskLists(completed: false);
       await io(t, () async => finishActive.complete());
       await waitFor(
         () =>
             !session.busy &&
-            cardView(activeTitle).status == AideaTaskStatus.done &&
+            activeCard().status == AideaTaskStatus.done &&
             agent.info(id).measurements.containsKey(liveRun),
       );
+      expect(stepCounts(taskCards()), [2, 4]);
+      expect(activeCard().steps.last.status, AideaTaskStatus.done);
+      await checkTaskLists(completed: true);
       staleContinue();
       expect(requests, 6);
       expect(agent.info(id).measurements[oldRun], previousMeasurement);
@@ -400,12 +443,13 @@ void main() {
 
       await close(reopen: true);
       await mount();
-      await waitFor(() => exists(card(oldTitle)) && exists(card(activeTitle)));
-      expect(card(oldTitle), findsOneWidget);
-      expect(card(activeTitle), findsOneWidget);
-      expect(cardView(oldTitle).status, AideaTaskStatus.done);
-      expect(cardView(activeTitle).status, AideaTaskStatus.done);
-      expect(cardView(activeTitle).onResume, isNull);
+      await waitFor(() => taskCards().evaluate().length == 2);
+      expect(taskCards(), findsNWidgets(2));
+      expect(oldCard().status, AideaTaskStatus.done);
+      expect(activeCard().status, AideaTaskStatus.done);
+      expect(activeCard().onResume, isNull);
+      expect(stepCounts(taskCards()), [2, 4]);
+      await checkTaskLists(completed: true);
       expect(f.app.agent.info(id).measurements[oldRun], previousMeasurement);
       expect(requests, 6);
       expect(t.takeException(), isNull);
