@@ -446,7 +446,25 @@ void main() {
       expect(_containsMarker(f.contents), isFalse);
 
       await f.memory.delete(slot);
-      expect(await agent.send(id, 'continue old reply'), isNull);
+      var rejectedDrafts = 0;
+      void rejectDraft() => rejectedDrafts++;
+      expect(
+        await agent.send(
+          id,
+          'continue old reply',
+          onDraftRejected: rejectDraft,
+        ),
+        isNull,
+      );
+      final retryTarget = session.failedRequestId;
+      expect(retryTarget, isNotNull);
+      expect(rejectedDrafts, 0);
+      expect(
+        await agent.send(id, 'another draft', onDraftRejected: rejectDraft),
+        isNull,
+      );
+      expect(rejectedDrafts, 1);
+      expect(session.failedRequestId, retryTarget);
       expect(requests, 3);
       final fresh = await agent.create('新对话');
       final freshSession = await agent.open(fresh);

@@ -1019,7 +1019,15 @@ class AgentSession extends ChangeNotifier {
     String text, {
     bool resume = false,
     QuestionAnswer? answer,
-  }) => _dispatch(model, thinking, text, resume: resume, answer: answer);
+    VoidCallback? onDraftRejected,
+  }) => _dispatch(
+    model,
+    thinking,
+    text,
+    resume: resume,
+    answer: answer,
+    onDraftRejected: onDraftRejected,
+  );
 
   Future<TurnOutcome?> _dispatch(
     ModelDescriptor model,
@@ -1028,6 +1036,7 @@ class AgentSession extends ChangeNotifier {
     String? retryTarget,
     bool resume = false,
     QuestionAnswer? answer,
+    VoidCallback? onDraftRejected,
   }) async {
     if (_closed || busy || _switching) throw StateError('会话正忙或已关闭');
     final target = _pause;
@@ -1092,6 +1101,7 @@ class AgentSession extends ChangeNotifier {
           answer,
           provider,
           retryOf,
+          onDraftRejected: onDraftRejected,
         );
       }, waiting: waiting);
     } on StateError {
@@ -1114,8 +1124,9 @@ class AgentSession extends ChangeNotifier {
     AtomicJson marker,
     QuestionAnswer? answer,
     ModelProviderConfig? provider,
-    String? retryOf,
-  ) async {
+    String? retryOf, {
+    VoidCallback? onDraftRejected,
+  }) async {
     final pause = history.pause;
     final resume = pause != null;
     final previous = _failure;
@@ -1157,7 +1168,14 @@ class AgentSession extends ChangeNotifier {
       if (local?.credentialsComplete == false &&
           (resume || historyNeedsCredentialSnapshot(history))) {
         error = replyHistoryUnavailable;
-        if (!resume && previous == null) targetRequest = request;
+        if (!resume) {
+          if (previous == null) {
+            targetRequest = request;
+          } else {
+            // The earlier request still owns Retry. The caller owns this draft.
+            onDraftRejected?.call();
+          }
+        }
         return null;
       }
 

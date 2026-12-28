@@ -791,17 +791,26 @@ class AgentService extends ChangeNotifier {
     return result;
   }
 
+  /// [onDraftRejected] leaves the fresh draft with the caller when an
+  /// existing failed request must keep its retry binding.
   Future<TurnOutcome?> send(
     String id,
     String text, {
     bool resume = false,
+    VoidCallback? onDraftRejected,
   }) async {
     final session = await open(id);
     final meta = info(id);
     return _measure(
       session,
       meta,
-      () => session.send(meta.model, meta.thinking, text, resume: resume),
+      () => session.send(
+        meta.model,
+        meta.thinking,
+        text,
+        resume: resume,
+        onDraftRejected: onDraftRejected,
+      ),
     );
   }
 

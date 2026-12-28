@@ -477,10 +477,10 @@ class _DesktopState extends State<Desktop> {
     return true;
   }
 
-  void _restore(_DraftScope scope, _Draft draft) {
+  void _restore(_DraftScope scope, _Draft draft, {bool keepEditor = false}) {
     if (!mounted) return;
     setState(() {
-      if (scope != _scope || !_saveEditor()) {
+      if (scope != _scope || (keepEditor && _hasDraft) || !_saveEditor()) {
         (_drafts[scope] ??= []).insert(0, draft);
         return;
       }
@@ -842,7 +842,13 @@ class _DesktopState extends State<Desktop> {
       if (session!.conversation.status == 'paused') {
         await agent.resumeWithAnswer(id, QuestionAnswer.text(message));
       } else {
-        await agent.send(id, message);
+        var draftRejected = false;
+        await agent.send(
+          id,
+          message,
+          onDraftRejected: () => draftRejected = true,
+        );
+        if (draftRejected) _restore(recovery, draft, keepEditor: true);
       }
     } on StateError {
       // Admission can fail after another window switches the journal.
