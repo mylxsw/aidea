@@ -7,13 +7,16 @@ import 'package:intl/intl.dart';
 
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter/services.dart';
 import 'package:aidea_design/aidea_design.dart';
 import 'package:aidea_design/action.dart' show AideaAction;
 import 'package:flutter_agent_harness/harness.dart' show ThinkingLevel;
+import 'package:image/image.dart' as image;
 import 'package:path/path.dart' as p;
+import 'package:qr/qr.dart';
 
 import '../account/controller.dart';
 import '../agent/service.dart';
@@ -25,6 +28,9 @@ import '../capabilities/config.dart';
 import '../capabilities/service.dart';
 import '../models/config.dart';
 import '../models/reasoning.dart';
+import '../pairing/pairing.dart';
+import '../pairing/phone_access_client.dart';
+import '../pairing/phone_access_host.dart';
 import '../security/secret_store.dart';
 import '../settings/store.dart';
 import 'local_schedule_page_service.dart';
@@ -38,6 +44,9 @@ part 'artifacts.dart';
 part 'preferences.dart';
 part 'account.dart';
 part 'editors.dart';
+part 'phone_access_preferences.dart';
+part 'phone_access_host_presentation.dart';
+part 'phone_access_client_presentation.dart';
 
 const gap = AideaSpacing.s3;
 const inset = EdgeInsets.all(AideaSpacing.s4);

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -20,8 +21,16 @@ final class PhoneAccessHostOptions {
 
 /// The application-owned service for the desktop Phone Access settings.
 final class LocalPhoneAccessHost extends ChangeNotifier {
-  LocalPhoneAccessHost(this._host, this._options, this._authorityChanges)
-    : _identity = _options.pairing.identity() {
+  LocalPhoneAccessHost(
+    this._host,
+    this._options,
+    this._authorityChanges, {
+    int Function()? accountRevision,
+  }) : _accountRevision = accountRevision,
+       _authority = (
+         profile: _options.pairing.identity(),
+         revision: accountRevision?.call(),
+       ) {
     _host.addListener(_changed);
     _authorityChanges.addListener(_authorityChanged);
   }
@@ -29,13 +38,15 @@ final class LocalPhoneAccessHost extends ChangeNotifier {
   final LocalPairingHost _host;
   final PhoneAccessHostOptions _options;
   final Listenable _authorityChanges;
-  PairingProfile? _identity;
+  final int Function()? _accountRevision;
+  ({PairingProfile? profile, int? revision}) _authority;
   Object _scope = Object();
   LoopbackPairingServer? _server;
   Future<void> _operations = Future.value();
   Future<void>? _closing;
 
   Object get scope => _scope;
+  bool get canShare => _authority.profile != null && _closing == null;
   bool get sharing => _host.enabled;
   PairingInvitation? get invitation => _host.invitation;
   List<PairedPhone> get devices => _host.listDevices();
@@ -47,12 +58,28 @@ final class LocalPhoneAccessHost extends ChangeNotifier {
   }
 
   void _authorityChanged() {
-    final identity = _options.pairing.identity();
-    if (_identity == identity || _closing != null) return;
-    _identity = identity;
+    final authority = (
+      profile: _options.pairing.identity(),
+      revision: _accountRevision?.call(),
+    );
+    if (_authority == authority || _closing != null) return;
+    _authority = authority;
     _scope = Object();
-    _host.refreshInvitation();
-    _changed();
+    // Queue the listener teardown before publishing the new scope. A new
+    // explicit enable must run after the old listener and its sockets close.
+    _enqueue(_stop).ignore();
+    if (_host.enabled) {
+      // This also clears active invitations and any terminal result.
+      _host.setEnabled(false);
+    } else {
+      _changed();
+    }
+  }
+
+  Future<void> _enqueue(Future<void> Function() action) {
+    final operation = _operations.then((_) => action());
+    _operations = operation.then<void>((_) {}, onError: (Object _) {});
+    return operation;
   }
 
   Future<void> setSharing(bool enabled) {
@@ -60,7 +87,7 @@ final class LocalPhoneAccessHost extends ChangeNotifier {
       return Future.error(const PairingException(PairingError.disabled));
     }
     final scope = _scope;
-    final operation = _operations.then((_) async {
+    return _enqueue(() async {
       if (_closing != null || scope != _scope) {
         throw const PairingException(PairingError.cancelled);
       }
@@ -68,6 +95,9 @@ final class LocalPhoneAccessHost extends ChangeNotifier {
         _host.setEnabled(false);
         await _stop();
         return;
+      }
+      if (!canShare) {
+        throw const PairingException(PairingError.unauthorized);
       }
       if (_server != null) return;
       final listener = await LoopbackPairingServer.bind(
@@ -86,13 +116,11 @@ final class LocalPhoneAccessHost extends ChangeNotifier {
         rethrow;
       }
     });
-    _operations = operation.then<void>((_) {}, onError: (Object _) {});
-    return operation;
   }
 
   Future<void> createInvite() async {
     final address = _server?.address;
-    if (_closing != null || address == null) {
+    if (_closing != null || !sharing || address == null) {
       throw const PairingException(PairingError.disabled);
     }
     _host.offer(address);
@@ -122,7 +150,13 @@ final class LocalPhoneAccessHost extends ChangeNotifier {
     await server?.close();
   }
 
-  Future<void> close() => _closing ??= _close();
+  Future<void> close() {
+    if (_closing case final pending?) return pending;
+    final completion = Completer<void>();
+    _closing = completion.future;
+    completion.complete(_close());
+    return completion.future;
+  }
 
   Future<void> _close() async {
     _host.removeListener(_changed);

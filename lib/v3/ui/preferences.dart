@@ -258,6 +258,23 @@ class _Preferences extends StatefulWidget {
 
 class _PreferencesState extends State<_Preferences> {
   final hud = AideaHudController();
+  late final _MobilePhoneAccessPresentation? _mobilePhoneAccess = switch ((
+    app.phoneAccessClient,
+    app.pairingClient,
+    app.phoneAccessClientConfiguration,
+  )) {
+    (final service?, final ledger?, final configuration?) =>
+      _MobilePhoneAccessPresentation(
+        service,
+        ledger,
+        configuration,
+        app.account,
+      ),
+    _ => null,
+  };
+
+  PhoneAccessPresentation? get _phoneAccess =>
+      PhoneAccessScope.maybeOf(context) ?? _mobilePhoneAccess;
   late int tab = widget.tab;
   late bool overview = widget.tab == 0;
   final history = <int>[];
@@ -277,13 +294,17 @@ class _PreferencesState extends State<_Preferences> {
   V3AppServices get app => widget.app;
   V3SettingsStore get s => app.settings;
   String? get workspace => widget.workspace ?? s.workspace;
-  static const tabs = <int, (String, IconData)>{
+  static const phoneAccessTab = 10;
+  Map<int, (String, IconData)> get tabs => {
     5: ('账户与安全', LucideIcons.userRound),
     6: ('智慧果与邀请', LucideIcons.gift),
     1: ('模型与服务商', LucideIcons.network),
     2: ('工具与审批', LucideIcons.wrench),
     3: ('Skills', LucideIcons.sparkles),
     4: ('MCP 服务器', LucideIcons.server),
+    phoneAccessTab: app.capabilities.mobile
+        ? ('电脑', LucideIcons.monitor)
+        : ('手机访问', LucideIcons.smartphone),
     0: ('通用', LucideIcons.slidersHorizontal),
     7: ('AIdea API Key', LucideIcons.keyRound),
     8: ('系统与诊断', LucideIcons.activity),
@@ -321,6 +342,7 @@ class _PreferencesState extends State<_Preferences> {
 
   @override
   void dispose() {
+    _mobilePhoneAccess?.dispose();
     hud.dispose();
     s.removeListener(syncProbes);
     super.dispose();
@@ -519,7 +541,8 @@ class _PreferencesState extends State<_Preferences> {
                                       iconColor: switch (t.key) {
                                         0 || 5 => context.colors.labelSecondary,
                                         3 || 9 => context.colors.purple,
-                                        1 => context.colors.blue,
+                                        1 ||
+                                        phoneAccessTab => context.colors.blue,
                                         4 || 8 => context.colors.positive,
                                         7 => const Color(0xffc9962b),
                                         _ => context.colors.accentFill,
@@ -737,7 +760,7 @@ class _PreferencesState extends State<_Preferences> {
               tabs[index]!.$2,
               color: switch (index) {
                 0 || 5 => context.colors.labelSecondary,
-                1 => const Color(0xff4c7bb5),
+                1 || phoneAccessTab => const Color(0xff4c7bb5),
                 3 || 9 => const Color(0xff8a64b0),
                 4 || 8 => const Color(0xff3e8e6e),
                 7 => const Color(0xffc9962b),
@@ -875,6 +898,21 @@ class _PreferencesState extends State<_Preferences> {
                   '${s.servers.where((server) => server.enabled).length} 个已启用',
             ),
           ]),
+          const SizedBox(height: 12),
+          if (_phoneAccess case final access?)
+            ValueListenableBuilder(
+              valueListenable: access.overview,
+              builder: (context, view, _) => AideaGroupedSurface(
+                children: [
+                  row(
+                    phoneAccessTab,
+                    value: view.available ? '${view.devices.length} 台' : null,
+                  ),
+                ],
+              ),
+            )
+          else
+            AideaGroupedSurface(children: [row(phoneAccessTab)]),
           group('通用', [
             ...appearanceRows(inline: true),
             row(0, label: '对话与默认设置'),
@@ -918,6 +956,7 @@ class _PreferencesState extends State<_Preferences> {
     2 => tools(),
     3 => skillPage(),
     4 => mcp(),
+    phoneAccessTab => [_phoneAccessPage()],
     _ => [
       _AccountSettings(
         app,
@@ -928,6 +967,17 @@ class _PreferencesState extends State<_Preferences> {
       ),
     ],
   };
+
+  Widget _phoneAccessPage() {
+    final access = _phoneAccess;
+    final client = app.capabilities.mobile;
+    final host = app.phoneAccessHost;
+    if (access == null && !client && host != null) {
+      return _DesktopPhoneAccessPage(key: ObjectKey(host), host: host);
+    }
+    return _PhoneAccessPreferences(client: client, access: access);
+  }
+
   Widget directory() => context.aidea.touch
       ? AideaButtonListItem(
           '应用工作区',
