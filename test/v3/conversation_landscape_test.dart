@@ -479,13 +479,21 @@ void main() {
 
           final messenger =
               TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+          const displayName = '季度报告-2.pdf';
+          final longestName = '${List.filled(251, 'A').join()}.pdf';
+          final keys = [
+            p.join('Attachments', displayName),
+            p.join('Attachments', '另一份', displayName),
+            p.join('Attachments', longestName),
+          ];
           var imported = 0;
           messenger.setMockMethodCallHandler(MacSecretStore.channel, (
             call,
           ) async {
             if (call.method != 'importFile') return null;
             final root = (call.arguments as Map)['root'] as String;
-            final file = File(p.join(root, 'sample-${++imported}.txt'));
+            final file = File(p.join(root, keys[imported++]));
+            file.parent.createSync(recursive: true);
             file.writeAsStringSync('test');
             return file.path;
           });
@@ -573,33 +581,60 @@ void main() {
           tester.view.viewInsets = const FakeViewPadding();
           await tester.pumpAndSettle();
           final sheet = find.byType(AideaSheet);
-          final firstFile = find.descendant(
-            of: sheet,
-            matching: find.text('sample-1.txt'),
-          );
-          expect(firstFile, findsOneWidget);
-          await tester.tap(
-            find.descendant(
+          Finder named(String text) =>
+              find.descendant(of: sheet, matching: find.text(text));
+          expect(named(displayName), findsNWidgets(2));
+          expect(named(longestName), findsOneWidget);
+          for (final key in keys) {
+            expect(named(key), findsNothing);
+          }
+          expect(tester.widget<AideaComposer>(composer).attachments, keys);
+
+          Future<void> remove(String key, String name) async {
+            final row = find.descendant(
               of: sheet,
-              matching: find.byTooltip('移除 sample-1.txt'),
-            ),
+              matching: find.byKey(ValueKey(key)),
+            );
+            final control = find.descendant(
+              of: row,
+              matching: find.byTooltip('移除 $name'),
+            );
+            await tester.ensureVisible(control);
+            expect(control.hitTestable(), findsOneWidget);
+            await tester.tap(control);
+            await tester.pumpAndSettle();
+            expect(row, findsNothing);
+          }
+
+          await remove(keys[0], displayName);
+          expect(named(displayName), findsOneWidget);
+          expect(
+            tester.widget<AideaComposer>(composer).attachments,
+            keys.skip(1),
           );
-          await tester.pumpAndSettle();
-          expect(firstFile, findsNothing);
+          await remove(keys[2], longestName);
+          expect(tester.widget<AideaComposer>(composer).attachments, [keys[1]]);
           await tester.tap(find.byTooltip('关闭'));
           tester.view.viewInsets = FakeViewPadding(bottom: keyboard);
           await tester.pumpAndSettle();
-          expect(find.byTooltip('附件 · 2'), findsOneWidget);
+          expect(find.byTooltip('附件 · 1'), findsOneWidget);
 
           tester.view.physicalSize = size.flipped;
           await tester.pumpAndSettle();
-          expect(find.byTooltip('附件 · 2'), findsNothing);
-          expect(find.text('sample-2.txt'), findsOneWidget);
+          expect(find.byTooltip('附件 · 1'), findsNothing);
+          expect(find.text(keys[1]), findsOneWidget);
           expect(tester.state<EditableTextState>(input), same(editor));
           tester.view.physicalSize = size;
           await tester.pumpAndSettle();
-          expect(find.byTooltip('附件 · 2'), findsOneWidget);
+          expect(find.byTooltip('附件 · 1'), findsOneWidget);
           expect(tester.state<EditableTextState>(input), same(editor));
+          await tester.tap(find.byTooltip('附件 · 1'));
+          await tester.pump();
+          tester.view.viewInsets = const FakeViewPadding();
+          await tester.pumpAndSettle();
+          await remove(keys[1], displayName);
+          expect(named('没有附件'), findsOneWidget);
+          expect(tester.widget<AideaComposer>(composer).attachments, isEmpty);
           expect(editor.widget.controller.text, draft);
           expect(tester.takeException(), isNull);
         },

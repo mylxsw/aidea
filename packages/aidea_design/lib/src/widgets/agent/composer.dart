@@ -122,6 +122,7 @@ class AideaComposer extends StatefulWidget {
     this.onVoice,
     this.listening = false,
     this.attachments = const [],
+    this.attachmentListName,
     this.onRemove,
     this.measurementOnly = false,
     this.quote,
@@ -162,6 +163,9 @@ class AideaComposer extends StatefulWidget {
   final String? quote;
   final String placeholder;
   final List<String> attachments;
+
+  /// Labels files in the attachment sheet while retaining their original keys.
+  final String Function(String)? attachmentListName;
 
   /// Mirrors content without sharing the live editor's focus or selection.
   final bool measurementOnly;
@@ -285,6 +289,7 @@ class _ComposerState extends State<AideaComposer> {
 
   Future<void> _showAttachments(BuildContext context) {
     final files = widget.attachments.toList();
+    final attachmentListName = widget.attachmentListName;
     return showAideaSheet<void>(
       context,
       title: '附件',
@@ -295,17 +300,18 @@ class _ComposerState extends State<AideaComposer> {
           spacing: 8,
           children: [
             if (files.isEmpty) const Text('没有附件'),
-            for (final file in files)
-              Row(
+            ...files.map((file) {
+              final name = attachmentListName?.call(file) ?? file;
+              return Row(
                 key: ValueKey(file),
                 spacing: 8,
                 children: [
                   Icon(LucideIcons.fileText, color: context.colors.blue),
-                  Expanded(child: Text(file, style: context.aidea.typography.body)),
+                  Expanded(child: Text(name, style: context.aidea.typography.body)),
                   if (mounted && widget.onRemove != null)
                     AideaIconButton(
                       LucideIcons.x,
-                      tooltip: '移除 $file',
+                      tooltip: '移除 $name',
                       onPressed: () {
                         if (!mounted || !files.contains(file) || !widget.attachments.contains(file)) return;
                         widget.onRemove?.call(file);
@@ -313,7 +319,8 @@ class _ComposerState extends State<AideaComposer> {
                       },
                     ),
                 ],
-              ),
+              );
+            }),
           ],
         ),
       ),

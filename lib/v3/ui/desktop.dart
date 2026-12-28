@@ -1402,6 +1402,7 @@ class _DesktopState extends State<Desktop> {
             placeholder: busy ? '任务进行中，可以先写下一条' : '给 AIdea 发消息',
             onStop: s == null ? null : () => guard(hudContext, s.cancelAsync),
             attachments: attachments.toList(),
+            attachmentListName: p.basename,
             onAttach: s?.acceptsText == false
                 ? null
                 : app.capabilities.mobile
