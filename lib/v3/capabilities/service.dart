@@ -700,6 +700,7 @@ class CapabilityService {
     Future<String> Function(Json) decide,
     Json model, {
     Set<String> pendingTools = const {},
+    Set<String> pendingIds = const {},
   }) {
     settings.refresh();
     final disabled = disabledTools;
@@ -708,6 +709,7 @@ class CapabilityService {
     // A recovered proposal still needs a person, even after switching to auto.
     final custom =
         pendingTools.isNotEmpty ||
+        pendingIds.isNotEmpty ||
         settings.toolModes.isNotEmpty ||
         servers.isNotEmpty;
     return PolicyOptions(
@@ -729,7 +731,9 @@ class CapabilityService {
               : ApprovalMode.ask;
         }
         if (mode == ApprovalMode.deny) return Future.value('deny');
-        if (pendingTools.contains(name) || readTools.contains(name)) {
+        if (pendingIds.contains(proposal['toolCallId']) ||
+            pendingTools.contains(name) ||
+            readTools.contains(name)) {
           return decide({
             ...proposal,
             'offers': ['once'],
