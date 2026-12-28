@@ -506,6 +506,9 @@ class V3AppServices {
     _candidate = path;
     try {
       if (_native) {
+        // The native picker returns canonical paths. Report an occupied Chat
+        // before trying to renew a bookmark for its app-managed directory.
+        if (id == null) agent.checkDefaultWorkspaceOwnership(path);
         await syncDirectories();
         if (failedDirectories.value.contains(path) ||
             await MacSecretStore.channel.invokeMethod<bool>(
@@ -518,7 +521,17 @@ class V3AppServices {
       }
       final root = Directory(path);
       if (id == null) {
-        await settings.save(workspace: agent.validateWorkspace(root));
+        final canonical = agent.validateWorkspace(root);
+        agent.checkDefaultWorkspaceOwnership(canonical);
+        await settings.save(
+          workspace: canonical,
+          aroundCommit: agent.isChatWorkspace(canonical)
+              ? (publish) {
+                  agent.checkDefaultWorkspaceOwnership(canonical);
+                  return publish();
+                }
+              : null,
+        );
       } else {
         await agent.changeWorkspace(id, root);
       }

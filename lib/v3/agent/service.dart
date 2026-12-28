@@ -533,6 +533,11 @@ class AgentService extends ChangeNotifier {
     return canonical;
   }
 
+  void checkDefaultWorkspaceOwnership(String canonical) {
+    if (!isChatWorkspace(canonical)) return;
+    _requireAvailableChatWorkspace(_index.readLatest(), canonical);
+  }
+
   SessionStore _nested(String id) =>
       SessionStore(Directory(p.join(_store.resolveId(id).path, 'workspaces')));
 

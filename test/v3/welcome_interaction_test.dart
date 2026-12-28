@@ -174,10 +174,11 @@ void main() {
         await tap(tester, find.widgetWithText(AideaButton, '取消'));
         await tap(tester, find.widgetWithText(AideaButton, '新建 Skill'));
         await press(tester, '保存');
-        await waitFor(
-          tester,
-          () => find.text('weekly-report').evaluate().isNotEmpty,
+        final weekly = find.widgetWithText(
+          AideaButtonListItem,
+          'weekly-report',
         );
+        await waitFor(tester, () => weekly.evaluate().isNotEmpty);
         final settingsContent = find.byKey(const ValueKey('preference-detail'));
         Navigator.of(tester.element(settingsContent)).pop();
         await waitFor(tester, () => settingsContent.evaluate().isEmpty);
@@ -194,10 +195,7 @@ void main() {
         await tap(tester, find.widgetWithText(AideaButton, '添加步骤'));
         await tester.enterText(find.byType(EditableText).last, '跨对话编辑');
         await press(tester, '保存');
-        await waitFor(
-          tester,
-          () => find.text('weekly-report').evaluate().isNotEmpty,
-        );
+        await waitFor(tester, () => weekly.evaluate().isNotEmpty);
 
         final chat = Directory(second.workspace);
         final capabilities = fixture.app.capabilities;
@@ -457,6 +455,191 @@ void main() {
       );
       await agent.changeWorkspace(chat, root);
       expect(agent.info(chat).workspace, root.resolveSymbolicLinksSync());
+    },
+  );
+
+  for (final viaSettings in [false, true]) {
+    testWidgets(
+      '${viaSettings ? 'Settings' : 'New Work'} keeps the default and draft when a Chat owns the chosen folder',
+      (tester) async {
+        final fixture = Fixture(
+          managedChat: true,
+          disposeTimeout: const Duration(seconds: 8),
+        );
+        await boot(tester, fixture, const Size(1200, 820), login: true);
+        await tester.runAsync(() => serve(fixture));
+        await tester.enterText(input, '占用这个 Chat');
+        await tester.pump();
+        await send(tester, fixture, 1);
+        final root = fixture.app.agent.sessions.single.workspace;
+        final alias = Link(p.join(fixture.root.path, 'chat-alias'))
+          ..createSync(root);
+        final project = Directory(p.join(fixture.root.path, 'other-project'))
+          ..createSync();
+        final canonical = project.resolveSymbolicLinksSync();
+        final projectPill = find.byType(AideaWorkspacePill);
+        final messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        String? selection;
+        messenger.setMockMethodCallHandler(
+          MacSecretStore.channel,
+          (call) async => call.method == 'directory' ? selection : null,
+        );
+        addTearDown(
+          () =>
+              messenger.setMockMethodCallHandler(MacSecretStore.channel, null),
+        );
+
+        Future<void> click(Finder target) async {
+          await tester.ensureVisible(target);
+          await waitFor(
+            tester,
+            () => target.hitTestable().evaluate().isNotEmpty,
+          );
+          await tester.runAsync(() => tester.tap(target));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 350));
+        }
+
+        await click(newChat);
+        await click(find.text('Work'));
+        await tester.enterText(input, '先保留这条 Work 草稿');
+        await tester.pump();
+        final settingsFile = File(
+          p.join(fixture.support.path, 'settings.json'),
+        );
+        final before = jsonDecode(settingsFile.readAsStringSync()) as Map;
+        final occupied = find.text('Chat 空间已由其他会话使用');
+        final settingsContent = find.byKey(const ValueKey('preference-detail'));
+
+        Future<void> chooseProject(String path) async {
+          selection = path;
+          if (viaSettings) {
+            await click(find.byTooltip('设置'));
+          } else {
+            await click(projectPill);
+          }
+          final row = viaSettings
+              ? find.widgetWithText(AideaButtonListItem, '默认工作区')
+              : find.text('选择其他文件夹…');
+          await waitFor(tester, () => row.evaluate().isNotEmpty);
+          await tester.ensureVisible(row);
+          await waitFor(tester, () => row.hitTestable().evaluate().isNotEmpty);
+          await tester.runAsync(() => tester.tap(row));
+        }
+
+        Future<void> closeSettings() async {
+          if (!viaSettings) return;
+          Navigator.of(tester.element(settingsContent)).pop();
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 350));
+          await waitFor(tester, () => settingsContent.evaluate().isEmpty);
+        }
+
+        for (final path in [root, alias.path]) {
+          final previousNotices = occupied.evaluate().toSet();
+          await chooseProject(path);
+          await waitFor(
+            tester,
+            () =>
+                occupied.evaluate().any(
+                  (notice) => !previousNotices.contains(notice),
+                ) ||
+                fixture.app.settings.workspace == root ||
+                fixture.app.settings.workspace == path,
+          );
+          expect(
+            occupied.evaluate().any(
+              (notice) => !previousNotices.contains(notice),
+            ),
+            isTrue,
+          );
+          await closeSettings();
+          expect(fixture.app.settings.workspace, before['workspace']);
+          expect(
+            fixture.app.settings.recentWorkspaces,
+            before['recentWorkspaces'],
+          );
+          expect(jsonDecode(settingsFile.readAsStringSync()), before);
+          expect(
+            tester.widget<AideaWorkspacePill>(projectPill).label,
+            'workspace',
+          );
+          expect(
+            tester.widget<EditableText>(input).controller.text,
+            '先保留这条 Work 草稿',
+          );
+          expect(fixture.app.agent.sessions, hasLength(1));
+        }
+
+        await chooseProject(project.path);
+        await waitFor(
+          tester,
+          () => fixture.app.settings.workspace == canonical,
+        );
+        await closeSettings();
+        final saved = jsonDecode(settingsFile.readAsStringSync()) as Map;
+        expect(saved['workspace'], canonical);
+        expect((saved['recentWorkspaces'] as List).first, canonical);
+        expect(
+          tester.widget<AideaWorkspacePill>(projectPill).label,
+          'other-project',
+        );
+        await tester.pumpWidget(const SizedBox());
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+    );
+  }
+
+  test(
+    'default workspace is rechecked when the settings write was queued',
+    () async {
+      final fixture = Fixture(managedChat: true);
+      await fixture.start();
+      final app = fixture.app;
+      await app.useWorkspace(null, fixture.work.path);
+      final root = Directory(p.join(fixture.chat.path, 'chat-unclaimed'))
+        ..createSync();
+      final file = File(p.join(fixture.support.path, 'settings.json'));
+      final original = file.readAsStringSync();
+      final settings = AtomicJson(file);
+      final acquired = Completer<void>(), release = Completer<void>();
+      final writer = settings.update((_) async {
+        acquired.complete();
+        await release.future;
+      });
+      try {
+        await acquired.future;
+        final pending = expectLater(
+          app.useWorkspace(null, root.path),
+          throwsA(
+            isA<StateError>().having(
+              (error) => error.message,
+              'message',
+              'Chat 空间已由其他会话使用',
+            ),
+          ),
+        );
+        try {
+          await app.agent.create(
+            '占用这个 Chat',
+            workspace: root,
+            model: const ModelDescriptor('aidea', 'qa-chat'),
+            work: false,
+          );
+        } finally {
+          release.complete();
+        }
+        await pending;
+        expect(file.readAsStringSync(), original);
+        expect(app.settings.workspace, fixture.work.resolveSymbolicLinksSync());
+        expect(app.settings.recentWorkspaces, [
+          fixture.work.resolveSymbolicLinksSync(),
+        ]);
+      } finally {
+        await writer;
+        await settings.close();
+      }
     },
   );
 

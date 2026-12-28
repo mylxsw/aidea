@@ -1040,8 +1040,8 @@ class _PreferencesState extends State<_Preferences> {
           chevron: true,
           onPressed: () => guard(context, () async {
             final path = await choose();
-            if (path != null) {
-              await s.save(workspace: path);
+            if (path != null && mounted) {
+              await app.useWorkspace(null, path);
               if (mounted) {
                 scan();
               }
