@@ -5,6 +5,7 @@ import 'package:flutter_agent_harness/harness.dart';
 import 'package:flutter_agent_harness/policy_host.dart' show createPolicy;
 import 'package:path/path.dart' as p;
 import '../security/secret_store.dart';
+import '../scheduling/local_schedule_service.dart' show scheduleCreateToolName;
 import '../settings/store.dart';
 import 'config.dart';
 
@@ -701,17 +702,23 @@ class CapabilityService {
     Json model, {
     Set<String> pendingTools = const {},
     Set<String> pendingIds = const {},
+    Tool? scheduleCreate,
   }) {
     settings.refresh();
     final disabled = disabledTools;
     final modes = {for (final name in builtInTools) name: modeFor(name)};
     final servers = {for (final s in settings.servers) s.id: s};
+    final canSchedule =
+        scheduleCreate != null &&
+        !disabled.contains(scheduleCreateToolName) &&
+        settings.approval != ApprovalMode.deny;
     // A recovered proposal still needs a person, even after switching to auto.
     final custom =
         pendingTools.isNotEmpty ||
         pendingIds.isNotEmpty ||
         settings.toolModes.isNotEmpty ||
-        servers.isNotEmpty;
+        servers.isNotEmpty ||
+        canSchedule;
     return PolicyOptions(
       model: model,
       privatePaths: [support.path],
@@ -722,6 +729,14 @@ class CapabilityService {
       },
       decide: (proposal) {
         final name = proposal['name'];
+        if (name == scheduleCreateToolName) {
+          return canSchedule
+              ? decide({
+                  ...proposal,
+                  'offers': ['once'],
+                })
+              : Future.value('deny');
+        }
         final resource = proposal['resource']?['id'];
         var mode = modes[name];
         if (resource is String && resource.startsWith('mcp:')) {
@@ -747,6 +762,7 @@ class CapabilityService {
         gate.grants.removeWhere((rule) {
           final name = rule['tool'];
           return pendingTools.contains(name) ||
+              name == scheduleCreateToolName ||
               !settings.offerSessionApproval ||
               settings.toolModes[name] == 'ask' ||
               name == 'mcp_invoke' ||
@@ -784,7 +800,11 @@ class CapabilityService {
           source.gate = gate;
         }
         return local.tools(gate)
-          ..removeWhere((name, _) => disabled.contains(name));
+          ..removeWhere(
+            (name, _) =>
+                disabled.contains(name) || name == scheduleCreateToolName,
+          )
+          ..addAll({if (canSchedule) scheduleCreateToolName: scheduleCreate});
       },
     );
   }

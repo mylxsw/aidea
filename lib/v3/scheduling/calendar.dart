@@ -45,6 +45,9 @@ final class ScheduleRule {
   int? get hour => minuteOfDay == null ? null : minuteOfDay! ~/ 60;
   int? get minute => minuteOfDay == null ? null : minuteOfDay! % 60;
 
+  DateTime localTime(DateTime instant) =>
+      tz.TZDateTime.from(instant, _location(timeZone));
+
   static bool _initialized = false;
   static tz.Location _location(String name) {
     if (!_initialized) {

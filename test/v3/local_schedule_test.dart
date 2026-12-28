@@ -560,7 +560,7 @@ void main() {
               throw StateError('Fixture has no network access');
             }),
             localScheduleHost: (agent, _) {
-              host = ScheduleConversationHost(agent, support);
+              host = ScheduleConversationHost(agent);
               if (restoredAuthority != null) {
                 host.changeAuthority(restoredAuthority);
               }
@@ -709,7 +709,7 @@ void main() {
             throw StateError('Fixture has no network');
           }),
           localScheduleHost: (agent, _) =>
-              host = ScheduleConversationHost(agent, support),
+              host = ScheduleConversationHost(agent),
           localScheduleClock: () => now,
         );
         var app = await boot();
@@ -829,7 +829,7 @@ void main() {
             throw StateError('This fixture has no network access');
           }),
           localScheduleHost: (agent, _) =>
-              host = ScheduleConversationHost(agent, support),
+              host = ScheduleConversationHost(agent),
           localScheduleClock: () => now,
         );
         var app = await boot();

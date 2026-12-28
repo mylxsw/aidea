@@ -124,6 +124,7 @@ class AgentSession extends ChangeNotifier {
     this.replyContext,
     this.onReplyRoutesRecorded,
     this.onReplyHistoryObserved,
+    this.scheduleCreation,
   }) : _workspace = workspace,
        _directory = (lockDirectory ?? dir).resolveSymbolicLinksSync() {
     _session = _openJournal(dir, store, workspace);
@@ -159,6 +160,7 @@ class AgentSession extends ChangeNotifier {
   final VoidCallback? onReplyRoutesRecorded;
   final void Function(String workspace, Transcript history)?
   onReplyHistoryObserved;
+  final Tool? Function(Directory journal, String workspace)? scheduleCreation;
   bool _switching = false;
   final String _directory;
 
@@ -1276,6 +1278,10 @@ class AgentSession extends ChangeNotifier {
     VoidCallback? onDraftRejected,
   }) async {
     if (_closed || busy || _switching) throw StateError('会话正忙或已关闭');
+    final scheduleCreate = scheduleCreation?.call(
+      _journalDirectory,
+      workspace.path,
+    );
     final target = _pause;
     final waiting = _queued = Cancellation();
     try {
@@ -1397,6 +1403,7 @@ class AgentSession extends ChangeNotifier {
           answer,
           provider,
           retryOf,
+          scheduleCreate: scheduleCreate,
           stoppedAccount: stoppedAccount,
           onDraftRejected: onDraftRejected,
         );
@@ -1423,6 +1430,7 @@ class AgentSession extends ChangeNotifier {
     QuestionAnswer? answer,
     ModelProviderConfig? provider,
     String? retryOf, {
+    Tool? scheduleCreate,
     _StopAccount? stoppedAccount,
     VoidCallback? onDraftRejected,
   }) async {
@@ -1619,6 +1627,7 @@ class AgentSession extends ChangeNotifier {
           {'provider': model.provider, 'model': model.id},
           pendingTools: pendingIds.isEmpty ? pendingTools : const {},
           pendingIds: pendingIds,
+          scheduleCreate: scheduleCreate,
         ),
       );
       // Another Harness writer could checkpoint while model setup was
