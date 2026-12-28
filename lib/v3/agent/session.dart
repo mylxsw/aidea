@@ -225,7 +225,11 @@ class AgentSession extends ChangeNotifier {
     await cancelAsync();
   }
 
+  bool _effectNeedsReview = false;
+  bool get effectNeedsReview => _effectNeedsReview;
+
   bool get acceptsText {
+    if (_effectNeedsReview) return false;
     if (_pause == null) return true;
     final q = pendingQuestion;
     return q != null &&
@@ -272,6 +276,7 @@ class AgentSession extends ChangeNotifier {
       sequence: history.sequence,
     );
     final pause = history.pause;
+    _effectNeedsReview = _session.unresolvedEffects(history).isNotEmpty;
     _approvalRun = pause?['reason'] == 'awaitingApproval'
         ? pause!['runId'] as String
         : null;
@@ -333,11 +338,12 @@ class AgentSession extends ChangeNotifier {
         final next = _openJournal(directory, store, root);
         final previous = _session;
         try {
-          final history = await next.read();
+          var history = await next.read();
           if (history.workspace != root.path ||
               (!reload && history.pause != null)) {
             throw StateError('目标工作区状态异常');
           }
+          if (reload) history = await _recoverHistory(next, history);
           final retry = AtomicJson(File('${directory.path}/retry.json'));
           final retryData = retry.data;
           final FailedRequest? committed;
@@ -544,23 +550,36 @@ class AgentSession extends ChangeNotifier {
     );
   }
 
+  Future<Transcript> _recoverHistory(
+    DurableSession journal,
+    Transcript history, {
+    bool recoverOtherInterruptions = false,
+  }) async {
+    // The logical conversation lock is already held. Harness also claims its
+    // own writer before checkpointing. Recovery doesn't submit or run tools.
+    if (history.interrupted.isNotEmpty &&
+        (recoverOtherInterruptions ||
+            interruptedApprovalRecovery(history).isNotEmpty) &&
+        await journal.recover()) {
+      return journal.read();
+    }
+    return history;
+  }
+
   Future<Transcript> _refresh(
     AtomicJson marker,
     bool official, {
     ReplyHistoryWriter? replyWriter,
     void Function(Transcript)? beforeProject,
-    bool recoverInterrupted = false,
+    bool recoverOtherInterruptions = false,
   }) async {
-    var history = replyWriter == null
-        ? await _session.read()
+    final history = replyWriter == null
+        ? await _recoverHistory(
+            _session,
+            await _session.read(),
+            recoverOtherInterruptions: recoverOtherInterruptions,
+          )
         : await replyWriter.read(_session);
-    // Under the session lock, checkpoint unanswered approvals without
-    // resubmitting the prompt or executing the proposed effect.
-    if (recoverInterrupted &&
-        history.interrupted.isNotEmpty &&
-        await _session.recover()) {
-      history = await _session.read();
-    }
     _recordReplyRouteCommits(history);
     _installReplyFilter(
       await _readReplyFilter(
@@ -1034,8 +1053,11 @@ class AgentSession extends ChangeNotifier {
 
   Future<void> restore(bool official) => _exclusive((marker) async {
     _official = official;
-    // A desktop journal may still have another live owner.
-    await _refresh(marker, official, recoverInterrupted: capabilities.mobile);
+    await _refresh(
+      marker,
+      official,
+      recoverOtherInterruptions: capabilities.mobile,
+    );
   });
 
   Future<String> _ask(Json proposal) async {
@@ -1265,11 +1287,14 @@ class AgentSession extends ChangeNotifier {
           (model, thinking) = resolve();
         }
         _official = model.official;
+        if (effectNeedsReview) {
+          throw StateError('上一项操作的结果无法确认，请先核对工作区。');
+        }
         if (resume && target != _pause) {
           throw StateError('暂停目标已变更，请重新确认');
         }
         if (resume != (history.pause != null)) {
-          throw StateError(resume ? '没有待恢复的回合' : '回合已暂停，请使用 resume 恢复');
+          throw StateError(resume ? '没有待恢复的回合' : '请先继续或取消暂停的任务，草稿已保留。');
         }
         if (!resume && answer != null) throw StateError('当前没有待回答的问题');
         final previous = _failure;
@@ -1566,8 +1591,21 @@ class AgentSession extends ChangeNotifier {
           'model': model.id,
         }, pendingTools: pendingTools),
       );
+      // Another Harness writer could checkpoint while model setup was
+      // awaiting credentials. A pause receipt may belong to the old run.
+      if (!resume &&
+          result.status == 'paused' &&
+          !(await _session.read()).requests.containsKey(request)) {
+        onDraftRejected?.call();
+        return null;
+      }
       if (model.official) unawaited(router.account.refresh());
       return result;
+    } on UnknownEffect {
+      targetRequest = null;
+      error = '上一项操作的结果无法确认，请先核对工作区。';
+      if (!resume) onDraftRejected?.call();
+      return null;
     } on ModelUnavailable {
       rethrow;
     } on SessionBusy {
