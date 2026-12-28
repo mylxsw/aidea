@@ -47,12 +47,19 @@ class _LaunchTestBinding extends AutomatedTestWidgetsFlutterBinding {
 void main() {
   final binding = _LaunchTestBinding();
   final ios = TargetPlatformVariant.only(TargetPlatform.iOS);
+  const launchChannel = MethodChannel('cc.aicode.aidea/v3');
 
   setUp(() {
     binding.rasterized = Completer<void>();
     services = Completer<V3AppServices>().future;
   });
-  tearDown(() => services = null);
+  tearDown(() {
+    services = null;
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      launchChannel,
+      null,
+    );
+  });
 
   test('native caption matches the shared contrast and geometry', () async {
     const assets = 'ios/Runner/Assets.xcassets';
@@ -330,28 +337,89 @@ void main() {
   );
 
   for (final deadlineExpired in [false, true]) {
-    testWidgets('bootstrap failure reveals retry with stalled artwork '
-        '${deadlineExpired ? 'after' : 'before'} the handoff deadline', (
-      tester,
-    ) async {
-      final bundle = _LaunchBundle();
-      final ready = Completer<V3AppServices>();
-      services = ready.future;
-      await tester.pumpWidget(
-        DefaultAssetBundle(bundle: bundle, child: createLaunchApp()),
-      );
-      if (deadlineExpired) {
+    testWidgets(
+      'early bootstrap failure waits for native splash with stalled artwork '
+      '${deadlineExpired ? 'after' : 'before'} the artwork deadline',
+      (tester) async {
+        binding.rasterized = Completer<void>();
+        binding.resetFirstFrameSent();
+        final bundle = _LaunchBundle();
+        final ready = Completer<V3AppServices>();
+        final native = Completer<bool>();
+        var requests = 0;
+        binding.defaultBinaryMessenger.setMockMethodCallHandler(launchChannel, (
+          call,
+        ) {
+          expect(call.method, 'waitForLaunchHandoff');
+          requests++;
+          return native.future;
+        });
+        services = ready.future;
+        await tester.pumpWidget(
+          DefaultAssetBundle(bundle: bundle, child: createLaunchApp()),
+        );
+        if (deadlineExpired) {
+          await tester.pump(const Duration(seconds: 1));
+        }
+        expect(tester.binding.sendFramesToEngine, deadlineExpired);
+        expect(find.byType(AideaProgressRing), findsOneWidget);
+        ready.completeError(StateError('unavailable test bootstrap'));
+        await tester.pump();
+        final retry = find.widgetWithText(AideaButton, '重试');
+        final error = find.text('AIdea 初始化失败，请重试。');
+        expect(retry, findsNothing);
+        expect(error, findsNothing);
+        expect(requests, 0);
+
+        // The artwork succeeds in neither case. The fallback frame unblocks the
+        // renderer, but first rasterization does not mean the splash has faded.
         await tester.pump(const Duration(seconds: 1));
-      }
-      expect(tester.binding.sendFramesToEngine, deadlineExpired);
-      expect(find.byType(AideaProgressRing), findsOneWidget);
-      expect(_caption, findsNothing);
-      ready.completeError(StateError('unavailable test bootstrap'));
-      await tester.pumpAndSettle();
-      expect(tester.binding.sendFramesToEngine, isTrue);
-      final retry = find.widgetWithText(AideaButton, '重试');
-      expect(tester.widget<AideaButton>(retry).onPressed, isNotNull);
-      expect(tester.takeException(), isNull);
-    }, variant: ios);
+        expect(tester.binding.sendFramesToEngine, isTrue);
+        binding.rasterized.complete();
+        await tester.pump();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(requests, 1);
+        expect(find.byType(AideaProgressRing), findsOneWidget);
+        expect(retry, findsNothing);
+        expect(error, findsNothing);
+
+        native.complete(true);
+        await tester.pump();
+        await tester.pump();
+        expect(tester.widget<AideaButton>(retry).onPressed, isNotNull);
+        expect(error, findsOneWidget);
+        expect(_caption, findsNothing);
+        expect(find.byType(AideaProgressRing), findsNothing);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox());
+      },
+      variant: ios,
+    );
   }
+
+  testWidgets('a missing native handoff reply cannot strand launch recovery', (
+    tester,
+  ) async {
+    binding.rasterized = Completer<void>();
+    binding.resetFirstFrameSent();
+    final ready = Completer<V3AppServices>();
+    services = ready.future;
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      launchChannel,
+      (_) => Completer<bool>().future,
+    );
+    await tester.pumpWidget(createLaunchApp());
+    await _waitForArtwork(tester);
+    binding.rasterized.complete();
+    ready.completeError(StateError('unavailable test bootstrap'));
+    await tester.pump();
+    final retry = find.widgetWithText(AideaButton, '重试');
+    expect(retry, findsNothing);
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump();
+    expect(tester.widget<AideaButton>(retry).onPressed, isNotNull);
+    expect(_caption, findsNothing);
+  }, variant: ios);
 }

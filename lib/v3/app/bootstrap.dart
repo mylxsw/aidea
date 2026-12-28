@@ -1,10 +1,17 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:ui' show AppExitResponse;
+
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, kDebugMode;
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart' show SystemUiOverlayStyle;
+import 'package:flutter/services.dart'
+    show
+        MethodChannel,
+        MissingPluginException,
+        PlatformException,
+        SystemUiOverlayStyle;
 import 'package:aidea_design/aidea_design.dart';
+
 import '../ui/desktop.dart';
 import 'services.dart';
 
@@ -63,6 +70,25 @@ class _IosLaunchHandoff {
   Timer? _deadline;
   bool _releaseScheduled = false;
 
+  Future<void> waitForNativeSplash() async {
+    await _binding.waitUntilFirstFrameRasterized;
+    // The engine can rasterize Flutter while the iOS launch view still fades.
+    // Give the recovery screen a bounded fallback if the host cannot signal.
+    try {
+      final visible = await const MethodChannel('cc.aicode.aidea/v3')
+          .invokeMethod<bool>('waitForLaunchHandoff')
+          .timeout(const Duration(seconds: 1));
+      if (visible == true) return;
+    } on TimeoutException {
+      return;
+    } on MissingPluginException {
+      // Older or headless hosts have no launch handoff callback.
+    } on PlatformException {
+      // The launch view may already have been detached.
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 250));
+  }
+
   void releaseAfterBuild() {
     if (_deadline == null || _releaseScheduled) return;
     _releaseScheduled = true;
@@ -88,6 +114,14 @@ class AideaApp extends StatefulWidget {
 }
 
 class _AppState extends State<AideaApp> {
+  bool _launchHandoffComplete = false;
+  Future<void>? _launchHandoffWait;
+
+  Future<void> _waitForLaunchHandoff(_IosLaunchHandoff handoff) async {
+    await handoff.waitForNativeSplash();
+    if (mounted) setState(() => _launchHandoffComplete = true);
+  }
+
   @override
   void dispose() {
     widget._handoff?.releaseAfterBuild();
@@ -108,9 +142,15 @@ class _AppState extends State<AideaApp> {
           brightness: brightness,
           density: AideaDensity.auto,
         ).toMaterialTheme();
+        final handoff = widget._handoff;
+        final waitingForSplash =
+            snapshot.hasError && handoff != null && !_launchHandoffComplete;
+        if (waitingForSplash) {
+          unawaited(_launchHandoffWait ??= _waitForLaunchHandoff(handoff));
+        }
         if (defaultTargetPlatform == TargetPlatform.iOS &&
             attempt != null &&
-            !snapshot.hasError) {
+            (!snapshot.hasError || waitingForSplash)) {
           return MaterialApp(
             debugShowCheckedModeBanner: false,
             theme: launchTheme(Brightness.light),

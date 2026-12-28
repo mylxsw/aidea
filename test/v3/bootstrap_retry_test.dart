@@ -14,6 +14,11 @@ const _native = MethodChannel('cc.aicode.aidea/v3');
 final _retry = find.widgetWithText(AideaButton, '重试');
 final _failure = find.text('AIdea 初始化失败，请重试。');
 
+class _RetryTestBinding extends AutomatedTestWidgetsFlutterBinding {
+  @override
+  Future<void> get waitUntilFirstFrameRasterized => Future<void>.value();
+}
+
 List<Completer<String>> _startMain(WidgetTester tester) {
   final root = Directory.systemTemp.createTempSync('aidea-startup-test-');
   final attempts = <Completer<String>>[];
@@ -24,6 +29,8 @@ List<Completer<String>> _startMain(WidgetTester tester) {
         final attempt = Completer<String>();
         attempts.add(attempt);
         return attempt.future;
+      case 'waitForLaunchHandoff':
+        return true;
       case 'support':
         return root.path;
       case 'directories':
@@ -70,6 +77,7 @@ Future<void> _closeApp(WidgetTester tester) async {
 }
 
 void main() {
+  _RetryTestBinding();
   const platforms = TargetPlatformVariant({
     TargetPlatform.iOS,
     TargetPlatform.macOS,
