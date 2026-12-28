@@ -7,10 +7,11 @@ Widget _host(
   AideaDensity density = AideaDensity.touch,
   Brightness brightness = Brightness.light,
   EdgeInsets padding = EdgeInsets.zero,
+  TextScaler? textScaler,
 }) => MaterialApp(
   theme: AideaThemeData(density: density, brightness: brightness).toMaterialTheme(),
   builder: (context, app) => MediaQuery(
-    data: MediaQuery.of(context).copyWith(padding: padding, viewPadding: padding),
+    data: MediaQuery.of(context).copyWith(padding: padding, viewPadding: padding, textScaler: textScaler),
     child: app!,
   ),
   home: Scaffold(body: Center(child: child)),
@@ -26,6 +27,58 @@ Finder _actionFor(IconData icon) =>
     find.ancestor(of: find.byIcon(icon), matching: find.byType(GestureDetector)).first;
 
 void main() {
+  testWidgets('removing an attachment by name keeps the draft while sending is blocked', (tester) async {
+    _viewport(tester, 820);
+    const photos = ['IMG_0001.jpeg', 'IMG_0002.jpeg', 'IMG_0003.jpeg'];
+    var files = photos;
+    final sent = <String>[];
+    await tester.pumpWidget(
+      _host(
+        StatefulBuilder(
+          builder: (context, update) => SizedBox(
+            width: 700,
+            child: AideaComposer(
+              onSend: sent.add,
+              sendEnabled: false,
+              attachments: files,
+              onRemove: (file) => update(() => files = [...files]..remove(file)),
+            ),
+          ),
+        ),
+        textScaler: const TextScaler.linear(3.12),
+      ),
+    );
+    await tester.enterText(find.byType(EditableText), 'Draft');
+    await tester.pump();
+    await tester.tap(find.bySemanticsLabel('发送'), warnIfMissed: false);
+    expect(sent, isEmpty);
+
+    await tester.tap(find.byTooltip('附件 · 3'));
+    await tester.pumpAndSettle();
+    final sheet = find.byType(AideaSheet);
+    for (final file in photos) {
+      expect(find.descendant(of: sheet, matching: find.text(file)), findsOneWidget);
+    }
+    await tester.tap(find.byTooltip('移除 IMG_0002.jpeg'));
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: sheet, matching: find.text('IMG_0002.jpeg')), findsNothing);
+    await tester.tap(find.byTooltip('关闭'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('附件 · 2'), findsOneWidget);
+    expect(find.text('Draft'), findsOneWidget);
+  });
+
+  testWidgets('tapping the model pill opens the picker once', (tester) async {
+    var opened = 0;
+    await tester.pumpWidget(
+      _host(
+        AideaModelPickerPill(provider: AideaProvider.custom, model: 'mock-chat', onPressed: () => opened++),
+      ),
+    );
+    await tester.tap(find.byType(AideaModelPickerPill));
+    expect(opened, 1);
+  });
+
   for (final brightness in Brightness.values) {
     for (final hero in [false, true]) {
       testWidgets('app icon uses the shared asset, 23% corners and $brightness hero=$hero shadows', (

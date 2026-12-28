@@ -420,7 +420,7 @@ class AideaAppShell extends StatefulWidget {
   /// the body clear of the toolbar and dock, without hiding dock controls.
   final double minimumReadableBodyHeight;
 
-  /// Lets a short phone conversation put attachment actions in the editor row.
+  /// Lets the dock move attachments into its input controls when space is short.
   final bool useInlineAttachments, hasDockAttachments;
 
   /// The overlay inspector supplies its own header and dismissal action.
@@ -454,7 +454,7 @@ class AideaAppShell extends StatefulWidget {
   static bool compactEditorOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<_DockViewport>()?.compactEditor ?? false;
 
-  /// Whether the short dock should put attachments beside the editor.
+  /// Whether the dock should put attachments with its input controls.
   static bool inlineAttachmentsOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<_DockViewport>()?.inlineAttachments ?? false;
 
@@ -851,18 +851,23 @@ class AideaAppShellState extends State<AideaAppShell> {
     final platformView = View.of(context);
     final keyboard = platformView.viewInsets.bottom / platformView.devicePixelRatio;
     final needsReadingSpace = minimum > 0 && box.maxHeight < requiredHeight;
+    final screen = MediaQuery.sizeOf(context);
+    final portraitPhone = phone && screen.height >= screen.width;
+    final canFold = widget.useInlineAttachments && widget.hasDockAttachments;
+    // A portrait phone has room for its ordinary dock. Only fold the files
+    // when their cards would push it up into the toolbar.
+    final foldedFiles = portraitPhone && canFold && needsReadingSpace;
     // Keep the files inline after dismissal if the ordinary dock would
     // still cover the reply, for example with multiple wrapped file names.
-    final inlineFiles =
-        widget.useInlineAttachments && widget.hasDockAttachments && (keyboard > 0 || needsReadingSpace);
-    final protectReadingSpace = inlineFiles || needsReadingSpace;
+    final inlineFiles = !portraitPhone && canFold && (needsReadingSpace || (phone && keyboard > 0));
+    final protectReadingSpace = inlineFiles || (!portraitPhone && needsReadingSpace);
     // If a phone can fit the normal dock with its keyboard hidden, transition
     // straight to the short dock when space runs out. Otherwise the compact
     // editor also belongs in the keyboard-hidden layout.
     final shortForReading = phone && protectReadingSpace && box.maxHeight + keyboard >= requiredHeight;
     final short =
         t.touch &&
-        (inlineFiles ||
+        ((phone && inlineFiles) ||
             box.maxHeight - _bleed.vertical < 340 ||
             _shortDockSize == _available ||
             shortForReading);
@@ -885,10 +890,11 @@ class AideaAppShellState extends State<AideaAppShell> {
         fraction,
         short,
         protectReadingSpace,
-        short && widget.useInlineAttachments && (keyboard > 0 || inlineFiles),
+        foldedFiles || inlineFiles || (short && widget.useInlineAttachments && keyboard > 0),
         trimToolbar ? EdgeInsets.zero : toolbarInsets,
-        // Reclaim the phone's outer gap too, without moving controls into the safe area.
-        trimToolbar ? math.min(0.0, toolbarTop) : toolbarTop,
+        // With no status bar to clear, reclaim the phone's outer gap too. Under
+        // a status bar the toolbar stays at its ordinary position.
+        trimToolbar && _systemInsets.top == 0 ? 0.0 : toolbarTop,
       ),
     );
   }

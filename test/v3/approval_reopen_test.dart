@@ -84,6 +84,60 @@ void main() {
     });
   }
 
+  for (final (device, size, keyboard) in [
+    ('iPad Air 11', const Size(820, 1180), 337.0),
+    ('iPhone SE', const Size(375, 667), 260.0),
+  ]) {
+    for (final scale in [1.0, 3.12]) {
+      testWidgets(
+        '$device at ${scale}x keeps the draft while an approval is pending',
+        (t) async {
+          t.platformDispatcher.textScaleFactorTestValue = scale;
+          addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+          final scenario = _Scenario(t, mobile: true, size: size);
+          await scenario.start();
+          final draft = find.descendant(
+            of: find.byType(AideaComposer),
+            matching: find.byType(EditableText),
+          );
+          await scenario.waitFor(() => _button('继续任务').evaluate().isNotEmpty);
+          t.view.viewInsets = FakeViewPadding(bottom: keyboard);
+          await t.enterText(draft, '保留的草稿');
+          await t.pumpAndSettle();
+          expect(t.widget<EditableText>(draft).controller.text, '保留的草稿');
+          final send = find.byWidgetPredicate(
+            (w) => w is AideaAction && w.label == '发送',
+          );
+          expect(t.widget<AideaAction>(send).onPressed, isNull);
+          expect(scenario.requests, 1);
+
+          Future<void> press(String label) async {
+            await scenario.waitFor(() => _button(label).evaluate().isNotEmpty);
+            await t.ensureVisible(_button(label).last);
+            await t.pumpAndSettle();
+            await scenario.tap(_button(label));
+          }
+
+          t.testTextInput.hide();
+          FocusManager.instance.primaryFocus?.unfocus();
+          t.view.viewInsets = const FakeViewPadding();
+          await t.pumpAndSettle();
+          await press('继续任务');
+          await press('批准');
+          final agent = scenario.fixture.app.agent;
+          await scenario.waitFor(
+            () => agent.loaded(scenario.id)?.busy == false,
+          );
+          expect(t.widget<EditableText>(draft).controller.text, '保留的草稿');
+          expect(scenario.output.existsSync(), isTrue);
+          expect(t.takeException(), isNull);
+          await scenario.close();
+        },
+        variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+      );
+    }
+  }
+
   testWidgets('an unknown effect stays visible and cannot be continued', (
     t,
   ) async {
@@ -134,9 +188,14 @@ AideaAction _sendAction(WidgetTester t) => t.widget<AideaAction>(
 Finder _button(String label) => find.widgetWithText(AideaButton, label);
 
 class _Scenario {
-  _Scenario(this.t);
+  _Scenario(this.t, {this.mobile = false, this.size = const Size(1400, 1150)});
   final WidgetTester t;
-  final fixture = Fixture(disposeTimeout: const Duration(seconds: 8));
+  final bool mobile;
+  final Size size;
+  late final fixture = Fixture(
+    mobile: mobile,
+    disposeTimeout: const Duration(seconds: 8),
+  );
   late String id;
   late String runId;
   late File journal;
@@ -147,7 +206,7 @@ class _Scenario {
 
   Future<void> start({bool away = false, bool unknown = false}) async {
     t.view.devicePixelRatio = 1;
-    t.view.physicalSize = const Size(1400, 1150);
+    t.view.physicalSize = size;
     addTearDown(() {
       services = null;
       t.view.reset();
@@ -156,7 +215,7 @@ class _Scenario {
       await fixture.start();
       final app = fixture.app;
       await app.settings.save(
-        workspace: fixture.work.path,
+        workspace: mobile ? null : fixture.work.path,
         model: const ModelDescriptor('aidea', 'demo'),
       );
       fixture.server.listen((request) async {
