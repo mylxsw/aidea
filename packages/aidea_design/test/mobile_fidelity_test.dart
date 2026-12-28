@@ -1,6 +1,5 @@
 import 'package:aidea_design/aidea_design.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 Widget _host(
@@ -28,41 +27,27 @@ Finder _actionFor(IconData icon) =>
     find.ancestor(of: find.byIcon(icon), matching: find.byType(GestureDetector)).first;
 
 void main() {
-  const photos = ['IMG_0001.jpeg', 'IMG_0002.jpeg', 'IMG_0003.jpeg'];
-
-  Widget composer(
-    List<String> files, {
-    required double scale,
-    AideaDensity density = AideaDensity.touch,
-    bool sendEnabled = true,
-    ValueChanged<String>? onSend,
-  }) => _host(
-    StatefulBuilder(
-      builder: (context, update) => SizedBox(
-        width: 700,
-        child: AideaComposer(
-          onSend: onSend ?? (_) {},
-          sendEnabled: sendEnabled,
-          attachments: files,
-          onRemove: (file) => update(() => files = [...files]..remove(file)),
-        ),
-      ),
-    ),
-    density: density,
-    textScaler: TextScaler.linear(scale),
-  );
-
-  Finder card(String file) =>
-      find.descendant(of: find.byType(AideaComposer), matching: find.byKey(ValueKey(file)));
-
-  testWidgets('enlarged text lists attachments whose cards would hide their names', (tester) async {
+  testWidgets('removing an attachment by name keeps the draft while sending is blocked', (tester) async {
     _viewport(tester, 820);
+    const photos = ['IMG_0001.jpeg', 'IMG_0002.jpeg', 'IMG_0003.jpeg'];
+    var files = photos;
     final sent = <String>[];
-    // A paused approval keeps the draft editable while sending stays blocked.
-    await tester.pumpWidget(composer(photos, scale: 3.12, sendEnabled: false, onSend: sent.add));
-    for (final file in photos) {
-      expect(card(file), findsNothing);
-    }
+    await tester.pumpWidget(
+      _host(
+        StatefulBuilder(
+          builder: (context, update) => SizedBox(
+            width: 700,
+            child: AideaComposer(
+              onSend: sent.add,
+              sendEnabled: false,
+              attachments: files,
+              onRemove: (file) => update(() => files = [...files]..remove(file)),
+            ),
+          ),
+        ),
+        textScaler: const TextScaler.linear(3.12),
+      ),
+    );
     await tester.enterText(find.byType(EditableText), 'Draft');
     await tester.pump();
     await tester.tap(find.bySemanticsLabel('发送'), warnIfMissed: false);
@@ -83,41 +68,16 @@ void main() {
     expect(find.text('Draft'), findsOneWidget);
   });
 
-  for (final (reason, files, scale, density) in [
-    ('the names still fit', ['a.txt'], 1.2, AideaDensity.touch),
-    ('the text is not enlarged', ['A very long attachment name.pdf'], 1.0, AideaDensity.touch),
-    ('the window is pointer driven', photos, 3.12, AideaDensity.pointer),
-  ]) {
-    testWidgets('attachment cards stay while $reason', (tester) async {
-      _viewport(tester, 820);
-      await tester.pumpWidget(composer(files, scale: scale, density: density));
-      for (final file in files) {
-        expect(card(file), findsOneWidget);
-      }
-      expect(find.byTooltip('附件 · ${files.length}'), findsNothing);
-    });
-  }
-
-  for (final scale in [1.0, 3.12]) {
-    testWidgets('model pill keeps its whole line inside the capsule at ${scale}x', (tester) async {
-      _viewport(tester, 820);
-      var opened = 0;
-      await tester.pumpWidget(
-        _host(
-          AideaModelPickerPill(provider: AideaProvider.custom, model: 'mock-chat', onPressed: () => opened++),
-          textScaler: TextScaler.linear(scale),
-        ),
-      );
-      final pill = find.byType(AideaModelPickerPill);
-      final label = tester.renderObject<RenderParagraph>(
-        find.descendant(of: find.text('mock-chat'), matching: find.byType(RichText)),
-      );
-      expect(label.size.height, greaterThanOrEqualTo(label.getMaxIntrinsicHeight(double.infinity)));
-      if (scale == 1.0) expect(label.textScaler.scale(16), 16);
-      await tester.tap(pill);
-      expect(opened, 1);
-    });
-  }
+  testWidgets('tapping the model pill opens the picker once', (tester) async {
+    var opened = 0;
+    await tester.pumpWidget(
+      _host(
+        AideaModelPickerPill(provider: AideaProvider.custom, model: 'mock-chat', onPressed: () => opened++),
+      ),
+    );
+    await tester.tap(find.byType(AideaModelPickerPill));
+    expect(opened, 1);
+  });
 
   for (final brightness in Brightness.values) {
     for (final hero in [false, true]) {

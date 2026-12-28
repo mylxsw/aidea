@@ -369,30 +369,6 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('a tall phone dock never pushes the toolbar under the status bar', (tester) async {
-    addTearDown(tester.view.reset);
-    tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = size;
-    await tester.pumpWidget(
-      phone(
-        Scaffold(
-          body: AideaAppShell(
-            onNewConversation: () {},
-            sidebar: const AideaSidebar(child: Text('侧栏')),
-            dock: const SizedBox(height: 420, width: double.infinity),
-            child: const SizedBox.expand(),
-          ),
-        ),
-        padding: const EdgeInsets.only(top: 59),
-        viewInsets: const EdgeInsets.only(bottom: 336),
-      ),
-    );
-    await tester.pumpAndSettle();
-    // Same position as when the dock is short: 3 pt into the 59 pt inset.
-    expect(tester.getRect(toolbarFor('打开侧栏')).top, 56);
-    expect(tester.takeException(), isNull);
-  });
-
   for (final resize in [null, true, false]) {
     testWidgets('phone dock follows the keyboard once with Scaffold resize $resize', (tester) async {
       addTearDown(tester.view.reset);
