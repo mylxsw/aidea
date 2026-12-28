@@ -581,6 +581,20 @@ class _Thread extends StatelessWidget {
     Conversation c,
     Map<String?, TaskRun> runs,
   ) sync* {
+    for (final draft in scriptDrafts(entries)) {
+      yield ConstrainedBox(
+        constraints: const BoxConstraints(maxHeight: 320),
+        child: SingleChildScrollView(
+          child: AideaCodeBlock(
+            draft.content,
+            'Python',
+            filename: '只读草稿 · 尚未写入 · ${draft.path}',
+            lineNumbers: true,
+            showCopy: false,
+          ),
+        ),
+      );
+    }
     final requested = entries
         .where((e) => e.kind == TimelineKind.approvalRequested)
         .map((e) => e.toolCallId)
@@ -701,11 +715,12 @@ class _Thread extends StatelessWidget {
       }
       addDetail(
         details,
-        const {
+        {
               'path': '位置',
               'cwd': '工作目录',
               'args': '参数',
               'expectedVersion': '原版本',
+              if (name == 'write_file') 'outputSlot': '产物标识',
               'env': '环境变量',
               'timeoutMs': '超时（毫秒）',
               'network': '网络',
@@ -1508,7 +1523,36 @@ AideaTaskStatus _stepStatus(List<AideaTaskStep> steps) {
   ].firstWhere(states.contains);
 }
 
+String _dependencyDetail(
+  Object? sources,
+  TimelineEntry event,
+  Map<String?, TimelineEntry> latest,
+) {
+  final result = event.data['result'];
+  if (sources == null) return '已跳过 · 无法验证步骤依赖';
+  final id = result['dependencyToolCallId'];
+  final source = latest[id];
+  if (sources is! List ||
+      !sources.contains(id) ||
+      result['toolCallId'] != event.toolCallId ||
+      source?.runId != event.runId ||
+      source?.data['sessionId'] != event.data['sessionId'] ||
+      source?.kind != TimelineKind.toolFinished) {
+    return '已跳过';
+  }
+  final label = toolDisplayName(source!.tool);
+  return switch (result['reason']) {
+    'dependencyDenied' when source.data['result']?['status'] == 'denied' =>
+      '已跳过 · $label被拒绝',
+    'dependencyFailed' => '已跳过 · $label失败',
+    'dependencyUnknown' => '已跳过 · $label结果待核对',
+    'dependencyPending' => '已跳过 · $label尚未完成',
+    _ => '已跳过',
+  };
+}
+
 List<AideaTaskStep> taskSteps(Iterable<TimelineEntry> entries, String? status) {
+  final bindings = <(String?, String), Object?>{};
   final latest = <String?, TimelineEntry>{};
   final original = <String?, TimelineEntry>{};
   final started = <String?>{};
@@ -1519,6 +1563,11 @@ List<AideaTaskStep> taskSteps(Iterable<TimelineEntry> entries, String? status) {
   final finished = <String>{};
   for (final entry in entries) {
     if (entry.kind == TimelineKind.modelResponded) {
+      if (entry.data['successDependencies'] case final Map edges) {
+        for (final id in edges.keys.whereType<String>()) {
+          bindings[(entry.runId, id)] = edges[id];
+        }
+      }
       if (expected > finished.length) missing += expected - finished.length;
       finished.clear();
       expected =
@@ -1576,6 +1625,10 @@ List<AideaTaskStep> taskSteps(Iterable<TimelineEntry> entries, String? status) {
     final proposal = {...before.data, ...e.data};
     final reason = result is Map ? result['reason'] : null;
     final detail = switch (resultStatus) {
+      'skipped'
+          when e.toolCallId != null &&
+              bindings.containsKey((e.runId, e.toolCallId!)) =>
+        _dependencyDetail(bindings[(e.runId, e.toolCallId!)], e, latest),
       'skipped' when reason is String && reason.isNotEmpty => '已跳过 · $reason',
       'declined' || 'skipped' => '已跳过',
       'notStarted' => '未开始 · ${state.label}',
