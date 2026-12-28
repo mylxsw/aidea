@@ -384,6 +384,7 @@ class AideaAppShell extends StatefulWidget {
     this.onWindowDrag,
     this.extendBody = false,
     this.dock,
+    this.normalDock,
     this.inspector,
     this.inspectorOwnsHeader = false,
     this.initialSidebarWidth = 236,
@@ -399,15 +400,28 @@ class AideaAppShell extends StatefulWidget {
     this.taskCount = 0,
     this.onMore,
     this.dockFade = true,
+    this.minimumReadableBodyHeight = 0,
+    this.useInlineAttachments = false,
+    this.hasDockAttachments = false,
   });
   final Widget child;
   final AideaSidebar? sidebar;
   final Widget? toolbar, dock, inspector;
 
+  /// A non-interactive copy of the ordinary dock for measuring its current content.
+  final Widget? normalDock;
+
   /// Phones dissolve scrolling content into the page behind the glass dock,
   /// like the prototype's chat pane. Static content such as an empty state
   /// has nothing underneath the dock and opts out.
   final bool dockFade;
+
+  /// When the measured chrome leaves less space, compact the editor and keep
+  /// the body clear of the toolbar and dock, without hiding dock controls.
+  final double minimumReadableBodyHeight;
+
+  /// Lets the dock move attachments into its input controls when space is short.
+  final bool useInlineAttachments, hasDockAttachments;
 
   /// The overlay inspector supplies its own header and dismissal action.
   /// Defaults to the shell's generic close button; split panes are unaffected.
@@ -436,6 +450,14 @@ class AideaAppShell extends StatefulWidget {
   static bool shortDockOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<_DockViewport>()?.short ?? false;
 
+  /// Whether the dock should use a scrollable, single-line editor.
+  static bool compactEditorOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_DockViewport>()?.compactEditor ?? false;
+
+  /// Whether the dock should put attachments with its input controls.
+  static bool inlineAttachmentsOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_DockViewport>()?.inlineAttachments ?? false;
+
   /// Phones lay out their body and chrome edge to edge, measured from the
   /// screen like the prototype. Hosts above the shell use this to opt
   /// their content into scrolling under the status bar and home indicator.
@@ -459,10 +481,18 @@ class AideaAppShell extends StatefulWidget {
 }
 
 class _DockViewport extends InheritedWidget {
-  const _DockViewport({required this.short, required super.child});
-  final bool short;
+  const _DockViewport({
+    required this.short,
+    required this.compactEditor,
+    this.inlineAttachments = false,
+    required super.child,
+  });
+  final bool short, compactEditor, inlineAttachments;
   @override
-  bool updateShouldNotify(_DockViewport oldWidget) => short != oldWidget.short;
+  bool updateShouldNotify(_DockViewport oldWidget) =>
+      short != oldWidget.short ||
+      compactEditor != oldWidget.compactEditor ||
+      inlineAttachments != oldWidget.inlineAttachments;
 }
 
 class _InspectorVisibility extends InheritedWidget {
@@ -521,6 +551,7 @@ class AideaAppShellState extends State<AideaAppShell> {
   bool _desktop = false, _canSplit = false;
   // Keep drafts, selection and scroll position when a split is inserted or removed.
   final _bodyKey = GlobalKey(), _dockKey = GlobalKey(), _toolsKey = GlobalKey();
+  final _normalDockKey = GlobalKey();
   double? _dockHeight, _toolsHeight;
   bool _measurementPending = false;
   Size _available = Size.zero;
@@ -531,6 +562,9 @@ class AideaAppShellState extends State<AideaAppShell> {
   bool _phone = false;
   Size? _shortDockSize;
   Object? _shortDockOwner;
+  double? _normalDockContentHeight, _toolbarContentHeight;
+  double _dockVerticalPadding = 0, _toolbarVerticalPadding = 0;
+  bool _measureNormalDock = false;
 
   /// Called after layout when the body cannot fit even its compact content.
   /// Latch for this window size so the extra room does not undo the request.
@@ -557,10 +591,21 @@ class AideaAppShellState extends State<AideaAppShell> {
       if (!mounted) return;
       final dock = _dockKey.currentContext?.size?.height;
       final tools = _toolsKey.currentContext?.size?.height;
-      if (dock != _dockHeight || tools != _toolsHeight) {
+      // The independent normal layout keeps tracking draft and attachment
+      // changes while the live dock is constrained by the keyboard.
+      final normalDock =
+          _normalDockKey.currentContext?.size?.height ??
+          (_measureNormalDock && dock != null ? dock - _dockVerticalPadding : _normalDockContentHeight);
+      final toolbarContent = tools == null ? null : tools - _toolbarVerticalPadding;
+      if (dock != _dockHeight ||
+          tools != _toolsHeight ||
+          normalDock != _normalDockContentHeight ||
+          toolbarContent != _toolbarContentHeight) {
         setState(() {
           _dockHeight = dock;
           _toolsHeight = tools;
+          _normalDockContentHeight = normalDock;
+          _toolbarContentHeight = toolbarContent;
         });
       }
     });
@@ -610,12 +655,14 @@ class AideaAppShellState extends State<AideaAppShell> {
     _activePanel = next;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || _activePanel != next) return;
+      // A resize can switch panels underneath an active dialog or popover.
+      final canFocus = ModalRoute.isCurrentOf(context) != false;
       if (next != null) {
-        next.requestFocus();
+        if (canFocus) next.requestFocus();
       } else {
         final previous = _previousFocus;
         _previousFocus = null;
-        if (previous != null && previous.parent != null && previous.canRequestFocus) {
+        if (canFocus && previous != null && previous.parent != null && previous.canRequestFocus) {
           previous.requestFocus();
         }
       }
@@ -787,6 +834,45 @@ class AideaAppShellState extends State<AideaAppShell> {
     // not at a negative offset inside a hard-clipped SafeArea.
     final toolbarTop = phone ? math.max(8.0, _systemInsets.top - 3) : 0.0;
     final toolbarInsets = EdgeInsets.fromLTRB(0, phone ? 0 : 10, 0, 6);
+    final regularDockPadding =
+        8.0 +
+        (phone
+            ? 0.0
+            : compact
+            ? 18.0
+            : 16.0);
+    final normalChromeTop =
+        toolbarTop + toolbarInsets.vertical + (_toolbarContentHeight ?? t.metrics.control);
+    final normalChromeBottom = (phone ? 24.0 : 0.0) + regularDockPadding + (_normalDockContentHeight ?? 120);
+    final readableTop = phone ? math.max(_topFadeHeight, normalChromeTop + 14) : normalChromeTop;
+    final readableBottom = phone && widget.dockFade && widget.extendBody
+        ? math.max(_bottomFadeHeight, normalChromeBottom)
+        : normalChromeBottom;
+    final minimum = widget.minimumReadableBodyHeight;
+    final requiredHeight = readableTop + readableBottom + minimum;
+    final platformView = View.of(context);
+    final keyboard = platformView.viewInsets.bottom / platformView.devicePixelRatio;
+    final needsReadingSpace = minimum > 0 && box.maxHeight < requiredHeight;
+    final screen = MediaQuery.sizeOf(context);
+    final portraitPhone = phone && screen.height >= screen.width;
+    final canFold = widget.useInlineAttachments && widget.hasDockAttachments;
+    // A portrait phone has room for its ordinary dock. Only fold the files
+    // when their cards would push it up into the toolbar.
+    final foldedFiles = portraitPhone && canFold && needsReadingSpace;
+    // Keep the files inline after dismissal if the ordinary dock would
+    // still cover the reply, for example with multiple wrapped file names.
+    final inlineFiles = !portraitPhone && canFold && (needsReadingSpace || (phone && keyboard > 0));
+    final protectReadingSpace = inlineFiles || (!portraitPhone && needsReadingSpace);
+    // If a phone can fit the normal dock with its keyboard hidden, transition
+    // straight to the short dock when space runs out. Otherwise the compact
+    // editor also belongs in the keyboard-hidden layout.
+    final shortForReading = phone && protectReadingSpace && box.maxHeight + keyboard >= requiredHeight;
+    final short =
+        t.touch &&
+        ((phone && inlineFiles) ||
+            box.maxHeight - _bleed.vertical < 340 ||
+            _shortDockSize == _available ||
+            shortForReading);
     final controlRow = t.metrics.control + (phone ? 4 : 6);
     final trimToolbar =
         t.touch &&
@@ -804,13 +890,18 @@ class AideaAppShellState extends State<AideaAppShell> {
         phone,
         width,
         fraction,
-        t.touch && (box.maxHeight - _bleed.vertical < 340 || _shortDockSize == _available),
+        short,
+        protectReadingSpace,
+        foldedFiles || inlineFiles || (short && widget.useInlineAttachments && keyboard > 0),
         trimToolbar ? EdgeInsets.zero : toolbarInsets,
-        // Reclaim the phone's outer gap too, without moving controls into the safe area.
-        trimToolbar ? math.min(0.0, toolbarTop) : toolbarTop,
+        // With no status bar to clear, reclaim the phone's outer gap too. Under
+        // a status bar the toolbar stays at its ordinary position.
+        trimToolbar && _systemInsets.top == 0 ? 0.0 : toolbarTop,
       ),
     );
   }
+
+  static const _topFadeHeight = 126.0, _bottomFadeHeight = 150.0;
 
   Widget _frame(
     BuildContext context,
@@ -821,6 +912,8 @@ class AideaAppShellState extends State<AideaAppShell> {
     double width,
     double fraction,
     bool short,
+    bool protectReadingSpace,
+    bool inlineAttachments,
     EdgeInsets toolbarInsets,
     double toolbarTop,
   ) {
@@ -854,36 +947,81 @@ class AideaAppShellState extends State<AideaAppShell> {
         inspect ||
         widget.onTasks != null ||
         widget.onMore != null;
+    final underlap =
+        !protectReadingSpace &&
+        (widget.extendBody || widget.child is AideaPageContainer || widget.child is ScrollView);
+    final topFade = phone && tools && !protectReadingSpace;
+    final bottomFade = phone && widget.dock != null && widget.dockFade && underlap;
+    final dockPadding = short || protectReadingSpace
+        ? EdgeInsets.symmetric(horizontal: inset, vertical: 2)
+        : EdgeInsets.fromLTRB(
+            inset,
+            8,
+            inset,
+            phone
+                ? 0
+                : compact
+                ? 18
+                : 16,
+          );
+    _dockVerticalPadding = dockPadding.vertical;
+    _toolbarVerticalPadding = toolbarInsets.vertical;
+    _measureNormalDock = !short && !protectReadingSpace;
     _measureChrome();
-    final underlap = widget.extendBody || widget.child is AideaPageContainer || widget.child is ScrollView;
     final safe = EdgeInsets.only(
       top: tools
           ? math.max(
-              phone && underlap && !short ? 112 : 0,
+              topFade && underlap && !short ? 112 : 0,
               toolbarTop + (_toolsHeight ?? t.metrics.control + (phone ? 4 + toolbarInsets.vertical : 20)),
             )
           : 0,
       bottom: widget.dock == null
           ? (phone ? _systemInsets.bottom : 0)
-          : math.max(
-              phone && underlap && widget.dockFade && !short ? 200 : 0,
-              dockBottom + (_dockHeight ?? 120),
-            ),
+          : math.max(bottomFade && !short ? 200 : 0, dockBottom + (_dockHeight ?? 120)),
     );
     Widget content = Stack(
       key: _bodyKey,
       fit: StackFit.expand,
       clipBehavior: phone ? Clip.none : Clip.hardEdge,
       children: [
-        if (underlap)
-          MediaQuery(
-            data: MediaQuery.of(context).copyWith(padding: safe),
+        // Keep the body mounted when keyboard or text size changes underlap.
+        Padding(
+          padding: underlap ? EdgeInsets.zero : safe,
+          child: MediaQuery(
+            data: underlap ? MediaQuery.of(context).copyWith(padding: safe) : MediaQuery.of(context),
             child: widget.child,
-          )
-        else
-          Padding(padding: safe, child: widget.child),
-        if (phone && widget.dock != null && widget.dockFade && underlap)
-          const Positioned(left: 0, right: 0, bottom: 0, height: 150, child: _ChromeFade(bottom: true)),
+          ),
+        ),
+        if (bottomFade)
+          const Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            height: _bottomFadeHeight,
+            child: _ChromeFade(bottom: true),
+          ),
+        if (widget.normalDock case final normalDock? when widget.minimumReadableBodyHeight > 0)
+          Positioned(
+            left: inset,
+            right: inset,
+            bottom: 0,
+            child: Offstage(
+              child: TickerMode(
+                enabled: false,
+                child: ExcludeFocus(
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 700),
+                      child: _measure(
+                        _normalDockKey,
+                        _DockViewport(short: false, compactEditor: false, child: normalDock),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
         if (widget.dock != null)
           Positioned(
             left: 0,
@@ -892,22 +1030,16 @@ class AideaAppShellState extends State<AideaAppShell> {
             child: _measure(
               _dockKey,
               Padding(
-                padding: short
-                    ? EdgeInsets.symmetric(horizontal: inset, vertical: 2)
-                    : EdgeInsets.fromLTRB(
-                        inset,
-                        8,
-                        inset,
-                        phone
-                            ? 0
-                            : compact
-                            ? 18
-                            : 16,
-                      ),
+                padding: dockPadding,
                 child: Center(
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 700),
-                    child: _DockViewport(short: short, child: widget.dock!),
+                    child: _DockViewport(
+                      short: short,
+                      compactEditor: protectReadingSpace,
+                      inlineAttachments: inlineAttachments,
+                      child: widget.dock!,
+                    ),
                   ),
                 ),
               ),
@@ -943,12 +1075,12 @@ class AideaAppShellState extends State<AideaAppShell> {
                 clipBehavior: phone ? Clip.none : Clip.hardEdge,
                 children: [
                   content,
-                  if (phone && tools)
+                  if (topFade)
                     Positioned(
                       left: 0,
                       right: 0,
                       top: 0,
-                      height: math.max(126, safe.top + 14),
+                      height: math.max(_topFadeHeight, safe.top + 14),
                       child: const _ChromeFade(bottom: false),
                     ),
                   if (tools)

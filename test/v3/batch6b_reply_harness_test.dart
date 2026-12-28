@@ -21,6 +21,7 @@ import 'review_regression_test.dart' as host;
 class _LoopbackModel {
   final requests = <Map<String, dynamic>>[];
   int? failure;
+  bool includeThoughts = false;
   (Completer<void>, Completer<void>)? stalled;
   Map<String, dynamic>? proposedTool;
 
@@ -60,6 +61,13 @@ class _LoopbackModel {
         });
         emit({}, 'tool_calls');
       } else {
+        if (includeThoughts) {
+          emit({'reasoning_content': 'Thought ${requests.length}'});
+          if (requests.length >= 3) {
+            emit({'reasoning_content': ' test-login-'});
+            emit({'reasoning_content': 'secret'});
+          }
+        }
         emit({'role': 'assistant', 'content': 'answer-${requests.length}'});
         emit({}, 'stop');
       }
@@ -417,6 +425,140 @@ void main() {
       },
     );
   }
+  testWidgets(
+    'reply retry preserves its own thought from the compose and reply menus',
+    (t) async {
+      late Fixture f;
+      late _LoopbackModel server;
+      const original = ModelDescriptor(
+        'aidea',
+        'chat',
+        name: 'Fixture Chat',
+        supportReasoning: true,
+      );
+      const alternate = ModelDescriptor(
+        'aidea',
+        'second',
+        name: 'Fixture Alternate',
+        supportReasoning: true,
+      );
+      await io(t, () async {
+        (f, server) = await _fixture();
+        server.includeThoughts = true;
+        f.modelResponse = [
+          for (final model in [original, alternate])
+            {
+              'id': model.id,
+              'name': model.name!,
+              'category': 'chat',
+              'is_chat': true,
+              'is_image': false,
+              'support_reasoning': true,
+              'tag': '',
+            },
+        ];
+        await f.app.settings.save(
+          model: original,
+          catalog: [original, alternate],
+          thinking: ThinkingLevel.high,
+        );
+      });
+      await host.mount(t, f);
+      final composer = find.byType(AideaComposer);
+      Future<void> click(Finder finder) async {
+        await io(t, () async {
+          await t.tap(finder.hitTestable().last);
+          await t.pump();
+        });
+      }
+
+      Future<void> send(String text) async {
+        await t.enterText(
+          find.descendant(of: composer, matching: find.byType(EditableText)),
+          text,
+        );
+        await t.pumpAndSettle();
+        await click(
+          find.byWidgetPredicate((w) => w is AideaAction && w.label == '发送'),
+        );
+      }
+
+      Future<void> answer(int n) => host.flush(
+        t,
+        () =>
+            find.textContaining('answer-$n').evaluate().isNotEmpty &&
+            f.app.agent.loaded(f.app.agent.selected!)?.busy == false,
+      );
+      Finder action(AideaMessageAction kind) => find.descendant(
+        of: find.byType(AideaMessageActions).last,
+        matching: find.byIcon(kind.icon),
+      );
+      void thoughts(List<int> numbers) {
+        final blocks = t.widgetList<AideaThinkingBlock>(
+          find.byType(AideaThinkingBlock),
+        );
+        expect(blocks.map((w) => w.text), [
+          for (final n in numbers)
+            n >= 3 ? 'Thought $n [redacted]' : 'Thought $n',
+        ]);
+      }
+
+      await send('Other turn');
+      await answer(1);
+      await send('Regenerate this reply');
+      await answer(2);
+      thoughts([1, 2]);
+      await click(action(AideaMessageAction.retry));
+      await answer(3);
+      thoughts([1, 3]);
+      await click(action(AideaMessageAction.more));
+      await t.pumpAndSettle();
+      await click(find.text('Fixture Alternate'));
+      await answer(4);
+      thoughts([1, 4]);
+
+      server.failure = 400;
+      await click(action(AideaMessageAction.retry));
+      await host.flush(
+        t,
+        () => find.text('重新生成失败，已保留原回复').evaluate().isNotEmpty,
+      );
+      expect(server.requests, hasLength(5));
+      expect(find.textContaining('answer-4'), findsWidgets);
+      thoughts([1, 4]);
+
+      server.failure = null;
+      await click(action(AideaMessageAction.retry));
+      await answer(6);
+      thoughts([1, 6]);
+
+      final id = f.app.agent.selected!;
+      expect(f.app.agent.info(id).model.id, alternate.id);
+      expect(server.requests.map((r) => r['model']), [
+        'chat',
+        'chat',
+        'chat',
+        'second',
+        'second',
+        'second',
+      ]);
+      expect(
+        server.requests.map((r) => r['reasoning_effort']),
+        everyElement('high'),
+      );
+      expect(
+        server.requests.skip(2).map(_inputs),
+        everyElement(['Other turn', 'answer-1', 'Regenerate this reply']),
+      );
+      final journal = File(
+        '${f.support.path}/sessions/$id/events.jsonl',
+      ).readAsStringSync();
+      expect(journal, isNot(contains('Thought ')));
+      expect(journal, isNot(contains('test-login-secret')));
+      await t.pumpWidget(const SizedBox());
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
   for (final expired in [false, true]) {
     testWidgets(
       'a peer model switch preserves the existing draft (route expired: $expired)',

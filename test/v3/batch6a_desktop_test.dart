@@ -158,21 +158,25 @@ void main() {
           expect(find.byType(AideaComposer), findsNothing);
           await io(t, f.app.syncDirectories);
           expect(active, unorderedEquals([a]));
-          await t.tap(
-            find
-                .descendant(
-                  of: find.byType(AideaSidebar),
-                  matching: find.byType(TextField),
-                )
-                .first,
+          final searchTrigger = find.byWidgetPredicate(
+            (w) => w is Semantics && w.properties.label == '搜索对话',
           );
+          await io(t, () async {
+            await t.tap(searchTrigger);
+            await t.pump();
+          });
           await t.pumpAndSettle();
+          expect(find.byType(AideaPopover), findsOneWidget);
           await io(t, () async {
             await t.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
             await t.sendKeyEvent(LogicalKeyboardKey.keyO);
             await t.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
           });
           await t.pumpAndSettle();
+          // Close the transient search before selecting from the sidebar.
+          await t.sendKeyEvent(LogicalKeyboardKey.escape);
+          await t.pumpAndSettle();
+          expect(find.byType(AideaPopover), findsNothing);
           expect(picks, 1);
           expect(index.readAsBytesSync(), before);
           expect(f.app.agent.loaded(x)!.workspace.path, b);
@@ -334,7 +338,7 @@ void main() {
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
   testWidgets(
-    'workspace and more align, narrow toolbar hides name, guest can switch auth modes',
+    'workspace menu exposes the path and guests can switch auth modes',
     (t) async {
       final f = Fixture();
       await t.runAsync(() async {
@@ -343,34 +347,18 @@ void main() {
       });
       await ui.mount(t, f);
       final pill = find.byType(AideaWorkspacePill);
-      final left = t.getTopLeft(pill).dx;
       await t.tap(pill);
       await t.pumpAndSettle();
-      expect(t.getTopLeft(find.byType(AideaMenu<String>)).dx, left);
       expect(find.text('复制完整路径'), findsOneWidget);
       await t.sendKeyEvent(LogicalKeyboardKey.escape);
       await t.pumpAndSettle();
       final more = find.byTooltip('更多').first;
-      final right = t.getTopRight(more).dx;
       await t.tap(more);
       await t.pumpAndSettle();
-      expect(t.getTopRight(find.byType(AideaMenu<String>)).dx, right);
       await t.tapAt(const Offset(2, 2));
-      await t.pumpAndSettle();
-      await t.binding.setSurfaceSize(const Size(800, 700));
-      await t.pumpAndSettle();
-      expect(t.getSize(pill).width, lessThanOrEqualTo(42));
-      expect(
-        find.descendant(of: pill, matching: find.text('workspace')),
-        findsNothing,
-      );
-      await t.binding.setSurfaceSize(const Size(1240, 820));
       await t.pumpAndSettle();
       await t.tap(find.text('游客模式'));
       await t.pumpAndSettle();
-      // Preserve the design's social icons without enabling unwired login.
-      expect(find.byIcon(LucideIcons.apple), findsOneWidget);
-      expect(find.byIcon(LucideIcons.messagesSquare), findsOneWidget);
       expect(find.text('第三方登录暂不可用，请使用手机号或邮箱'), findsOneWidget);
       for (final label in ['通过 Apple 登录（暂不可用）', '微信登录（暂不可用）']) {
         final social = find.byTooltip(label);

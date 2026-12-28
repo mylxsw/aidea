@@ -11,6 +11,7 @@ import '../../foundation/provider_mark.dart';
 import '../surface/materials.dart';
 import '../layout/layout.dart';
 import '../controls/buttons.dart';
+import '../overlays/presentation.dart';
 
 class AideaModelPickerPill extends StatelessWidget {
   const AideaModelPickerPill({
@@ -60,6 +61,10 @@ class _ToolbarPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = context.aidea;
+    // The capsule has a fixed height. Like a system navigation bar, stop
+    // scaling the label once its line box would be cut off.
+    final style = t.typography.control;
+    final maxScale = (t.metrics.control - 4) / ((style.fontSize ?? 16) * (style.height ?? 1.2));
     return AideaAction(
       onPressed: onPressed,
       child: AideaFloatingToolbar(
@@ -81,11 +86,9 @@ class _ToolbarPill extends StatelessWidget {
                 children: [
                   leading,
                   Flexible(
-                    child: Text(
-                      label,
-                      style: t.typography.control,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                    child: MediaQuery.withClampedTextScaling(
+                      maxScaleFactor: math.max(1, maxScale),
+                      child: Text(label, style: style, maxLines: 1, overflow: TextOverflow.ellipsis),
                     ),
                   ),
                   if (dropdown)
@@ -113,6 +116,8 @@ class AideaComposer extends StatefulWidget {
     this.onStop,
     this.busy = false,
     this.enabled = true,
+    this.canRequestFocus = true,
+    this.sendEnabled = true,
     this.clearOnSend = true,
     this.dragging = false,
     this.onDrop,
@@ -121,7 +126,9 @@ class AideaComposer extends StatefulWidget {
     this.onVoice,
     this.listening = false,
     this.attachments = const [],
+    this.attachmentName,
     this.onRemove,
+    this.measurementOnly = false,
     this.quote,
     this.onClearQuote,
     this.tools = false,
@@ -142,7 +149,10 @@ class AideaComposer extends StatefulWidget {
   final ValueChanged<String>? onDrop, onRemove;
   final bool listening;
   final VoidCallback? onVoice, onAttach, onStop, onClearQuote;
-  final bool enabled;
+  final bool enabled, canRequestFocus;
+
+  /// Supports drafting while a task temporarily blocks submission.
+  final bool sendEnabled;
 
   /// Disable when the owner validates a draft before clearing its controller.
   final bool clearOnSend;
@@ -160,15 +170,49 @@ class AideaComposer extends StatefulWidget {
   final String? quote;
   final String placeholder;
   final List<String> attachments;
+
+  /// Labels attachments while retaining their original keys.
+  final String Function(String)? attachmentName;
+
+  /// Mirrors content without sharing the live editor's focus or selection.
+  final bool measurementOnly;
+
   @override
   State<AideaComposer> createState() => _ComposerState();
 }
 
 class _ComposerState extends State<AideaComposer> {
   final _internal = TextEditingController();
-  TextEditingController get controller => widget.controller ?? _internal;
+  TextEditingController get controller => widget.measurementOnly ? _internal : widget.controller ?? _internal;
+
+  TextEditingController? get _measurementSource => widget.measurementOnly ? widget.controller : null;
+
+  @override
+  void initState() {
+    super.initState();
+    _measurementSource?.addListener(_copyDraftText);
+    _copyDraftText();
+  }
+
+  @override
+  void didUpdateWidget(AideaComposer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final previous = oldWidget.measurementOnly ? oldWidget.controller : null;
+    final source = _measurementSource;
+    if (previous == source) return;
+    previous?.removeListener(_copyDraftText);
+    source?.addListener(_copyDraftText);
+    _copyDraftText();
+  }
+
+  void _copyDraftText() {
+    final text = _measurementSource?.text;
+    if (text != null && _internal.text != text) _internal.text = text;
+  }
+
   @override
   void dispose() {
+    _measurementSource?.removeListener(_copyDraftText);
     _internal.dispose();
     super.dispose();
   }
@@ -178,17 +222,19 @@ class _ComposerState extends State<AideaComposer> {
   bool _onEditorResize(SizeChangedLayoutNotification notification) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      final editor = FocusManager.instance.primaryFocus?.context
-          ?.findAncestorStateOfType<EditableTextState>();
-      if (editor == null || editor.widget.controller != controller || !editor.widget.focusNode.hasFocus) {
-        return;
-      }
+      final focus = widget.focusNode ?? FocusManager.instance.primaryFocus;
+      final editor = focus?.context?.findAncestorStateOfType<EditableTextState>();
+      if (editor == null || editor.widget.controller != controller) return;
+      final shell = context.findAncestorWidgetOfExactType<AideaAppShell>();
+      final keepFullLine = (shell?.minimumReadableBodyHeight ?? 0) > 0;
+      if (!editor.widget.focusNode.hasFocus && !keepFullLine) return;
       final selection = controller.selection;
-      if (!selection.isValid) return;
+      if (!selection.isValid && !keepFullLine) return;
+      final position = selection.isValid ? selection.extent : TextPosition(offset: controller.text.length);
       final render = editor.renderEditable;
-      final caret = render.getLocalRectForCaret(selection.extent);
+      final caret = render.getLocalRectForCaret(position);
       if (caret.top < 0 || caret.bottom > render.size.height) {
-        editor.bringIntoView(selection.extent);
+        editor.bringIntoView(position);
       }
     });
     return false;
@@ -198,6 +244,7 @@ class _ComposerState extends State<AideaComposer> {
 
   bool _canSend(TextEditingValue value) =>
       widget.enabled &&
+      widget.sendEnabled &&
       !widget.busy &&
       !_composing(value) &&
       (value.text.trim().isNotEmpty || widget.attachments.isNotEmpty);
@@ -236,10 +283,132 @@ class _ComposerState extends State<AideaComposer> {
     return KeyEventResult.handled;
   }
 
+  Widget _attachButton() => Builder(
+    builder: (anchor) => SizedBox.square(
+      dimension: anchor.aidea.touch ? 40 : 32,
+      child: AideaIconButton(
+        LucideIcons.plus,
+        tooltip: '添加附件',
+        color: anchor.colors.labelSecondary,
+        onPressed: widget.onAttachMenu == null ? widget.onAttach : () => widget.onAttachMenu!(anchor),
+      ),
+    ),
+  );
+
+  Widget _attachmentCount() => Builder(
+    builder: (anchor) => _ComposerTool(
+      title: '附件',
+      icon: LucideIcons.paperclip,
+      count: widget.attachments.length,
+      active: false,
+      labels: false,
+      onPressed: () => _showAttachments(anchor),
+    ),
+  );
+
+  static const _cardWidth = 240.0, _cardPadding = 8.0, _cardSpacing = 6.0;
+
+  /// Whether enlarged text leaves a card too narrow to tell its file apart.
+  /// The counted entry lists the full names, so it takes over from the cards.
+  bool _cardsHideNames(BuildContext context) {
+    final t = context.aidea;
+    final scaler = MediaQuery.textScalerOf(context);
+    if (!t.touch || scaler.scale(14) <= 14 || widget.attachments.isEmpty) return false;
+    final remove = widget.onRemove == null ? 0.0 : t.metrics.control + _cardSpacing;
+    final available =
+        _cardWidth - 2 * _cardPadding - (IconTheme.of(context).size ?? 24) - _cardSpacing - remove;
+    var style = DefaultTextStyle.of(context).style.merge(t.typography.caption);
+    if (MediaQuery.boldTextOf(context)) style = style.copyWith(fontWeight: FontWeight.bold);
+    final painter = TextPainter(textDirection: Directionality.of(context), textScaler: scaler, maxLines: 1);
+    final hidden = widget.attachments.any((file) {
+      painter.text = TextSpan(text: widget.attachmentName?.call(file) ?? file, style: style);
+      painter.layout();
+      return painter.width > available;
+    });
+    painter.dispose();
+    return hidden;
+  }
+
+  Widget _attachmentCard(BuildContext context, String file) {
+    final t = context.aidea;
+    final name = widget.attachmentName?.call(file) ?? file;
+    return ConstrainedBox(
+      key: ValueKey(file),
+      constraints: const BoxConstraints(maxWidth: _cardWidth),
+      child: AideaCard(
+        elevated: false,
+        // The 44 pt touch remove button already gives the row its height.
+        // Keep the card at 46 pt so wrapped files do not push the dock upward.
+        padding: EdgeInsets.symmetric(horizontal: _cardPadding, vertical: t.touch ? 1 : 6),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          spacing: _cardSpacing,
+          children: [
+            Icon(LucideIcons.fileText, color: t.colors.blue),
+            Flexible(
+              child: Text(name, style: t.typography.caption, maxLines: 1, overflow: TextOverflow.ellipsis),
+            ),
+            if (widget.onRemove != null)
+              AideaIconButton(
+                LucideIcons.x,
+                tooltip: '移除 $name',
+                size: t.touch ? AideaSize.regular : AideaSize.small,
+                onPressed: () => widget.onRemove!(file),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showAttachments(BuildContext context) {
+    final files = widget.attachments.toList();
+    final attachmentName = widget.attachmentName;
+    return showAideaSheet<void>(
+      context,
+      title: '附件',
+      builder: (_) => StatefulBuilder(
+        builder: (context, update) => Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: 8,
+          children: [
+            if (files.isEmpty) const Text('没有附件'),
+            ...files.map((file) {
+              final name = attachmentName?.call(file) ?? file;
+              return Row(
+                key: ValueKey(file),
+                spacing: 8,
+                children: [
+                  Icon(LucideIcons.fileText, color: context.colors.blue),
+                  Expanded(child: Text(name, style: context.aidea.typography.body)),
+                  if (mounted && widget.onRemove != null)
+                    AideaIconButton(
+                      LucideIcons.x,
+                      tooltip: '移除 $name',
+                      onPressed: () {
+                        if (!mounted || !files.contains(file) || !widget.attachments.contains(file)) return;
+                        widget.onRemove?.call(file);
+                        update(() => files.remove(file));
+                      },
+                    ),
+                ],
+              );
+            }),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = context.aidea, c = t.colors, r = BorderRadius.circular(t.radii.composer);
     final short = AideaAppShell.shortDockOf(context);
+    final compactInput = AideaAppShell.compactEditorOf(context);
+    final inlineAttachments = AideaAppShell.inlineAttachmentsOf(context);
+    final countedAttachments = inlineAttachments || _cardsHideNames(context);
+    final canAttach = widget.onAttach != null || widget.onAttachMenu != null;
     final send = ValueListenableBuilder(
       valueListenable: controller,
       builder: (context, value, _) {
@@ -275,14 +444,24 @@ class _ComposerState extends State<AideaComposer> {
         );
       },
     );
-    final minInputHeight = short
+    final minInputHeight = short || compactInput
         ? 40.0
         : t.touch
         ? 46.0
         : 42.0;
-    final inputStyle = t.typography.body.copyWith(fontSize: t.touch ? 16 : 14, height: 1.5);
-    // Keep the full first line tappable and let larger text grow the field.
-    final verticalPadding = short ? 2.0 : (minInputHeight - inputStyle.fontSize! * inputStyle.height!) / 2;
+    final fontSize = t.touch ? 16.0 : 14.0;
+    final scaledFontSize = MediaQuery.textScalerOf(context).scale(fontSize);
+    final lineHeight = compactInput && scaledFontSize * 1.5 + 4 > t.metrics.control ? 1.2 : 1.5;
+    final inputStyle = t.typography.body.copyWith(fontSize: fontSize, height: lineHeight);
+    // Let the short dock fit one full accessibility-sized line. Longer text
+    // still scrolls inside the editor without pushing the dock behind the keyboard.
+    final verticalPadding = short || compactInput ? 2.0 : (minInputHeight - fontSize * lineHeight) / 2;
+    // Leave room for the caret, which can extend past the line box at
+    // large Dynamic Type sizes. EditableText needs room to reveal it.
+    final shortInputHeight = math.max(
+      t.metrics.control,
+      (scaledFontSize * lineHeight + 2 * verticalPadding + 4).ceilToDouble(),
+    );
     return DragTarget<String>(
       onWillAcceptWithDetails: (_) => widget.onDrop != null,
       onAcceptWithDetails: (d) => widget.onDrop?.call(d.data),
@@ -302,44 +481,13 @@ class _ComposerState extends State<AideaComposer> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             spacing: 2,
             children: [
-              if (widget.attachments.isNotEmpty)
+              if (!countedAttachments && widget.attachments.isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.only(top: 8, bottom: 6),
                   child: Wrap(
                     spacing: 8,
                     runSpacing: 6,
-                    children: [
-                      for (final file in widget.attachments)
-                        ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 240),
-                          child: AideaCard(
-                            elevated: false,
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              spacing: 6,
-                              children: [
-                                Icon(LucideIcons.fileText, color: c.blue),
-                                Flexible(
-                                  child: Text(
-                                    file,
-                                    style: t.typography.caption,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                                if (widget.onRemove != null)
-                                  AideaIconButton(
-                                    LucideIcons.x,
-                                    tooltip: '移除 $file',
-                                    size: AideaSize.small,
-                                    onPressed: () => widget.onRemove!(file),
-                                  ),
-                              ],
-                            ),
-                          ),
-                        ),
-                    ],
+                    children: [for (final file in widget.attachments) _attachmentCard(context, file)],
                   ),
                 ),
               if (!short && widget.quote != null)
@@ -375,20 +523,25 @@ class _ComposerState extends State<AideaComposer> {
                       canRequestFocus: false,
                       onKeyEvent: _onKey,
                       child: ConstrainedBox(
-                        // In the short dock, scroll within the adjacent controls’ height.
                         constraints: BoxConstraints(
                           minHeight: minInputHeight,
-                          maxHeight: short ? t.metrics.control : 168,
+                          maxHeight: compactInput || (short && inlineAttachments)
+                              ? shortInputHeight
+                              : short
+                              ? t.metrics.control
+                              : 168,
                         ),
                         child: NotificationListener<SizeChangedLayoutNotification>(
-                          onNotification: t.touch ? _onEditorResize : null,
+                          onNotification: t.touch && !widget.measurementOnly ? _onEditorResize : null,
                           child: SizeChangedLayoutNotifier(
                             child: TextField(
                               enabled: widget.enabled,
+                              canRequestFocus: widget.canRequestFocus,
                               controller: controller,
-                              focusNode: widget.focusNode,
+                              focusNode: widget.measurementOnly ? null : widget.focusNode,
+                              readOnly: widget.measurementOnly,
                               minLines: 1,
-                              maxLines: short ? 2 : 6,
+                              maxLines: short || compactInput ? 2 : 6,
                               keyboardType: TextInputType.multiline,
                               style: inputStyle,
                               decoration: InputDecoration(
@@ -410,6 +563,8 @@ class _ComposerState extends State<AideaComposer> {
                     ),
                   ),
                   if (short) ...[
+                    if (inlineAttachments && canAttach) _attachButton(),
+                    if (countedAttachments && widget.attachments.isNotEmpty) _attachmentCount(),
                     if (widget.quote != null)
                       AideaIconButton(LucideIcons.quote, tooltip: '取消引用', onPressed: widget.onClearQuote),
                     AideaIconButton(
@@ -474,20 +629,8 @@ class _ComposerState extends State<AideaComposer> {
                   return Row(
                     spacing: 2,
                     children: [
-                      if (widget.onAttach != null || widget.onAttachMenu != null)
-                        Builder(
-                          builder: (anchor) => SizedBox.square(
-                            dimension: t.touch ? 40 : 32,
-                            child: AideaIconButton(
-                              LucideIcons.plus,
-                              tooltip: '添加附件',
-                              color: c.labelSecondary,
-                              onPressed: widget.onAttachMenu == null
-                                  ? widget.onAttach
-                                  : () => widget.onAttachMenu!(anchor),
-                            ),
-                          ),
-                        ),
+                      if (canAttach) _attachButton(),
+                      if (countedAttachments && widget.attachments.isNotEmpty) _attachmentCount(),
                       if (widget.onTools != null || widget.onToolsMenu != null)
                         Builder(
                           builder: (anchor) => _ComposerTool(

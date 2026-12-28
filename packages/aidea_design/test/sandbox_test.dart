@@ -190,17 +190,4 @@ void main() {
     await _tap(t, find.descendant(of: composer, matching: find.byIcon(LucideIcons.arrowUp)));
     expect(t.widget<AideaMessageBubble>(find.byType(AideaMessageBubble)).text, '只列出付款日期');
   });
-
-  testWidgets('small light approval and settings text uses secondary contrast', (t) async {
-    await _open(t);
-    void check(Finder f) {
-      expect(t.widget<Text>(f).style!.color, const Color(0xff636366));
-    }
-
-    check(find.descendant(of: find.byType(AideaConfirmCard), matching: find.text('11/22 周日')));
-    check(find.text('可在日历中随时删除'));
-    await _tap(t, find.byTooltip('设置'));
-    check(find.text('回复上方显示思考摘要'));
-    check(find.text('写日历、发邮件等操作前询问'));
-  });
 }

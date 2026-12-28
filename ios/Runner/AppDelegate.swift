@@ -8,6 +8,7 @@ import Darwin
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
   private let documents = AideaDocuments()
+  private var launchHandoffObservation: NSKeyValueObservation?
   override func application(
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
@@ -21,6 +22,8 @@ import Darwin
     let channel = FlutterMethodChannel(name: "cc.aicode.aidea/v3", binaryMessenger: registrar.messenger())
     channel.setMethodCallHandler { call, result in
       switch call.method {
+      case "waitForLaunchHandoff":
+        self.waitForLaunchHandoff(registrar.viewController as? FlutterViewController, result)
       case "appVersion":
         result(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString"))
       case "legal", "providerKeyHelp", "releases":
@@ -59,6 +62,18 @@ import Darwin
       default:
         result(FlutterMethodNotImplemented)
       }
+    }
+  }
+
+  private func waitForLaunchHandoff(_ controller: FlutterViewController?, _ result: @escaping FlutterResult) {
+    guard let controller else { return result(false) }
+    guard !controller.isDisplayingFlutterUI else { return result(true) }
+
+    // Flutter sets this only once its native splash has been removed.
+    launchHandoffObservation = controller.observe(\.isDisplayingFlutterUI, options: .new) { [weak self] _, change in
+      guard change.newValue == true else { return }
+      self?.launchHandoffObservation = nil
+      result(true)
     }
   }
 

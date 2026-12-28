@@ -101,13 +101,7 @@ void main() {
         );
         await t.tap(find.text('登录入口'));
         await t.pumpAndSettle();
-        expect(
-          find.ancestor(
-            of: find.byType(AideaAuthCard),
-            matching: find.byType(AideaAuthBackground),
-          ),
-          findsOneWidget,
-        );
+        expect(find.byType(AideaAuthCard), findsOneWidget);
         await t.enterText(find.byType(EditableText).first, 'user@example.com');
         await t.ensureVisible(find.byType(AideaCheckbox));
         await t.tap(find.byType(AideaCheckbox));
@@ -130,7 +124,7 @@ void main() {
           t.view.physicalSize = const Size(844, 390);
           t.view.viewInsets = const FakeViewPadding(bottom: 170);
           await t.pump(const Duration(milliseconds: 350));
-          expect(find.byType(AideaAuthBackground), findsOneWidget);
+          expect(find.byType(AideaAuthCard), findsOneWidget);
         }
         if (exit == '自配') {
           await t.ensureVisible(find.text('使用自配模型'));

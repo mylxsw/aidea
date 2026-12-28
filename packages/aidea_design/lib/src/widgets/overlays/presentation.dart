@@ -654,15 +654,26 @@ class AideaMenu<T> extends StatelessWidget {
 }
 
 class AideaPopover extends StatelessWidget {
-  const AideaPopover({super.key, required this.child, this.padding = const EdgeInsets.all(12)});
+  const AideaPopover({
+    super.key,
+    required this.child,
+    this.padding = const EdgeInsets.all(12),
+    this.scrollable = true,
+  });
   final Widget child;
   final EdgeInsets padding;
+
+  /// Set to false when the content owns scrolling, for example a fixed search
+  /// header above a scrolling result list.
+  final bool scrollable;
   @override
   Widget build(BuildContext context) => AideaOverlaySurface(
     tier: AideaGlassTier.thick,
     child: ConstrainedBox(
       constraints: const BoxConstraints(maxHeight: 500),
-      child: SingleChildScrollView(padding: padding, child: child),
+      child: scrollable
+          ? SingleChildScrollView(padding: padding, child: child)
+          : Padding(padding: padding, child: child),
     ),
   );
 }
@@ -696,6 +707,9 @@ Future<T?> showAideaMenu<T>(
 
 /// [avoid] supplies the bounds of a larger control around [anchor]. The
 /// popover keeps the trigger's horizontal alignment and clears those bounds.
+/// [reanchor] is a key on the trigger's RenderObjectWidget when the host can
+/// replace that trigger during layout. The popover retains its last position
+/// within the available area until a replacement is attached.
 Future<T?> showAideaPopover<T>(
   BuildContext anchor, {
   required WidgetBuilder builder,
@@ -703,16 +717,20 @@ Future<T?> showAideaPopover<T>(
   bool? alignRight,
   EdgeInsets padding = const EdgeInsets.all(12),
   BuildContext? avoid,
+  bool scrollable = true,
+  GlobalKey? reanchor,
 }) => _anchored<T>(
   anchor,
   width,
   (context) => AideaPopover(
     padding: padding,
+    scrollable: scrollable,
     child: Builder(builder: builder),
   ),
   transition: _OverlayTransition.popover,
   alignRight: alignRight,
   avoid: avoid,
+  reanchor: reanchor,
 );
 
 Future<T?> _anchored<T>(
@@ -724,6 +742,7 @@ Future<T?> _anchored<T>(
   double gap = 8,
   bool fitContent = false,
   BuildContext? avoid,
+  GlobalKey? reanchor,
 }) {
   final overlay = Navigator.of(anchor).overlay?.context.findRenderObject();
   final box = anchor.findRenderObject();
@@ -743,6 +762,7 @@ Future<T?> _anchored<T>(
       ? trigger.expandToInclude(bounds(exclusion))
       : trigger;
   final rect = bounds(box);
+  var lastBounds = rect;
   final right = alignRight ?? rect.center.dx > overlay.size.width / 2;
   final above =
       avoid != null || (transition != _OverlayTransition.menu && rect.center.dy > overlay.size.height / 2);
@@ -753,14 +773,21 @@ Future<T?> _anchored<T>(
       final shift = Offset(-padding.left, -padding.top);
       return _TrackAnchor(
         anchor: box,
+        dismissOnDetach: reanchor == null,
         child: SafeArea(
           child: LayoutBuilder(
             builder: (_, _) {
-              final current = box.attached && box.hasSize ? bounds(box) : rect;
+              // The global key can still point to an inactive element while
+              // the underlying route switches between sidebar layouts.
+              final replacement = reanchor?.currentContext;
+              final current = replacement is RenderObjectElement ? replacement.renderObject : box;
+              if (current is RenderBox && current.attached && current.hasSize) {
+                lastBounds = bounds(current);
+              }
               return CustomSingleChildLayout(
                 delegate: _Placement(
-                  anchor: current.shift(shift),
-                  vertical: verticalBounds(current).shift(shift),
+                  anchor: lastBounds.shift(shift),
+                  vertical: verticalBounds(lastBounds).shift(shift),
                   width: width,
                   right: right,
                   above: above,
@@ -783,9 +810,10 @@ Future<T?> _anchored<T>(
 }
 
 class _TrackAnchor extends StatefulWidget {
-  const _TrackAnchor({required this.anchor, required this.child});
+  const _TrackAnchor({required this.anchor, required this.dismissOnDetach, required this.child});
 
   final RenderBox anchor;
+  final bool dismissOnDetach;
   final Widget child;
 
   @override
@@ -796,7 +824,7 @@ class _TrackAnchorState extends State<_TrackAnchor> {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback(_check);
+    if (widget.dismissOnDetach) WidgetsBinding.instance.addPostFrameCallback(_check);
   }
 
   void _check(Duration _) {

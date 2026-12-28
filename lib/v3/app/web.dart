@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 
 void bootstrap() {}
 
+Widget createLaunchApp() => const AideaApp();
+
 class AideaApp extends StatelessWidget {
   const AideaApp({super.key});
   @override

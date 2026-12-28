@@ -40,6 +40,7 @@ abstract final class AideaSpacing {
 @immutable
 class AideaRadii {
   const AideaRadii(this.touch);
+  static const double subtleBadge = 6;
   final bool touch;
   double get control => 999;
   double get card => touch ? 22 : 16;
