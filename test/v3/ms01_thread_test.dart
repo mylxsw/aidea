@@ -253,8 +253,10 @@ void main() {
       expect(requests, hasLength(2));
       expect(find.widgetWithText(AideaMessageBubble, _input), findsOneWidget);
       expect(
-        t.getTopLeft(_markdown(_first)).dy,
-        lessThan(t.getTopLeft(_markdown(_second)).dy),
+        t
+            .widgetList<AideaMarkdownBody>(find.byType(AideaMarkdownBody))
+            .map((body) => body.source),
+        containsAllInOrder([_first, _second]),
       );
       expect(_retry, findsOneWidget);
 

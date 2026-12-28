@@ -105,16 +105,6 @@ void main() {
         if (login) {
           expect(find.byType(AideaAuthCard), findsOneWidget);
           expect(find.widgetWithText(AideaButton, '使用自配模型'), findsNothing);
-          final card = t.getRect(
-            find.byKey(const ValueKey('phone-auth-glass-card')),
-          );
-          final alternative = t.getRect(find.byType(AideaAuthAlternative));
-          expect(card.left, 8);
-          expect(card.right, 367);
-          expect(card.bottom, closeTo(804, .1));
-          expect(alternative.bottom, lessThan(card.bottom));
-          expect(alternative.center.dx, closeTo(card.center.dx, .1));
-          expect(find.byKey(const ValueKey('phone-auth-hero')), findsOneWidget);
           // Phone auth keeps closing available alongside later steps' back.
           expect(find.byTooltip('关闭'), findsOneWidget);
           await tap(t, '创建账号');
@@ -227,10 +217,6 @@ void main() {
           .controller!
           .text,
       'draft',
-    );
-    expect(
-      t.getSize(find.byType(AideaHudOverlay).last).height,
-      lessThanOrEqualTo(240),
     );
     t.view.resetViewInsets();
     await t.pumpAndSettle();

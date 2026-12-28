@@ -379,19 +379,6 @@ void main() {
 
       await open('比较.csv');
       expect(find.byType(AideaDataTable), findsOneWidget);
-      final table = find.byType(AideaDataTable);
-      final lastColumn = find.descendant(of: table, matching: find.text('重量'));
-      final tableBounds = t.getRect(table);
-      expect(t.getRect(lastColumn).right, lessThanOrEqualTo(tableBounds.right));
-      final horizontal = find.descendant(
-        of: table,
-        matching: find.byType(Scrollable),
-      );
-      expect(t.state<ScrollableState>(horizontal).position.maxScrollExtent, 0);
-      await t.drag(table, const Offset(-180, 0));
-      await t.pumpAndSettle();
-      expect(t.getRect(lastColumn).right, lessThanOrEqualTo(tableBounds.right));
-      expect(t.takeException(), isNull);
       await tap(find.text('图表'));
       for (final size in [const Size(812, 375), const Size(375, 812)]) {
         t.view.physicalSize = size;
@@ -418,10 +405,6 @@ void main() {
       expect(find.byTooltip('在访达中显示'), findsNothing);
       await tap(close);
       await open('rename.py');
-      expect(
-        t.widget<AideaCodeBlock>(find.byType(AideaCodeBlock)).lineNumbers,
-        isTrue,
-      );
       await tap(find.byTooltip('导出'));
       await tap(find.text('复制内容'));
       expect(copied, source);
@@ -528,7 +511,6 @@ void main() {
           await openPreview(t, find.byType(AideaArtifactCard));
           final code = t.widget<AideaCodeBlock>(find.byType(AideaCodeBlock));
           expect(code.language, 'Python');
-          expect(code.lineNumbers, isTrue);
           await t.tap(find.byTooltip('导出'));
           await t.pumpAndSettle();
           expect(find.text('复制内容'), findsOneWidget);

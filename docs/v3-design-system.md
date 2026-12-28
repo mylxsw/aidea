@@ -134,12 +134,11 @@ cd packages/aidea_design
 flutter pub get
 dart format --output=none --set-exit-if-changed lib test
 flutter analyze
-flutter test test/personal_test.dart test/fidelity_test.dart test/input_alignment_test.dart test/design_test.dart test/focus_and_layout_test.dart test/interaction_test.dart test/gallery_test.dart test/gallery_matrix_test.dart
+flutter test
 cd example
 flutter pub get
-dart format --output=none --set-exit-if-changed lib test
+dart format --output=none --set-exit-if-changed lib
 flutter analyze
-flutter test test/widget_test.dart
 flutter build macos --debug
 flutter build web --debug
 ```

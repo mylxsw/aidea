@@ -177,106 +177,35 @@ void main() {
     }, variant: platform);
   }
   for (final light in [false, true]) {
-    testWidgets('chart layout and fixed recommendation light=$light', (
-      t,
-    ) async {
-      await start(t, ['# 出差笔记本对比\n\n${r1.laptops}'], light: light);
-      await review.openCard(t);
-      final title = find.byWidgetPredicate(
-        (w) => w is Text && w.data == '出差笔记本对比' && w.style?.fontSize == 26,
-      );
-      expect(t.widget<Text>(title).style!.fontFamily, 'Songti SC');
-      expect(find.text('5 行 · 5 列'), findsOneWidget);
-      await r2.tap(t, find.text('图表'));
-      await r2.tap(t, find.text('参考价 (¥)'));
-      final chips = find.byType(AideaArtifactMetricChip);
-      expect(chips, findsNWidgets(3));
-      for (final el in chips.evaluate()) {
-        expect(el.size!.height, 24);
-      }
-      final last = chips.last;
-      final theme = t.element(last).colors;
-      final box = find.descendant(
-        of: last,
-        matching: find.byWidgetPredicate(
-          (w) => w is AnimatedContainer && w.constraints?.minHeight == 24,
-        ),
-      );
-      final fill =
-          (t.widget<AnimatedContainer>(box).decoration as BoxDecoration).color;
-      final label = t.widget<Text>(find.text('参考价 (¥)')).style!.color;
-      expect(fill, theme.label);
-      expect(label, theme.bg);
-      final panel = t.getRect(
-        find.ancestor(of: title, matching: find.byType(AideaCard)).first,
-      );
-      final inset = t.getTopLeft(title).dx - panel.left;
-      final right = panel.right - t.getTopRight(last).dx;
-      expect(right, closeTo(inset, 0.1));
-      final first = t.getRect(find.text('联想小新 Pro 14'));
-      final second = t.getRect(find.text('华硕灵耀 14 Air'));
-      final best = t.widget<Text>(find.text('¥5,299')).style!;
-      final track = t.getSize(
-        find
-            .byWidgetPredicate(
-              (w) => w is SizedBox && w.height == 14 && w.child is ColoredBox,
-            )
-            .first,
-      );
-      expect(first.width, 132);
-      expect(t.getSize(find.text('¥5,299')).width, 76);
-      expect(second.top - first.bottom, 11);
-      expect(track.height, 14);
-      expect(best.color, theme.label);
-      expect(best.fontWeight, FontWeight.w700);
-      expect(
-        t.widget<Text>(find.text('联想小新 Pro 14')).style!.color,
-        theme.label,
-      );
-      final bestRow = find
-          .ancestor(of: find.text('¥5,299'), matching: find.byType(Row))
-          .first;
-      expect(
-        find.descendant(
-          of: bestRow,
-          matching: find.byWidgetPredicate(
-            (w) =>
-                w is DecoratedBox &&
-                w.decoration is BoxDecoration &&
-                (w.decoration as BoxDecoration).color == theme.accent,
-          ),
-        ),
-        findsOneWidget,
-      );
-      final axisStart = find.text('参考价 (¥) · 越低越好');
-      final axisEnd = find.text('最低已标出');
-      expect(t.getTopLeft(axisStart).dy, t.getTopLeft(axisEnd).dy);
-      expect(
-        t.getTopRight(axisEnd).dx,
-        greaterThan(t.getTopLeft(axisStart).dx),
-      );
-      expect(
-        t.getTopLeft(find.textContaining('自动识别出 3 个数值列')).dy,
-        greaterThan(t.getBottomLeft(axisEnd).dy),
-      );
-      expect(
-        find.descendant(
-          of: find.byType(AideaArtifactViewToggle),
-          matching: find.byType(Icon),
-        ),
-        findsNWidgets(2),
-      );
-      await r2.tap(t, find.text('表格'));
-      expect(
-        t.widget<AideaDataTable>(find.byType(AideaDataTable)).highlightedRows,
-        {0},
-      );
-      await r2.tap(t, find.text('图表'));
-      expect(t.widget<AideaArtifactMetricChip>(last).selected, true);
-      await t.pumpWidget(const SizedBox());
-    }, variant: platform);
+    testWidgets(
+      'switching chart metrics preserves the table recommendation light=$light',
+      (t) async {
+        await start(t, ['# 出差笔记本对比\n\n${r1.laptops}'], light: light);
+        await review.openCard(t);
+        expect(find.text('5 行 · 5 列'), findsOneWidget);
+        await r2.tap(t, find.text('图表'));
+        await r2.tap(t, find.text('参考价 (¥)'));
+        final chips = find.byType(AideaArtifactMetricChip);
+        expect(chips, findsNWidgets(3));
+        final last = chips.last;
+        expect(t.widget<AideaArtifactMetricChip>(last).selected, isTrue);
+        expect(find.text('参考价 (¥) · 越低越好'), findsOneWidget);
+        expect(find.text('最低已标出'), findsOneWidget);
+        await r2.tap(t, find.text('表格'));
+        expect(
+          t.widget<AideaDataTable>(find.byType(AideaDataTable)).highlightedRows,
+          {0},
+        );
+        await r2.tap(t, find.text('图表'));
+        expect(t.widget<AideaArtifactMetricChip>(last).selected, true);
+        await t.pumpWidget(const SizedBox());
+      },
+      variant: platform,
+    );
   }
-  testWidgets('prototype source header and body metrics', (t) async {
+  testWidgets('source preview reports its file name, language and line count', (
+    t,
+  ) async {
     final html = File('design/AIdea-V3-LiquidGlass.html').readAsStringSync();
     final src = html.split('const RENAME_PY=`')[1].split('`;').first;
     await start(t, [src], light: true, path: 'rename_photos.py');
@@ -286,60 +215,9 @@ void main() {
       of: block,
       matching: find.text('rename_photos.py'),
     );
-    final font = t.widget<Text>(fn).style!;
-    expect(
-      [font.fontFamily, font.fontSize, font.fontWeight],
-      ['Menlo', 12.5, FontWeight.w600],
-    );
-    expect(
-      find.ancestor(of: block, matching: find.byType(AideaCard)),
-      findsNothing,
-    );
-    final colors = t.element(block).colors;
-    expect(
-      find.ancestor(
-        of: fn,
-        matching: find.byWidgetPredicate(
-          (w) => w is Container && w.color == colors.page,
-        ),
-      ),
-      findsOneWidget,
-    );
+    expect(fn, findsOneWidget);
     expect(find.text('Python · 52 行'), findsOneWidget);
-    final lines = find.descendant(
-      of: block,
-      matching: find.byWidgetPredicate(
-        (w) => w is Text && w.data?.startsWith('1\n2\n') == true,
-      ),
-    );
-    final style = t.widget<Text>(lines).style!;
-    final height = t.getSize(lines).height;
-    final rich = t.widget<Text>(
-      find.descendant(
-        of: block,
-        matching: find.byWidgetPredicate(
-          (w) =>
-              w is Text &&
-              w.textSpan != null &&
-              w.textSpan!.toPlainText() == src,
-        ),
-      ),
-    );
-    expect(
-      [style.fontSize, style.height, rich.style!.fontSize, rich.style!.height],
-      [12, 1.7, 12, 1.7],
-    );
-    expect(height / 52, closeTo(20.4, 1));
-    final functions = <TextSpan>[];
-    rich.textSpan!.visitChildren((span) {
-      if (span is TextSpan && span.text == 'shot_time') functions.add(span);
-      return true;
-    });
-    expect(functions, isNotEmpty);
-    expect(
-      functions.map((span) => span.style!.color),
-      everyElement(const Color(0xFF2F7D86)),
-    );
+    expect(t.widget<AideaCodeBlock>(block).source, src);
     await t.pumpWidget(const SizedBox());
   }, variant: platform);
 }

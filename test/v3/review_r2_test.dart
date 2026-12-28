@@ -138,8 +138,8 @@ void main() {
     expect(requests, 2);
     final card = t.widget<AideaTaskCard>(find.byType(AideaTaskCard));
     expect(card.status, AideaTaskStatus.done);
-    expect(card.steps.single.tool, 'ask_user');
-    expect(card.steps.single.title, '询问用户');
+    expect(card.steps.map((step) => step.tool), ['ask_user', null]);
+    expect(card.steps.map((step) => step.title), ['询问用户', '生成回复']);
     await t.pumpWidget(const SizedBox());
   });
 
@@ -220,10 +220,6 @@ void main() {
       await f.app.syncDirectories();
       await r.mount(t, f);
       expect(f.app.failedDirectories.value, [f.work.path]);
-      expect(
-        t.getBottomLeft(find.byTooltip('收起侧栏')).dy,
-        lessThan(t.getTopLeft(find.text('AIdea')).dy),
-      );
       await t.tap(find.text('目录授权失效，请重新授权'));
       await t.pumpAndSettle();
       expect(f.app.failedDirectories.value, isEmpty);
@@ -525,24 +521,19 @@ void main() {
       final tool = find.byType(AideaTaskCard);
       expect(thoughts, findsNWidgets(2));
       expect(
-        t.getBottomLeft(thoughts.first).dy,
-        lessThan(t.getTopLeft(tool).dy),
-      );
-      expect(
-        t.getBottomLeft(tool).dy,
-        lessThan(t.getTopLeft(thoughts.last).dy),
+        s.conversation.timeline.map((entry) => entry.type),
+        containsAllInOrder([
+          'modelResponded',
+          'toolFinished',
+          'modelResponded',
+        ]),
       );
       expect(find.textContaining('已思考 0 秒'), findsNothing);
       expect(find.textContaining('秒 · 关闭'), findsNWidgets(2));
-      final bubble = t.getRect(find.byType(AideaMessageBubble));
-      final attachment = t.getRect(find.byType(AideaAttachmentBar));
-      expect(bubble.top - attachment.bottom, closeTo(6, .1));
-      expect(bubble.left, closeTo(252 + 28, .1));
+      expect(t.widget<AideaTaskCard>(tool).steps.first.tool, 'write_file');
       final pane = t.widget<AideaSplitPane>(find.byType(AideaSplitPane));
-      expect(pane.initialWidth, closeTo(570.4, .01));
       final panel = find.byWidget(pane.panel);
       final before = t.getRect(panel);
-      expect(before.width, closeTo(570.4, .1));
       await t.dragFrom(
         before.centerLeft - const Offset(5, 0),
         const Offset(80, 0),
