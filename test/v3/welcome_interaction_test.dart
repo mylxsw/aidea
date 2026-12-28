@@ -107,6 +107,205 @@ void main() {
     });
   }
 
+  for (final (remove, bounce) in [(false, true), (true, true), (true, false)]) {
+    testWidgets('Chat import removed before send = $remove bounce=$bounce', (
+      tester,
+    ) async {
+      final f = Fixture(
+        managedChat: true,
+        disposeTimeout: const Duration(seconds: 8),
+      );
+      await boot(tester, f, const Size(1200, 820), login: true);
+      await tester.runAsync(() => serve(f));
+      final source = File('${f.work.path}/example.txt')
+        ..writeAsStringSync('fixture only');
+      final channel =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      channel.setMockMethodCallHandler(
+        MacSecretStore.channel,
+        (call) async => call.method == 'file' ? source.path : null,
+      );
+      addTearDown(
+        () => channel.setMockMethodCallHandler(MacSecretStore.channel, null),
+      );
+      await tester.enterText(input, 'ordinary chat');
+      await tap(tester, find.byTooltip('添加附件'));
+      await tester.runAsync(() => tester.tap(find.text('添加文件')));
+      await waitFor(
+        tester,
+        () => tester.widget<AideaComposer>(composer).attachments.isNotEmpty,
+      );
+      final path = tester.widget<AideaComposer>(composer).attachments.single;
+      if (remove) {
+        await tap(tester, find.byTooltip('移除 example.txt'));
+        expect(tester.widget<AideaComposer>(composer).attachments, isEmpty);
+      }
+      if (bounce) {
+        await tap(tester, find.text('Work'));
+        expect(tester.widget<AideaComposer>(composer).attachments, isEmpty);
+        await tap(tester, find.text('Chat'));
+      }
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<AideaComposer>(composer).attachments.length,
+        remove ? 0 : 1,
+      );
+      await send(tester, f, 1);
+      final session = f.app.agent.sessions.single;
+      final real = f.app.agent.loaded(session.id)!;
+      final message = real.conversation.messages
+          .where((m) => m.role == 'user')
+          .single
+          .text;
+      final copied = File(p.join(real.workspace.path, path));
+      final present =
+          copied.existsSync() && copied.readAsStringSync() == 'fixture only';
+      expect(session.work, isFalse);
+      expect(message.contains(path), !remove);
+      expect(source.readAsStringSync(), 'fixture only');
+      await tester.pumpWidget(const SizedBox());
+      expect(
+        present,
+        !remove,
+        reason: 'removed import still readable in the newly sent session',
+      );
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+  }
+  testWidgets('existing Work cannot switch into another conversation’s Chat', (
+    tester,
+  ) async {
+    final f = Fixture(
+      managedChat: true,
+      disposeTimeout: const Duration(seconds: 8),
+    );
+    await boot(tester, f, const Size(1200, 820), login: true);
+    await tester.runAsync(() => serve(f));
+    await tester.enterText(input, 'first chat');
+    await tester.pumpAndSettle();
+    await send(tester, f, 1);
+    final chat = f.app.agent.sessions.single;
+    await tap(tester, newChat);
+    await tap(tester, find.text('Work'));
+    await tester.enterText(input, 'ordinary work');
+    await tester.pumpAndSettle();
+    await send(tester, f, 2);
+    final work = f.app.agent.sessions.singleWhere((s) => s.work == true);
+    final channel =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    channel.setMockMethodCallHandler(
+      MacSecretStore.channel,
+      (call) async => call.method == 'directory' ? chat.workspace : null,
+    );
+    addTearDown(
+      () => channel.setMockMethodCallHandler(MacSecretStore.channel, null),
+    );
+    await tap(tester, find.byType(AideaWorkspacePill));
+    await tester.runAsync(() => tester.tap(find.text('选择其他文件夹…')));
+    await waitFor(
+      tester,
+      () =>
+          find.text('Chat 空间已由其他会话使用').evaluate().isNotEmpty ||
+          f.app.agent.info(work.id).workspace == chat.workspace,
+    );
+    final reused = f.app.agent.info(work.id).workspace == chat.workspace;
+    await tester.pumpWidget(const SizedBox());
+    expect(reused, isFalse);
+    expect(f.app.agent.info(work.id).workspace, work.workspace);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets(
+    'phone Chat publishes only the imported files kept in the draft',
+    (tester) async {
+      final fixture = Fixture(mobile: true, managedChat: true);
+      await boot(tester, fixture, const Size(393, 852), login: true);
+      await tester.runAsync(() => serve(fixture));
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      var imports = 0;
+      messenger.setMockMethodCallHandler(MacSecretStore.channel, (call) async {
+        if (call.method != 'importFile') return null;
+        final root = (call.arguments as Map)['root'] as String;
+        final directory = Directory(p.join(root, 'Attachments'))..createSync();
+        final name = imports++ == 0 ? 'remove.txt' : 'keep.txt';
+        return (File(
+          p.join(directory.path, name),
+        )..writeAsStringSync(name)).path;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(MacSecretStore.channel, null),
+      );
+      await tester.enterText(input, '移动 Chat');
+      for (final count in [1, 2]) {
+        tester.widget<AideaComposer>(composer).onAttach!();
+        await waitFor(
+          tester,
+          () =>
+              tester.widget<AideaComposer>(composer).attachments.length ==
+              count,
+        );
+      }
+      final paths = tester.widget<AideaComposer>(composer).attachments;
+      await tap(tester, find.byTooltip('移除 remove.txt'));
+      await tap(tester, find.text('Work'));
+      await tap(tester, find.text('Chat'));
+      expect(tester.widget<AideaComposer>(composer).attachments, [paths.last]);
+      expect(fixture.chat.listSync(), isEmpty);
+      await send(tester, fixture, 1);
+      final info = fixture.app.agent.sessions.single;
+      final session = fixture.app.agent.loaded(info.id)!;
+      final message = session.conversation.messages
+          .singleWhere((entry) => entry.role == 'user')
+          .text;
+      expect(message, contains(paths.last));
+      expect(message, isNot(contains(paths.first)));
+      expect(File(p.join(info.workspace, paths.first)).existsSync(), isFalse);
+      expect(
+        File(p.join(info.workspace, paths.last)).readAsStringSync(),
+        'keep.txt',
+      );
+      await tester.pumpWidget(const SizedBox());
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+  );
+
+  test(
+    'an inactive Chat journal retains exclusive ownership of its root',
+    () async {
+      final fixture = Fixture(managedChat: true);
+      await fixture.start();
+      final agent = fixture.app.agent;
+      final root = Directory(p.join(fixture.chat.path, 'chat-owned'))
+        ..createSync();
+      const model = ModelDescriptor('aidea', 'qa-chat');
+      final chat = await agent.create('Chat', workspace: root, model: model);
+      final work = await agent.create(
+        'Work',
+        workspace: fixture.work,
+        model: model,
+      );
+      await agent.changeWorkspace(chat, fixture.work);
+      final alias = Link(p.join(fixture.root.path, 'alias'))
+        ..createSync(root.path);
+      final nested = Directory(p.join(root.path, 'nested'))..createSync();
+      for (final target in [fixture.chat, nested]) {
+        await expectLater(
+          agent.changeWorkspace(work, target),
+          throwsStateError,
+        );
+      }
+      await expectLater(
+        agent.changeWorkspace(work, Directory(alias.path)),
+        throwsStateError,
+      );
+      expect(
+        agent.info(work).workspace,
+        fixture.work.resolveSymbolicLinksSync(),
+      );
+      await agent.changeWorkspace(chat, root);
+      expect(agent.info(chat).workspace, root.resolveSymbolicLinksSync());
+    },
+  );
+
   testWidgets('Chat and Work retain their own model, context and editor', (
     tester,
   ) async {

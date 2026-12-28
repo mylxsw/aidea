@@ -558,7 +558,7 @@ class _DesktopState extends State<Desktop> {
     _scheduleDraft = draft?.schedule ?? false;
     final root = draft?.root;
     _editorRoot = root == '' ? null : root;
-    if (_managedWelcomeChat && _editorRoot != null) {
+    if (_managedWelcomeChat) {
       _chatDraftWorkspace = _editorRoot;
     }
     quote = draft?.quote;
@@ -912,6 +912,19 @@ class _DesktopState extends State<Desktop> {
       );
     }
   });
+  // A new Chat's imports stay in application storage until the first send.
+  // The conversation only receives the files in that send's draft snapshot.
+  Directory _chatImportDirectory(String root) => Directory(
+    p.join(
+      app.capabilities.support.path,
+      'chat-draft-imports',
+      p.basename(root),
+    ),
+  );
+
+  String _attachmentRoot(String root) =>
+      _managedWelcomeChat ? _chatImportDirectory(root).path : root;
+
   Future<void> attach() => guard(hudContext, () async {
     if (workspace == null) return directory();
     final root = _resolvedRoot;
@@ -928,10 +941,13 @@ class _DesktopState extends State<Desktop> {
       return;
     }
     var path = File(file).resolveSymbolicLinksSync();
-    if (!p.isWithin(root, path)) {
+    final destination = _attachmentRoot(root);
+    if (!p.isWithin(destination, path)) {
       if (!_usesManagedChat) throw StateError('请选择工作区内的文件');
-      if (_managedWelcomeChat) Directory(root).createSync();
-      final imported = await Directory(root).createTemp('attachment-');
+      if (_managedWelcomeChat) {
+        Directory(destination).createSync(recursive: true);
+      }
+      final imported = await Directory(destination).createTemp('attachment-');
       var keep = false;
       try {
         final copy = await File(
@@ -949,7 +965,7 @@ class _DesktopState extends State<Desktop> {
         if (!keep) await imported.delete(recursive: true);
       }
     }
-    final relative = p.relative(path, from: root);
+    final relative = p.relative(path, from: destination);
     syncWorkspace();
     if (!attachments.contains(relative)) {
       _editorRoot = root;
@@ -959,7 +975,7 @@ class _DesktopState extends State<Desktop> {
 
   bool _pickingAttachment = false;
 
-  /// Copy a system-picker selection into the app workspace and attach it.
+  /// Import a system-picker selection into the current draft or workspace.
   Future<void> importAttachment(
     String method, {
     bool? restoreEditor,
@@ -968,7 +984,9 @@ class _DesktopState extends State<Desktop> {
     final wasEditing = restoreEditor ?? editorFocus.hasFocus;
     final root = _resolvedRoot;
     if (root == null) throw StateError('无法访问工作区');
-    if (_managedWelcomeChat) Directory(root).createSync();
+    final destination = Directory(_attachmentRoot(root));
+    if (_managedWelcomeChat) destination.createSync(recursive: true);
+    final importRoot = destination.resolveSymbolicLinksSync();
     final ticket = selection;
     final revision = _editorRevision;
     bool sameEditor() =>
@@ -989,13 +1007,13 @@ class _DesktopState extends State<Desktop> {
         return;
       }
       final picked = await MacSecretStore.channel.invokeMethod<String>(method, {
-        'root': root,
+        'root': importRoot,
       });
       if (picked == null || !sameEditor()) return;
       // Native paths may drop the /private prefix that Dart's root keeps.
       final path = File(picked).resolveSymbolicLinksSync();
-      if (!p.isWithin(root, path)) throw StateError('无法导入所选文件');
-      final relative = p.relative(path, from: root);
+      if (!p.isWithin(importRoot, path)) throw StateError('无法导入所选文件');
+      final relative = p.relative(path, from: importRoot);
       syncWorkspace();
       if (!attachments.contains(relative)) {
         _editorRoot = root;
@@ -1027,6 +1045,29 @@ class _DesktopState extends State<Desktop> {
     if (scheduledResult != null) setState(() => scheduledResult = null);
   }
 
+  void _removeAttachment(String name) {
+    final root = _editorRoot;
+    if (_managedWelcomeChat && root != null) {
+      final directory = _chatImportDirectory(root);
+      final copy = File(p.join(directory.path, name));
+      try {
+        if (copy.existsSync() &&
+            p.isWithin(
+              directory.resolveSymbolicLinksSync(),
+              copy.resolveSymbolicLinksSync(),
+            )) {
+          copy.deleteSync();
+        }
+      } on FileSystemException {
+        // A staged copy that cannot be deleted still won't be published.
+      }
+    }
+    setState(() {
+      attachments.remove(name);
+      _trackEditor();
+    });
+  }
+
   Future<void> send(String text) => guard(hudContext, () async {
     if (_remoteWork) {
       mobileNotice('远程 Work 暂不可用');
@@ -1040,10 +1081,13 @@ class _DesktopState extends State<Desktop> {
         if (root == null || root != _editorRoot) {
           throw StateError('工作区已更改');
         }
+        final source = Directory(
+          _attachmentRoot(root),
+        ).resolveSymbolicLinksSync();
         for (final name in attachments) {
-          final file = File(p.join(root, name));
+          final file = File(p.join(source, name));
           if (!file.existsSync() ||
-              !p.isWithin(root, file.resolveSymbolicLinksSync())) {
+              !p.isWithin(source, file.resolveSymbolicLinksSync())) {
             throw StateError('附件已更改');
           }
         }
@@ -1109,8 +1153,20 @@ class _DesktopState extends State<Desktop> {
     if (id == null) {
       final ticket = ++selection;
       setState(() => creating = true);
+      final staged = managedChat ? _chatImportDirectory(root) : null;
+      Directory? unpublished;
       try {
-        if (managedChat) Directory(root).createSync();
+        if (staged != null) {
+          final target = Directory(root);
+          if (target.existsSync()) throw StateError('Chat 空间已存在');
+          target.createSync();
+          unpublished = target;
+          for (final name in files) {
+            final destination = File(p.join(root, name));
+            destination.parent.createSync(recursive: true);
+            await File(p.join(staged.path, name)).copy(destination.path);
+          }
+        }
         final userText = text.trim();
         final title = userText.isNotEmpty
             ? userText
@@ -1124,9 +1180,17 @@ class _DesktopState extends State<Desktop> {
           work: draft.schedule ? null : _newWork,
           thinking: _newWork ? _newThinking : null,
         );
+        unpublished = null;
         // The picker may use an alias. Capture the stored workspace before
         // opening the session, even if opening fails or selection changes.
         recovery = (id, agent.info(id).workspace, null);
+        if (staged != null && staged.existsSync()) {
+          try {
+            await staged.delete(recursive: true);
+          } on FileSystemException {
+            // The conversation owns its copies. The staging directory is private.
+          }
+        }
         final next = await agent.open(id);
         if (!mounted || ticket != selection) {
           _restore(recovery, draft);
@@ -1153,7 +1217,11 @@ class _DesktopState extends State<Desktop> {
         _restore(recovery, draft);
         rethrow;
       } finally {
-        if (mounted) setState(() => creating = false);
+        try {
+          await unpublished?.delete(recursive: true);
+        } finally {
+          if (mounted) setState(() => creating = false);
+        }
       }
     }
     try {
@@ -1904,10 +1972,7 @@ class _DesktopState extends State<Desktop> {
                 : app.capabilities.mobile
                 ? () => importAttachment('importFile')
                 : attach,
-            onRemove: (f) => setState(() {
-              attachments.remove(f);
-              _trackEditor();
-            }),
+            onRemove: _removeAttachment,
             tools: count > 0 && !_remoteWork,
             toolCount: count,
             onToolsMenu: _remoteWork

@@ -493,12 +493,7 @@ class AgentService extends ChangeNotifier {
     late String id;
     try {
       await _index.update((j) {
-        if (isChatWorkspace(canonical) &&
-            j.values.whereType<Json>().any(
-              (row) => _journals(row).containsKey(canonical),
-            )) {
-          throw StateError('Chat 空间已由其他会话使用');
-        }
+        _requireAvailableChatWorkspace(j, canonical);
         final dir = uncommitted = _store.create(root);
         id = p.basename(dir.path);
         if (j.containsKey(id)) throw StateError('会话已存在');
@@ -522,6 +517,12 @@ class AgentService extends ChangeNotifier {
   String validateWorkspace(Directory root) {
     if (!root.existsSync()) throw StateError('工作区不可用，请重新选择文件夹');
     final canonical = root.resolveSymbolicLinksSync();
+    final chatRoot = chatWorkspace;
+    if (chatRoot != null &&
+        (canonical == chatRoot ||
+            (p.isWithin(chatRoot, canonical) && !isChatWorkspace(canonical)))) {
+      throw StateError('不能将 Chat 私有目录用作共享工作区');
+    }
     if (capabilities.mobile &&
         canonical != capabilities.home.resolveSymbolicLinksSync() &&
         !isChatWorkspace(canonical)) {
@@ -546,6 +547,22 @@ class AgentService extends ChangeNotifier {
   // below it so deleting the chat removes every workspace together.
   Map<String, String?> _journals(Json row) =>
       Map<String, String?>.from(row['journals'] ?? {row['workspace']: null});
+
+  void _requireAvailableChatWorkspace(
+    Json index,
+    String path, {
+    String? owner,
+  }) {
+    if (isChatWorkspace(path) &&
+        index.entries.any((entry) {
+          final row = entry.value;
+          return entry.key != owner &&
+              row is Json &&
+              _journals(row).containsKey(path);
+        })) {
+      throw StateError('Chat 空间已由其他会话使用');
+    }
+  }
 
   (SessionStore, Directory) _resolveJournal(String id, String? key) {
     if (key == null) return (_store, _store.resolveId(id));
@@ -651,6 +668,7 @@ class AgentService extends ChangeNotifier {
         () {
           // _exclusive refreshed the index under the logical chat lock.
           // A peer may have added journals even if it switched back to A.
+          _requireAvailableChatWorkspace(_index.data, path, owner: id);
           snapshot = _journals(_requireSession(_index.data, id));
           journals = {...snapshot};
           if (journals.containsKey(path)) {
@@ -670,6 +688,7 @@ class AgentService extends ChangeNotifier {
                 _deleting.containsKey(id)) {
               throw StateError('会话已更改，请重试');
             }
+            _requireAvailableChatWorkspace(j, path, owner: id);
             j[id] = {
               ..._settleRoute(old),
               'workspace': path,
