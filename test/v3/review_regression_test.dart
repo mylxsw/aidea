@@ -329,7 +329,10 @@ void main() {
     await t.runAsync(() async {
       row.onPressed!();
     });
-    await flush(t, () => f.app.settings.workspace == other.path);
+    await flush(
+      t,
+      () => f.app.settings.workspace == other.resolveSymbolicLinksSync(),
+    );
     Navigator.of(t.element(find.text('默认工作区'))).pop();
     await t.pumpAndSettle();
     expect(composer().attachments, isEmpty);
