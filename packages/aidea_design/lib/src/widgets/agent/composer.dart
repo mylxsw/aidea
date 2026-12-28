@@ -492,7 +492,7 @@ class _ComposerState extends State<AideaComposer> {
                       child: ConstrainedBox(
                         constraints: BoxConstraints(
                           minHeight: minInputHeight,
-                          maxHeight: compactInput
+                          maxHeight: compactInput || (short && inlineAttachments)
                               ? shortInputHeight
                               : short
                               ? t.metrics.control

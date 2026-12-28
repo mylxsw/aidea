@@ -1384,14 +1384,16 @@ class _DesktopState extends State<Desktop> {
       final phone =
           context.aidea.touch && MediaQuery.sizeOf(context).width < 640;
       final viewSize = MediaQuery.sizeOf(context);
-      final mobileLandscape =
+      final hasConversation = s != null && meta != null;
+      // The tablet welcome dock has the same controls as an open conversation.
+      // Keep the existing phone welcome layout in short horizontal viewports.
+      final mobileLandscapeDock =
           !allTasks &&
-          s != null &&
-          meta != null &&
           app.capabilities.mobile &&
-          viewSize.width > viewSize.height;
-      final minimumReplyHeight =
-          mobileLandscape &&
+          viewSize.width > viewSize.height &&
+          (hasConversation || viewSize.shortestSide >= 600);
+      final minimumBodyHeight =
+          mobileLandscapeDock &&
               (MediaQuery.textScalerOf(context).scale(14) > 14 ||
                   attachments.isNotEmpty)
           ? AideaMarkdownBody.lineHeightOf(context)
@@ -1615,10 +1617,10 @@ class _DesktopState extends State<Desktop> {
                     () => setState(resetPanel),
                     key: ValueKey(accessRevision),
                   ),
-            minimumReadableBodyHeight: minimumReplyHeight,
-            useInlineAttachments: mobileLandscape,
+            minimumReadableBodyHeight: minimumBodyHeight,
+            useInlineAttachments: mobileLandscapeDock,
             hasDockAttachments: attachments.isNotEmpty,
-            normalDock: minimumReplyHeight > 0 ? dock(measuring: true) : null,
+            normalDock: minimumBodyHeight > 0 ? dock(measuring: true) : null,
             dock: allTasks ? null : dock(),
             child: allTasks
                 ? _Tasks(agent, (id) => select(id, reveal: true))

@@ -644,6 +644,123 @@ void main() {
   for (final (device, size, keyboard) in [
     ('iPad Air 11', const Size(1180, 820), 422.0),
     ('iPad mini', const Size(1133, 744), 406.0),
+  ]) {
+    for (final scale in [1.0, 1.35, 1.94, 3.12]) {
+      testWidgets(
+        '$device welcome at ${scale}x keeps the editor and attachments usable',
+        (tester) async {
+          final fixture = Fixture(mobile: true);
+          tester.platformDispatcher.textScaleFactorTestValue = scale;
+          addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+          await boot(tester, fixture, size);
+          expect(find.byType(AideaEmptyState), findsOneWidget);
+          final messenger =
+              TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+          var imported = 0;
+          messenger.setMockMethodCallHandler(MacSecretStore.channel, (call) {
+            if (call.method != 'importFile') return Future.value(null);
+            final root = (call.arguments as Map)['root'] as String;
+            final file = File(
+              p.join(root, 'Attachments', 'Report ${++imported}.pdf'),
+            );
+            file.parent.createSync(recursive: true);
+            file.writeAsStringSync('local fixture');
+            return Future.value(file.path);
+          });
+          addTearDown(
+            () => messenger.setMockMethodCallHandler(
+              MacSecretStore.channel,
+              null,
+            ),
+          );
+
+          await tester.enterText(input, 'Draft');
+          final editor = tester.state<EditableTextState>(input);
+          tester.view.viewInsets = FakeViewPadding(bottom: keyboard);
+          await tester.pumpAndSettle();
+
+          void expectUsable() {
+            expect(find.byTooltip('添加附件').hitTestable(), findsOneWidget);
+            expect(model.hitTestable(), findsOneWidget);
+            expect(tester.state<EditableTextState>(input), same(editor));
+            expect(editor.widget.focusNode.hasPrimaryFocus, isTrue);
+            expect(tester.testTextInput.hasAnyClients, isTrue);
+            expect(
+              editor.renderEditable.size.height,
+              greaterThanOrEqualTo(editor.renderEditable.preferredLineHeight),
+            );
+            expect(
+              tester.getTopLeft(composer).dy,
+              greaterThanOrEqualTo(tester.getBottomLeft(model).dy),
+            );
+            expect(
+              tester.getBottomLeft(composer).dy,
+              lessThanOrEqualTo(size.height - keyboard),
+            );
+          }
+
+          expectUsable();
+          const draft = 'Draft one\nDraft two\nDraft three\nDraft four';
+          tester.testTextInput.enterText(draft);
+          await tester.pumpAndSettle();
+          for (var count = 1; count <= 3; count++) {
+            await tester.tap(find.byTooltip('添加附件').hitTestable());
+            await tester.pump();
+            tester.view.viewInsets = const FakeViewPadding();
+            await tester.pumpAndSettle();
+            await tester.tap(find.text('文件').hitTestable());
+            await waitFor(
+              tester,
+              () =>
+                  tester.widget<AideaComposer>(composer).attachments.length ==
+                  count,
+            );
+            tester.view.viewInsets = FakeViewPadding(bottom: keyboard);
+            await tester.pumpAndSettle();
+            expectUsable();
+            expect(editor.widget.controller.text, draft);
+          }
+
+          // The full cards remain available with the keyboard dismissed.
+          tester.view.viewInsets = const FakeViewPadding();
+          await tester.pumpAndSettle();
+          expect(find.text('Report 1.pdf'), findsOneWidget);
+          expect(find.text('Attachments/Report 1.pdf'), findsNothing);
+
+          tester.view.physicalSize = size.flipped;
+          await tester.pumpAndSettle();
+          tester.view.physicalSize = size;
+          tester.view.viewInsets = FakeViewPadding(bottom: keyboard);
+          await tester.pumpAndSettle();
+          expectUsable();
+          await tester.tap(find.byTooltip('附件 · 3').hitTestable());
+          await tester.pump();
+          tester.view.viewInsets = const FakeViewPadding();
+          await tester.pumpAndSettle();
+          await tester.tap(find.byTooltip('移除 Report 2.pdf').hitTestable());
+          await tester.pumpAndSettle();
+          expect(tester.widget<AideaComposer>(composer).attachments, [
+            'Attachments/Report 1.pdf',
+            'Attachments/Report 3.pdf',
+          ]);
+          await tester.tap(find.byTooltip('关闭').hitTestable());
+          await tester.pumpAndSettle();
+          tester.view.viewInsets = FakeViewPadding(bottom: keyboard);
+          await tester.pumpAndSettle();
+          expectUsable();
+          tester.testTextInput.enterText('$draft\nContinued');
+          await tester.pumpAndSettle();
+          expect(editor.widget.controller.text, endsWith('Continued'));
+          expect(tester.takeException(), isNull);
+        },
+        variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+      );
+    }
+  }
+
+  for (final (device, size, keyboard) in [
+    ('iPad Air 11', const Size(1180, 820), 422.0),
+    ('iPad mini', const Size(1133, 744), 406.0),
     ('iPad Air 13', const Size(1366, 1024), 422.0),
   ]) {
     for (final scale in [1.0, 3.12]) {
