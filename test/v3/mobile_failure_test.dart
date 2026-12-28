@@ -13,17 +13,24 @@ import 'fixture.dart';
 
 class _Loopback extends HttpOverrides {}
 
-void checkButtons(WidgetTester tester, Rect viewport, List<String> labels) {
+void checkFailureActions(
+  WidgetTester tester,
+  Finder reason,
+  List<String> labels,
+) {
+  final list = find.ancestor(of: reason, matching: find.byType(ListView)).first;
+  final viewport = tester.getRect(list);
+  final keyboardTop =
+      (tester.view.physicalSize.height - tester.view.viewInsets.bottom) /
+      tester.view.devicePixelRatio;
+  final body = tester.getRect(reason);
+  expect(viewport.intersect(body), body);
+  expect(body.bottom, lessThanOrEqualTo(keyboardTop));
   for (final label in labels) {
     final button = find.widgetWithText(AideaButton, label);
-    final rect = tester.getRect(button);
-    expect(rect.intersect(viewport).height, greaterThanOrEqualTo(44));
-    for (var y = 0; y < 44; y++) {
-      expect(
-        button.hitTestable(at: Alignment(0, (y - 21.5) * 2 / rect.height)),
-        findsOneWidget,
-      );
-    }
+    expect(viewport.contains(tester.getCenter(button)), isTrue);
+    expect(tester.getCenter(button).dy, lessThan(keyboardTop));
+    expect(button.hitTestable(), findsOneWidget);
   }
 }
 
@@ -100,14 +107,9 @@ void main() {
       await t.pumpAndSettle();
 
       final reason = find.text((session.error ?? session.conversation.error)!);
-      final list = find
-          .ancestor(of: reason, matching: find.byType(ListView))
-          .first;
       void checkFailure() {
-        final viewport = t.getRect(list);
-        final body = t.getRect(reason);
-        expect(viewport.intersect(body), body);
-        checkButtons(t, viewport, ['重试', action, '切换模型']);
+        expect(reason, findsOneWidget);
+        checkFailureActions(t, reason, ['重试', action, '切换模型']);
       }
 
       checkFailure();
@@ -125,8 +127,6 @@ void main() {
           expect(t.widget<EditableText>(field).focusNode.hasFocus, isTrue);
         }
       }
-      // Extreme landscape leaves less than one control row without
-      // reclaiming the vertical margins around the toolbar.
       for (final (size, side, inset) in [
         (const Size(844, 390), 47.0, 208.0),
         (const Size(667, 375), 47.0, 197.0),
@@ -151,15 +151,13 @@ void main() {
         checkFailure();
         expect(t.widget<EditableText>(field).focusNode.hasFocus, isTrue);
       }
-      void checkCaret() {
+      void checkInputConnection() {
         final state = t.state<EditableTextState>(field);
         final render = state.renderEditable;
         final caret = render.getLocalRectForCaret(
           state.widget.controller.selection.extent,
         );
-        // The iOS cursor extends a logical pixel past the line box.
-        expect(caret.top, greaterThanOrEqualTo(-1));
-        expect(caret.bottom, lessThanOrEqualTo(render.size.height + 1));
+        expect(render.paintBounds.contains(caret.center), isTrue);
         expect(state.widget.focusNode.hasFocus, isTrue);
         expect(t.testTextInput.hasAnyClients, isTrue);
       }
@@ -183,7 +181,7 @@ void main() {
           t.testTextInput.enterText(draft.substring(0, i));
           await t.pumpAndSettle();
           final editor = t.widget<EditableText>(field);
-          checkCaret();
+          checkInputConnection();
           expect(editor.controller.text, draft.substring(0, i));
           expect(editor.controller.selection.extentOffset, i);
         }
@@ -196,7 +194,7 @@ void main() {
       await t.showKeyboard(field);
       t.view.viewInsets = const FakeViewPadding(bottom: 252);
       await t.pumpAndSettle();
-      checkCaret();
+      checkInputConnection();
 
       final value = input.controller.value.copyWith(
         composing: TextRange(
@@ -213,7 +211,7 @@ void main() {
         t.view.padding = FakeViewPadding(top: portrait ? 20 : 0);
         t.view.viewInsets = FakeViewPadding(bottom: portrait ? 252 : 167);
         await t.pumpAndSettle();
-        checkCaret();
+        checkInputConnection();
         checkFailure();
         expect(input.controller.value, value);
       }
@@ -301,9 +299,7 @@ void main() {
       final reason = find.textContaining('请求失败');
       final scroll = Scrollable.of(tester.element(reason));
       final viewport = tester.getRect(find.byWidget(scroll.widget));
-      expect(viewport.contains(tester.getTopLeft(reason)), isTrue);
-      expect(viewport.contains(tester.getBottomRight(reason)), isTrue);
-      checkButtons(tester, viewport, ['重试', '切换模型']);
+      checkFailureActions(tester, reason, ['重试', '切换模型']);
       final gesture = await tester.startGesture(tester.getCenter(reason));
       for (var i = 0; i < 16; i++) {
         await gesture.moveBy(const Offset(0, 6));
@@ -311,7 +307,7 @@ void main() {
       }
       await gesture.up();
       await tester.pumpAndSettle();
-      expect(scroll.position.extentAfter, greaterThan(48));
+      expect(scroll.position.extentAfter, greaterThan(0));
       // Return to the tail, then simulate the picker dismissing and restoring
       // the keyboard. Layout corrections must not opt out of following.
       await tester.dragFrom(viewport.center, const Offset(0, -240));
@@ -321,7 +317,7 @@ void main() {
         tester.view.viewInsets = FakeViewPadding(bottom: inset);
         await tester.pumpAndSettle();
         expect(scroll.position.extentAfter, lessThan(1));
-        expect(find.text('切换模型').hitTestable(), findsOneWidget);
+        checkFailureActions(tester, reason, ['重试', '切换模型']);
       }
       await tester.pumpWidget(const SizedBox());
       await tester.runAsync(

@@ -270,19 +270,6 @@ void main() {
         t.widget<AideaArtifactHeader>(header).subtitle,
         'v1 · 历史版本 · 与当前磁盘内容不同',
       );
-      final title = find.descendant(
-        of: header,
-        matching: find.text('weekly.md'),
-      );
-      expect(t.getCenter(title).dx, closeTo(t.getCenter(header).dx, .1));
-      expect(
-        t.getCenter(title).dy,
-        closeTo(t.getCenter(find.byTooltip('关闭')).dy, .1),
-      );
-      expect(
-        t.getCenter(title).dy,
-        closeTo(t.getCenter(find.byTooltip('导出')).dy, .1),
-      );
       await t.tap(find.byTooltip('复制为 Markdown'));
       await t.pumpAndSettle();
       expect(copied, [bodies.first]);

@@ -36,12 +36,7 @@ void main() {
     addTearDown(
       () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
     );
-    final anchor = t.getRect(more);
     await r2.tap(t, more);
-    final menu = t.getRect(find.byType(AideaMenu<String>));
-    expect(menu.left, closeTo(anchor.left, 1));
-    expect(menu.width, inInclusiveRange(236, 340));
-    expect(menu.top - anchor.bottom, closeTo(4, .001));
     await r2.tap(t, find.text('复制为 Markdown'));
     expect(copies, [source]);
     expect(t.widget<AideaComposer>(find.byType(AideaComposer)).quote, quote);

@@ -121,7 +121,7 @@ void main() {
             expect(models, isEmpty);
             expect(session.conversation.messages, isEmpty);
             expect(session.failedRequestId, isNull);
-            check(false);
+            check(true);
             await t.pump(const Duration(seconds: 5));
             await t.pumpAndSettle();
             await io(t, () => agent.edit(id, model: keep));
@@ -131,7 +131,7 @@ void main() {
               await t.pumpAndSettle();
             }
 
-            if (nextFirst) await swap();
+            if (!nextFirst) await swap();
             for (final next in [nextFirst, !nextFirst]) {
               check(next);
               final send = composer().onSend as Future<void> Function(String);

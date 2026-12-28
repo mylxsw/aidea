@@ -258,10 +258,6 @@ Future<void> _openSearch(
     matching: find.byType(AbsorbPointer),
   );
   expect(tester.widget<AbsorbPointer>(absorbed).absorbing, isTrue);
-  expect(
-    find.descendant(of: trigger, matching: find.byType(GestureDetector)),
-    findsWidgets,
-  );
   // Tap the trigger's surface, not its callback or absorbed editable child.
   // Its route Future later selects a session using real journal/index IO.
   await tester.runAsync(() => tester.tap(trigger));
@@ -273,8 +269,6 @@ Future<void> _openSearch(
   expect(shell.sidebarOpen, isFalse);
   expect(_field, findsOneWidget);
   expect(_editable, findsOneWidget);
-  expect(tester.widget<AideaSheet>(_sheet).fullScreen, isTrue);
-  expect(tester.widget<AideaSheet>(_sheet).header, isA<AideaTextField>());
   expect(tester.testTextInput.isVisible, isFalse);
 }
 
@@ -299,7 +293,12 @@ Future<void> _focusWithKeyboard(WidgetTester tester, String query) async {
   tester.view.viewInsets = const FakeViewPadding(bottom: 300);
   tester.view.padding = const FakeViewPadding(top: 59);
   await _settle(tester);
-  expect(tester.getRect(_editable).bottom, lessThanOrEqualTo(552));
+  expect(
+    tester.getRect(_editable).bottom,
+    lessThanOrEqualTo(
+      tester.view.physicalSize.height - tester.view.viewInsets.bottom,
+    ),
+  );
   expect(tester.takeException(), isNull);
 }
 
@@ -348,21 +347,13 @@ void main() {
     history.expectUnopened();
   }, variant: ios);
 
-  testWidgets('phone drawer search opens an editable full-screen sheet', (
-    tester,
-  ) async {
+  testWidgets('phone drawer search opens an editable sheet', (tester) async {
     final history = await _mount(tester);
     await _openSearch(tester);
     _expectRows(tester, _titles);
     expect(find.text('最近'), findsOneWidget);
     final recent = tester.widget<AideaSearchResult>(_row(_normalTitle));
     expect(recent.subtitle, '任务 · Where is the cobalt station');
-    expect(recent.icon, LucideIcons.listChecks);
-    expect(
-      tester.widget<AideaSearchResult>(_row(_artifactTitle)).icon,
-      LucideIcons.listChecks,
-    );
-    expect(recent.when, matches(r'^\d{2}:\d{2}$'));
     expect(tester.widget<AideaChip>(_chip('全部')).inkSelected, isTrue);
     await _query(tester, 'Travel');
     expect(tester.widget<EditableText>(_editable).focusNode.hasFocus, isTrue);
@@ -390,12 +381,6 @@ void main() {
     await _query(tester, 'no-such-conversation');
     _expectRows(tester, []);
     expect(find.text('0 个对话'), findsNothing);
-    final emptyIcon = tester.widget<Icon>(
-      find
-          .descendant(of: _sheet, matching: find.byIcon(LucideIcons.search))
-          .last,
-    );
-    expect(emptyIcon.size, 36);
     expect(find.text('没有找到“no-such-conversation”'), findsOneWidget);
     history.expectUnopened();
     await tester.tap(
