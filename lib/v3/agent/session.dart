@@ -389,18 +389,38 @@ class AgentSession extends ChangeNotifier {
   Completer<void>? _held;
   Timer? _timer;
   DateTime? _scheduled;
+  String? _activeTaskRunId;
+  bool _taskSettled = false;
+  final _taskClock = Stopwatch();
   DateTime? get scheduled => _scheduled;
+  Duration get taskElapsed => _taskClock.elapsed;
   bool get held => _held != null;
-  bool get canHold => _cancel?.cancelled == false && approvals.isEmpty;
+  String? get taskRunId =>
+      _activeTaskRunId ??
+      (!_taskSettled && (_queued != null || !busy) ? _pause?.runId : null);
+  bool get preparingTask => busy && !_taskSettled && taskRunId == null;
+  bool get canHold =>
+      !_taskSettled && _cancel?.cancelled == false && approvals.isEmpty;
+
+  bool matchesTask(String? runId, String? requestId) =>
+      !_closed &&
+      !_taskSettled &&
+      (runId != null || requestId != null) &&
+      taskRunId == runId &&
+      _request == requestId;
 
   void hold({Duration? resumeAfter}) {
     if (!canHold || _closed) return;
-    _held ??= Completer<void>();
+    final gate = _held ??= Completer<void>();
+    _taskClock.stop();
+    conversation.pauseThinking(true);
     _timer?.cancel();
     _scheduled = null;
     if (resumeAfter != null) {
       _scheduled = DateTime.now().add(resumeAfter);
-      _timer = Timer(resumeAfter, continueTurn);
+      _timer = Timer(resumeAfter, () {
+        if (identical(_held, gate)) continueTurn();
+      });
     }
     notifyListeners();
   }
@@ -412,6 +432,8 @@ class AgentSession extends ChangeNotifier {
     _scheduled = null;
     _held!.complete();
     _held = null;
+    if (!_taskSettled && _cancel?.cancelled == false) _taskClock.start();
+    conversation.pauseThinking(false);
     if (!_closed) notifyListeners();
   }
 
@@ -1361,6 +1383,11 @@ class AgentSession extends ChangeNotifier {
     final done = _done = Completer<void>();
     final token = _cancel = Cancellation();
     final request = _request = retryRequestId(retryOf);
+    _activeTaskRunId = pause?['runId'] as String?;
+    _taskSettled = false;
+    _taskClock
+      ..reset()
+      ..start();
     _runningAccount = _stopAccount;
     notifyListeners();
     TurnCapabilities? local;
@@ -1489,6 +1516,16 @@ class AgentSession extends ChangeNotifier {
         onThinkingDelta: receiveDelta,
         onEvent: (event) {
           if (_closed || !identical(_cancel, token)) return;
+          switch (event['type']) {
+            case 'runStarted' || 'runResumed':
+              _activeTaskRunId = event['runId'] as String?;
+            case 'runFinished' || 'runPaused':
+              if (event['runId'] == _activeTaskRunId) {
+                _activeTaskRunId = null;
+                _taskSettled = true;
+                _taskClock.stop();
+              }
+          }
           if (event case {
             'type': 'modelRequested',
             'runId': final String runId,
@@ -1509,6 +1546,10 @@ class AgentSession extends ChangeNotifier {
           // Update progress outside the thread without rebuilding the shell on text deltas.
           if (!_closed &&
               const {
+                'runStarted',
+                'runResumed',
+                'runPaused',
+                'runFinished',
                 'toolStarted',
                 'toolFinished',
                 'approvalDecided',
@@ -1571,6 +1612,9 @@ class AgentSession extends ChangeNotifier {
         continueTurn();
         _request = null;
         _done = null;
+        _activeTaskRunId = null;
+        _taskSettled = false;
+        _taskClock.stop();
         done.complete();
         notifyListeners();
       }
