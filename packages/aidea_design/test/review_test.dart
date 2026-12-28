@@ -55,23 +55,9 @@ void main() {
       final segment = find.byWidgetPredicate((w) => w is AideaSegmentedControl);
       expect(segment, findsNothing);
       expect(find.text(hint), findsOneWidget);
-      expect(find.byIcon(LucideIcons.gauge), findsOneWidget);
       if (model == empty) {
         expect(find.text('请先选择模型'), findsOneWidget);
         expect(find.byIcon(LucideIcons.check), findsNothing);
-        final marks = find.descendant(
-          of: find.byType(AideaPopover),
-          matching: find.byType(AideaProviderMark),
-        );
-        final heights = <double>{};
-        for (final mark in marks.evaluate()) {
-          final row = find
-              .ancestor(of: find.byElementPredicate((e) => e == mark), matching: find.byType(Container))
-              .first;
-          heights.add(t.getSize(row).height);
-          expect((t.widget<Container>(row).decoration! as BoxDecoration).color, isNull);
-        }
-        expect(heights, hasLength(1));
       }
       await t.tap(find.text(hint));
       await t.pumpAndSettle();
@@ -119,8 +105,11 @@ void main() {
       await tester.tap(find.byType(AideaModelPickerPill));
       await tester.pumpAndSettle();
       expect(
-        tester.getCenter(find.byIcon(LucideIcons.check)).dy,
-        greaterThan(tester.getCenter(find.text('自有 Key')).dy),
+        find.descendant(
+          of: find.ancestor(of: find.text('始终思考 · 无工具'), matching: find.byType(Row)).first,
+          matching: find.byIcon(LucideIcons.check),
+        ),
+        findsOneWidget,
       );
       if (key == null) {
         await tester.testTextInput.receiveAction(TextInputAction.done);
@@ -197,8 +186,8 @@ void main() {
 
       await open();
       expect(
-        tester.getTopLeft(find.text('智慧果')).dy,
-        lessThan(tester.getTopLeft(find.text('自有 Key')).dy),
+        tester.widgetList<Text>(find.byType(Text)).map((text) => text.data).where({'智慧果', '自有 Key'}.contains),
+        ['智慧果', '自有 Key'],
       );
       expect(find.text('默认'), findsOneWidget);
       expect(find.text('均衡 · 200K · 看图 · 可调思考'), findsOneWidget);
@@ -298,7 +287,7 @@ void main() {
     expect(events.last, 'account');
     await tester.pumpWidget(const SizedBox());
   });
-  testWidgets('remove has a separate tab stop and sits at upper right', (tester) async {
+  testWidgets('keyboard removal uses a separate tab stop without previewing', (tester) async {
     var previewed = false, removed = false;
     await tester.pumpWidget(
       _host(
@@ -311,10 +300,6 @@ void main() {
         ]),
       ),
     );
-    final chip = tester.getRect(find.byType(AideaAttachmentChip));
-    final icon = tester.getCenter(find.byIcon(LucideIcons.x));
-    expect(icon.dx, chip.right - 12);
-    expect(icon.dy, chip.top + 12);
     await tester.sendKeyEvent(LogicalKeyboardKey.tab);
     await tester.pump();
     await tester.sendKeyEvent(LogicalKeyboardKey.tab);

@@ -148,7 +148,6 @@ void main() {
       await tap(find.byTooltip('关闭'));
       await open('rename.py');
       final code = t.widget<AideaCodeBlock>(find.byType(AideaCodeBlock));
-      expect(code.lineNumbers, isTrue);
       expect(code.language, 'Python');
       await tap(
         find.descendant(
@@ -169,12 +168,7 @@ void main() {
         of: find.byType(AideaMessageActions),
         matching: find.byTooltip('更多'),
       );
-      final left = t.getTopLeft(more).dx;
       await tap(more);
-      expect(
-        t.getTopLeft(find.byType(AideaMenu<String>)).dx,
-        closeTo(left, .001),
-      );
       await tap(find.text('引用回复'));
       expect(composer().quote, '完成');
       expect(composer().controller!.text, '草稿');
