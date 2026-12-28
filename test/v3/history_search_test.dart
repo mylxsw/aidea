@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:aidea_design/aidea_design.dart';
 import 'package:aidea_design/action.dart' show AideaAction;
+import 'package:askaide/v3/models/config.dart';
+import 'package:askaide/v3/settings/store.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_agent_harness/harness.dart' show FileSessionRepository;
@@ -24,51 +26,39 @@ Finder _result(String title) => find.descendant(
   matching: find.widgetWithText(AideaSearchResult, title),
 );
 
-class _GatedJournal implements File {
-  _GatedJournal(this.file, this.ready);
-
-  final File file;
-  final Future<void> ready;
+class _SearchMemory extends Memory {
+  String? pausedSlot;
+  final entered = Completer<void>();
+  final released = Completer<void>();
 
   @override
-  Future<Uint8List> readAsBytes() async {
-    await ready;
-    return file.readAsBytes();
+  Future<String?> read(String key) async {
+    final value = await super.read(key);
+    if (key == pausedSlot) {
+      pausedSlot = null;
+      entered.complete();
+      await released.future;
+    }
+    return value;
   }
-
-  @override
-  Uint8List readAsBytesSync() => file.readAsBytesSync();
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-Future<void> _openWithKey(
-  WidgetTester t,
-  TargetPlatform platform, {
-  Completer<void>? journalGate,
-}) async {
+class _SearchFixture extends Fixture {
+  _SearchFixture() : super(disposeTimeout: const Duration(seconds: 8));
+
+  @override
+  final _SearchMemory memory = _SearchMemory();
+}
+
+Future<void> _openWithKey(WidgetTester t, TargetPlatform platform) async {
   final modifier = platform == TargetPlatform.windows
       ? LogicalKeyboardKey.controlLeft
       : LogicalKeyboardKey.metaLeft;
   await io(t, () async {
-    final parent = Zone.current;
-    await IOOverrides.runZoned(
-      () async {
-        await t.sendKeyDownEvent(modifier);
-        await t.sendKeyEvent(LogicalKeyboardKey.keyK);
-        await t.sendKeyUpEvent(modifier);
-        await t.pump();
-      },
-      createFile: (path) {
-        final file = parent.run(() => File(path));
-        return journalGate != null &&
-                !journalGate.isCompleted &&
-                path.endsWith('/events.jsonl')
-            ? _GatedJournal(file, journalGate.future)
-            : file;
-      },
-    );
+    await t.sendKeyDownEvent(modifier);
+    await t.sendKeyEvent(LogicalKeyboardKey.keyK);
+    await t.sendKeyUpEvent(modifier);
+    await t.pump();
   });
   await t.pumpAndSettle();
 }
@@ -226,21 +216,25 @@ void main() {
       'HS-02 retained query resolves the correct selection after body loading ($mode)',
       (t) async {
         const platform = TargetPlatform.macOS;
-        final f = Fixture(disposeTimeout: const Duration(seconds: 8));
+        final f = _SearchFixture();
         const firstTitle = '京都旧计划';
         const secondTitle = '京都备选';
         const bodyTitle = '新路线';
         late String oldId, bodyId, current;
         final retainFilter = mode == 'moved';
-        final gate = Completer<void>();
+        final gate = f.memory.released;
         addTearDown(() {
           if (!gate.isCompleted) gate.complete();
         });
         await io(t, () async {
           await ui.start(f, signedIn: false);
+          await f.app.models.credentials(
+            ModelProviderConfig('local', f.url),
+            key: '',
+          );
           oldId = await f.app.agent.create(secondTitle);
           final titleId = await f.app.agent.create(firstTitle);
-          bodyId = await f.app.agent.create(bodyTitle);
+          bodyId = await f.app.agent.create(bodyTitle, model: ui.custom);
           await _seedSearchBody(f, bodyId);
           if (retainFilter) {
             for (final id in [oldId, titleId, bodyId]) {
@@ -258,7 +252,11 @@ void main() {
         await t.sendKeyEvent(LogicalKeyboardKey.escape);
         await t.pumpAndSettle();
 
-        await _openWithKey(t, platform, journalGate: gate);
+        f.memory.pausedSlot = V3SettingsStore.providerSlot(
+          ModelProviderConfig('local', f.url),
+        );
+        await _openWithKey(t, platform);
+        await ui.flush(t, () => f.memory.entered.isCompleted);
         expect(t.widget<EditableText>(_editor).controller.text, '京都');
         if (retainFilter) {
           expect(
