@@ -114,6 +114,7 @@ class AideaComposer extends StatefulWidget {
     this.onStop,
     this.busy = false,
     this.enabled = true,
+    this.sendEnabled = true,
     this.clearOnSend = true,
     this.dragging = false,
     this.onDrop,
@@ -146,6 +147,9 @@ class AideaComposer extends StatefulWidget {
   final bool listening;
   final VoidCallback? onVoice, onAttach, onStop, onClearQuote;
   final bool enabled;
+
+  /// Supports drafting while a task temporarily blocks submission.
+  final bool sendEnabled;
 
   /// Disable when the owner validates a draft before clearing its controller.
   final bool clearOnSend;
@@ -237,6 +241,7 @@ class _ComposerState extends State<AideaComposer> {
 
   bool _canSend(TextEditingValue value) =>
       widget.enabled &&
+      widget.sendEnabled &&
       !widget.busy &&
       !_composing(value) &&
       (value.text.trim().isNotEmpty || widget.attachments.isNotEmpty);

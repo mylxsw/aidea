@@ -8,6 +8,18 @@ import '../models/router.dart';
 import 'reply_text_filter.dart';
 import 'retry.dart';
 
+// Use Harness's recovery plan for both the read-only task preview and the
+// locked session recovery. A pending proposal alone is not a checkpoint.
+List<Json> interruptedApprovalRecovery(Transcript history) {
+  if (history.interrupted.isEmpty || history.unresolved.isNotEmpty) {
+    return const [];
+  }
+  final records = history.recoveryRecords().toList();
+  return records.lastOrNull?['reason'] == 'awaitingApproval'
+      ? records
+      : const [];
+}
+
 typedef Message = ({String runId, String role, String text});
 typedef Artifact = ({String path, String operation, String summary});
 typedef ArtifactVersion = ({

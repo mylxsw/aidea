@@ -161,14 +161,19 @@ class _Thread extends StatelessWidget {
             if (a.value.text.isNotEmpty) AideaMarkdownBody(a.value.text),
           ],
           for (final item in session.approvals) approval(context, item),
-          if (!session.busy && c.status == 'paused') question(context),
+          if (!session.busy && session.effectNeedsReview)
+            const AideaCard(child: Text('上一项操作的结果无法确认，请先核对工作区。'))
+          else if (!session.busy && c.status == 'paused')
+            question(context),
           if (session.capabilityWarning case final warning?)
             AideaCard(child: Text(warning)),
           if (!session.busy &&
               c.status == 'cancelled' &&
               !stopped.containsKey(latestFinishedRun))
             Text(AideaTaskStatus.cancelled.label),
-          if (!session.busy && c.status == 'interrupted')
+          if (!session.busy &&
+              !session.effectNeedsReview &&
+              c.status == 'interrupted')
             Text(AideaTaskStatus.interrupted.label),
         ];
         final showFailure = !session.busy && (error != null || failed != null);
@@ -764,7 +769,11 @@ class _Thread extends StatelessWidget {
           AideaButton(
             '继续任务',
             onPressed: () => guard(context, () async {
-              await agent.resume(id);
+              if (session.pausedApprovalRun case final runId?) {
+                await agent.resumeApproval(id, runId);
+              } else {
+                await agent.resume(id);
+              }
             }),
           ),
           if (session.pausedApprovalRun case final runId?)

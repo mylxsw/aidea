@@ -36,7 +36,7 @@ String _timelineStatus(AgentSession session) {
 class _Tasks extends StatefulWidget {
   const _Tasks(this.agent, this.select, {this.onViewAll});
   final AgentService agent;
-  final ValueChanged<String> select;
+  final void Function(String id, {String? approvalRun}) select;
   final VoidCallback? onViewAll;
   @override
   State<_Tasks> createState() => _TasksState();
@@ -116,6 +116,7 @@ class _TasksState extends State<_Tasks> {
     listenable: widget.agent,
     builder: (context, _) {
       final compact = widget.onViewAll != null;
+      final resumeInThread = widget.agent.capabilities.mobile;
       final touch = context.aidea.touch;
       final phone = touch && MediaQuery.sizeOf(context).width < 640;
       Widget menuAction(BuildContext menu, Widget action) {
@@ -505,8 +506,12 @@ class _TasksState extends State<_Tasks> {
           final step = details.lastOrNull?.status == AideaTaskStatus.running
               ? details.last.title
               : '生成回复';
+          final effectNeedsReview = current && live.effectNeedsReview;
           final resumeApproval =
-              status == AideaTaskStatus.paused && run.awaitingApproval;
+              status == AideaTaskStatus.paused &&
+              run.awaitingApproval &&
+              run.runId != null &&
+              !effectNeedsReview;
           final detail = switch (status) {
             AideaTaskStatus.waitingConfirm => toolSummary(
               live!.approvals.first.proposal,
@@ -517,6 +522,7 @@ class _TasksState extends State<_Tasks> {
               step == '生成回复'
                   ? step
                   : '$step · ${((progress ?? 0) * 100).round()}%',
+            AideaTaskStatus.paused when effectNeedsReview => '请先核对操作结果',
             AideaTaskStatus.paused =>
               resumeApproval
                   ? '继续后重新确认'
@@ -530,8 +536,9 @@ class _TasksState extends State<_Tasks> {
           final running =
               current && status == AideaTaskStatus.running && live.canHold;
           final paused =
-              status == AideaTaskStatus.paused ||
-              status == AideaTaskStatus.queued;
+              !effectNeedsReview &&
+              (status == AideaTaskStatus.paused ||
+                  status == AideaTaskStatus.queued);
           final stepDetails = AideaTaskCard(
             key: ValueKey((info.id, run.runId ?? request)),
             title: '步骤明细',
@@ -680,7 +687,7 @@ class _TasksState extends State<_Tasks> {
                           : running
                           ? '暂停'
                           : resumeApproval
-                          ? '去恢复'
+                          ? (resumeInThread ? '去恢复' : '继续任务')
                           : paused
                           ? '继续'
                           : '查看',
@@ -690,7 +697,10 @@ class _TasksState extends State<_Tasks> {
                       size: AideaSize.small,
                       onPressed: () {
                         if (resumeApproval) {
-                          openTask();
+                          widget.select(
+                            info.id,
+                            approvalRun: resumeInThread ? null : run.runId,
+                          );
                         } else if (running) {
                           if (stillCurrent()) live.hold();
                         } else if (paused && current && live.held) {

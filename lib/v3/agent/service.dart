@@ -11,6 +11,7 @@ import '../models/config.dart';
 import '../models/reasoning.dart';
 import '../models/router.dart';
 import '../settings/store.dart';
+import 'projection.dart';
 import 'reply_redaction.dart';
 import 'retry.dart';
 import 'session.dart';
@@ -300,15 +301,15 @@ class AgentService extends ChangeNotifier {
     final rows = await FileSessionRepository(_journal(id).$2).history();
     // Preview the same recovery that open() will commit, without acquiring
     // a writer or executing tools for sessions the user hasn't selected.
-    final history = capabilities.mobile && loaded(id) == null
-        ? Transcript.fold(rows)
-        : null;
-    final events =
-        history != null &&
-            history.unresolved.isEmpty &&
-            history.interrupted.isNotEmpty
-        ? rows.followedBy(history.recoveryRecords())
-        : rows;
+    final history = loaded(id) == null ? Transcript.fold(rows) : null;
+    final preview = history == null
+        ? const <Json>[]
+        : capabilities.mobile &&
+              history.unresolved.isEmpty &&
+              history.interrupted.isNotEmpty
+        ? history.recoveryRecords()
+        : interruptedApprovalRecovery(history);
+    final events = rows.followedBy(preview);
     return events
         .where(
           (row) =>
@@ -846,6 +847,17 @@ class AgentService extends ChangeNotifier {
 
   Future<TurnOutcome?> resume(String id, [String answer = '']) =>
       send(id, answer, resume: true);
+
+  Future<TurnOutcome?> resumeApproval(String id, String runId) async {
+    final session = await open(id);
+    final meta = info(id);
+    return _measure(session, meta, () {
+      if (session.pausedApprovalRun != runId) {
+        throw StateError('待审批任务已变更，请重新选择');
+      }
+      return session.send(meta.model, meta.thinking, '', resume: true);
+    });
+  }
 
   Future<TurnOutcome?> resumeWithAnswer(
     String id,
