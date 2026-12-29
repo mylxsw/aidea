@@ -93,7 +93,8 @@ class ScriptPlan {
     final invalid = <String>{};
     for (final (index, call) in calls.indexed) {
       final args = call.arguments;
-      if (call.name != 'run_command' || !args.containsKey('scriptInput')) {
+      if (call.name != 'run_written_script' &&
+          (call.name != 'run_command' || !args.containsKey('scriptInput'))) {
         continue;
       }
       final ref = args['scriptInput'];
