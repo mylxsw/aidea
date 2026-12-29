@@ -143,8 +143,6 @@ class AccountController extends ChangeNotifier {
   QuotaResp? quota;
   String? _identityError, _quotaError;
   String? get error => _identityError ?? _quotaError;
-  bool get sessionBlocked =>
-      !signedIn && _store is MacSecretStore && _store.isBlocked(sessionKey);
   bool get signedIn => _token?.isNotEmpty == true;
 
   int _advanceEpoch() {

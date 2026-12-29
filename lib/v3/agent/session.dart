@@ -265,7 +265,7 @@ class AgentSession extends ChangeNotifier {
   bool get effectNeedsReview => _effectNeedsReview;
 
   bool get acceptsText {
-    if (_effectNeedsReview) return false;
+    if (_effectNeedsReview || pauseOwnerUnknown) return false;
     if (_pause == null) return true;
     final q = pendingQuestion;
     return q != null &&
@@ -509,6 +509,8 @@ class AgentSession extends ChangeNotifier {
   ({String run, String owner})? _pauseBinding;
   String? get _pauseOwner =>
       _pauseBinding?.run == _pause?.runId ? _pauseBinding?.owner : null;
+  bool get pauseOwnerUnknown => _pause != null && _pauseOwner == null;
+  static const _unknownOwner = '无法确认此任务的原账号，已保留暂停内容。请新建对话。';
   static const _changedAccount = '登录账号已变化，请重新登录原账号后重试。';
   static const _checkAccount = '尚未确认账号身份，请等待验证完成或重新登录。';
   static const _interrupted = '登录状态已变化，请确认当前账号后重试。';
@@ -572,6 +574,7 @@ class AgentSession extends ChangeNotifier {
       : null;
 
   String? errorFor(ModelDescriptor model) {
+    if (pauseOwnerUnknown) return _unknownOwner;
     if (_recoveryAccountError case final problem?) {
       if (failedCredential(model) == null) return problem;
     } else if (_recovery != null && turnRecovery == null) {
@@ -588,7 +591,6 @@ class AgentSession extends ChangeNotifier {
     if (turnRecovery case final recovery?) {
       return recovery.paused ? '任务仍在暂停，请重试以继续。' : '回复已停止，请重试。';
     }
-    if (_pause != null) return '任务仍在暂停，请确认原问题后继续。';
     return '消息未发送，请重试。';
   }
 
@@ -663,20 +665,22 @@ class AgentSession extends ChangeNotifier {
     _supersededStop = retryData['supersededRequestId'];
     final path = _journalDirectory.path;
     final account = _stopAccount;
-    final run = history.pause?['runId'] as String?;
-    if (run == null) {
-      _pauseBinding = null;
-    } else if (retryData['pausedTurn'] case {
-      'runId': final id,
-      'owner': String owner,
-    } when id == run) {
-      _pauseBinding = (run: run, owner: owner);
-    } else if (_pauseBinding?.run != run) {
-      // Legacy journals have no binding. Never infer guest ownership from
-      // a locked session, or bind while a profile is still being fetched.
-      _pauseBinding = account != null && !router.account.sessionBlocked
-          ? (run: run, owner: account.owner)
-          : null;
+    // Only the original submission can attest ownership. An old journal,
+    // missing sidecar or failed write must never adopt the current login.
+    final run = history.pause?['runId'];
+    _pauseBinding = switch (retryData['pausedTurn']) {
+      {'runId': String id, 'owner': String owner}
+          when id == run &&
+              (owner == 'guest' ||
+                  RegExp(r'^account:[1-9][0-9]*$').hasMatch(owner)) =>
+        (run: id, owner: owner),
+      _ => null,
+    };
+    if (_recovery?.paused == true &&
+        _pauseBinding?.owner != _recovery?._owner) {
+      _recovery = null;
+      _failedSlot = null;
+      error = null;
     }
     _unsavedStops.removeWhere(
       (_, value) => value.$2.epoch != router.account.sessionEpoch,
@@ -1516,16 +1520,7 @@ class AgentSession extends ChangeNotifier {
         }
         if (resume) {
           final owner = _pauseOwner;
-          if (owner == null) {
-            if (router.account.sessionBlocked && model.official) {
-              // A pre-binding journal must not cache an answer for an
-              // unknown user. Ask again once the login has been verified.
-              _failedSlot = router.blockedCredential(model);
-              error = ModelRouter.loginRequired;
-              return null;
-            }
-            throw StateError(_checkAccount);
-          }
+          if (owner == null) throw StateError(_unknownOwner);
           if (_accountProblem(owner) case final problem?) {
             if (router.blockedCredential(model) case final slot?
                 when model.official) {
@@ -1936,13 +1931,8 @@ class AgentSession extends ChangeNotifier {
       // Keep only the owning identity, never a token or the user's answer.
       // A cold launch may need to unlock account.session before resuming.
       if (result.status == 'paused' && !resume) {
-        final owner =
-            _runningAccount?.owner ??
-            (stamp.epoch == router.account.sessionEpoch
-                ? _stopAccount?.owner
-                : null);
+        final owner = _runningAccount?.owner;
         if (owner != null) {
-          _pauseBinding = (run: result.turnId, owner: owner);
           try {
             await marker.update((j) {
               j['pausedTurn'] = {'runId': result.turnId, 'owner': owner};

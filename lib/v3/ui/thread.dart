@@ -90,10 +90,13 @@ class _Thread extends StatelessWidget {
       builder: (context, _) {
         final timeline = c.timeline;
         final failed = session.failedRequestId;
+        final unknownOwner = session.pauseOwnerUnknown;
         final recovery = session.turnRecovery;
         final blockedReply = session.blockedReply;
         final mcp = session.blockedMcp;
-        final slot = mcp?.slot ?? session.failedCredential(model);
+        final slot = unknownOwner
+            ? null
+            : mcp?.slot ?? session.failedCredential(model);
         final error = session.errorFor(model) ?? c.error;
         final app = context.findAncestorWidgetOfExactType<Desktop>()!.app;
         final messages = c.messages;
@@ -187,7 +190,11 @@ class _Thread extends StatelessWidget {
           if (!session.busy && session.effectNeedsReview)
             const AideaCard(child: Text('上一项操作的结果无法确认，请先核对工作区。'))
           else if (!session.busy && c.status == 'paused')
-            question(context),
+            if (!unknownOwner)
+              question(context)
+            else if (session.pendingQuestion?['question']
+                case final String prompt)
+              AideaCard(child: Text(prompt)),
           if (session.capabilityWarning case final warning?
               when mcp == null && blockedReply?.mcp != true)
             AideaCard(child: Text(warning)),
@@ -262,13 +269,13 @@ class _Thread extends StatelessWidget {
                           size: AideaSize.small,
                           onPressed: recharge,
                         ),
-                      if (error?.contains('30 分钟') == true)
+                      if (unknownOwner || error?.contains('30 分钟') == true)
                         AideaButton(
                           '新对话',
                           size: AideaSize.small,
                           onPressed: start,
                         ),
-                      models,
+                      if (!unknownOwner) models,
                     ],
                   ),
               ],

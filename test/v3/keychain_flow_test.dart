@@ -275,7 +275,15 @@ void main() {
     },
   );
 
-  for (final action in ['retry', 'skip', 'switch', 'cancel']) {
+  for (final action in [
+    'retry',
+    'skip',
+    'switch',
+    'cancel',
+    'legacy',
+    'missing',
+    'write failure',
+  ]) {
     test('locked official pause across restart: $action', () async {
       await HttpOverrides.runWithHttpOverrides(() async {
         final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
@@ -309,10 +317,69 @@ void main() {
         );
         await first.models.credentials(provider, key: 'local-key');
         final id = await first.agent.create('question');
+        final live = await first.agent.open(id);
+        final journal = root
+            .listSync(recursive: true)
+            .whereType<File>()
+            .singleWhere((file) => file.path.endsWith('/events.jsonl'))
+            .parent;
+        final marker = File('${journal.path}/retry.json');
+        if (action == 'write failure') {
+          Directory('${marker.path}.lock').createSync();
+        }
         final turn = await first.agent.send(id, 'ask');
         expect(turn?.status, 'paused');
+        if (action == 'write failure') {
+          expect(live.pauseOwnerUnknown, isTrue);
+          expect(live.pendingQuestion, isNotNull);
+          await expectLater(first.agent.resume(id, 'unsafe'), throwsStateError);
+        } else {
+          final saved = jsonDecode(marker.readAsStringSync());
+          expect(saved['pausedTurn'], {
+            'runId': turn!.turnId,
+            'owner': 'account:7',
+          });
+        }
         await first.dispose();
         running = null;
+        if (action == 'legacy') marker.writeAsStringSync('{}');
+        if (action == 'missing') marker.deleteSync();
+        if (action == 'write failure') {
+          Directory('${marker.path}.lock').deleteSync();
+        }
+        if (['legacy', 'missing', 'write failure'].contains(action)) {
+          store = MacSecretStore();
+          userId = 8;
+          final reopened = await start(base: base);
+          await reopened.credentialsReady;
+          final paused = await reopened.agent.open(id);
+          for (final user in [8, 7]) {
+            userId = user;
+            await reopened.account.restore();
+            expect(reopened.account.verifiedUserId, user);
+            expect(paused.errorFor(model), contains('无法确认'));
+            expect(paused.acceptsText, isFalse);
+            expect(paused.turnRecovery, isNull);
+            await expectLater(
+              reopened.agent.resume(id, 'unsafe'),
+              throwsStateError,
+            );
+            await expectLater(
+              reopened.agent.resumeWithAnswer(
+                id,
+                const QuestionAnswer.decline(),
+              ),
+              throwsStateError,
+            );
+            await reopened.agent.edit(id, model: alternate);
+            await expectLater(reopened.agent.resume(id), throwsStateError);
+            expect(paused.pendingQuestion?['question'], 'continue?');
+            expect(requests, hasLength(1));
+          }
+          await paused.cancelAsync();
+          expect(paused.pauseOwnerUnknown, isFalse);
+          return;
+        }
         native.denied.add(login);
         store = MacSecretStore();
         final app = await start(base: base);
