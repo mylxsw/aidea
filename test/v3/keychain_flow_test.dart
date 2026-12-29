@@ -456,10 +456,18 @@ void main() {
       native.denied.clear();
       await t.runAsync(() async {
         await t.tap(find.text('授权访问'));
-        for (var i = 0; i < 100 && app.settings.catalog.isEmpty; i++) {
-          await Future<void>.delayed(const Duration(milliseconds: 10));
-        }
       });
+      // The catalog becomes visible before its asynchronous disk commit
+      // finishes. Let real I/O progress while the account is still busy.
+      final timer = Stopwatch()..start();
+      do {
+        await t.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await t.pump();
+      } while ((app.settings.catalog.isEmpty ||
+              find.byType(AideaProgressRing).evaluate().isNotEmpty) &&
+          timer.elapsed < const Duration(seconds: 30));
       await t.pumpAndSettle();
       expect(app.account.signedIn, isTrue);
       expect(app.settings.catalog.single.id, 'chat');
