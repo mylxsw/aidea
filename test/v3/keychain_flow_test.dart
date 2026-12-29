@@ -228,10 +228,10 @@ void main() {
       native.denied.remove(first);
       await app.retryKeychainAccess(first);
       expect(store.blockedKeys, [second]);
-      expect(app.capabilities.missingCredentialsFor(root).single.id, server.id);
+      expect(app.capabilities.blockedCredentialFor(root)?.server, server.id);
       native.denied.remove(second);
       await app.retryKeychainAccess(second);
-      expect(app.capabilities.missingCredentialsFor(root), isEmpty);
+      expect(app.capabilities.blockedCredentialFor(root), isNull);
       expect(store.blockedKeys, isEmpty);
       expect(native.reads.where((r) => r.$2), [
         (first, true),
@@ -244,7 +244,7 @@ void main() {
   testWidgets(
     'desktop and draft survive a pending login, denial and explicit recovery',
     (t) async {
-      await t.binding.setSurfaceSize(const Size(800, 560));
+      await t.binding.setSurfaceSize(const Size(1240, 820));
       addTearDown(() => t.binding.setSurfaceSize(null));
       native.denied.add(login);
       native.values[login] = 'test-session';
@@ -252,8 +252,6 @@ void main() {
       await t.runAsync(() async {
         native.pending = Completer<void>();
         app = await start().timeout(const Duration(seconds: 3));
-        // Login recovery belongs in the composer for an official route.
-        await app.settings.save(model: const ModelDescriptor('aidea', 'chat'));
       });
       bootstrap.services = Future.value(app);
       await t.pumpWidget(const bootstrap.AideaApp());
@@ -273,9 +271,11 @@ void main() {
         await app.credentialsReady;
       });
       await t.pumpAndSettle();
-      expect(find.text('授权访问'), findsOneWidget);
       expect(app.account.signedIn, isFalse);
       expect(find.text('草稿内容'), findsOneWidget);
+      await t.tap(find.byType(AideaAccountAvatar));
+      await t.pumpAndSettle();
+      expect(find.text('授权访问'), findsOneWidget);
       native.denied.clear();
       await t.runAsync(() async {
         await t.tap(find.text('授权访问'));
@@ -383,9 +383,20 @@ void main() {
         // attempt nor permission recovery may automatically send the draft.
         store.clear();
         native.denied.add(slot);
+        await expectLater(
+          store.read(slot),
+          throwsA(isA<KeychainUnavailable>()),
+        );
+        expect(app.agent.loaded(id)!.failedCredential(model), isNull);
         expect(await app.agent.send(id, 'blocked'), isNull);
         final session = app.agent.loaded(id)!;
         expect(session.error, contains('钥匙串'));
+        expect(session.failedCredential(model), slot);
+        expect(session.unsentMessage, 'blocked');
+        expect(
+          session.failedCredential(const ModelDescriptor('aidea', 'demo')),
+          isNull,
+        );
         final failed = session.failedRequestId!;
         expect(await app.agent.retry(id, expectedRequestId: failed), isNull);
         expect(providerReads(), 4);
@@ -402,6 +413,37 @@ void main() {
         expect(result?.answer, 'hello');
         expect(requests.length, 5);
         expect(providerReads(), 5);
+
+        // A retry on a different model must stay with this reply, even
+        // when both providers expose the same model ID.
+        final other = ModelProviderConfig('other', base);
+        const alternate = ModelDescriptor('other', 'demo');
+        await app.settings.save(
+          providers: [provider, other],
+          customModels: [model, alternate],
+        );
+        final otherSlot = app.settings.providerCredentialSlot(other);
+        native.denied.add(otherSlot);
+        native.values[otherSlot] = jsonEncode({
+          'key': 'alternate',
+          'headers': {},
+        });
+        final revision = session.replyHistoryRevision!;
+        final run = session.conversation.messages.last.runId;
+        Future<bool> regenerate() =>
+            app.regenerateReply(id, revision, run, alternate);
+        await expectLater(regenerate(), throwsA(isA<KeychainUnavailable>()));
+        expect(session.blockedReply?.edit.target, run);
+        expect(session.blockedReply?.slot, otherSlot);
+        expect(session.failedCredential(model), isNull);
+        native.denied.remove(otherSlot);
+        await app.retryKeychainAccess(otherSlot);
+        expect(app.agent.info(id).model.provider, model.provider);
+        expect(requests.length, 5);
+        expect(await regenerate(), isTrue);
+        expect(requests.last, 'Bearer alternate');
+        expect(session.blockedReply, isNull);
+        expect(app.agent.info(id).model.provider, alternate.provider);
       }, _LoopbackHttp());
     },
   );

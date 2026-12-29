@@ -26,6 +26,13 @@ enum FailureStage { beforeSubmit, failedTurn }
 
 typedef FailedRequest = ({String requestId, String text, FailureStage stage});
 
+typedef BlockedReply = ({
+  ReplyHistoryEdit edit,
+  String slot,
+  bool adoptModel,
+  StateError cause,
+});
+
 enum ReplyHistoryAction { regenerate, delete, undo }
 
 typedef ReplyHistoryRevision = ({String workspace, int sequence});
@@ -365,7 +372,12 @@ class AgentSession extends ChangeNotifier {
             // Only pre-submit failures lack a durable copy. Never journal
             // their original text or replay it against a different root.
             if (_failure?.stage == FailureStage.beforeSubmit) {
-              _unsent[workspace.path] = (_failure!, _draftHead, error);
+              _unsent[workspace.path] = (
+                _failure!,
+                _draftHead,
+                error,
+                _failedSlot,
+              );
             }
             _workspace = root;
             _session = next;
@@ -377,6 +389,7 @@ class AgentSession extends ChangeNotifier {
             _failure = valid ? parked.$1 : committed;
             _draftHead = valid ? parked.$2 : null;
             error = valid ? parked.$3 : null;
+            _failedSlot = valid ? parked.$4 : null;
             _project(history, _official);
           });
         } finally {
@@ -454,12 +467,43 @@ class AgentSession extends ChangeNotifier {
   String? error;
   static const _lockedModel = '模型密钥暂时无法读取。请先授权访问钥匙串，再重试消息。';
 
-  // A grant (or switching models) changes what the user can do next.
-  // Preserve the original failure and its retry binding until explicit retry.
+  // A key blocked by background work is not evidence that this turn failed.
+  // Pin recovery to the exact slot seen during preparation, including its version.
+  String? _failedSlot;
+  String? failedCredential(ModelDescriptor model) {
+    if (error != _lockedModel && error != ModelRouter.loginRequired) {
+      return null;
+    }
+    final slot = _failedSlot;
+    return slot != null && slot == router.blockedCredential(model)
+        ? slot
+        : null;
+  }
+
+  // An alternate retry has its own target. Until it commits, the session
+  // model still belongs to the previous reply.
+  BlockedReply? _blockedReply;
+  BlockedReply? get blockedReply {
+    final failure = _blockedReply;
+    return failure?.edit.expected == replyHistoryRevision ? failure : null;
+  }
+
+  ({String server, String slot})? get blockedMcp =>
+      error == replyHistoryUnavailable
+      ? capabilities.blockedCredentialFor(workspace)
+      : null;
+
+  String? get unsentMessage =>
+      _failure?.stage == FailureStage.beforeSubmit &&
+          (_failedSlot != null || error == replyHistoryUnavailable)
+      ? _failure?.text
+      : null;
+
   String? errorFor(ModelDescriptor model) {
     final resolved = switch (error) {
-      _lockedModel => model.official || router.blockedCredential(model) == null,
+      _lockedModel => failedCredential(model) == null,
       ModelRouter.loginRequired => !model.official || router.account.signedIn,
+      replyHistoryUnavailable => _failedSlot != null && blockedMcp == null,
       _ => false,
     };
     return resolved ? '消息未发送，请重试。' : error;
@@ -474,7 +518,7 @@ class AgentSession extends ChangeNotifier {
 
   FailedRequest? _failure;
   String? _draftHead;
-  final _unsent = <String, (FailedRequest, String?, String?)>{};
+  final _unsent = <String, (FailedRequest, String?, String?, String?)>{};
   String? get failedRequestId => _failure?.requestId;
   FailureStage? get failureStage => _failure?.stage;
 
@@ -679,7 +723,24 @@ class AgentSession extends ChangeNotifier {
             }
             final provider = router.requireAvailable(model);
             final login = router.account.api.sessionToken();
-            final wire = await router.client(model, thinking);
+            _blockedReply = null;
+            final WireClient wire;
+            try {
+              wire = await router.client(model, thinking);
+            } on StateError catch (e) {
+              final slot = router.blockedCredential(model);
+              if (slot != null &&
+                  (e is KeychainUnavailable ||
+                      e.message == ModelRouter.loginRequired)) {
+                _blockedReply = (
+                  edit: edit,
+                  cause: e,
+                  slot: slot,
+                  adoptModel: prepareRoute != null,
+                );
+              }
+              rethrow;
+            }
             final mcp = await capabilities.replyCredentials(workspace);
             if (token.cancelled) return null;
             router.requireAvailable(model, expected: provider);
@@ -1494,6 +1555,14 @@ class AgentSession extends ChangeNotifier {
       if (token.cancelled) return null;
       router.requireAvailable(model, expected: provider);
       if (stoppedAccount != null &&
+          stoppedAccount == _stopAccount &&
+          client == null &&
+          router.blockedCredential(model) != null) {
+        error = credentialError ?? _configurationError(model);
+        _failedSlot = router.blockedCredential(model);
+        return null;
+      }
+      if (stoppedAccount != null &&
           (stoppedAccount != _stopAccount || client == null || local == null)) {
         throw StateError('无法重试停止的回复。请确认原登录账号、模型和工作区后重试。');
       }
@@ -1505,6 +1574,7 @@ class AgentSession extends ChangeNotifier {
               stoppedAccount != null ||
               historyNeedsCredentialSnapshot(history))) {
         error = replyHistoryUnavailable;
+        _failedSlot = capabilities.blockedCredentialFor(workspace)?.slot;
         if (!resume && stoppedAccount == null) {
           if (previous == null) {
             targetRequest = request;
@@ -1529,6 +1599,7 @@ class AgentSession extends ChangeNotifier {
         }
       }
       error = null;
+      _failedSlot = null;
       _failure = null;
       targetRequest = resume ? null : request;
       if (token.cancelled) return null;
@@ -1542,6 +1613,7 @@ class AgentSession extends ChangeNotifier {
       }
       if (client == null || local == null) {
         error = credentialError ?? _configurationError(model);
+        _failedSlot = router.blockedCredential(model);
         return null;
       }
       final redaction = ReplyRedaction(

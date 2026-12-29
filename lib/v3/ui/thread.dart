@@ -90,6 +90,8 @@ class _Thread extends StatelessWidget {
       builder: (context, _) {
         final timeline = c.timeline;
         final failed = session.failedRequestId;
+        final mcp = session.blockedMcp;
+        final slot = mcp?.slot ?? session.failedCredential(model);
         final error = session.errorFor(model) ?? c.error;
         final app = context.findAncestorWidgetOfExactType<Desktop>()!.app;
         final messages = c.messages;
@@ -153,7 +155,7 @@ class _Thread extends StatelessWidget {
               if (events[m.runId] case final list?) ...activity(list, c, byRun),
               for (final run in stoppedByInput[m.runId] ?? const <String>[])
                 stoppedReply(context, stopped[run]!),
-            ] else
+            ] else ...[
               answer(
                 context,
                 m,
@@ -161,6 +163,10 @@ class _Thread extends StatelessWidget {
                 events[c.inputRun(m.runId)] ?? [],
                 m == messages.last,
               ),
+              if (session.blockedReply case final failure?
+                  when failure.edit.target == m.runId && !session.busy)
+                _blockedReplyCard(context, app, failure),
+            ],
           for (final a in c.attempts.entries) ...[
             if (session.router.settings.showThinking &&
                 a.value.thinking.isNotEmpty)
@@ -180,21 +186,8 @@ class _Thread extends StatelessWidget {
             const AideaCard(child: Text('上一项操作的结果无法确认，请先核对工作区。'))
           else if (!session.busy && c.status == 'paused')
             question(context),
-          if (session.capabilityWarning case final warning?)
-            AideaCard(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(warning),
-                  if (messages.isNotEmpty || stopped.isNotEmpty)
-                    for (final server
-                        in session.capabilities.missingCredentialsFor(
-                          session.workspace,
-                        ))
-                      ..._KeychainNotices(app).server(server),
-                ],
-              ),
-            ),
+          if (session.capabilityWarning case final warning? when mcp == null)
+            AideaCard(child: Text(warning)),
           if (!session.busy &&
               c.status == 'cancelled' &&
               !stopped.containsKey(latestFinishedRun))
@@ -222,20 +215,30 @@ class _Thread extends StatelessWidget {
             return _MessageList(
               [
                 ...children,
+                if (showFailure && session.unsentMessage != null)
+                  ...userMessage(session.unsentMessage!),
                 if (showFailure)
                   _FailureCard(
                     key: ValueKey((failed, error)),
                     viewport: adaptive ? viewport : null,
-                    message: error ?? '任务失败',
+                    message: slot == null
+                        ? error ?? '任务失败'
+                        : mcp != null
+                        ? '无法读取 MCP 服务 ${mcp.server} 的凭据'
+                        : _lockedTitle(model),
+                    detail: slot == null ? null : '这条消息没有发出。请授权访问钥匙串，然后重试。',
                     actions: [
-                      if (failed != null)
+                      if (slot != null)
+                        _KeychainNotices(app).authorize(context, slot)
+                      else if (failed != null)
                         AideaButton(
                           '重试',
+                          role: AideaButtonRole.primary,
                           onPressed: () => _continueReply(context, () async {
                             await agent.retry(id, expectedRequestId: failed);
                           }),
                         ),
-                      if (error?.contains('登录') == true)
+                      if (slot == null && error?.contains('登录') == true)
                         AideaButton('登录', onPressed: reauthenticate),
                       if (error?.contains('智慧果') == true)
                         AideaButton('去充值', onPressed: recharge),
@@ -303,6 +306,66 @@ class _Thread extends StatelessWidget {
     );
   }
 
+  String _lockedTitle(ModelDescriptor target) =>
+      target.official ? '无法从钥匙串恢复 AIdea 登录' : '无法读取 ${target.provider} 的模型密钥';
+
+  Future<void> _regenerate(
+    BuildContext context,
+    V3AppServices app,
+    ReplyHistoryRevision revision,
+    String run,
+    ModelDescriptor selected, {
+    required bool adoptModel,
+  }) => _continueReply(context, () async {
+    try {
+      await app.regenerateReply(
+        id,
+        revision,
+        run,
+        selected,
+        adoptModel: adoptModel,
+      );
+    } on StateError catch (error) {
+      // Only suppress the error already represented beside the original reply.
+      if (!identical(session.blockedReply?.cause, error)) rethrow;
+    }
+  });
+
+  Widget _blockedReplyCard(
+    BuildContext context,
+    V3AppServices app,
+    BlockedReply failure,
+  ) {
+    final edit = failure.edit;
+    final selected = edit.model!;
+    final locked = app.models.blockedCredential(selected) == failure.slot;
+    return _FailureCard(
+      viewport: null,
+      message: locked ? _lockedTitle(selected) : '尚未重新生成回复',
+      detail: locked
+          ? '原回复已保留。请授权访问钥匙串，然后重试。'
+          : '重试将使用 ${selected.name ?? selected.id}。',
+      actions: [
+        if (locked)
+          _KeychainNotices(app).authorize(context, failure.slot)
+        else
+          AideaButton(
+            '重试',
+            role: AideaButtonRole.primary,
+            size: AideaSize.small,
+            onPressed: () => _regenerate(
+              context,
+              app,
+              edit.expected,
+              edit.target,
+              selected,
+              adoptModel: failure.adoptModel,
+            ),
+          ),
+      ],
+    );
+  }
+
   Widget answer(
     BuildContext context,
     Message m,
@@ -356,38 +419,14 @@ class _Thread extends StatelessWidget {
     Future<void> retryWith(
       ModelDescriptor selected, {
       bool adoptModel = false,
-    }) => _continueReply(context, () async {
-      try {
-        await app.regenerateReply(
-          id,
-          revision!,
-          m.runId,
-          selected,
-          adoptModel: adoptModel,
-        );
-      } on StateError catch (e) {
-        if (e is! KeychainUnavailable &&
-            e.message != ModelRouter.loginRequired) {
-          rethrow;
-        }
-        // A failed alternate-model retry hasn't changed the composer route.
-        final slot = app.models.blockedCredential(selected);
-        if (!context.mounted || slot == null) rethrow;
-        final hud = AideaHudOverlay.of(context);
-        hud.show(
-          '${selected.name ?? selected.id} 需要访问钥匙串',
-          action: AideaButton(
-            '授权访问',
-            size: AideaSize.small,
-            role: AideaButtonRole.text,
-            onPressed: () => guard(context, () async {
-              hud.dismiss();
-              await app.retryKeychainAccess(slot);
-            }),
-          ),
-        );
-      }
-    });
+    }) => _regenerate(
+      context,
+      app,
+      revision!,
+      m.runId,
+      selected,
+      adoptModel: adoptModel,
+    );
     Future<void> deleteAnswer() => guard(context, () async {
       final hud = AideaHudOverlay.of(context);
       final operation = await app.deleteReply(id, revision!, m.runId);
@@ -1186,10 +1225,12 @@ class _FailureCard extends StatefulWidget {
     super.key,
     required this.viewport,
     required this.message,
+    this.detail,
     required this.actions,
   });
   final Size? viewport;
   final String message;
+  final String? detail;
   final List<Widget> actions;
 
   @override
@@ -1252,14 +1293,62 @@ class _FailureCardState extends State<_FailureCard> {
     );
     final rowGap = crowded ? 2.0 : AideaSpacing.s1;
     final actions = Wrap(
-      spacing: crowded ? AideaSpacing.s1 : gap,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: crowded ? AideaSpacing.s1 : AideaSpacing.s2,
       runSpacing: compact ? rowGap : gap,
       children: widget.actions,
     );
     // Include trailing list space in the measured height on touch screens.
     if (!compact) {
-      final card = AideaCard(
-        child: Column(spacing: gap, children: [reason, actions]),
+      final colors = context.colors;
+      final card = Semantics(
+        liveRegion: true,
+        child: AideaCard(
+          elevated: false,
+          radius: 14,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          tint: colors.critical.withValues(alpha: .07),
+          border: Border.all(
+            width: context.aidea.metrics.hairline,
+            color: colors.critical.withValues(alpha: .3),
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: 10,
+            children: [
+              Icon(
+                LucideIcons.triangleAlert,
+                color: colors.critical,
+                size: context.aidea.metrics.smallIcon,
+              ),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      widget.message,
+                      style: context.type.body.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    if (widget.detail case final detail?) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        detail,
+                        style: context.type.caption.copyWith(
+                          color: colors.labelSecondary,
+                          height: 1.5,
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 10),
+                    actions,
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
       );
       return viewport == null
           ? card

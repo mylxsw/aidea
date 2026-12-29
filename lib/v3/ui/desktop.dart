@@ -28,7 +28,6 @@ import '../capabilities/config.dart';
 import '../capabilities/service.dart';
 import '../models/config.dart';
 import '../models/reasoning.dart';
-import '../models/router.dart' show ModelRouter;
 import '../pairing/pairing.dart';
 import '../pairing/phone_access_client.dart';
 import '../pairing/phone_access_host.dart';
@@ -115,39 +114,43 @@ class _KeychainNotices {
   const _KeychainNotices(this.app);
   final V3AppServices app;
 
+  Widget authorize(BuildContext context, String slot) => AideaButton(
+    '授权访问',
+    role: AideaButtonRole.primary,
+    size: AideaSize.small,
+    disabled: app.keychain!.retrying,
+    onPressed: () => guard(context, () => app.retryKeychainAccess(slot)),
+  );
+
   Widget? _row(String slot, String title) {
-    final store = app.keychain;
-    if (store == null || !store.isBlocked(slot)) return null;
-    return Builder(
+    if (app.keychain?.isBlocked(slot) != true) return null;
+    return LayoutBuilder(
       key: ValueKey(slot),
-      builder: (context) => AideaButtonListItem(
+      builder: (context, box) => AideaButtonListItem(
         title,
         wrapTitle: true,
         leading: const Icon(LucideIcons.lockKeyhole),
-        value: '授权访问',
-        disabled: store.retrying,
-        onPressed: () => guard(context, () => app.retryKeychainAccess(slot)),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          spacing: gap,
+          children: [
+            if (box.maxWidth >= 420)
+              const AideaStatusBadge('待授权', status: AideaStatus.mid),
+            authorize(context, slot),
+          ],
+        ),
       ),
     );
   }
 
   Widget? get account => app.account.signedIn
       ? null
-      : _row(AccountController.sessionKey, '恢复 AIdea 登录需要访问钥匙串');
+      : _row(AccountController.sessionKey, '从钥匙串恢复 AIdea 登录');
 
   Widget? provider(ModelProviderConfig p) => _row(
     app.settings.providerCredentialSlot(p),
-    '需要从钥匙串读取 ${p.displayName ?? p.id} 的模型密钥',
+    '从钥匙串读取 ${p.displayName ?? p.id} 的模型密钥',
   );
-
-  Widget? model(ModelDescriptor? model) {
-    if (model == null) return null;
-    final slot = app.models.blockedCredential(model);
-    if (slot == null) return null;
-    return model.official
-        ? account
-        : _row(slot, '需要从钥匙串读取 ${model.provider} 的模型密钥');
-  }
 
   Iterable<Widget> server(McpServer server) sync* {
     if (app.keychain == null || server.secretEnv.isEmpty) return;
@@ -1918,8 +1921,6 @@ class _DesktopState extends State<Desktop> {
         children: [
           if (chooseComputer != null && !inlineComputer)
             Align(alignment: Alignment.centerLeft, child: chooseComputer),
-          if (!_remoteWork)
-            ?_KeychainNotices(app).model(meta?.model ?? _newModel),
           if (app.failedDirectories.value.isNotEmpty)
             ConstrainedBox(
               constraints: BoxConstraints(

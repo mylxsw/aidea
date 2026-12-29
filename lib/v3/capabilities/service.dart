@@ -462,7 +462,20 @@ class CapabilityService {
       settings.loginRequired(server.id) ||
       serverFailed(workspace, server);
 
-  Iterable<McpServer> missingCredentialsFor(Directory workspace) =>
+  ({String server, String slot})? blockedCredentialFor(Directory workspace) {
+    final store = _store;
+    if (store is! MacSecretStore || !store.hasBlockedKeys) return null;
+    for (final server in _missingCredentialsFor(workspace)) {
+      final version = settings.connectionVersion(server.id);
+      for (final name in server.secretEnv) {
+        final slot = server.slot(name, version);
+        if (store.isBlocked(slot)) return (server: server.id, slot: slot);
+      }
+    }
+    return null;
+  }
+
+  Iterable<McpServer> _missingCredentialsFor(Directory workspace) =>
       settings.servers.where(
         (s) => s.enabled && !_blocked(workspace, s) && _missing.contains(s.id),
       );
