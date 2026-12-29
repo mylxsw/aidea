@@ -31,6 +31,7 @@ import '../settings/store.dart';
 import '../pairing/pairing.dart';
 import '../pairing/phone_access_host.dart';
 import '../pairing/phone_access_client.dart';
+import 'local_acp_host.dart';
 
 class _DurableReplyHistoryWriter implements ReplyHistoryWriter {
   const _DurableReplyHistoryWriter();
@@ -124,6 +125,8 @@ class V3AppServices {
   final DesktopScheduleHost? _desktopScheduleHost;
   String? get chatWorkspace => capabilities.chatWorkspace;
   final ReplyHistoryWriter? _replyHistoryWriter;
+  LocalAcpHost? localAcp;
+  VoidCallback? _accountBoundary;
 
   Future<String> latestRelease() async {
     final response = await _http
@@ -241,6 +244,7 @@ class V3AppServices {
       defaultValue: 'https://ai-api.aicode.cc',
     ),
     String? version,
+    Directory? localAcpHelpers,
     ReplyHistoryWriter? replyHistoryWriter = const _DurableReplyHistoryWriter(),
   }) async {
     // Apply the same HTTPS or loopback-only rule before restoring a login.
@@ -431,6 +435,30 @@ class V3AppServices {
       desktopScheduleHost,
     );
     if (services._native) {
+      if (const bool.fromEnvironment('AIDEA_LOCAL_ACP') &&
+          Platform.isMacOS &&
+          !mobile) {
+        final acp = services.localAcp = LocalAcpHost(
+          root,
+          agent.validateWorkspace,
+          services.syncDirectories,
+          helpers: localAcpHelpers,
+        );
+        final restored = await MacSecretStore.channel.invokeMethod<String>(
+          'acpDirectory',
+        );
+        if (restored != null) {
+          await acp.selectWorkspace(restored, remember: false);
+        }
+        var epoch = account.sessionEpoch;
+        services._accountBoundary = () {
+          final next = account.sessionEpoch;
+          if (next == epoch) return;
+          epoch = next;
+          acp.invalidateAccounts();
+        };
+        account.addListener(services._accountBoundary!);
+      }
       // The index is shared. Only use its selection to restore this window.
       if (agent.selected case final id?) {
         services._restoringWorkspace = agent.info(id).workspace;
@@ -591,6 +619,7 @@ class V3AppServices {
     final sequence = ++_syncSequence;
     final paths = {
       ?settings.workspace,
+      ?localAcp?.workspace,
       ?_candidate,
       ...settings.skillDirectories,
       ?_restoringWorkspace,
@@ -623,6 +652,7 @@ class V3AppServices {
     await _sample?.close(force: true);
     settings.removeListener(syncDirectories);
     agent.removeListener(syncDirectories);
+    if (_accountBoundary case final listener?) account.removeListener(listener);
     failedDirectories.dispose();
     try {
       try {
@@ -645,6 +675,7 @@ class V3AppServices {
           // Run the synchronous host disposal first while allowing the shared
           // services to close even if it throws.
           Future<void>.sync(() => _desktopScheduleHost?.dispose()),
+          if (localAcp case final acp?) acp.close(),
           agent.close(),
           capabilities.dispose(),
           settings.close(),

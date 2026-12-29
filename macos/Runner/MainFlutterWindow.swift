@@ -91,6 +91,7 @@ private func keychainStatus(interactive: Bool, _ perform: () -> OSStatus) -> OSS
 
 // Paths alone do not restore sandbox access after a relaunch.
 private let directoryKey = "v3.directoryBookmarks"
+private let acpDirectoryKey = "v3.acpDirectory"
 private var activeDirectories: [String: URL] = [:]
 private var picking = false
 
@@ -141,6 +142,27 @@ private func rememberDirectory(_ url: URL) throws {
 private func handleStorage(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
   if call.method == "scheduleTimeZone" {
     result(TimeZone.current.identifier)
+    return
+  }
+  if call.method == "acpDirectory" {
+    result(UserDefaults.standard.string(forKey: acpDirectoryKey))
+    return
+  }
+  if call.method == "rememberAcpDirectory", let path = call.arguments as? String {
+    let root = canonical(path)
+    guard activeDirectories[root] != nil else { result(false); return }
+    UserDefaults.standard.set(root, forKey: acpDirectoryKey)
+    result(true)
+    return
+  }
+  if call.method == "revokeDirectory", let path = call.arguments as? String {
+    let root = canonical(path)
+    activeDirectories.removeValue(forKey: root)?.stopAccessingSecurityScopedResource()
+    let defaults = UserDefaults.standard
+    let bookmarks = defaults.dictionary(forKey: directoryKey) as? [String: Data] ?? [:]
+    defaults.set(bookmarks.filter { canonical($0.key) != root }, forKey: directoryKey)
+    if defaults.string(forKey: acpDirectoryKey) == root { defaults.removeObject(forKey: acpDirectoryKey) }
+    result(true)
     return
   }
   if call.method == "directories", let paths = call.arguments as? [String] {

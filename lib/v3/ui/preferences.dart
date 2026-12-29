@@ -1281,6 +1281,7 @@ class _PreferencesState extends State<_Preferences> {
 
   List<Widget> models(String selection, String providers) => [
     if (s.cleanupPending) cleanupNotice(),
+    if (app.localAcp case final host?) _LocalAcpSettings(host),
     AideaGroupedSurface(
       children: [
         control(
