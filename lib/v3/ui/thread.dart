@@ -231,7 +231,7 @@ class _Thread extends StatelessWidget {
                         : _lockedTitle(model),
                     detail: slot == null
                         ? null
-                        : recovery == null
+                        : !session.hasTurnRecovery
                         ? '这条消息没有发出。请授权访问钥匙串，然后重试。'
                         : '请授权访问钥匙串，然后重试。',
                     actions: [

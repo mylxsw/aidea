@@ -59,7 +59,11 @@ void main() {
   late Directory root;
   late MacSecretStore store;
   V3AppServices? running;
+  late int userId;
+  Completer<void>? identity, checking;
   setUp(() {
+    userId = 7;
+    identity = checking = null;
     native = _Keychain();
     store = MacSecretStore();
     messenger.setMockMethodCallHandler(MacSecretStore.channel, native.handle);
@@ -77,16 +81,21 @@ void main() {
     await root.delete(recursive: true);
   });
 
-  Future<V3AppServices> start() async {
+  Future<V3AppServices> start({String? base}) async {
     return running = await V3AppServices.bootstrap(
       directory: Directory('${root.path}/support'),
       home: root,
+      apiBaseUrl: base ?? 'https://example.org',
       secrets: store,
-      client: MockClient(
-        (r) async => http.Response(
+      client: MockClient((r) async {
+        if (r.url.path == '/v1/users/current' && identity != null) {
+          if (checking?.isCompleted == false) checking!.complete();
+          await identity!.future;
+        }
+        return http.Response(
           jsonEncode(switch (r.url.path) {
             '/v1/users/current' => {
-              'user': {'id': 7, 'name': 'Sam'},
+              'user': {'id': userId, 'name': 'Sam'},
               'control': {},
             },
             '/v1/users/quota' => {'total': 10, 'details': []},
@@ -102,8 +111,8 @@ void main() {
             _ => throw StateError('Unexpected request'),
           }),
           200,
-        ),
-      ),
+        );
+      }),
     );
   }
 
@@ -266,8 +275,127 @@ void main() {
     },
   );
 
+  for (final action in ['retry', 'skip', 'switch', 'cancel']) {
+    test('locked official pause across restart: $action', () async {
+      await HttpOverrides.runWithHttpOverrides(() async {
+        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        addTearDown(() => server.close(force: true));
+        final base = 'http://127.0.0.1:${server.port}';
+        final requests = <String>[];
+        server.listen((r) async {
+          requests.add(await utf8.decoder.bind(r).join());
+          if (requests.length == 1) {
+            await reply(
+              r.response,
+              tool: 'ask_user',
+              args: {'question': 'continue?', 'allowFreeText': true},
+            );
+          } else {
+            await reply(r.response);
+          }
+        });
+        native.values[login] = 'owner';
+        final first = await start(base: base);
+        await first.credentialsReady;
+        const model = ModelDescriptor('aidea', 'chat');
+        const alternate = ModelDescriptor('local', 'demo');
+        final provider = ModelProviderConfig('local', base);
+        final work = await Directory('${root.path}/work').create();
+        await first.settings.save(
+          workspace: work.path,
+          model: model,
+          providers: [provider],
+          customModels: [alternate],
+        );
+        await first.models.credentials(provider, key: 'local-key');
+        final id = await first.agent.create('question');
+        final turn = await first.agent.send(id, 'ask');
+        expect(turn?.status, 'paused');
+        await first.dispose();
+        running = null;
+        native.denied.add(login);
+        store = MacSecretStore();
+        final app = await start(base: base);
+        await app.credentialsReady;
+        final agent = app.agent;
+        final session = await agent.open(id);
+        expect(await agent.resume(id, 'saved answer'), isNull);
+        expect(session.failedCredential(model), login);
+        await expectLater(
+          app.retryKeychainAccess(login),
+          throwsA(
+            isA<KeychainUnavailable>().having(
+              (e) => e.message,
+              'message',
+              contains('钥匙串'),
+            ),
+          ),
+        );
+        expect(session.failedCredential(model), login);
+        native.denied.remove(login);
+        identity = Completer<void>();
+        checking = Completer<void>();
+        final restore = app.retryKeychainAccess(login);
+        await checking!.future;
+        expect(app.account.signedIn, isTrue);
+        expect(session.turnRecovery, isNull);
+        expect(session.errorFor(model), contains('确认账号'));
+        await expectLater(agent.resume(id, 'unsafe'), throwsStateError);
+        if (action == 'cancel') await session.cancelAsync();
+        identity!.complete();
+        await restore;
+        expect(requests, hasLength(1));
+        if (action == 'cancel') {
+          expect(session.turnRecovery, isNull);
+          expect(session.errorFor(model), isNull);
+          await expectLater(agent.resume(id, 'old'), throwsStateError);
+          return;
+        }
+        final recovery = session.turnRecovery!;
+        expect(session.errorFor(model), contains('重试'));
+        if (action == 'switch') {
+          await agent.edit(id, model: alternate);
+        }
+        if (action == 'retry') {
+          userId = 8;
+          await app.account.restore();
+          expect(session.errorFor(model), contains('原账号'));
+          expect(session.turnRecovery, isNull);
+          await expectLater(
+            agent.retry(id, recovery: recovery),
+            throwsStateError,
+          );
+          await expectLater(
+            agent.resumeWithAnswer(id, const QuestionAnswer.decline()),
+            throwsStateError,
+          );
+          expect(requests, hasLength(1));
+          userId = 7;
+          await app.account.restore();
+        }
+        final result = action == 'skip'
+            ? await agent.resumeWithAnswer(id, const QuestionAnswer.decline())
+            : await agent.retry(id, recovery: recovery);
+        expect(result?.turnId, turn?.turnId);
+        expect(result?.answer, 'hello');
+        expect(
+          requests.last,
+          action == 'skip'
+              ? isNot(contains('saved answer'))
+              : contains('saved answer'),
+        );
+        expect(session.turnRecovery, isNull);
+        await expectLater(
+          agent.retry(id, recovery: recovery),
+          throwsStateError,
+        );
+        expect(requests, hasLength(2));
+      }, _LoopbackHttp());
+    });
+  }
+
   for (final pause in [false, true]) {
-    for (final changeAccount in [false, true]) {
+    for (final changeAccount in ['guest', 'switch', 'during preparation']) {
       test(
         'retry ${pause ? "pause" : "stop"} after denial, account changed: $changeAccount',
         () async {
@@ -311,6 +439,7 @@ void main() {
                 await out.close();
               }
             });
+            if (changeAccount != 'guest') native.values[login] = 'account-a';
             final app = await start();
             await app.credentialsReady;
             const model = ModelDescriptor('local', 'demo');
@@ -383,12 +512,32 @@ void main() {
             await app.retryKeychainAccess(slot);
             expect(session.errorFor(model), contains('重试'));
             expect(requests, hasLength(1));
-            if (changeAccount) {
+            var current = recovery;
+            if (changeAccount != 'guest') {
+              userId = 8;
               native.values[login] = 'another-account';
-              await app.account.restore();
+              store.invalidateWhere((key) => key == login);
+              if (changeAccount == 'during preparation') {
+                // The session is past its queue guard, before opening the wire.
+                Future<void>? change;
+                void interrupt() {
+                  if (session.requestId == null || change != null) return;
+                  session.removeListener(interrupt);
+                  change = app.account.restore();
+                }
+
+                session.addListener(interrupt);
+                expect(await agent.retry(id, recovery: recovery), isNull);
+                expect(change, isNotNull);
+                await change;
+                expect(session.error, contains('登录'));
+                expect(session.error, isNot(contains('配置')));
+              } else {
+                await app.account.restore();
+              }
               expect(app.account.signedIn, isTrue);
               expect(session.turnRecovery, isNull);
-              expect(session.errorFor(model), isNull);
+              expect(session.errorFor(model), contains('原账号'));
               await expectLater(
                 agent.retry(id, recovery: recovery),
                 throwsStateError,
@@ -397,21 +546,31 @@ void main() {
                 await expectLater(agent.resume(id, 'new'), throwsStateError);
               }
               expect(requests, hasLength(1));
-            } else {
-              final recovered = await agent.retry(id, recovery: recovery);
-              expect(recovered?.answer, 'hello');
-              if (pause) expect(recovered?.turnId, original?.turnId);
-              expect(
-                requests.last,
-                contains(pause ? 'saved answer' : 'original prompt'),
-              );
-              expect(session.turnRecovery, isNull);
-              await expectLater(
-                agent.retry(id, recovery: recovery),
-                throwsStateError,
-              );
-              expect(requests, hasLength(2));
+              userId = 7;
+              native.values[login] = 'account-a-again';
+              store.clear();
+              await app.account.restore();
+              current = session.turnRecovery!;
+              if (changeAccount == 'during preparation') {
+                await expectLater(
+                  agent.retry(id, recovery: recovery),
+                  throwsStateError,
+                );
+              }
             }
+            final recovered = await agent.retry(id, recovery: current);
+            expect(recovered?.answer, 'hello');
+            if (pause) expect(recovered?.turnId, original?.turnId);
+            expect(
+              requests.last,
+              contains(pause ? 'saved answer' : 'original prompt'),
+            );
+            expect(session.turnRecovery, isNull);
+            await expectLater(
+              agent.retry(id, recovery: recovery),
+              throwsStateError,
+            );
+            expect(requests, hasLength(2));
           }, _LoopbackHttp());
         },
       );

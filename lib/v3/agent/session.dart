@@ -89,13 +89,13 @@ typedef _Checkpoint = ({String runId, int sequence, String? questionId});
 /// a paused answer or an account-owned stop into a new user prompt.
 class TurnRecovery {
   TurnRecovery._(
-    this._credentialRevision,
+    this._owner,
     this._pause,
     this._stop,
     this._text,
     this._answer,
   );
-  final int _credentialRevision;
+  final String _owner;
   final _Checkpoint? _pause;
   final String? _stop;
   final String _text;
@@ -324,6 +324,11 @@ class AgentSession extends ChangeNotifier {
             // Expiry changes what can be submitted, not the checkpoint identity.
             questionId: pause['checkpoint']?['next']?['questionId'] as String?,
           );
+    if (_recovery?.paused == true && _recovery?._pause != _pause) {
+      _recovery = null;
+      _failedSlot = null;
+      error = null;
+    }
     _expiry?.cancel();
     final question = _pendingQuestion(history);
     if (question?['questionId'] != _question?['questionId']) _choices.clear();
@@ -410,7 +415,7 @@ class AgentSession extends ChangeNotifier {
             _recovery = null;
             _blockedReply = null;
             _installReplyFilter(readFilter);
-            _restoreStoppedReplies(history, retryData);
+            _restoreRetryState(history, retryData);
             final parked = _unsent.remove(root.path);
             final valid =
                 parked != null && parked.$2 == history.starts.keys.lastOrNull;
@@ -499,12 +504,30 @@ class AgentSession extends ChangeNotifier {
   // Pin recovery to the exact slot seen during preparation, including its version.
   String? _failedSlot;
   TurnRecovery? _recovery;
+  // A credential read creates a new generation even when it restores the
+  // original user. Compare owners across attempts, generations within one.
+  ({String run, String owner})? _pauseBinding;
+  String? get _pauseOwner =>
+      _pauseBinding?.run == _pause?.runId ? _pauseBinding?.owner : null;
+  static const _changedAccount = '登录账号已变化，请重新登录原账号后重试。';
+  static const _checkAccount = '尚未确认账号身份，请等待验证完成或重新登录。';
+  static const _interrupted = '登录状态已变化，请确认当前账号后重试。';
+
+  String? _accountProblem(String owner) {
+    final current = _stopAccount;
+    if (current == null) return _checkAccount;
+    if (owner == current.owner) return null;
+    if (owner == 'guest') return '该回合属于游客，请退出账号并选择自配模型后重试。';
+    return _changedAccount;
+  }
+
+  bool get hasTurnRecovery => _recovery != null;
+  String? get _recoveryAccountError =>
+      _recovery == null ? null : _accountProblem(_recovery!._owner);
+
   TurnRecovery? get turnRecovery {
     final r = _recovery;
-    if (r == null ||
-        r._credentialRevision != router.account.credentialRevision) {
-      return null;
-    }
+    if (r == null || _recoveryAccountError != null) return null;
     if (r.paused
         ? r._pause != _pause
         : r._stop == null || r._stop != stoppedRetryRequestId) {
@@ -517,6 +540,7 @@ class AgentSession extends ChangeNotifier {
     if (error != _lockedModel && error != ModelRouter.loginRequired) {
       return null;
     }
+    if (!model.official && _recoveryAccountError != null) return null;
     final slot = _failedSlot;
     return slot != null && slot == router.blockedCredential(model)
         ? slot
@@ -537,7 +561,7 @@ class AgentSession extends ChangeNotifier {
   }
 
   ({String server, String slot})? get blockedMcp =>
-      error == replyHistoryUnavailable
+      error == replyHistoryUnavailable && _recoveryAccountError == null
       ? capabilities.blockedCredentialFor(workspace)
       : null;
 
@@ -548,8 +572,13 @@ class AgentSession extends ChangeNotifier {
       : null;
 
   String? errorFor(ModelDescriptor model) {
-    if (_recovery != null && turnRecovery == null) return null;
+    if (_recoveryAccountError case final problem?) {
+      if (failedCredential(model) == null) return problem;
+    } else if (_recovery != null && turnRecovery == null) {
+      return null;
+    }
     final resolved = switch (error) {
+      _interrupted => turnRecovery != null,
       _lockedModel => failedCredential(model) == null,
       ModelRouter.loginRequired => !model.official || router.account.signedIn,
       replyHistoryUnavailable => _failedSlot != null && blockedMcp == null,
@@ -559,6 +588,7 @@ class AgentSession extends ChangeNotifier {
     if (turnRecovery case final recovery?) {
       return recovery.paused ? '任务仍在暂停，请重试以继续。' : '回复已停止，请重试。';
     }
+    if (_pause != null) return '任务仍在暂停，请确认原问题后继续。';
     return '消息未发送，请重试。';
   }
 
@@ -629,10 +659,25 @@ class AgentSession extends ChangeNotifier {
     return reply.requestId == _supersededStop ? null : reply.requestId;
   }
 
-  void _restoreStoppedReplies(Transcript history, Json retryData) {
+  void _restoreRetryState(Transcript history, Json retryData) {
     _supersededStop = retryData['supersededRequestId'];
     final path = _journalDirectory.path;
     final account = _stopAccount;
+    final run = history.pause?['runId'] as String?;
+    if (run == null) {
+      _pauseBinding = null;
+    } else if (retryData['pausedTurn'] case {
+      'runId': final id,
+      'owner': String owner,
+    } when id == run) {
+      _pauseBinding = (run: run, owner: owner);
+    } else if (_pauseBinding?.run != run) {
+      // Legacy journals have no binding. Never infer guest ownership from
+      // a locked session, or bind while a profile is still being fetched.
+      _pauseBinding = account != null && !router.account.sessionBlocked
+          ? (run: run, owner: account.owner)
+          : null;
+    }
     _unsavedStops.removeWhere(
       (_, value) => value.$2.epoch != router.account.sessionEpoch,
     );
@@ -702,7 +747,7 @@ class AgentSession extends ChangeNotifier {
       ),
     );
     if (_closed) throw StateError('会话已关闭');
-    _restoreStoppedReplies(history, marker.data);
+    _restoreRetryState(history, marker.data);
     final head = history.starts.keys.lastOrNull;
     if (_failure?.stage != FailureStage.beforeSubmit || _draftHead != head) {
       _failure = _committedFailure(history, marker);
@@ -719,7 +764,9 @@ class AgentSession extends ChangeNotifier {
     TurnRecovery? recovery,
   }) async {
     if (recovery != null) {
-      if (recovery != turnRecovery) throw StateError('恢复目标已变更，请重新确认');
+      if (recovery != turnRecovery) {
+        throw StateError(_accountProblem(recovery._owner) ?? '恢复目标已变更，请重新确认');
+      }
       if (recovery.paused) {
         return _dispatch(
           model,
@@ -1310,7 +1357,7 @@ class AgentSession extends ChangeNotifier {
     Transcript history,
     AtomicJson marker,
   ) async {
-    _restoreStoppedReplies(history, marker.data);
+    _restoreRetryState(history, marker.data);
     final snapshot = _stopSnapshot;
     if (snapshot == null || snapshot.account != _stopAccount || _closed) return;
     final reply = snapshot.reply;
@@ -1334,7 +1381,7 @@ class AgentSession extends ChangeNotifier {
     } on FormatException {
       // The history remains available if the optional sidecar is malformed.
     }
-    _restoreStoppedReplies(history, marker.data);
+    _restoreRetryState(history, marker.data);
   }
 
   Future<void> _saveStoppedReply(
@@ -1443,7 +1490,7 @@ class AgentSession extends ChangeNotifier {
       workspace.path,
     );
     final target = _pause;
-    final resumeRevision = router.account.credentialRevision;
+    final resumeAccount = _accountStamp;
     final waiting = _queued = Cancellation();
     try {
       return await _exclusive((marker) async {
@@ -1457,18 +1504,38 @@ class AgentSession extends ChangeNotifier {
         if (effectNeedsReview) {
           throw StateError('上一项操作的结果无法确认，请先核对工作区。');
         }
-        if (resume &&
-            (resumeRevision != router.account.credentialRevision ||
-                (_recovery?.paused == true &&
-                    _recovery?._pause == target &&
-                    turnRecovery == null))) {
-          throw StateError('登录账号已变化，请回到原账号后继续。');
+        if ((resume && resumeAccount != _accountStamp) ||
+            (stoppedAccount != null && stoppedAccount != _stopAccount)) {
+          throw StateError(_interrupted);
         }
         if (resume && target != _pause) {
           throw StateError('暂停目标已变更，请重新确认');
         }
         if (resume != (history.pause != null)) {
           throw StateError(resume ? '没有待恢复的回合' : '请先继续或取消暂停的任务，草稿已保留。');
+        }
+        if (resume) {
+          final owner = _pauseOwner;
+          if (owner == null) {
+            if (router.account.sessionBlocked && model.official) {
+              // A pre-binding journal must not cache an answer for an
+              // unknown user. Ask again once the login has been verified.
+              _failedSlot = router.blockedCredential(model);
+              error = ModelRouter.loginRequired;
+              return null;
+            }
+            throw StateError(_checkAccount);
+          }
+          if (_accountProblem(owner) case final problem?) {
+            if (router.blockedCredential(model) case final slot?
+                when model.official) {
+              _recovery = TurnRecovery._(owner, target, null, text, answer);
+              _failedSlot = slot;
+              error = ModelRouter.loginRequired;
+              return null;
+            }
+            throw StateError(problem);
+          }
         }
         if (!resume && answer != null) throw StateError('当前没有待回答的问题');
         final previous = _failure;
@@ -1583,6 +1650,12 @@ class AgentSession extends ChangeNotifier {
     }
   }
 
+  ({String? owner, int epoch, int revision}) get _accountStamp => (
+    owner: _stopAccount?.owner,
+    epoch: router.account.sessionEpoch,
+    revision: router.account.credentialRevision,
+  );
+
   String _configurationError(ModelDescriptor model) =>
       model.official && !router.account.signedIn
       ? ModelRouter.loginRequired
@@ -1618,18 +1691,30 @@ class AgentSession extends ChangeNotifier {
       ..reset()
       ..start();
     _runningAccount = _stopAccount;
-    final credentialRevision = router.account.credentialRevision;
+    final stamp = _accountStamp;
+    final previousStop = stoppedAccount == null ? null : stoppedRetryRequestId;
     _recovery = null;
-    void rememberRecovery() {
-      if (_failedSlot != null && (resume || stoppedAccount != null)) {
+    void rememberRecovery({bool interrupted = false, bool answered = false}) {
+      if ((_failedSlot != null || interrupted) &&
+          (resume || stoppedAccount != null)) {
         _recovery = TurnRecovery._(
-          credentialRevision,
+          stoppedAccount?.owner ?? _pauseOwner!,
           _pause,
-          stoppedAccount == null ? null : stoppedRetryRequestId,
-          resume ? text : '',
-          answer,
+          previousStop,
+          resume && !answered ? text : '',
+          answered ? null : answer,
         );
       }
+    }
+
+    bool accountChanged({bool answered = false}) {
+      if ((!resume && stoppedAccount == null) || stamp == _accountStamp) {
+        return false;
+      }
+      error = _interrupted;
+      _failedSlot = null;
+      rememberRecovery(interrupted: true, answered: answered);
+      return true;
     }
 
     notifyListeners();
@@ -1660,10 +1745,8 @@ class AgentSession extends ChangeNotifier {
         client = null;
       }
       if (token.cancelled) return null;
+      if (accountChanged()) return null;
       router.requireAvailable(model, expected: provider);
-      if (resume && credentialRevision != router.account.credentialRevision) {
-        throw StateError('登录账号已变化，请回到原账号后继续。');
-      }
       if (stoppedAccount != null &&
           stoppedAccount == _stopAccount &&
           client == null &&
@@ -1715,6 +1798,7 @@ class AgentSession extends ChangeNotifier {
       _failure = null;
       targetRequest = resume ? null : request;
       if (token.cancelled) return null;
+      if (accountChanged()) return null;
       final question = _pendingQuestion(history);
       if (resume && question == null && (answer != null || text.isNotEmpty)) {
         error = '当前没有待回答的问题，请直接恢复回合';
@@ -1749,10 +1833,7 @@ class AgentSession extends ChangeNotifier {
         }
       }
       if (token.cancelled) return null;
-      if ((stoppedAccount != null && stoppedAccount != _stopAccount) ||
-          (resume && credentialRevision != router.account.credentialRevision)) {
-        throw StateError('登录账号已变化，请回到原账号后重试。');
-      }
+      if (accountChanged(answered: question != null)) return null;
       final effectiveLevel = router.settings.profile(model).resolve(thinking);
       void receive(Json event) => conversation.accept(
         event,
@@ -1851,6 +1932,25 @@ class AgentSession extends ChangeNotifier {
           !(await _session.read()).requests.containsKey(request)) {
         onDraftRejected?.call();
         return null;
+      }
+      // Keep only the owning identity, never a token or the user's answer.
+      // A cold launch may need to unlock account.session before resuming.
+      if (result.status == 'paused' && !resume) {
+        final owner =
+            _runningAccount?.owner ??
+            (stamp.epoch == router.account.sessionEpoch
+                ? _stopAccount?.owner
+                : null);
+        if (owner != null) {
+          _pauseBinding = (run: result.turnId, owner: owner);
+          try {
+            await marker.update((j) {
+              j['pausedTurn'] = {'runId': result.turnId, 'owner': owner};
+            });
+          } on FileSystemException {
+            error = '无法保存暂停账号信息，请检查存储空间和写入权限。';
+          }
+        }
       }
       if (model.official) unawaited(router.account.refresh());
       return result;

@@ -85,6 +85,8 @@ class _AccountState extends State<_Account> {
     });
     try {
       await action();
+    } on KeychainUnavailable catch (failure) {
+      error = failure.message;
     } catch (_) {
       error = '操作失败，请检查输入或网络后重试';
     } finally {
