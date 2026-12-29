@@ -688,6 +688,12 @@ class _Thread extends StatelessWidget {
       final value = entry.value is String
           ? entry.value as String
           : jsonEncode(entry.value);
+      if (name == 'run_written_script' &&
+          key == 'scriptInput' &&
+          entry.value is Map) {
+        addDetail(details, '产物标识', entry.value['slot'].toString());
+        continue;
+      }
       if (terminal &&
           (key == 'command' || key == 'executable' || key == 'args')) {
         continue;
@@ -735,7 +741,21 @@ class _Thread extends StatelessWidget {
     if (terminal && !arguments.containsKey('cwd')) {
       addDetail(details, '工作目录', session.workspace.path);
     }
-    if (proposal['launchPreview'] case final preview?) {
+    String? scriptCommand;
+    if ((name, proposal['launchPreview']) case (
+      'run_written_script',
+      {
+        'path': String path,
+        'version': String version,
+        'executable': String exe,
+        'args': List args,
+      },
+    )) {
+      addDetail(details, '脚本', path);
+      addDetail(details, 'SHA-256', version);
+      addDetail(details, '校验方式', '仅执行本次写入的版本。文件缺失或内容变化时停止。');
+      scriptCommand = '$exe ${jsonEncode(args)}';
+    } else if (proposal['launchPreview'] case final preview?) {
       addDetail(
         details,
         '启动预览',
@@ -755,6 +775,7 @@ class _Thread extends StatelessWidget {
       );
     }
     final command = switch (name) {
+      'run_written_script' => scriptCommand,
       'run_shell' => arguments['command']?.toString(),
       'run_command' => [
         if (arguments.containsKey('executable'))
@@ -770,7 +791,7 @@ class _Thread extends StatelessWidget {
             : '只新建文件，不覆盖已有文件。',
       'edit_file' => '替换现有文件中的指定内容。',
       'delete_file' => '删除指定文件。',
-      'run_command' || 'run_shell' => '命令可能修改文件或启动进程。',
+      'run_written_script' || 'run_command' || 'run_shell' => '命令可能修改文件或启动进程。',
       'read_file' => '读取指定文件。',
       _ => '按上方参数执行操作。',
     };

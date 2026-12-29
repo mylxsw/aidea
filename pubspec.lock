@@ -121,8 +121,8 @@ packages:
     dependency: "direct main"
     description:
       path: "."
-      ref: "5ae09385a3946aa0e9ba764f2b03fdd20c4e85f7"
-      resolved-ref: "5ae09385a3946aa0e9ba764f2b03fdd20c4e85f7"
+      ref: "865ba5283185cec44dbc71d9bfd9c5559ab8629d"
+      resolved-ref: "865ba5283185cec44dbc71d9bfd9c5559ab8629d"
       url: "https://github.com/mylxsw/flutter-agent-harness.git"
     source: git
     version: "0.1.0"

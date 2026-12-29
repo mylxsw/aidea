@@ -14,7 +14,7 @@ dependencies:
   flutter_agent_harness:
     git:
       url: https://github.com/mylxsw/flutter-agent-harness.git
-      ref: 5ae09385a3946aa0e9ba764f2b03fdd20c4e85f7
+      ref: 865ba5283185cec44dbc71d9bfd9c5559ab8629d
   http: ^1.6.0
   intl: ^0.20.2
   timezone: ^0.10.1

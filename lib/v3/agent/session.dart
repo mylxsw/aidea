@@ -13,6 +13,7 @@ import '../models/router.dart';
 import '../security/secret_store.dart';
 import '../settings/store.dart';
 import 'projection.dart';
+import 'script_execution.dart';
 import 'reply_redaction.dart';
 import 'reply_text_filter.dart';
 import 'retry.dart';
@@ -1566,17 +1567,29 @@ class AgentSession extends ChangeNotifier {
       }
 
       final modelClient = retryClient(client, history, redaction);
+      final scripts =
+          const bool.fromEnvironment('AIDEA_SCRIPT_PROBE') &&
+              Platform.isMacOS &&
+              !capabilities.mobile
+          ? ScriptExecution(
+              history,
+              request,
+              workspace.resolveSymbolicLinksSync(),
+            )
+          : null;
       final result = await _session.submit(
         request,
         resume ? '' : _redact(text),
         null,
         (_) async => false,
         client: modelClient,
+        bindToolDependencies: scripts?.bind,
         cancel: token,
         onDelta: receiveDelta,
         onThinkingDelta: receiveDelta,
         onEvent: (event) {
           if (_closed || !identical(_cancel, token)) return;
+          scripts?.observe(event);
           switch (event['type']) {
             case 'runStarted' || 'runResumed':
               _activeTaskRunId = event['runId'] as String?;
@@ -1626,6 +1639,7 @@ class AgentSession extends ChangeNotifier {
           local,
           _ask,
           {'provider': model.provider, 'model': model.id},
+          scripts: scripts,
           pendingTools: pendingTools,
           pendingIds: pendingIds,
           scheduleCreate: scheduleCreate,

@@ -231,6 +231,7 @@ String toolDisplayName(String? name) => switch (name) {
   'glob_files' => '按模式查找文件',
   'search_text' => '搜索文本',
   'run_code' || 'execute_code' || 'code.execute' => '代码执行',
+  'run_written_script' => '运行本次写入的脚本',
   'run_command' || 'run_shell' || 'shell.run' => '终端命令',
   'mcp_discover' => '获取工具列表',
   'mcp_call' => '调用外部工具',

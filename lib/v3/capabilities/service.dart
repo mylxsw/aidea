@@ -8,6 +8,7 @@ import '../security/secret_store.dart';
 import '../scheduling/local_schedule_service.dart' show scheduleCreateToolName;
 import '../settings/store.dart';
 import 'config.dart';
+import '../agent/script_execution.dart';
 
 typedef SkillInfo = ({
   String name,
@@ -732,6 +733,7 @@ class CapabilityService {
     Set<String> pendingTools = const {},
     Set<String> pendingIds = const {},
     Tool? scheduleCreate,
+    ScriptExecution? scripts,
   }) {
     settings.refresh();
     // Restore the read capability (and thus its approval fingerprint) by
@@ -740,6 +742,13 @@ class CapabilityService {
     final disabled = disabledTools;
     final modes = {for (final name in builtInTools) name: modeFor(name)};
     final servers = {for (final s in settings.servers) s.id: s};
+    bool allowScript() =>
+        !mobile &&
+        ['read_file', 'write_file', 'run_command', scriptTool].every(
+          (name) =>
+              !disabledTools.contains(name) &&
+              modeFor(name) != ApprovalMode.deny,
+        );
     final canSchedule =
         scheduleCreate != null &&
         !disabled.contains(scheduleCreateToolName) &&
@@ -750,6 +759,7 @@ class CapabilityService {
         pendingIds.isNotEmpty ||
         settings.toolModes.isNotEmpty ||
         servers.isNotEmpty ||
+        scripts != null ||
         canSchedule;
     return PolicyOptions(
       model: model,
@@ -761,6 +771,14 @@ class CapabilityService {
       },
       decide: (proposal) {
         final name = proposal['name'];
+        if (name == scriptTool) {
+          return scripts != null && allowScript()
+              ? decide({
+                  ...proposal,
+                  'offers': ['once'],
+                })
+              : Future.value('deny');
+        }
         if (name == scheduleCreateToolName) {
           return canSchedule
               ? decide({
@@ -834,12 +852,16 @@ class CapabilityService {
         if (local.skillSource case final _EnabledSkills source) {
           source.gate = gate;
         }
+        final runner = scripts?.register(gate, allowScript);
         return local.tools(gate)
           ..removeWhere(
             (name, _) =>
                 disabled.contains(name) || name == scheduleCreateToolName,
           )
-          ..addAll({if (canSchedule) scheduleCreateToolName: scheduleCreate});
+          ..addAll({
+            if (canSchedule) scheduleCreateToolName: scheduleCreate,
+            scriptTool: ?runner,
+          });
       },
     );
   }
