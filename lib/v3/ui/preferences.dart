@@ -129,7 +129,9 @@ class _Models extends StatelessWidget {
         .where((o) => current != null && o.id == key(current))
         .firstOrNull;
     if (all.isEmpty) {
-      if (switching) return AideaButton('切换模型', onPressed: manage);
+      if (switching) {
+        return AideaButton('切换模型', size: AideaSize.small, onPressed: manage);
+      }
       return AideaModelPickerPill(
         provider: AideaProvider.custom,
         model: current != null && !current.official
@@ -546,8 +548,6 @@ class _PreferencesState extends State<_Preferences> {
                   ],
                 ),
               ),
-            if (app.keychain?.blockedKeys.isNotEmpty == true)
-              _KeychainNotice(app),
             Expanded(
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -672,16 +672,8 @@ class _PreferencesState extends State<_Preferences> {
               ? ListView.separated(
                   key: const ValueKey('preference-detail'),
                   padding: EdgeInsets.fromLTRB(16, start, 16, bottom),
-                  itemCount:
-                      content.length +
-                      (app.keychain?.blockedKeys.isNotEmpty == true ? 1 : 0),
-                  itemBuilder: (_, i) {
-                    if (app.keychain?.blockedKeys.isNotEmpty == true) {
-                      if (i == 0) return _KeychainNotice(app);
-                      i--;
-                    }
-                    return content[i];
-                  },
+                  itemCount: content.length,
+                  itemBuilder: (_, i) => content[i],
                   separatorBuilder: (_, _) => const SizedBox(height: gap),
                 )
               : Padding(
@@ -841,8 +833,6 @@ class _PreferencesState extends State<_Preferences> {
               style: context.type.display.copyWith(fontSize: 32),
             ),
           ),
-          if (app.keychain?.blockedKeys.isNotEmpty == true)
-            _KeychainNotice(app),
           Tooltip(
             message: tabs[5]!.$1,
             child: AideaCard(
@@ -1330,6 +1320,7 @@ class _PreferencesState extends State<_Preferences> {
                   chevron: true,
                   onPressed: () => editProvider(p),
                 ),
+                ?_KeychainNotices(app).provider(p),
                 for (final m in s.customModels.where((m) => m.provider == p.id))
                   modelRow(m, selection, providers),
               ],
@@ -1794,31 +1785,35 @@ class _PreferencesState extends State<_Preferences> {
               ],
             ),
             if (!(context.aidea.touch && server.type == McpType.stdio)) ...[
-              FutureBuilder<bool>(
-                key: ValueKey(probeScopes[server.id]),
-                future: server.enabled && server.secretEnv.isNotEmpty
-                    ? app.capabilities.needsLogin(server)
-                    : null,
-                builder: (_, snapshot) => Text(
-                  !server.enabled
-                      ? '已停用'
-                      : snapshot.hasError
-                      ? '无法读取凭据'
-                      : s.loginRequired(server.id) || snapshot.data == true
-                      ? '需要登录'
-                      : resultFor(server)?.state == ProbeState.online
-                      ? '已连接'
-                      : resultFor(server)?.state == ProbeState.failed ||
-                            workspace != null &&
-                                app.capabilities.serverFailed(
-                                  Directory(workspace!),
-                                  server,
-                                )
-                      ? '连接失败'
-                      : '待连接',
-                  style: context.type.caption,
+              if (_KeychainNotices(app).server(server).toList() case final rows
+                  when rows.isNotEmpty)
+                AideaGroupedSurface(children: rows)
+              else
+                FutureBuilder<bool>(
+                  key: ValueKey(probeScopes[server.id]),
+                  future: server.enabled && server.secretEnv.isNotEmpty
+                      ? app.capabilities.needsLogin(server)
+                      : null,
+                  builder: (_, snapshot) => Text(
+                    !server.enabled
+                        ? '已停用'
+                        : snapshot.hasError
+                        ? '无法读取凭据'
+                        : s.loginRequired(server.id) || snapshot.data == true
+                        ? '需要登录'
+                        : resultFor(server)?.state == ProbeState.online
+                        ? '已连接'
+                        : resultFor(server)?.state == ProbeState.failed ||
+                              workspace != null &&
+                                  app.capabilities.serverFailed(
+                                    Directory(workspace!),
+                                    server,
+                                  )
+                        ? '连接失败'
+                        : '待连接',
+                    style: context.type.caption,
+                  ),
                 ),
-              ),
               Wrap(
                 spacing: gap,
                 children: [

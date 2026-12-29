@@ -108,37 +108,69 @@ Future<String?> choose([String kind = 'directory']) async {
   }
 }
 
-class _KeychainNotice extends StatelessWidget {
-  const _KeychainNotice(this.app);
+// Resolve the slots from the same saved configurations as the readers.
+// Never derive an owner or a label by splitting a keychain account string.
+class _KeychainNotices {
+  const _KeychainNotices(this.app);
   final V3AppServices app;
 
-  @override
-  Widget build(BuildContext context) {
-    final store = app.keychain!;
-    return ConstrainedBox(
-      constraints: BoxConstraints(
-        maxHeight: MediaQuery.sizeOf(context).height * .18,
-      ),
-      child: SingleChildScrollView(
-        child: Column(
+  Widget authorize(
+    BuildContext context,
+    String slot, {
+    VoidCallback? onAccess,
+  }) => AideaButton(
+    '授权访问',
+    role: AideaButtonRole.primary,
+    size: AideaSize.small,
+    disabled: app.keychain!.retrying,
+    onPressed:
+        onAccess ?? () => guard(context, () => app.retryKeychainAccess(slot)),
+  );
+
+  Widget? _row(String slot, String title, {VoidCallback? onAccess}) {
+    if (app.keychain?.isBlocked(slot) != true) return null;
+    return LayoutBuilder(
+      key: ValueKey(slot),
+      builder: (context, box) => AideaButtonListItem(
+        title,
+        wrapTitle: true,
+        leading: const Icon(LucideIcons.lockKeyhole),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          spacing: gap,
           children: [
-            for (final key in store.blockedKeys)
-              AideaButtonListItem(
-                key == AccountController.sessionKey
-                    ? '恢复 AIdea 登录需要访问钥匙串'
-                    : key.startsWith('byok.')
-                    ? '需要从钥匙串读取 ${key.split('.')[1]} 的模型密钥'
-                    : '需要从钥匙串读取 MCP 服务 ${key.split('.')[1]} 的凭据',
-                leading: const Icon(LucideIcons.lockKeyhole),
-                value: '授权访问',
-                disabled: store.retrying,
-                onPressed: () =>
-                    guard(context, () => app.retryKeychainAccess(key)),
-              ),
+            if (box.maxWidth >= 420)
+              const AideaStatusBadge('待授权', status: AideaStatus.mid),
+            authorize(context, slot, onAccess: onAccess),
           ],
         ),
       ),
     );
+  }
+
+  Widget? account({VoidCallback? onAccess}) => app.account.signedIn
+      ? null
+      : _row(
+          AccountController.sessionKey,
+          '从钥匙串恢复 AIdea 登录',
+          onAccess: onAccess,
+        );
+
+  Widget? provider(ModelProviderConfig p) => _row(
+    app.settings.providerCredentialSlot(p),
+    '从钥匙串读取 ${p.displayName ?? p.id} 的模型密钥',
+  );
+
+  Iterable<Widget> server(McpServer server) sync* {
+    if (app.keychain == null || server.secretEnv.isEmpty) return;
+    final version = app.settings.connectionVersion(server.id);
+    for (final name in server.secretEnv.toSet()) {
+      final row = _row(
+        server.slot(name, version),
+        '需要从钥匙串读取 MCP 服务 ${server.id} 的凭据（$name）',
+      );
+      if (row != null) yield row;
+    }
   }
 }
 
@@ -1898,8 +1930,6 @@ class _DesktopState extends State<Desktop> {
         children: [
           if (chooseComputer != null && !inlineComputer)
             Align(alignment: Alignment.centerLeft, child: chooseComputer),
-          if (app.keychain?.blockedKeys.isNotEmpty == true)
-            _KeychainNotice(app),
           if (app.failedDirectories.value.isNotEmpty)
             ConstrainedBox(
               constraints: BoxConstraints(

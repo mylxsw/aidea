@@ -20,6 +20,8 @@ class MacSecretStore extends ChangeNotifier implements SecretStore {
   bool _closed = false;
   bool _retrying = false;
   bool get retrying => _retrying;
+  bool get hasBlockedKeys => _blocked.isNotEmpty;
+  bool isBlocked(String key) => _blocked.contains(key);
   List<String> get blockedKeys => List.unmodifiable(_blocked);
 
   Future<String?> _call(

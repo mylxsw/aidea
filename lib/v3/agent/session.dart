@@ -26,6 +26,15 @@ enum FailureStage { beforeSubmit, failedTurn }
 
 typedef FailedRequest = ({String requestId, String text, FailureStage stage});
 
+typedef BlockedReply = ({
+  ReplyHistoryEdit edit,
+  String slot,
+  bool adoptModel,
+  StateError cause,
+  String binding,
+  bool mcp,
+});
+
 enum ReplyHistoryAction { regenerate, delete, undo }
 
 typedef ReplyHistoryRevision = ({String workspace, int sequence});
@@ -36,6 +45,7 @@ class ReplyHistoryEdit {
     required this.expected,
     required String runId,
     required ModelDescriptor this.model,
+    this.expectedBinding,
   }) : action = ReplyHistoryAction.regenerate,
        target = runId;
 
@@ -45,6 +55,7 @@ class ReplyHistoryEdit {
     required String runId,
   }) : action = ReplyHistoryAction.delete,
        target = runId,
+       expectedBinding = null,
        model = null;
 
   const ReplyHistoryEdit.undo({
@@ -53,10 +64,12 @@ class ReplyHistoryEdit {
     required String deletedOperationId,
   }) : action = ReplyHistoryAction.undo,
        target = deletedOperationId,
+       expectedBinding = null,
        model = null;
 
   final ReplyHistoryAction action;
   final String operationId, target;
+  final String? expectedBinding;
   final ReplyHistoryRevision expected;
   final ModelDescriptor? model;
 
@@ -69,6 +82,26 @@ class ReplyHistoryEdit {
 typedef VisibleReply = ({String body, int? version});
 
 typedef SessionRoute = (ModelDescriptor, ThinkingLevel);
+
+typedef _Checkpoint = ({String runId, int sequence, String? questionId});
+
+/// One in-memory retry for an existing receipt or checkpoint. Never turn
+/// a paused answer or an account-owned stop into a new user prompt.
+class TurnRecovery {
+  TurnRecovery._(
+    this._owner,
+    this._pause,
+    this._stop,
+    this._text,
+    this._answer,
+  );
+  final String _owner;
+  final _Checkpoint? _pause;
+  final String? _stop;
+  final String _text;
+  final QuestionAnswer? _answer;
+  bool get paused => _pause != null;
+}
 
 typedef _StopAccount = ({int epoch, String owner});
 
@@ -199,7 +232,7 @@ class AgentSession extends ChangeNotifier {
 
   // Snapshot the visible checkpoint before enqueueing. A run may pause
   // repeatedly, even for successive questions with identical text.
-  ({String runId, int sequence, String? questionId})? _pause;
+  _Checkpoint? _pause;
   Timer? _expiry;
   Json? _question;
   final _choices = <String>{};
@@ -232,7 +265,7 @@ class AgentSession extends ChangeNotifier {
   bool get effectNeedsReview => _effectNeedsReview;
 
   bool get acceptsText {
-    if (_effectNeedsReview) return false;
+    if (_effectNeedsReview || pauseOwnerUnknown) return false;
     if (_pause == null) return true;
     final q = pendingQuestion;
     return q != null &&
@@ -291,6 +324,11 @@ class AgentSession extends ChangeNotifier {
             // Expiry changes what can be submitted, not the checkpoint identity.
             questionId: pause['checkpoint']?['next']?['questionId'] as String?,
           );
+    if (_recovery?.paused == true && _recovery?._pause != _pause) {
+      _recovery = null;
+      _failedSlot = null;
+      error = null;
+    }
     _expiry?.cancel();
     final question = _pendingQuestion(history);
     if (question?['questionId'] != _question?['questionId']) _choices.clear();
@@ -365,18 +403,26 @@ class AgentSession extends ChangeNotifier {
             // Only pre-submit failures lack a durable copy. Never journal
             // their original text or replay it against a different root.
             if (_failure?.stage == FailureStage.beforeSubmit) {
-              _unsent[workspace.path] = (_failure!, _draftHead, error);
+              _unsent[workspace.path] = (
+                _failure!,
+                _draftHead,
+                error,
+                _failedSlot,
+              );
             }
             _workspace = root;
             _session = next;
+            _recovery = null;
+            _blockedReply = null;
             _installReplyFilter(readFilter);
-            _restoreStoppedReplies(history, retryData);
+            _restoreRetryState(history, retryData);
             final parked = _unsent.remove(root.path);
             final valid =
                 parked != null && parked.$2 == history.starts.keys.lastOrNull;
             _failure = valid ? parked.$1 : committed;
             _draftHead = valid ? parked.$2 : null;
             error = valid ? parked.$3 : null;
+            _failedSlot = valid ? parked.$4 : null;
             _project(history, _official);
           });
         } finally {
@@ -452,6 +498,102 @@ class AgentSession extends ChangeNotifier {
   String? get requestId => _request;
   bool get busy => _queued != null || _done != null;
   String? error;
+  static const _lockedModel = '模型密钥暂时无法读取。请先授权访问钥匙串，再重试消息。';
+
+  // A key blocked by background work is not evidence that this turn failed.
+  // Pin recovery to the exact slot seen during preparation, including its version.
+  String? _failedSlot;
+  TurnRecovery? _recovery;
+  // A credential read creates a new generation even when it restores the
+  // original user. Compare owners across attempts, generations within one.
+  ({String run, String owner})? _pauseBinding;
+  String? get _pauseOwner =>
+      _pauseBinding?.run == _pause?.runId ? _pauseBinding?.owner : null;
+  bool get pauseOwnerUnknown => _pause != null && _pauseOwner == null;
+  static const _unknownOwner = '无法确认此任务的原账号，已保留暂停内容。请新建对话。';
+  static const _changedAccount = '登录账号已变化，请重新登录原账号后重试。';
+  static const _checkAccount = '尚未确认账号身份，请等待验证完成或重新登录。';
+  static const _interrupted = '登录状态已变化，请确认当前账号后重试。';
+
+  String? _accountProblem(String owner) {
+    final current = _stopAccount;
+    if (current == null) return _checkAccount;
+    if (owner == current.owner) return null;
+    if (owner == 'guest') return '该回合属于游客，请退出账号并选择自配模型后重试。';
+    return _changedAccount;
+  }
+
+  bool get hasTurnRecovery => _recovery != null;
+  String? get _recoveryAccountError =>
+      _recovery == null ? null : _accountProblem(_recovery!._owner);
+
+  TurnRecovery? get turnRecovery {
+    final r = _recovery;
+    if (r == null || _recoveryAccountError != null) return null;
+    if (r.paused
+        ? r._pause != _pause
+        : r._stop == null || r._stop != stoppedRetryRequestId) {
+      return null;
+    }
+    return r;
+  }
+
+  String? failedCredential(ModelDescriptor model) {
+    if (error != _lockedModel && error != ModelRouter.loginRequired) {
+      return null;
+    }
+    if (!model.official && _recoveryAccountError != null) return null;
+    final slot = _failedSlot;
+    return slot != null && slot == router.blockedCredential(model)
+        ? slot
+        : null;
+  }
+
+  // An alternate retry has its own target. Until it commits, the session
+  // model still belongs to the previous reply.
+  BlockedReply? _blockedReply;
+  BlockedReply? get blockedReply {
+    final failure = _blockedReply;
+    if (failure == null ||
+        failure.edit.expected != replyHistoryRevision ||
+        router.replyBinding(failure.edit.model!) != failure.binding) {
+      return null;
+    }
+    return failure;
+  }
+
+  ({String server, String slot})? get blockedMcp =>
+      error == replyHistoryUnavailable && _recoveryAccountError == null
+      ? capabilities.blockedCredentialFor(workspace)
+      : null;
+
+  String? get unsentMessage =>
+      _failure?.stage == FailureStage.beforeSubmit &&
+          (_failedSlot != null || error == replyHistoryUnavailable)
+      ? _failure?.text
+      : null;
+
+  String? errorFor(ModelDescriptor model) {
+    if (pauseOwnerUnknown) return _unknownOwner;
+    if (_recoveryAccountError case final problem?) {
+      if (failedCredential(model) == null) return problem;
+    } else if (_recovery != null && turnRecovery == null) {
+      return null;
+    }
+    final resolved = switch (error) {
+      _interrupted => turnRecovery != null,
+      _lockedModel => failedCredential(model) == null,
+      ModelRouter.loginRequired => !model.official || router.account.signedIn,
+      replyHistoryUnavailable => _failedSlot != null && blockedMcp == null,
+      _ => false,
+    };
+    if (!resolved) return error;
+    if (turnRecovery case final recovery?) {
+      return recovery.paused ? '任务仍在暂停，请重试以继续。' : '回复已停止，请重试。';
+    }
+    return '消息未发送，请重试。';
+  }
+
   String? get capabilityWarning {
     final unavailable = capabilities.unavailableFor(workspace);
     return unavailable.isEmpty
@@ -461,7 +603,7 @@ class AgentSession extends ChangeNotifier {
 
   FailedRequest? _failure;
   String? _draftHead;
-  final _unsent = <String, (FailedRequest, String?, String?)>{};
+  final _unsent = <String, (FailedRequest, String?, String?, String?)>{};
   String? get failedRequestId => _failure?.requestId;
   FailureStage? get failureStage => _failure?.stage;
 
@@ -519,10 +661,27 @@ class AgentSession extends ChangeNotifier {
     return reply.requestId == _supersededStop ? null : reply.requestId;
   }
 
-  void _restoreStoppedReplies(Transcript history, Json retryData) {
+  void _restoreRetryState(Transcript history, Json retryData) {
     _supersededStop = retryData['supersededRequestId'];
     final path = _journalDirectory.path;
     final account = _stopAccount;
+    // Only the original submission can attest ownership. An old journal,
+    // missing sidecar or failed write must never adopt the current login.
+    final run = history.pause?['runId'];
+    _pauseBinding = switch (retryData['pausedTurn']) {
+      {'runId': String id, 'owner': String owner}
+          when id == run &&
+              (owner == 'guest' ||
+                  RegExp(r'^account:[1-9][0-9]*$').hasMatch(owner)) =>
+        (run: id, owner: owner),
+      _ => null,
+    };
+    if (_recovery?.paused == true &&
+        _pauseBinding?.owner != _recovery?._owner) {
+      _recovery = null;
+      _failedSlot = null;
+      error = null;
+    }
     _unsavedStops.removeWhere(
       (_, value) => value.$2.epoch != router.account.sessionEpoch,
     );
@@ -592,7 +751,7 @@ class AgentSession extends ChangeNotifier {
       ),
     );
     if (_closed) throw StateError('会话已关闭');
-    _restoreStoppedReplies(history, marker.data);
+    _restoreRetryState(history, marker.data);
     final head = history.starts.keys.lastOrNull;
     if (_failure?.stage != FailureStage.beforeSubmit || _draftHead != head) {
       _failure = _committedFailure(history, marker);
@@ -606,7 +765,23 @@ class AgentSession extends ChangeNotifier {
     ModelDescriptor model,
     ThinkingLevel thinking, {
     String? expectedRequestId,
+    TurnRecovery? recovery,
   }) async {
+    if (recovery != null) {
+      if (recovery != turnRecovery) {
+        throw StateError(_accountProblem(recovery._owner) ?? '恢复目标已变更，请重新确认');
+      }
+      if (recovery.paused) {
+        return _dispatch(
+          model,
+          thinking,
+          recovery._text,
+          resume: true,
+          answer: recovery._answer,
+        );
+      }
+      expectedRequestId = recovery._stop;
+    }
     // Pin even an implicit retry to the selection visible before queuing.
     final target =
         expectedRequestId ?? failedRequestId ?? stoppedRetryRequestId;
@@ -664,12 +839,41 @@ class AgentSession extends ChangeNotifier {
             if (conversation.replyUsedTools(history, edit.target)) {
               throw StateError('包含工具调用的回复不能重新生成');
             }
+            _blockedReply = null;
             final provider = router.requireAvailable(model);
+            final binding = router.replyBinding(model)!;
+            if (edit.expectedBinding != null &&
+                edit.expectedBinding != binding) {
+              throw ModelUnavailable();
+            }
             final login = router.account.api.sessionToken();
-            final wire = await router.client(model, thinking);
+            void blocked(StateError cause, String slot, {bool mcp = false}) {
+              _blockedReply = (
+                edit: edit,
+                cause: cause,
+                slot: slot,
+                binding: binding,
+                mcp: mcp,
+                adoptModel: prepareRoute != null,
+              );
+            }
+
+            final WireClient wire;
+            try {
+              wire = await router.client(model, thinking);
+            } on StateError catch (e) {
+              final slot = router.blockedCredential(model);
+              if (slot != null &&
+                  (e is KeychainUnavailable ||
+                      e.message == ModelRouter.loginRequired)) {
+                blocked(e, slot);
+              }
+              rethrow;
+            }
             final mcp = await capabilities.replyCredentials(workspace);
             if (token.cancelled) return null;
             router.requireAvailable(model, expected: provider);
+            if (router.replyBinding(model) != binding) throw ModelUnavailable();
             final redaction = ReplyRedaction(
               wire,
               login,
@@ -682,7 +886,12 @@ class AgentSession extends ChangeNotifier {
                   history,
                   beforeRun: edit.target,
                 )) {
-              throw StateError(replyHistoryUnavailable);
+              final cause = StateError(replyHistoryUnavailable);
+              if (capabilities.blockedCredentialFor(workspace) case final item?
+                  when !mcp.complete) {
+                blocked(cause, item.slot, mcp: true);
+              }
+              throw cause;
             }
             _turnReplyFilter = redaction.textFilter;
             client = retryClient(
@@ -1109,6 +1318,7 @@ class AgentSession extends ChangeNotifier {
           if (target != _pause) throw StateError('暂停目标已变更，请重新确认');
           await _session.cancelPaused(newId());
           error = null;
+          _recovery = null;
           await _refresh(marker, _official);
           if (!_closed) notifyListeners();
         });
@@ -1151,7 +1361,7 @@ class AgentSession extends ChangeNotifier {
     Transcript history,
     AtomicJson marker,
   ) async {
-    _restoreStoppedReplies(history, marker.data);
+    _restoreRetryState(history, marker.data);
     final snapshot = _stopSnapshot;
     if (snapshot == null || snapshot.account != _stopAccount || _closed) return;
     final reply = snapshot.reply;
@@ -1175,7 +1385,7 @@ class AgentSession extends ChangeNotifier {
     } on FormatException {
       // The history remains available if the optional sidecar is malformed.
     }
-    _restoreStoppedReplies(history, marker.data);
+    _restoreRetryState(history, marker.data);
   }
 
   Future<void> _saveStoppedReply(
@@ -1284,6 +1494,7 @@ class AgentSession extends ChangeNotifier {
       workspace.path,
     );
     final target = _pause;
+    final resumeAccount = _accountStamp;
     final waiting = _queued = Cancellation();
     try {
       return await _exclusive((marker) async {
@@ -1297,11 +1508,29 @@ class AgentSession extends ChangeNotifier {
         if (effectNeedsReview) {
           throw StateError('上一项操作的结果无法确认，请先核对工作区。');
         }
+        if ((resume && resumeAccount != _accountStamp) ||
+            (stoppedAccount != null && stoppedAccount != _stopAccount)) {
+          throw StateError(_interrupted);
+        }
         if (resume && target != _pause) {
           throw StateError('暂停目标已变更，请重新确认');
         }
         if (resume != (history.pause != null)) {
           throw StateError(resume ? '没有待恢复的回合' : '请先继续或取消暂停的任务，草稿已保留。');
+        }
+        if (resume) {
+          final owner = _pauseOwner;
+          if (owner == null) throw StateError(_unknownOwner);
+          if (_accountProblem(owner) case final problem?) {
+            if (router.blockedCredential(model) case final slot?
+                when model.official) {
+              _recovery = TurnRecovery._(owner, target, null, text, answer);
+              _failedSlot = slot;
+              error = ModelRouter.loginRequired;
+              return null;
+            }
+            throw StateError(problem);
+          }
         }
         if (!resume && answer != null) throw StateError('当前没有待回答的问题');
         final previous = _failure;
@@ -1416,9 +1645,15 @@ class AgentSession extends ChangeNotifier {
     }
   }
 
+  ({String? owner, int epoch, int revision}) get _accountStamp => (
+    owner: _stopAccount?.owner,
+    epoch: router.account.sessionEpoch,
+    revision: router.account.credentialRevision,
+  );
+
   String _configurationError(ModelDescriptor model) =>
       model.official && !router.account.signedIn
-      ? '请先登录 AIdea 或选择自配模型'
+      ? ModelRouter.loginRequired
       : '请检查工作区、密钥和模型配置后重试';
 
   Future<TurnOutcome?> _submit(
@@ -1451,6 +1686,32 @@ class AgentSession extends ChangeNotifier {
       ..reset()
       ..start();
     _runningAccount = _stopAccount;
+    final stamp = _accountStamp;
+    final previousStop = stoppedAccount == null ? null : stoppedRetryRequestId;
+    _recovery = null;
+    void rememberRecovery({bool interrupted = false, bool answered = false}) {
+      if ((_failedSlot != null || interrupted) &&
+          (resume || stoppedAccount != null)) {
+        _recovery = TurnRecovery._(
+          stoppedAccount?.owner ?? _pauseOwner!,
+          _pause,
+          previousStop,
+          resume && !answered ? text : '',
+          answered ? null : answer,
+        );
+      }
+    }
+
+    bool accountChanged({bool answered = false}) {
+      if ((!resume && stoppedAccount == null) || stamp == _accountStamp) {
+        return false;
+      }
+      error = _interrupted;
+      _failedSlot = null;
+      rememberRecovery(interrupted: true, answered: answered);
+      return true;
+    }
+
     notifyListeners();
     TurnCapabilities? local;
     String? targetRequest;
@@ -1473,13 +1734,23 @@ class AgentSession extends ChangeNotifier {
       } on ProviderCredentialsUnavailable catch (failure) {
         credentialError = failure.message;
       } on KeychainUnavailable {
-        credentialError = '模型密钥暂时无法读取。请先授权访问钥匙串，再重试消息。';
+        credentialError = _lockedModel;
       } catch (_) {
         // A missing key still supersedes the old failure if the binding is valid.
         client = null;
       }
       if (token.cancelled) return null;
+      if (accountChanged()) return null;
       router.requireAvailable(model, expected: provider);
+      if (stoppedAccount != null &&
+          stoppedAccount == _stopAccount &&
+          client == null &&
+          router.blockedCredential(model) != null) {
+        error = credentialError ?? _configurationError(model);
+        _failedSlot = router.blockedCredential(model);
+        rememberRecovery();
+        return null;
+      }
       if (stoppedAccount != null &&
           (stoppedAccount != _stopAccount || client == null || local == null)) {
         throw StateError('无法重试停止的回复。请确认原登录账号、模型和工作区后重试。');
@@ -1492,6 +1763,8 @@ class AgentSession extends ChangeNotifier {
               stoppedAccount != null ||
               historyNeedsCredentialSnapshot(history))) {
         error = replyHistoryUnavailable;
+        _failedSlot = capabilities.blockedCredentialFor(workspace)?.slot;
+        rememberRecovery();
         if (!resume && stoppedAccount == null) {
           if (previous == null) {
             targetRequest = request;
@@ -1516,9 +1789,11 @@ class AgentSession extends ChangeNotifier {
         }
       }
       error = null;
+      _failedSlot = null;
       _failure = null;
       targetRequest = resume ? null : request;
       if (token.cancelled) return null;
+      if (accountChanged()) return null;
       final question = _pendingQuestion(history);
       if (resume && question == null && (answer != null || text.isNotEmpty)) {
         error = '当前没有待回答的问题，请直接恢复回合';
@@ -1529,6 +1804,8 @@ class AgentSession extends ChangeNotifier {
       }
       if (client == null || local == null) {
         error = credentialError ?? _configurationError(model);
+        _failedSlot = router.blockedCredential(model);
+        rememberRecovery();
         return null;
       }
       final redaction = ReplyRedaction(
@@ -1551,9 +1828,7 @@ class AgentSession extends ChangeNotifier {
         }
       }
       if (token.cancelled) return null;
-      if (stoppedAccount != null && stoppedAccount != _stopAccount) {
-        throw StateError('登录账号已变化，请回到原账号后重试。');
-      }
+      if (accountChanged(answered: question != null)) return null;
       final effectiveLevel = router.settings.profile(model).resolve(thinking);
       void receive(Json event) => conversation.accept(
         event,
@@ -1652,6 +1927,20 @@ class AgentSession extends ChangeNotifier {
           !(await _session.read()).requests.containsKey(request)) {
         onDraftRejected?.call();
         return null;
+      }
+      // Keep only the owning identity, never a token or the user's answer.
+      // A cold launch may need to unlock account.session before resuming.
+      if (result.status == 'paused' && !resume) {
+        final owner = _runningAccount?.owner;
+        if (owner != null) {
+          try {
+            await marker.update((j) {
+              j['pausedTurn'] = {'runId': result.turnId, 'owner': owner};
+            });
+          } on FileSystemException {
+            error = '无法保存暂停账号信息，请检查存储空间和写入权限。';
+          }
+        }
       }
       if (model.official) unawaited(router.account.refresh());
       return result;
