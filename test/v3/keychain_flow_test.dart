@@ -150,6 +150,97 @@ void main() {
     },
   );
 
+  test('match only the active route and credential generation', () async {
+    native.denied.add(login);
+    final app = await start();
+    await app.credentialsReady;
+    const provider = ModelProviderConfig('local.dev', 'https://example.org/v1');
+    const local = ModelDescriptor('local.dev', 'chat');
+    const official = ModelDescriptor('aidea', 'chat');
+    await app.models.saveProvider(
+      provider,
+      key: 'sample',
+      headers: {},
+      replace: true,
+      persist: (update) => app.settings.save(
+        providers: [provider],
+        customModels: [local],
+        providerCredential: update,
+        model: official,
+      ),
+    );
+    final active = app.settings.providerCredentialSlot(provider);
+    final origin = V3SettingsStore.providerSlot(provider);
+    expect(active, isNot(origin));
+    Future<void> deny(String slot) async {
+      native.denied.add(slot);
+      await expectLater(store.read(slot), throwsA(isA<KeychainUnavailable>()));
+    }
+
+    await deny(origin);
+    await deny('byok.local.dev.https://other.example.org');
+    await deny('mcp.notes.unrelated');
+    expect(app.models.blockedCredential(local), isNull);
+    await deny(active);
+    expect(app.models.blockedCredential(local), active);
+    expect(app.models.blockedCredential(official), login);
+    expect(app.models.blockedCredential(null), isNull);
+    expect(
+      app.models.blockedCredential(
+        const ModelDescriptor('local.dev', 'removed'),
+      ),
+      isNull,
+    );
+    native.denied.remove(active);
+    await app.retryKeychainAccess(active);
+    expect(app.models.blockedCredential(local), isNull);
+    expect(app.models.blockedCredential(official), login);
+    expect(native.reads.where((r) => r.$2), [(active, true)]);
+  });
+
+  test(
+    'MCP recovery advances one slot at a time without retrying peers',
+    () async {
+      final app = await start();
+      await app.credentialsReady;
+      const server = McpServer(
+        'notes',
+        McpType.streamableHttp,
+        url: 'https://example.org/mcp',
+        secretEnv: ['FIRST', 'SECOND'],
+      );
+      await app.capabilities.saveDraft(server, {
+        'FIRST': 'one',
+        'SECOND': 'two',
+      });
+      final version = app.settings.connectionVersion(server.id);
+      final first = server.slot('FIRST', version),
+          second = server.slot('SECOND', version);
+      store.clear();
+      native.denied.addAll([first, second]);
+      await app.capabilities.refreshCredentials();
+      expect(store.blockedKeys, [first]);
+      await expectLater(
+        app.retryKeychainAccess(first),
+        throwsA(isA<KeychainUnavailable>()),
+      );
+      expect(store.blockedKeys, [first]);
+      native.denied.remove(first);
+      await app.retryKeychainAccess(first);
+      expect(store.blockedKeys, [second]);
+      expect(app.capabilities.missingCredentialsFor(root).single.id, server.id);
+      native.denied.remove(second);
+      await app.retryKeychainAccess(second);
+      expect(app.capabilities.missingCredentialsFor(root), isEmpty);
+      expect(store.blockedKeys, isEmpty);
+      expect(native.reads.where((r) => r.$2), [
+        (first, true),
+        (first, true),
+        (second, true),
+      ]);
+    },
+  );
+
   testWidgets(
     'desktop and draft survive a pending login, denial and explicit recovery',
     (t) async {
@@ -161,6 +252,8 @@ void main() {
       await t.runAsync(() async {
         native.pending = Completer<void>();
         app = await start().timeout(const Duration(seconds: 3));
+        // Login recovery belongs in the composer for an official route.
+        await app.settings.save(model: const ModelDescriptor('aidea', 'chat'));
       });
       bootstrap.services = Future.value(app);
       await t.pumpWidget(const bootstrap.AideaApp());
@@ -299,6 +392,8 @@ void main() {
         native.denied.remove(slot);
         await app.retryKeychainAccess(slot);
         expect(native.reads.last, (slot, true));
+        expect(session.errorFor(model), isNot(contains('钥匙串')));
+        expect(session.failedRequestId, isNotNull);
         expect(requests.length, 4);
         final result = await app.agent.retry(
           id,

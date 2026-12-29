@@ -90,7 +90,8 @@ class _Thread extends StatelessWidget {
       builder: (context, _) {
         final timeline = c.timeline;
         final failed = session.failedRequestId;
-        final error = session.error ?? c.error;
+        final error = session.errorFor(model) ?? c.error;
+        final app = context.findAncestorWidgetOfExactType<Desktop>()!.app;
         final messages = c.messages;
         final prompts = {
           for (final m in messages)
@@ -180,7 +181,20 @@ class _Thread extends StatelessWidget {
           else if (!session.busy && c.status == 'paused')
             question(context),
           if (session.capabilityWarning case final warning?)
-            AideaCard(child: Text(warning)),
+            AideaCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(warning),
+                  if (messages.isNotEmpty || stopped.isNotEmpty)
+                    for (final server
+                        in session.capabilities.missingCredentialsFor(
+                          session.workspace,
+                        ))
+                      ..._KeychainNotices(app).server(server),
+                ],
+              ),
+            ),
           if (!session.busy &&
               c.status == 'cancelled' &&
               !stopped.containsKey(latestFinishedRun))
@@ -343,13 +357,36 @@ class _Thread extends StatelessWidget {
       ModelDescriptor selected, {
       bool adoptModel = false,
     }) => _continueReply(context, () async {
-      await app.regenerateReply(
-        id,
-        revision!,
-        m.runId,
-        selected,
-        adoptModel: adoptModel,
-      );
+      try {
+        await app.regenerateReply(
+          id,
+          revision!,
+          m.runId,
+          selected,
+          adoptModel: adoptModel,
+        );
+      } on StateError catch (e) {
+        if (e is! KeychainUnavailable &&
+            e.message != ModelRouter.loginRequired) {
+          rethrow;
+        }
+        // A failed alternate-model retry hasn't changed the composer route.
+        final slot = app.models.blockedCredential(selected);
+        if (!context.mounted || slot == null) rethrow;
+        final hud = AideaHudOverlay.of(context);
+        hud.show(
+          '${selected.name ?? selected.id} 需要访问钥匙串',
+          action: AideaButton(
+            '授权访问',
+            size: AideaSize.small,
+            role: AideaButtonRole.text,
+            onPressed: () => guard(context, () async {
+              hud.dismiss();
+              await app.retryKeychainAccess(slot);
+            }),
+          ),
+        );
+      }
     });
     Future<void> deleteAnswer() => guard(context, () async {
       final hud = AideaHudOverlay.of(context);

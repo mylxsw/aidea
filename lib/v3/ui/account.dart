@@ -269,7 +269,12 @@ class _AccountState extends State<_Account> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             spacing: gap,
-            children: [card, ?byok],
+            children: [
+              if (_KeychainNotices(widget.app).account case final notice?)
+                SizedBox(width: 360, child: notice),
+              card,
+              ?byok,
+            ],
           ),
         ),
       );
@@ -281,7 +286,7 @@ class _AccountState extends State<_Account> {
   }
 
   Widget accountContent() => ListenableBuilder(
-    listenable: account,
+    listenable: Listenable.merge([account, ?widget.app.keychain]),
     builder: (context, _) {
       if (!account.signedIn || widget.reauth) {
         final phone =
@@ -1363,6 +1368,7 @@ class _AccountSettingsState extends State<_AccountSettings> {
                   style: context.type.caption,
                   textAlign: TextAlign.center,
                 ),
+                if (widget.tab == 5) ?_KeychainNotices(app).account,
                 AideaButton(
                   '登录 AIdea',
                   role: AideaButtonRole.primary,

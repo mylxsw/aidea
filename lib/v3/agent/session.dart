@@ -452,6 +452,19 @@ class AgentSession extends ChangeNotifier {
   String? get requestId => _request;
   bool get busy => _queued != null || _done != null;
   String? error;
+  static const _lockedModel = '模型密钥暂时无法读取。请先授权访问钥匙串，再重试消息。';
+
+  // A grant (or switching models) changes what the user can do next.
+  // Preserve the original failure and its retry binding until explicit retry.
+  String? errorFor(ModelDescriptor model) {
+    final resolved = switch (error) {
+      _lockedModel => model.official || router.blockedCredential(model) == null,
+      ModelRouter.loginRequired => !model.official || router.account.signedIn,
+      _ => false,
+    };
+    return resolved ? '消息未发送，请重试。' : error;
+  }
+
   String? get capabilityWarning {
     final unavailable = capabilities.unavailableFor(workspace);
     return unavailable.isEmpty
@@ -1418,7 +1431,7 @@ class AgentSession extends ChangeNotifier {
 
   String _configurationError(ModelDescriptor model) =>
       model.official && !router.account.signedIn
-      ? '请先登录 AIdea 或选择自配模型'
+      ? ModelRouter.loginRequired
       : '请检查工作区、密钥和模型配置后重试';
 
   Future<TurnOutcome?> _submit(
@@ -1473,7 +1486,7 @@ class AgentSession extends ChangeNotifier {
       } on ProviderCredentialsUnavailable catch (failure) {
         credentialError = failure.message;
       } on KeychainUnavailable {
-        credentialError = '模型密钥暂时无法读取。请先授权访问钥匙串，再重试消息。';
+        credentialError = _lockedModel;
       } catch (_) {
         // A missing key still supersedes the old failure if the binding is valid.
         client = null;

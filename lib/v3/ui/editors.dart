@@ -309,10 +309,15 @@ class _EditorState extends State<_Editor> {
       }
     } catch (e) {
       if (mounted) {
+        if (e is KeychainUnavailable) notify(context, e.message);
         setState(() {
           busy = false;
           widget.host.saving = false;
-          error = e is StateError ? e.message : '保存失败，请检查地址、JSON 格式和钥匙串';
+          error = e is KeychainUnavailable
+              ? null
+              : e is StateError
+              ? e.message
+              : '保存失败，请检查地址、JSON 格式和钥匙串';
         });
       }
     }
@@ -503,6 +508,8 @@ class _EditorState extends State<_Editor> {
         found: found,
         hidden: directory.excluded.length,
       );
+    } on KeychainUnavailable {
+      if (mounted) notify(context, '无法读取模型密钥，授权后请重新同步。');
     } catch (e) {
       error = e is StateError ? e.message : '连接失败，请检查地址、密钥和网络';
     } finally {
@@ -1578,7 +1585,27 @@ class _EditorState extends State<_Editor> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               spacing: gap,
-              children: widget.mcp ? serverForm() : providerForm(context),
+              children: [
+                // The host retains the editor widget across store notifications.
+                if (editing && app.keychain != null)
+                  ListenableBuilder(
+                    listenable: Listenable.merge([s, app.keychain]),
+                    builder: (_, _) {
+                      final notices = _KeychainNotices(app);
+                      return Column(
+                        children: [
+                          if (old != null &&
+                              initialProviders == s.providerSnapshot)
+                            ?notices.provider(old!),
+                          if (server != null &&
+                              initialVersion == s.connectionVersion(server!.id))
+                            ...notices.server(server!),
+                        ],
+                      );
+                    },
+                  ),
+                if (widget.mcp) ...serverForm() else ...providerForm(context),
+              ],
             ),
           ),
         ),

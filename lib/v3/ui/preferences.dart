@@ -546,8 +546,6 @@ class _PreferencesState extends State<_Preferences> {
                   ],
                 ),
               ),
-            if (app.keychain?.blockedKeys.isNotEmpty == true)
-              _KeychainNotice(app),
             Expanded(
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -672,16 +670,8 @@ class _PreferencesState extends State<_Preferences> {
               ? ListView.separated(
                   key: const ValueKey('preference-detail'),
                   padding: EdgeInsets.fromLTRB(16, start, 16, bottom),
-                  itemCount:
-                      content.length +
-                      (app.keychain?.blockedKeys.isNotEmpty == true ? 1 : 0),
-                  itemBuilder: (_, i) {
-                    if (app.keychain?.blockedKeys.isNotEmpty == true) {
-                      if (i == 0) return _KeychainNotice(app);
-                      i--;
-                    }
-                    return content[i];
-                  },
+                  itemCount: content.length,
+                  itemBuilder: (_, i) => content[i],
                   separatorBuilder: (_, _) => const SizedBox(height: gap),
                 )
               : Padding(
@@ -841,8 +831,6 @@ class _PreferencesState extends State<_Preferences> {
               style: context.type.display.copyWith(fontSize: 32),
             ),
           ),
-          if (app.keychain?.blockedKeys.isNotEmpty == true)
-            _KeychainNotice(app),
           Tooltip(
             message: tabs[5]!.$1,
             child: AideaCard(
@@ -1330,6 +1318,7 @@ class _PreferencesState extends State<_Preferences> {
                   chevron: true,
                   onPressed: () => editProvider(p),
                 ),
+                ?_KeychainNotices(app).provider(p),
                 for (final m in s.customModels.where((m) => m.provider == p.id))
                   modelRow(m, selection, providers),
               ],
@@ -1794,6 +1783,7 @@ class _PreferencesState extends State<_Preferences> {
               ],
             ),
             if (!(context.aidea.touch && server.type == McpType.stdio)) ...[
+              ..._KeychainNotices(app).server(server),
               FutureBuilder<bool>(
                 key: ValueKey(probeScopes[server.id]),
                 future: server.enabled && server.secretEnv.isNotEmpty

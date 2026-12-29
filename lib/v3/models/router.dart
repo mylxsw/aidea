@@ -89,6 +89,8 @@ class ModelRouter {
   final V3SettingsStore settings;
   final SecretStore _store;
 
+  static const loginRequired = '请先登录 AIdea 或选择自配模型';
+
   static String? _nonEmpty(String? value) =>
       value == null || value.trim().isEmpty ? null : value.trim();
 
@@ -315,6 +317,38 @@ class ModelRouter {
     });
   }
 
+  // Read the current snapshot without refreshing or notifying during a build.
+  ModelProviderConfig? _configuredProvider(ModelDescriptor model) {
+    if (model.official) return null;
+    final provider = settings.providers
+        .where((p) => p.id == model.provider)
+        .firstOrNull;
+    if (provider == null || !provider.allowsChat(model.id)) return null;
+    return settings.customModels.any(
+          (m) => m.provider == provider.id && m.id == model.id,
+        )
+        ? provider
+        : null;
+  }
+
+  // A background read can also block an old revision or an unrelated model.
+  // Only expose the credential that client() would use for this route.
+  String? blockedCredential(ModelDescriptor? model) {
+    final store = _store;
+    if (store is! MacSecretStore || model == null || !store.hasBlockedKeys) {
+      return null;
+    }
+    if (model.official) {
+      return !account.signedIn && store.isBlocked(AccountController.sessionKey)
+          ? AccountController.sessionKey
+          : null;
+    }
+    final provider = _configuredProvider(model);
+    if (provider == null) return null;
+    final slot = settings.providerCredentialSlot(provider);
+    return store.isBlocked(slot) ? slot : null;
+  }
+
   ModelProviderConfig? requireAvailable(
     ModelDescriptor model, {
     ModelProviderConfig? expected,
@@ -322,15 +356,9 @@ class ModelRouter {
     if (model.official) return null;
     try {
       settings.refresh();
-      final provider = settings.providers
-          .where((p) => p.id == model.provider)
-          .firstOrNull;
+      final provider = _configuredProvider(model);
       if (provider != null &&
-          provider.allowsChat(model.id) &&
-          (expected == null || jsonEncode(provider) == jsonEncode(expected)) &&
-          settings.customModels.any(
-            (m) => m.provider == provider.id && m.id == model.id,
-          )) {
+          (expected == null || jsonEncode(provider) == jsonEncode(expected))) {
         return provider;
       }
     } on Exception {
@@ -364,7 +392,7 @@ class ModelRouter {
     if (model.official) {
       final token = account.api.sessionToken();
       if (token == null || token.isEmpty) {
-        throw StateError('请先登录 AIdea 或选择自配模型');
+        throw StateError(loginRequired);
       }
       final profile = settings.profile(model);
       final reasoning = profile.resolve(level);

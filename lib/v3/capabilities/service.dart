@@ -462,6 +462,11 @@ class CapabilityService {
       settings.loginRequired(server.id) ||
       serverFailed(workspace, server);
 
+  Iterable<McpServer> missingCredentialsFor(Directory workspace) =>
+      settings.servers.where(
+        (s) => s.enabled && !_blocked(workspace, s) && _missing.contains(s.id),
+      );
+
   List<String> unavailableFor(Directory workspace) => [
     for (final server in settings.servers)
       if (server.enabled &&

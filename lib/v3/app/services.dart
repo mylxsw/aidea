@@ -483,7 +483,7 @@ class V3AppServices {
 
   Future<void> retryKeychainAccess(String key) async {
     final store = keychain;
-    if (store == null || store.retrying || !store.blockedKeys.contains(key)) {
+    if (store == null || store.retrying || !store.isBlocked(key)) {
       return;
     }
     final epoch = account.sessionEpoch;
