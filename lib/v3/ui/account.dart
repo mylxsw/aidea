@@ -42,6 +42,21 @@ class _AccountState extends State<_Account> {
   bool busy = false, newAccount = false;
   bool committing = false;
   bool dismissed = false;
+  bool manualLogin = false;
+
+  void restoreLogin() => run(() async {
+    await widget.app.retryKeychainAccess(
+      AccountController.sessionKey,
+      beginRestore: beginCommit,
+    );
+    if (mounted &&
+        committing &&
+        !dismissed &&
+        account.signedIn &&
+        widget.reauth) {
+      Navigator.pop(context);
+    }
+  });
 
   bool beginCommit() {
     // A popped route can stay mounted until its exit animation completes.
@@ -269,12 +284,7 @@ class _AccountState extends State<_Account> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             spacing: gap,
-            children: [
-              if (_KeychainNotices(widget.app).account case final notice?)
-                SizedBox(width: 360, child: notice),
-              card,
-              ?byok,
-            ],
+            children: [card, ?byok],
           ),
         ),
       );
@@ -291,34 +301,65 @@ class _AccountState extends State<_Account> {
       if (!account.signedIn || widget.reauth) {
         final phone =
             context.aidea.touch && MediaQuery.sizeOf(context).width < 640;
-        final card = AideaAuthCard(
-          phoneMinHeight: phone
-              ? MediaQuery.sizeOf(context).height -
-                    MediaQuery.viewInsetsOf(context).bottom
-              : 0,
-          alternative: phone && !widget.reauth
-              ? AideaAuthAlternative(
-                  '使用自配模型',
-                  onPressed: committing ? null : () => dismiss(byok: true),
-                )
-              : null,
-          mode: mode,
-          newAccount: newAccount,
-          busy: busy,
-          // These providers have no production authorization integration yet.
-          socialUnavailable: true,
-          error: error ?? account.error,
-          onSubmit: submit,
-          onSendCode: sendCode,
-          onModeChanged: (v) => setState(() {
-            mode = v;
-            codeId = recipient = null;
-            error = null;
-            newAccount = false;
-          }),
-          onTerms: () => legal('terms-user'),
-          onPrivacy: () => legal('privacy-policy'),
-        );
+        final notice = manualLogin
+            ? null
+            : _KeychainNotices(widget.app).account(onAccess: restoreLogin);
+        final card = notice != null
+            ? SizedBox(
+                width: 388,
+                child: AideaCard(
+                  padding: const EdgeInsets.fromLTRB(18, 46, 18, 20),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    spacing: gap,
+                    children: [
+                      Text('登录 AIdea', style: context.type.heading),
+                      AideaGroupedSurface(children: [notice]),
+                      if (error != null)
+                        Text(error!, style: context.type.caption),
+                      AideaButton(
+                        '使用其他方式登录',
+                        onPressed: busy
+                            ? null
+                            : () => setState(() {
+                                manualLogin = true;
+                                error = null;
+                              }),
+                      ),
+                    ],
+                  ),
+                ),
+              )
+            : AideaAuthCard(
+                phoneMinHeight: phone
+                    ? MediaQuery.sizeOf(context).height -
+                          MediaQuery.viewInsetsOf(context).bottom
+                    : 0,
+                alternative: phone && !widget.reauth
+                    ? AideaAuthAlternative(
+                        '使用自配模型',
+                        onPressed: committing
+                            ? null
+                            : () => dismiss(byok: true),
+                      )
+                    : null,
+                mode: mode,
+                newAccount: newAccount,
+                busy: busy,
+                // These providers have no production authorization integration yet.
+                socialUnavailable: true,
+                error: error ?? account.error,
+                onSubmit: submit,
+                onSendCode: sendCode,
+                onModeChanged: (v) => setState(() {
+                  mode = v;
+                  codeId = recipient = null;
+                  error = null;
+                  newAccount = false;
+                }),
+                onTerms: () => legal('terms-user'),
+                onPrivacy: () => legal('privacy-policy'),
+              );
         if (widget.reauth && !context.aidea.touch) {
           return Dialog(
             backgroundColor: Colors.transparent,
@@ -1337,6 +1378,7 @@ class _AccountSettingsState extends State<_AccountSettings> {
           LucideIcons.userRound,
         ),
       };
+      final notice = widget.tab == 5 ? _KeychainNotices(app).account() : null;
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: gap,
@@ -1368,10 +1410,12 @@ class _AccountSettingsState extends State<_AccountSettings> {
                   style: context.type.caption,
                   textAlign: TextAlign.center,
                 ),
-                if (widget.tab == 5) ?_KeychainNotices(app).account,
+                if (notice != null) AideaGroupedSurface(children: [notice]),
                 AideaButton(
                   '登录 AIdea',
-                  role: AideaButtonRole.primary,
+                  role: notice == null
+                      ? AideaButtonRole.primary
+                      : AideaButtonRole.secondary,
                   onPressed: profile,
                 ),
               ],

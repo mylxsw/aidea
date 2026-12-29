@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:aidea_design/aidea_design.dart';
 import 'package:askaide/v3/account/controller.dart';
+import 'package:askaide/v3/agent/session.dart' show QuestionAnswer;
 import 'package:askaide/v3/app/bootstrap.dart' as bootstrap;
 import 'package:askaide/v3/app/services.dart';
 import 'package:askaide/v3/capabilities/config.dart';
@@ -150,6 +151,30 @@ void main() {
     },
   );
 
+  test(
+    'closing login before the keychain returns prevents session restore',
+    () async {
+      native.denied.add(login);
+      native.values[login] = 'test-session';
+      final app = await start();
+      await app.credentialsReady;
+      expect(store.isBlocked(login), isTrue);
+      native.denied.remove(login);
+      native.pending = Completer<void>();
+      var active = true;
+      final epoch = app.account.sessionEpoch;
+      final attempt = app.retryKeychainAccess(
+        login,
+        beginRestore: () => active,
+      );
+      active = false;
+      native.pending!.complete();
+      await attempt;
+      expect(app.account.sessionEpoch, epoch);
+      expect(app.account.signedIn, isFalse);
+    },
+  );
+
   test('match only the active route and credential generation', () async {
     native.denied.add(login);
     final app = await start();
@@ -240,6 +265,158 @@ void main() {
       ]);
     },
   );
+
+  for (final pause in [false, true]) {
+    for (final changeAccount in [false, true]) {
+      test(
+        'retry ${pause ? "pause" : "stop"} after denial, account changed: $changeAccount',
+        () async {
+          await HttpOverrides.runWithHttpOverrides(() async {
+            final server = await HttpServer.bind(
+              InternetAddress.loopbackIPv4,
+              0,
+            );
+            final release = Completer<void>();
+            addTearDown(() async {
+              if (!release.isCompleted) release.complete();
+              await server.close(force: true);
+            });
+            final base = 'http://127.0.0.1:${server.port}';
+            final requests = <String>[];
+            server.listen((r) async {
+              final body = await utf8.decoder.bind(r).join();
+              if (r.uri.path == '/mcp') {
+                r.response.statusCode = 503;
+                await r.response.close();
+                return;
+              }
+              requests.add(body);
+              if (requests.length > 1) {
+                await reply(r.response);
+              } else if (pause) {
+                await reply(
+                  r.response,
+                  tool: 'ask_user',
+                  args: {'question': 'continue?', 'allowFreeText': true},
+                );
+              } else {
+                final out = r.response
+                  ..bufferOutput = false
+                  ..headers.contentType = ContentType('text', 'event-stream')
+                  ..write(
+                    'data: {"choices":[{"index":0,"delta":{"content":"partial"}}]}\n\n',
+                  );
+                await out.flush();
+                await release.future;
+                await out.close();
+              }
+            });
+            final app = await start();
+            await app.credentialsReady;
+            const model = ModelDescriptor('local', 'demo');
+            final provider = ModelProviderConfig('local', base);
+            final work = await Directory('${root.path}/work').create();
+            await app.settings.save(
+              workspace: work.path,
+              providers: [provider],
+              customModels: [model],
+              model: model,
+            );
+            await app.models.credentials(provider, key: 'test-key');
+            final mcp = McpServer(
+              'notes',
+              McpType.streamableHttp,
+              url: '$base/mcp',
+              secretEnv: ['TOKEN'],
+            );
+            if (pause) {
+              await app.capabilities.saveDraft(mcp, {'TOKEN': 'test-token'});
+            }
+            final slot = pause
+                ? mcp.slot('TOKEN', app.settings.connectionVersion(mcp.id))
+                : app.settings.providerCredentialSlot(provider);
+            final agent = app.agent;
+            final id = await agent.create('test');
+            final session = await agent.open(id);
+            final sending = agent.send(id, 'original prompt');
+            if (!pause) {
+              for (
+                var i = 0;
+                i < 500 &&
+                    !session.conversation.attempts.values.any(
+                      (a) => a.text.isNotEmpty,
+                    );
+                i++
+              ) {
+                await Future<void>.delayed(const Duration(milliseconds: 10));
+              }
+              await session.cancelAsync();
+              release.complete();
+            }
+            final original = await sending;
+            expect(original?.status, pause ? 'paused' : 'cancelled');
+            store.clear();
+            native.denied.add(slot);
+            if (pause) {
+              expect(
+                await agent.resumeWithAnswer(
+                  id,
+                  const QuestionAnswer.text('saved answer'),
+                ),
+                isNull,
+              );
+              expect(session.blockedMcp?.slot, slot);
+            } else {
+              expect(session.stoppedRetryRequestId, isNotNull);
+              expect(await agent.retry(id), isNull);
+              expect(session.failedCredential(model), slot);
+            }
+            final recovery = session.turnRecovery!;
+            expect(recovery.paused, pause);
+            expect(session.failedRequestId, isNull);
+            await expectLater(
+              app.retryKeychainAccess(slot),
+              throwsA(isA<KeychainUnavailable>()),
+            );
+            expect(session.turnRecovery, same(recovery));
+            native.denied.remove(slot);
+            await app.retryKeychainAccess(slot);
+            expect(session.errorFor(model), contains('重试'));
+            expect(requests, hasLength(1));
+            if (changeAccount) {
+              native.values[login] = 'another-account';
+              await app.account.restore();
+              expect(app.account.signedIn, isTrue);
+              expect(session.turnRecovery, isNull);
+              expect(session.errorFor(model), isNull);
+              await expectLater(
+                agent.retry(id, recovery: recovery),
+                throwsStateError,
+              );
+              if (pause) {
+                await expectLater(agent.resume(id, 'new'), throwsStateError);
+              }
+              expect(requests, hasLength(1));
+            } else {
+              final recovered = await agent.retry(id, recovery: recovery);
+              expect(recovered?.answer, 'hello');
+              if (pause) expect(recovered?.turnId, original?.turnId);
+              expect(
+                requests.last,
+                contains(pause ? 'saved answer' : 'original prompt'),
+              );
+              expect(session.turnRecovery, isNull);
+              await expectLater(
+                agent.retry(id, recovery: recovery),
+                throwsStateError,
+              );
+              expect(requests, hasLength(2));
+            }
+          }, _LoopbackHttp());
+        },
+      );
+    }
+  }
 
   testWidgets(
     'desktop and draft survive a pending login, denial and explicit recovery',
@@ -440,6 +617,57 @@ void main() {
         await app.retryKeychainAccess(otherSlot);
         expect(app.agent.info(id).model.provider, model.provider);
         expect(requests.length, 5);
+        final stale = session.blockedReply!;
+        await app.settings.save(
+          providers: [provider, ModelProviderConfig('other', '$base/changed')],
+        );
+        expect(session.blockedReply, isNull);
+        await expectLater(
+          app.regenerateReply(
+            id,
+            revision,
+            run,
+            alternate,
+            expectedBinding: stale.binding,
+          ),
+          throwsStateError,
+        );
+        expect(requests, hasLength(5));
+        await app.settings.save(providers: [provider, other]);
+        native.denied.add(otherSlot);
+        await expectLater(regenerate(), throwsA(isA<KeychainUnavailable>()));
+        expect(session.blockedReply?.slot, otherSlot);
+        native.denied.remove(otherSlot);
+        // Removing or repointing the provider invalidates this recovery,
+        // even if the model id is still present under a different provider.
+        await app.settings.save(providers: [provider], customModels: [model]);
+        expect(session.blockedReply, isNull);
+        expect(session.conversation.messages.last.runId, run);
+        await expectLater(regenerate(), throwsStateError);
+        await app.settings.save(
+          providers: [provider, other],
+          customModels: [model, alternate],
+        );
+        store.clear();
+        final token = serverConfig.slot(
+          'TOKEN',
+          app.settings.connectionVersion('notes'),
+        );
+        native.denied.add(token);
+        await expectLater(regenerate(), throwsStateError);
+        expect(session.blockedReply?.edit.target, run);
+        expect(session.blockedReply?.edit.model?.provider, alternate.provider);
+        expect(session.blockedReply?.slot, token);
+        expect(session.blockedReply?.mcp, isTrue);
+        await expectLater(
+          app.retryKeychainAccess(token),
+          throwsA(isA<KeychainUnavailable>()),
+        );
+        expect(session.conversation.messages.last.runId, run);
+        native.denied.remove(token);
+        await app.retryKeychainAccess(token);
+        expect(requests, hasLength(5));
+        expect(app.agent.info(id).model.provider, model.provider);
         expect(await regenerate(), isTrue);
         expect(requests.last, 'Bearer alternate');
         expect(session.blockedReply, isNull);

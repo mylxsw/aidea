@@ -1582,30 +1582,36 @@ class _EditorState extends State<_Editor> {
         child: SingleChildScrollView(
           child: AbsorbPointer(
             absorbing: busy,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              spacing: gap,
-              children: [
-                // The host retains the editor widget across store notifications.
-                if (editing && app.keychain != null)
-                  ListenableBuilder(
-                    listenable: Listenable.merge([s, app.keychain]),
-                    builder: (_, _) {
-                      final notices = _KeychainNotices(app);
-                      return Column(
-                        children: [
-                          if (old != null &&
-                              initialProviders == s.providerSnapshot)
-                            ?notices.provider(old!),
-                          if (server != null &&
-                              initialVersion == s.connectionVersion(server!.id))
-                            ...notices.server(server!),
-                        ],
-                      );
-                    },
-                  ),
-                if (widget.mcp) ...serverForm() else ...providerForm(context),
-              ],
+            child: ListenableBuilder(
+              listenable: Listenable.merge([s, ?app.keychain]),
+              builder: (_, form) {
+                final notices = _KeychainNotices(app);
+                final rows = [
+                  if (editing &&
+                      old != null &&
+                      initialProviders == s.providerSnapshot)
+                    ?notices.provider(old!),
+                  if (editing &&
+                      server != null &&
+                      initialVersion == s.connectionVersion(server!.id))
+                    ...notices.server(server!),
+                ];
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  spacing: gap,
+                  children: [
+                    if (rows.isNotEmpty) AideaGroupedSurface(children: rows),
+                    form!,
+                  ],
+                );
+              },
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: gap,
+                children: [
+                  if (widget.mcp) ...serverForm() else ...providerForm(context),
+                ],
+              ),
             ),
           ),
         ),

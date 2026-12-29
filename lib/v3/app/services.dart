@@ -144,6 +144,7 @@ class V3AppServices {
     String runId,
     ModelDescriptor model, {
     bool adoptModel = true,
+    String? expectedBinding,
   }) async =>
       await _editReply(
         id,
@@ -152,6 +153,7 @@ class V3AppServices {
           expected: expected,
           runId: runId,
           model: model,
+          expectedBinding: expectedBinding,
         ),
         adoptModel: adoptModel,
       ) !=
@@ -481,7 +483,10 @@ class V3AppServices {
     return services;
   }
 
-  Future<void> retryKeychainAccess(String key) async {
+  Future<void> retryKeychainAccess(
+    String key, {
+    bool Function()? beginRestore,
+  }) async {
     final store = keychain;
     if (store == null || store.retrying || !store.isBlocked(key)) {
       return;
@@ -491,7 +496,8 @@ class V3AppServices {
     if (_closing != null) return;
     if (key == AccountController.sessionKey &&
         epoch == account.sessionEpoch &&
-        !account.signedIn) {
+        !account.signedIn &&
+        (beginRestore?.call() ?? true)) {
       await account.restore();
       if (_closing == null && account.signedIn) await models.refreshCatalog();
     } else if (key.startsWith('mcp.')) {

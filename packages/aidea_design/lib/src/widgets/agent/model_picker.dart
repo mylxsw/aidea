@@ -75,7 +75,7 @@ class AideaModelPicker extends StatelessWidget {
             builder: (_) => _PickerMenu(this, phone: true),
           )
         : showAideaPopover<void>(context, width: 380, builder: (_) => _PickerMenu(this));
-    if (triggerLabel != null) return AideaButton(triggerLabel!, onPressed: show);
+    if (triggerLabel != null) return AideaButton(triggerLabel!, size: AideaSize.small, onPressed: show);
     return AideaModelPickerPill(provider: model.provider, model: model.name, onPressed: show);
   }
 }

@@ -331,6 +331,15 @@ class ModelRouter {
         : null;
   }
 
+  // Pin a pending regeneration to the provider and credential generation
+  // that prepared it, without refreshing settings during a widget build.
+  String? replyBinding(ModelDescriptor model) {
+    if (model.official) return 'aidea';
+    final provider = _configuredProvider(model);
+    if (provider == null) return null;
+    return jsonEncode([provider, settings.providerCredentialSlot(provider)]);
+  }
+
   // A background read can also block an old revision or an unrelated model.
   // Only expose the credential that client() would use for this route.
   String? blockedCredential(ModelDescriptor? model) {

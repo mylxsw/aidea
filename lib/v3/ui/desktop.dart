@@ -114,15 +114,20 @@ class _KeychainNotices {
   const _KeychainNotices(this.app);
   final V3AppServices app;
 
-  Widget authorize(BuildContext context, String slot) => AideaButton(
+  Widget authorize(
+    BuildContext context,
+    String slot, {
+    VoidCallback? onAccess,
+  }) => AideaButton(
     '授权访问',
     role: AideaButtonRole.primary,
     size: AideaSize.small,
     disabled: app.keychain!.retrying,
-    onPressed: () => guard(context, () => app.retryKeychainAccess(slot)),
+    onPressed:
+        onAccess ?? () => guard(context, () => app.retryKeychainAccess(slot)),
   );
 
-  Widget? _row(String slot, String title) {
+  Widget? _row(String slot, String title, {VoidCallback? onAccess}) {
     if (app.keychain?.isBlocked(slot) != true) return null;
     return LayoutBuilder(
       key: ValueKey(slot),
@@ -136,16 +141,20 @@ class _KeychainNotices {
           children: [
             if (box.maxWidth >= 420)
               const AideaStatusBadge('待授权', status: AideaStatus.mid),
-            authorize(context, slot),
+            authorize(context, slot, onAccess: onAccess),
           ],
         ),
       ),
     );
   }
 
-  Widget? get account => app.account.signedIn
+  Widget? account({VoidCallback? onAccess}) => app.account.signedIn
       ? null
-      : _row(AccountController.sessionKey, '从钥匙串恢复 AIdea 登录');
+      : _row(
+          AccountController.sessionKey,
+          '从钥匙串恢复 AIdea 登录',
+          onAccess: onAccess,
+        );
 
   Widget? provider(ModelProviderConfig p) => _row(
     app.settings.providerCredentialSlot(p),

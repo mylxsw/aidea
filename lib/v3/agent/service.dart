@@ -954,7 +954,11 @@ class AgentService extends ChangeNotifier {
   }
 
   /// Bind a retry button to the failure or stopped reply it was rendered for.
-  Future<TurnOutcome?> retry(String id, {String? expectedRequestId}) async {
+  Future<TurnOutcome?> retry(
+    String id, {
+    String? expectedRequestId,
+    TurnRecovery? recovery,
+  }) async {
     final session = await open(id);
     final meta = info(id);
     return _measure(
@@ -964,6 +968,7 @@ class AgentService extends ChangeNotifier {
         meta.model,
         meta.thinking,
         expectedRequestId: expectedRequestId,
+        recovery: recovery,
       ),
     );
   }

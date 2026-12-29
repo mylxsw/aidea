@@ -90,6 +90,8 @@ class _Thread extends StatelessWidget {
       builder: (context, _) {
         final timeline = c.timeline;
         final failed = session.failedRequestId;
+        final recovery = session.turnRecovery;
+        final blockedReply = session.blockedReply;
         final mcp = session.blockedMcp;
         final slot = mcp?.slot ?? session.failedCredential(model);
         final error = session.errorFor(model) ?? c.error;
@@ -163,7 +165,7 @@ class _Thread extends StatelessWidget {
                 events[c.inputRun(m.runId)] ?? [],
                 m == messages.last,
               ),
-              if (session.blockedReply case final failure?
+              if (blockedReply case final failure?
                   when failure.edit.target == m.runId && !session.busy)
                 _blockedReplyCard(context, app, failure),
             ],
@@ -186,7 +188,8 @@ class _Thread extends StatelessWidget {
             const AideaCard(child: Text('上一项操作的结果无法确认，请先核对工作区。'))
           else if (!session.busy && c.status == 'paused')
             question(context),
-          if (session.capabilityWarning case final warning? when mcp == null)
+          if (session.capabilityWarning case final warning?
+              when mcp == null && blockedReply?.mcp != true)
             AideaCard(child: Text(warning)),
           if (!session.busy &&
               c.status == 'cancelled' &&
@@ -226,24 +229,45 @@ class _Thread extends StatelessWidget {
                         : mcp != null
                         ? '无法读取 MCP 服务 ${mcp.server} 的凭据'
                         : _lockedTitle(model),
-                    detail: slot == null ? null : '这条消息没有发出。请授权访问钥匙串，然后重试。',
+                    detail: slot == null
+                        ? null
+                        : recovery == null
+                        ? '这条消息没有发出。请授权访问钥匙串，然后重试。'
+                        : '请授权访问钥匙串，然后重试。',
                     actions: [
                       if (slot != null)
                         _KeychainNotices(app).authorize(context, slot)
-                      else if (failed != null)
+                      else if (failed != null || recovery != null)
                         AideaButton(
                           '重试',
+                          size: AideaSize.small,
                           role: AideaButtonRole.primary,
                           onPressed: () => _continueReply(context, () async {
-                            await agent.retry(id, expectedRequestId: failed);
+                            await agent.retry(
+                              id,
+                              expectedRequestId: failed,
+                              recovery: recovery,
+                            );
                           }),
                         ),
                       if (slot == null && error?.contains('登录') == true)
-                        AideaButton('登录', onPressed: reauthenticate),
+                        AideaButton(
+                          '登录',
+                          size: AideaSize.small,
+                          onPressed: reauthenticate,
+                        ),
                       if (error?.contains('智慧果') == true)
-                        AideaButton('去充值', onPressed: recharge),
+                        AideaButton(
+                          '去充值',
+                          size: AideaSize.small,
+                          onPressed: recharge,
+                        ),
                       if (error?.contains('30 分钟') == true)
-                        AideaButton('新对话', onPressed: start),
+                        AideaButton(
+                          '新对话',
+                          size: AideaSize.small,
+                          onPressed: start,
+                        ),
                       models,
                     ],
                   ),
@@ -263,7 +287,9 @@ class _Thread extends StatelessWidget {
     ({String runId, String requestId, String text, String? owner}) reply,
   ) {
     bool canRetry() =>
-        !session.busy && session.stoppedRetryRequestId == reply.requestId;
+        !session.busy &&
+        session.turnRecovery == null &&
+        session.stoppedRetryRequestId == reply.requestId;
 
     return Column(
       key: ValueKey(reply.runId),
@@ -316,6 +342,7 @@ class _Thread extends StatelessWidget {
     String run,
     ModelDescriptor selected, {
     required bool adoptModel,
+    String? expectedBinding,
   }) => _continueReply(context, () async {
     try {
       await app.regenerateReply(
@@ -324,6 +351,7 @@ class _Thread extends StatelessWidget {
         run,
         selected,
         adoptModel: adoptModel,
+        expectedBinding: expectedBinding,
       );
     } on StateError catch (error) {
       // Only suppress the error already represented beside the original reply.
@@ -338,29 +366,41 @@ class _Thread extends StatelessWidget {
   ) {
     final edit = failure.edit;
     final selected = edit.model!;
-    final locked = app.models.blockedCredential(selected) == failure.slot;
+    final mcp = failure.mcp
+        ? session.capabilities.blockedCredentialFor(session.workspace)
+        : null;
+    final slot = mcp?.slot ?? app.models.blockedCredential(selected);
+    final locked = slot != null;
     return _FailureCard(
       viewport: null,
-      message: locked ? _lockedTitle(selected) : '尚未重新生成回复',
+      message: mcp != null
+          ? '无法读取 MCP 服务 ${mcp.server} 的凭据'
+          : locked
+          ? _lockedTitle(selected)
+          : '尚未重新生成回复',
       detail: locked
           ? '原回复已保留。请授权访问钥匙串，然后重试。'
           : '重试将使用 ${selected.name ?? selected.id}。',
       actions: [
         if (locked)
-          _KeychainNotices(app).authorize(context, failure.slot)
+          _KeychainNotices(app).authorize(context, slot)
         else
           AideaButton(
             '重试',
             role: AideaButtonRole.primary,
             size: AideaSize.small,
-            onPressed: () => _regenerate(
-              context,
-              app,
-              edit.expected,
-              edit.target,
-              selected,
-              adoptModel: failure.adoptModel,
-            ),
+            onPressed: () {
+              if (session.blockedReply != failure) return;
+              _regenerate(
+                context,
+                app,
+                edit.expected,
+                edit.target,
+                selected,
+                adoptModel: failure.adoptModel,
+                expectedBinding: failure.binding,
+              );
+            },
           ),
       ],
     );

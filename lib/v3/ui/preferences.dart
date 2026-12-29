@@ -129,7 +129,9 @@ class _Models extends StatelessWidget {
         .where((o) => current != null && o.id == key(current))
         .firstOrNull;
     if (all.isEmpty) {
-      if (switching) return AideaButton('切换模型', onPressed: manage);
+      if (switching) {
+        return AideaButton('切换模型', size: AideaSize.small, onPressed: manage);
+      }
       return AideaModelPickerPill(
         provider: AideaProvider.custom,
         model: current != null && !current.official
@@ -1783,32 +1785,35 @@ class _PreferencesState extends State<_Preferences> {
               ],
             ),
             if (!(context.aidea.touch && server.type == McpType.stdio)) ...[
-              ..._KeychainNotices(app).server(server),
-              FutureBuilder<bool>(
-                key: ValueKey(probeScopes[server.id]),
-                future: server.enabled && server.secretEnv.isNotEmpty
-                    ? app.capabilities.needsLogin(server)
-                    : null,
-                builder: (_, snapshot) => Text(
-                  !server.enabled
-                      ? '已停用'
-                      : snapshot.hasError
-                      ? '无法读取凭据'
-                      : s.loginRequired(server.id) || snapshot.data == true
-                      ? '需要登录'
-                      : resultFor(server)?.state == ProbeState.online
-                      ? '已连接'
-                      : resultFor(server)?.state == ProbeState.failed ||
-                            workspace != null &&
-                                app.capabilities.serverFailed(
-                                  Directory(workspace!),
-                                  server,
-                                )
-                      ? '连接失败'
-                      : '待连接',
-                  style: context.type.caption,
+              if (_KeychainNotices(app).server(server).toList() case final rows
+                  when rows.isNotEmpty)
+                AideaGroupedSurface(children: rows)
+              else
+                FutureBuilder<bool>(
+                  key: ValueKey(probeScopes[server.id]),
+                  future: server.enabled && server.secretEnv.isNotEmpty
+                      ? app.capabilities.needsLogin(server)
+                      : null,
+                  builder: (_, snapshot) => Text(
+                    !server.enabled
+                        ? '已停用'
+                        : snapshot.hasError
+                        ? '无法读取凭据'
+                        : s.loginRequired(server.id) || snapshot.data == true
+                        ? '需要登录'
+                        : resultFor(server)?.state == ProbeState.online
+                        ? '已连接'
+                        : resultFor(server)?.state == ProbeState.failed ||
+                              workspace != null &&
+                                  app.capabilities.serverFailed(
+                                    Directory(workspace!),
+                                    server,
+                                  )
+                        ? '连接失败'
+                        : '待连接',
+                    style: context.type.caption,
+                  ),
                 ),
-              ),
               Wrap(
                 spacing: gap,
                 children: [
