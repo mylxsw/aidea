@@ -1528,35 +1528,66 @@ AideaTaskStatus _stepStatus(List<AideaTaskStep> steps) {
 }
 
 String _dependencyDetail(
-  Object? sources,
+  TimelineEntry batch,
   TimelineEntry event,
   Map<String?, TimelineEntry> latest,
 ) {
+  const fallback = '已跳过';
   final result = event.data['result'];
-  if (sources == null) return '已跳过 · 无法验证步骤依赖';
+  final target = event.toolCallId;
+  final sources = batch.data['successDependencies'][target];
+  final calls = batch.data['calls'];
+  if (event.runId == null ||
+      batch.data['sessionId'] is! String ||
+      batch.data['sessionId'] != event.data['sessionId'] ||
+      calls is! List ||
+      result['toolCallId'] != target) {
+    return fallback;
+  }
+  bool matches(TimelineEntry entry) =>
+      calls
+          .where(
+            (c) =>
+                c is Map &&
+                c['toolCallId'] == entry.toolCallId &&
+                c['name'] == entry.tool,
+          )
+          .length ==
+      1;
+  if (!matches(event)) return fallback;
+  if (sources == null &&
+      result['reason'] == 'invalidDependency' &&
+      !result.containsKey('dependencyToolCallId')) {
+    return '已跳过 · 无法验证步骤依赖';
+  }
   final id = result['dependencyToolCallId'];
   final source = latest[id];
   if (sources is! List ||
+      id is! String ||
       !sources.contains(id) ||
-      result['toolCallId'] != event.toolCallId ||
-      source?.runId != event.runId ||
-      source?.data['sessionId'] != event.data['sessionId'] ||
-      source?.kind != TimelineKind.toolFinished) {
-    return '已跳过';
+      source == null ||
+      source.runId != event.runId ||
+      source.data['sessionId'] != event.data['sessionId'] ||
+      source.kind != TimelineKind.toolFinished ||
+      !matches(source)) {
+    return fallback;
   }
-  final label = toolDisplayName(source!.tool);
-  return switch (result['reason']) {
-    'dependencyDenied' when source.data['result']?['status'] == 'denied' =>
-      '已跳过 · $label被拒绝',
-    'dependencyFailed' => '已跳过 · $label失败',
-    'dependencyUnknown' => '已跳过 · $label结果待核对',
-    'dependencyPending' => '已跳过 · $label尚未完成',
-    _ => '已跳过',
+  final label = toolDisplayName(source.tool);
+  final prior = source.data['result'];
+  if (prior is! Map) return fallback;
+  return switch ((result['reason'], prior['status'])) {
+    ('dependencyDenied', 'denied') => '已跳过 · $label被拒绝',
+    ('dependencyFailed', 'failed' || 'error' || 'conflict' || 'rejected') =>
+      '已跳过 · $label失败',
+    ('dependencyUnknown', 'unknown' || 'interrupted') => '已跳过 · $label结果待核对',
+    ('dependencyPending', 'pending' || 'running' || 'paused' || 'notStarted') =>
+      '已跳过 · $label尚未完成',
+    _ => fallback,
   };
 }
 
 List<AideaTaskStep> taskSteps(Iterable<TimelineEntry> entries, String? status) {
-  final bindings = <(String?, String), Object?>{};
+  final bindings = <(String?, String), TimelineEntry>{};
   final latest = <String?, TimelineEntry>{};
   final original = <String?, TimelineEntry>{};
   final started = <String?>{};
@@ -1569,7 +1600,7 @@ List<AideaTaskStep> taskSteps(Iterable<TimelineEntry> entries, String? status) {
     if (entry.kind == TimelineKind.modelResponded) {
       if (entry.data['successDependencies'] case final Map edges) {
         for (final id in edges.keys.whereType<String>()) {
-          bindings[(entry.runId, id)] = edges[id];
+          bindings[(entry.runId, id)] = entry;
         }
       }
       if (expected > finished.length) missing += expected - finished.length;
@@ -1632,7 +1663,7 @@ List<AideaTaskStep> taskSteps(Iterable<TimelineEntry> entries, String? status) {
       'skipped'
           when e.toolCallId != null &&
               bindings.containsKey((e.runId, e.toolCallId!)) =>
-        _dependencyDetail(bindings[(e.runId, e.toolCallId!)], e, latest),
+        _dependencyDetail(bindings[(e.runId, e.toolCallId!)]!, e, latest),
       'skipped' when reason is String && reason.isNotEmpty => '已跳过 · $reason',
       'declined' || 'skipped' => '已跳过',
       'notStarted' => '未开始 · ${state.label}',

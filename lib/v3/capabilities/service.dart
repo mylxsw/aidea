@@ -734,6 +734,9 @@ class CapabilityService {
     Tool? scheduleCreate,
   }) {
     settings.refresh();
+    // Restore the read capability (and thus its approval fingerprint) by
+    // name, but only force the outstanding invocation through the prompt.
+    final legacyPending = pendingIds.isEmpty ? pendingTools : const <String>{};
     final disabled = disabledTools;
     final modes = {for (final name in builtInTools) name: modeFor(name)};
     final servers = {for (final s in settings.servers) s.id: s};
@@ -776,8 +779,11 @@ class CapabilityService {
         }
         if (mode == ApprovalMode.deny) return Future.value('deny');
         if (pendingIds.contains(proposal['toolCallId']) ||
-            pendingTools.contains(name) ||
-            readTools.contains(name)) {
+            legacyPending.contains(name) ||
+            readTools.contains(name) &&
+                !(pendingIds.isNotEmpty &&
+                    pendingTools.contains(name) &&
+                    mode == ApprovalMode.auto)) {
           return decide({
             ...proposal,
             'offers': ['once'],
@@ -790,7 +796,7 @@ class CapabilityService {
         // A session grant must not silently override a later settings change.
         gate.grants.removeWhere((rule) {
           final name = rule['tool'];
-          return pendingTools.contains(name) ||
+          return legacyPending.contains(name) ||
               name == scheduleCreateToolName ||
               !settings.offerSessionApproval ||
               settings.toolModes[name] == 'ask' ||

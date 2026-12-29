@@ -1359,6 +1359,7 @@ class AgentSession extends ChangeNotifier {
               .where(
                 (e) =>
                     e['runId'] == run &&
+                    e['sessionId'] == pause['sessionId'] &&
                     e['type'] == 'modelResponded' &&
                     e['purpose'] != 'compaction',
               )
@@ -1625,7 +1626,7 @@ class AgentSession extends ChangeNotifier {
           local,
           _ask,
           {'provider': model.provider, 'model': model.id},
-          pendingTools: pendingIds.isEmpty ? pendingTools : const {},
+          pendingTools: pendingTools,
           pendingIds: pendingIds,
           scheduleCreate: scheduleCreate,
         ),

@@ -198,6 +198,26 @@ void main() {
       },
     });
     final events = [response(), approval(), denied, skipped];
+    for (final mismatch in [
+      {'sessionId': 'other'},
+      {'sessionId': null},
+      {'name': 'read_file'},
+      {
+        'result': {...skipped.data['result'] as Map, 'toolCallId': 'other'},
+      },
+      {
+        'result': {
+          ...skipped.data['result'] as Map,
+          'reason': 'dependencyFailed',
+        },
+      },
+    ]) {
+      final forged = TimelineEntry({...skipped.data, ...mismatch});
+      expect(
+        taskSteps([response(), denied, forged], 'completed').last.detail,
+        '已跳过',
+      );
+    }
     expect(scriptDrafts(events).single.path, 'photos.py');
     expect(taskSteps(events, 'completed').last.detail, '已跳过 · 写入文件被拒绝');
     expect(
