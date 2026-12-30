@@ -37,6 +37,12 @@ build-android:
 build-and-sync-android: build-android 
 	mv build/app/outputs/flutter-apk/app-release.apk /Users/mylxsw/ResilioSync/ResilioSync/临时文件/aidea-release.apk
 
+build-macos-debug:
+	python3 scripts/build_macos_debug.py
+
+build-macos-debug-berth:
+	python3 scripts/build_macos_debug.py --buildberth
+
 build-macos: MACOS_APP := build/macos/Build/Products/Release/AIdea.app
 build-macos: MACOS_SIGN := codesign -f -o runtime --timestamp -s "$(MACOS_DISTRIBUTION_IDENTITY)"
 build-macos: configure-macos-signing
@@ -88,3 +94,4 @@ deploy-web: build-web
 	rm -fr build/web.tar.gz
 
 .PHONY: run build-android build-macos ipa build-web-samehost build-web deploy-web build-dmg build-all build-and-sync-android
+.PHONY: build-macos-debug build-macos-debug-berth
