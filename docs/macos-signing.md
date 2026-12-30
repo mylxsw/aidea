@@ -2,6 +2,16 @@
 
 macOS 会根据签名判断当前应用能否继续读取以前保存的凭据。开发时保持应用标识和签名身份稳定，可以避免因反复构建导致的重复授权。
 
+## 本地 Debug 验编
+
+使用 Python 3、Xcode、CocoaPods 和满足 `pubspec.lock` 要求的 Flutter，运行
+`make build-macos-debug` 生成 `build/macos/Build/Products/Debug/AIdea.app`。
+安装 [BuildBerth](https://github.com/mylxsw/buildberth) 后，从干净的 Worktree 运行
+`make build-macos-debug-berth` 可复用构建目录。两个入口使用 `PATH` 中的 Flutter，
+按锁文件解析依赖，下载共用 Dart 的 `PUB_CACHE`（默认 `~/.pub-cache`）。
+缓存构建会打印槽内 app 路径，后续构建可能更新该应用。需要构建未提交内容，
+使用本机签名、Xcode 配置或自定义 Flutter 输出目录时，运行 `make build-macos-debug`。
+
 ## 本机配置
 
 使用项目发布团队证书时，运行一次 `make configure-macos-signing`。这个命令检测项目的 Developer ID Application 证书，在当前工作区创建 Git 忽略的 `macos/Runner/Configs/Signing.local.xcconfig`。它不会覆盖已有配置。`make run` 在 macOS 上运行客户端时和 `make build-macos` 都会先执行这一步。直接使用 Flutter 或 Xcode 时，也会加载已有的本机配置。
