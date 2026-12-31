@@ -22,6 +22,8 @@ import '../account/controller.dart';
 import '../agent/service.dart';
 import '../agent/session.dart';
 import '../agent/projection.dart';
+import '../agent/local_acp/client.dart';
+import '../app/local_acp_host.dart';
 import '../app/services.dart';
 import '../capabilities/browser_login.dart';
 import '../capabilities/config.dart';
@@ -47,6 +49,7 @@ part 'editors.dart';
 part 'phone_access_preferences.dart';
 part 'phone_access_host_presentation.dart';
 part 'phone_access_client_presentation.dart';
+part 'local_acp.dart';
 
 const gap = AideaSpacing.s3;
 const inset = EdgeInsets.all(AideaSpacing.s4);
@@ -2136,6 +2139,15 @@ class _DesktopState extends State<Desktop> {
                                   ),
                                 ),
                               ),
+                            ),
+                          if (app.localAcp case final host? when _newWork)
+                            TextButton(
+                              onPressed: () => modal<void>(
+                                context,
+                                _LocalAcpWork(host),
+                                width: 520,
+                              ),
+                              child: const Text('本机 Work'),
                             ),
                         ],
                       );
