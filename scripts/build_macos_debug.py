@@ -43,6 +43,12 @@ def build_in_slot(flutter):
     if overrides.exists() or overrides.is_symlink():
         raise ValueError("Checkout-local Dart dependency overrides are present.")
 
+    sparse = subprocess.run(
+        ["git", "config", "--bool", "core.sparseCheckout"], capture_output=True, text=True, cwd=ROOT
+    )
+    if sparse.stdout.strip() == "true":
+        raise ValueError("Sparse checkouts require a native build.")
+
     changes = subprocess.check_output(
         ["git", "--no-optional-locks", "status", "--porcelain", "--untracked-files=normal"],
         text=True, cwd=ROOT,
@@ -127,6 +133,9 @@ def main():
     if sys.platform != "darwin":
         raise ValueError("This target requires macOS and Xcode.")
 
+    if args.publish_to is not None and (not args.slot_flutter or not args.publish_to.is_absolute()):
+        raise ValueError("Publishing requires a slot build and an absolute output path.")
+
     flutter = args.slot_flutter or shutil.which("flutter")
     if not flutter:
         raise ValueError("Add the project's Flutter SDK to PATH.")
@@ -137,8 +146,6 @@ def main():
             build_in_slot(flutter)
         except (OSError, ValueError, subprocess.CalledProcessError) as error:
             print(f"BuildBerth: {error} Building in the current checkout.", file=sys.stderr)
-    if args.publish_to is not None and (not args.slot_flutter or not args.publish_to.is_absolute()):
-        raise ValueError("Publishing requires a slot build and an absolute output path.")
     if args.slot_flutter and (
         not os.environ.get("BUILDBERTH_COMMIT") or (ROOT / ".git").exists()
     ):
