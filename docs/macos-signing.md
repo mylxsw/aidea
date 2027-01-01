@@ -6,11 +6,14 @@ macOS 会根据签名判断当前应用能否继续读取以前保存的凭据�
 
 使用 Python 3、Xcode、CocoaPods 和满足 `pubspec.lock` 要求的 Flutter，运行
 `make build-macos-debug` 生成 `build/macos/Build/Products/Debug/AIdea.app`。
-安装 [BuildBerth](https://github.com/mylxsw/buildberth) 后，从干净的 Worktree 运行
-`make build-macos-debug-berth` 可复用构建目录。两个入口使用 `PATH` 中的 Flutter，
-按锁文件解析依赖，下载共用 Dart 的 `PUB_CACHE`（默认 `~/.pub-cache`）。
-缓存构建会打印槽内 app 路径，后续构建可能更新该应用。需要构建未提交内容，
-使用本机签名、Xcode 配置或自定义 Flutter 输出目录时，运行 `make build-macos-debug`。
+安装支持工作树快照的 [BuildBerth](https://github.com/mylxsw/buildberth) 后，
+该命令默认复用同一构建槽，构建完成后将应用复制到上述位置。
+已索引的本地修改会参与构建，新文件可用 `git add -N` 纳入。
+`make build-macos-debug-berth` 也是同一入口。两个入口按锁文件解析依赖，
+下载共享 Dart 的 `PUB_CACHE`（默认 `~/.pub-cache`）。
+CI、缺少 BuildBerth、稀疏检出、被 Git 索引隐藏的文件、未跟踪文件、合并冲突、本机签名或自定义 Xcode、Pub、
+Flutter 输出配置会使用原生路径。也可以用
+`AIDEA_BUILDBERTH=0 make build-macos-debug` 复用本地热构建。
 
 ## 本机配置
 

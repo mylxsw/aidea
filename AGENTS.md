@@ -11,6 +11,7 @@ AIdea is a cross-platform Flutter client for AI chat and image generation. The D
 ## Build and Development
 
 - `flutter pub get` installs dependencies. `flutter run -d <device-id>` launches a debug build, and `make run` launches a release build.
+- `make build-macos-debug` builds the macOS Debug app with BuildBerth when available. See [local build and signing options](docs/macos-signing.md#本地-debug-验编).
 - `flutter analyze` checks Dart code with the rules in `analysis_options.yaml`.
 - `make build-android` produces a release APK. `make build-web` produces a release web bundle and uses Go to post-process `build/web/main.dart.js`. Use `make build-web-samehost` when the web app and API share an origin.
 
