@@ -11,7 +11,7 @@ macOS 会根据签名判断当前应用能否继续读取以前保存的凭据�
 已索引的本地修改会参与构建，新文件可用 `git add -N` 纳入。
 `make build-macos-debug-berth` 也是同一入口。两个入口按锁文件解析依赖，
 下载共享 Dart 的 `PUB_CACHE`（默认 `~/.pub-cache`）。
-CI、缺少 BuildBerth、稀疏检出、未跟踪文件、合并冲突、本机签名或自定义 Xcode、Pub、
+CI、缺少 BuildBerth、稀疏检出、被 Git 索引隐藏的文件、未跟踪文件、合并冲突、本机签名或自定义 Xcode、Pub、
 Flutter 输出配置会使用原生路径。也可以用
 `AIDEA_BUILDBERTH=0 make build-macos-debug` 复用本地热构建。
 

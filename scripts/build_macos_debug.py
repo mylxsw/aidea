@@ -56,6 +56,10 @@ def build_in_slot(flutter):
     if re.search(r"^(?:\?\?|DD|AU|UD|UA|DU|AA|UU) ", changes, re.MULTILINE):
         raise ValueError("Untracked files or unresolved conflicts are present.")
 
+    indexed = subprocess.check_output(["git", "ls-files", "-v", "-z"], cwd=ROOT)
+    if any(path[:1] == b"S" or path[:1].islower() for path in indexed.split(b"\x00")):
+        raise ValueError("Git index hides local changes.")
+
     help_text = subprocess.check_output([berth, "run", "--help"], stderr=subprocess.STDOUT, text=True)
     if not re.search(r"^[ \t]+-{1,2}worktree(?:\s|$)", help_text, re.MULTILINE):
         raise ValueError("BuildBerth does not support worktree snapshots.")
